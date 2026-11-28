@@ -3,11 +3,15 @@ package com.newlauncher.smartvpn.player
 import com.newlauncher.smartvpn.model.DiagnosticCategory
 import com.newlauncher.smartvpn.model.DiagnosticResult
 import com.newlauncher.smartvpn.model.VpnServerProfile
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
+import java.net.URLEncoder
 import java.net.UnknownHostException
 
 /**
@@ -29,6 +33,7 @@ data class EndpointProbeOutcome(
 interface NetworkProbe {
     fun checkGeneralInternet(): Boolean
     fun checkDns(hosts: List<String>): Boolean
+    fun checkDnsOverHttps(hosts: List<String>): Boolean = false
     fun probeDirectTvEndpoints(endpoints: List<String>): EndpointProbeOutcome
     fun probeVpnServerHealth(server: VpnServerProfile): Boolean
     fun probeTvEndpointsViaVpn(endpoints: List<String>): EndpointProbeOutcome
@@ -71,6 +76,18 @@ class ExternalAppDiagnosticProbe(
         val hosts = extractHosts(authorizedEndpoints)
         val dnsOk = runCatching { networkProbe.checkDns(hosts) }.getOrDefault(false)
         if (!dnsOk) {
+            val dohOk = runCatching { networkProbe.checkDnsOverHttps(hosts) }.getOrDefault(false)
+            if (dohOk) {
+                return DiagnosticResult(
+                    category = DiagnosticCategory.DIRECT_ROUTE_FAILURE_ELIGIBLE,
+                    internetReachable = true,
+                    dnsOk = false,
+                    tvEndpointsReachableDirect = false,
+                    evidenceCode = "ISP_DNS_BLOCKED_DOH_CONFIRMED",
+                    message = "DNS da operadora bloqueou o destino confirmado via DoH; elegível para rota alternativa seletiva.",
+                    timestampEpochMs = nowEpochMs
+                )
+            }
             return DiagnosticResult(
                 category = DiagnosticCategory.DNS_FAILURE,
                 internetReachable = true,
@@ -209,7 +226,8 @@ class ExternalAppDiagnosticProbe(
 class SocketHttpNetworkProbe(
     private val generalInternetCheckUrl: String = "https://clients3.google.com/generate_204",
     private val connectTimeoutMs: Int = 2_500,
-    private val readTimeoutMs: Int = 2_500
+    private val readTimeoutMs: Int = 2_500,
+    private val vpnEndpointValidator: ((List<String>) -> EndpointProbeOutcome)? = null
 ) : NetworkProbe {
 
     override fun checkGeneralInternet(): Boolean {
@@ -220,6 +238,17 @@ class SocketHttpNetworkProbe(
         val targets = if (hosts.isEmpty()) listOf("one.one.one.one") else hosts
         return targets.any { host ->
             runCatching { InetAddress.getByName(host) != null }.getOrDefault(false)
+        }
+    }
+
+    override fun checkDnsOverHttps(hosts: List<String>): Boolean {
+        if (hosts.isEmpty()) return false
+        return hosts.any { rawHost ->
+            val host = rawHost.trim()
+            if (host.isEmpty()) return@any false
+            val encodedHost = runCatching { URLEncoder.encode(host, "UTF-8") }.getOrElse { host }
+            queryDohResolver("https://cloudflare-dns.com/dns-query?name=$encodedHost&type=A") ||
+                queryDohResolver("https://dns.google/resolve?name=$encodedHost&type=A")
         }
     }
 
@@ -244,7 +273,66 @@ class SocketHttpNetworkProbe(
     }
 
     override fun probeTvEndpointsViaVpn(endpoints: List<String>): EndpointProbeOutcome {
+        val validator = vpnEndpointValidator
+        if (validator != null) {
+            return runCatching { validator.invoke(endpoints) }.getOrElse {
+                EndpointProbeOutcome(reachable = false, errorCode = "VPN_VALIDATOR_EXCEPTION")
+            }
+        }
         return probeDirectTvEndpoints(endpoints)
+    }
+
+    private fun queryDohResolver(urlString: String): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = DOH_TIMEOUT_MS
+                readTimeout = DOH_TIMEOUT_MS
+                instanceFollowRedirects = false
+                useCaches = false
+                setRequestProperty("Accept", "application/dns-json")
+                setRequestProperty("Connection", "close")
+            }
+            if (conn.responseCode !in 200..299) {
+                return false
+            }
+            val body = conn.inputStream?.let { stream ->
+                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
+                    val sb = StringBuilder()
+                    val buf = CharArray(1024)
+                    var total = 0
+                    while (true) {
+                        val n = reader.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > MAX_DOH_RESPONSE_CHARS) break
+                        sb.append(buf, 0, n)
+                    }
+                    sb.toString()
+                }
+            }.orEmpty()
+            parseDohHasValidAnswer(body)
+        } catch (_: Throwable) {
+            false
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    companion object {
+        private const val DOH_TIMEOUT_MS = 2_000
+        private const val MAX_DOH_RESPONSE_CHARS = 16 * 1024
+
+        internal fun parseDohHasValidAnswer(jsonBody: String): Boolean {
+            if (jsonBody.isBlank()) return false
+            return runCatching {
+                val json = JSONObject(jsonBody)
+                val status = json.optInt("Status", -1)
+                val answers = json.optJSONArray("Answer")
+                status == 0 && answers != null && answers.length() > 0
+            }.getOrDefault(false)
+        }
     }
 
     private fun probeSingleHttp(urlString: String): EndpointProbeOutcome {

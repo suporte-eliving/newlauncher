@@ -57,6 +57,13 @@ export interface PeerDiffPlan {
   rejected: Array<{ client_public_key: string; reason: string }>;
 }
 
+export interface ShapingResult {
+  applied: boolean;
+  qdisc: 'cake' | 'fq_codel' | 'none';
+  bandwidth_mbps: number;
+  warning?: string;
+}
+
 export interface ReconcileResult {
   added: string[];
   updated: string[];
@@ -64,6 +71,9 @@ export interface ReconcileResult {
   rejected: Array<{ client_public_key: string; reason: string }>;
   errors: Array<{ client_public_key: string; action: 'add' | 'update' | 'remove' | 'nft'; message: string }>;
   nftables_synced: boolean;
+  shaping_applied?: boolean;
+  shaping_qdisc?: 'cake' | 'fq_codel' | 'none';
+  shaping_bandwidth_mbps?: number;
 }
 
 export interface ServerCapacityConfig {
@@ -179,6 +189,11 @@ export interface WgCommandExecutor {
   ): Promise<void>;
   removePeer(iface: string, publicKey: string): Promise<void>;
   syncNftAuthorizedPeers?(ipv4List: string[], ipv6List: string[]): Promise<void>;
+  applyBandwidthShaping?(
+    iface: string,
+    totalBandwidthMbps: number,
+    peerMaxMbps: number
+  ): Promise<ShapingResult>;
 }
 
 export interface AgentConfig {
@@ -194,6 +209,7 @@ export interface AgentConfig {
   capacity: ServerCapacityConfig;
   stateFilePath?: string;
   syncNftables: boolean;
+  peerMaxMbps?: number;
   metricsHost?: string;
   metricsPort?: number;
 }

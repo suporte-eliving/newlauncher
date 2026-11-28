@@ -23,6 +23,7 @@ import type {
   CustomerItem,
   DeviceCleanHistoryResponse,
   DeviceItem,
+  EndpointProbeTestResponse,
   EnrollmentTokenResponse,
   FrontShortcutItem,
   InstallationJobItem,
@@ -744,14 +745,63 @@ export function normalizeAppVersion(rawInput: unknown): ApplicationVersion {
   };
 }
 
+function extractDiagnosticEndpoints(raw: Record<string, unknown>): string[] {
+  const collect = (items: unknown[]): string[] => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of items) {
+      const clean = String(item ?? '').trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(clean);
+    }
+    return out;
+  };
+
+  if (Array.isArray(raw.diagnostic_endpoints)) {
+    return collect(raw.diagnostic_endpoints);
+  }
+  if (typeof raw.diagnostic_endpoints === 'string' && raw.diagnostic_endpoints.trim()) {
+    const parsed = parseJsonSafe<string[]>(raw.diagnostic_endpoints, []);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return collect(parsed);
+    }
+    return collect(raw.diagnostic_endpoints.split(/[\r\n,]+/));
+  }
+  if (raw.diagnostic_endpoints_json !== undefined) {
+    const parsed = parseJsonSafe<string[]>(
+      raw.diagnostic_endpoints_json as string | string[] | undefined,
+      [],
+    );
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return collect(parsed);
+    }
+  }
+  const techProfile = parseJsonSafe<Record<string, unknown>>(
+    (raw.technical_profile ?? raw.technical_profile_json) as
+      | string
+      | Record<string, unknown>
+      | undefined,
+    {},
+  );
+  if (Array.isArray(techProfile.diagnostic_endpoints)) {
+    return collect(techProfile.diagnostic_endpoints);
+  }
+  return [];
+}
+
 export function normalizeApplication(rawInput: unknown): ApplicationItem {
   const raw = asRecord(rawInput);
   const versions = Array.isArray(raw.versions) ? raw.versions.map(normalizeAppVersion) : [];
+  const diagnosticEndpoints = extractDiagnosticEndpoints(raw);
   return {
     ...(raw as unknown as ApplicationItem),
     is_commercial: raw.is_commercial === true || raw.is_commercial === 1,
     requires_extra_license: raw.requires_extra_license === true || raw.requires_extra_license === 1,
     default_vpn_eligible: raw.default_vpn_eligible === true || raw.default_vpn_eligible === 1,
+    diagnostic_endpoints: diagnosticEndpoints,
     versions,
   };
 }
@@ -1280,6 +1330,7 @@ class NewLauncherApiClient {
     vpn_eligible?: boolean;
     changelog?: string;
     set_as_default_tv?: boolean;
+    diagnostic_endpoints?: string[];
   }): Promise<{ application: ApplicationItem; version: ApplicationVersion; download_url?: string }> {
     const form = new FormData();
     form.append('file', payload.file);
@@ -1288,6 +1339,9 @@ class NewLauncherApiClient {
     if (payload.changelog?.trim()) form.append('changelog', payload.changelog.trim());
     if (payload.set_as_default_tv !== undefined) {
       form.append('set_as_default_tv', String(payload.set_as_default_tv));
+    }
+    if (payload.diagnostic_endpoints && payload.diagnostic_endpoints.length > 0) {
+      form.append('diagnostic_endpoints', JSON.stringify(payload.diagnostic_endpoints));
     }
     const raw = asRecord(
       await this.request<Record<string, unknown>>('/api/v1/master/applications/quick-upload', {
@@ -1736,6 +1790,7 @@ class NewLauncherApiClient {
     vpn_eligible?: boolean;
     changelog?: string;
     set_as_default_tv?: boolean;
+    diagnostic_endpoints?: string[];
   }): Promise<{ application: ApplicationItem; version: ApplicationVersion; download_url?: string }> {
     const form = new FormData();
     form.append('file', payload.file);
@@ -1744,6 +1799,9 @@ class NewLauncherApiClient {
     if (payload.changelog?.trim()) form.append('changelog', payload.changelog.trim());
     if (payload.set_as_default_tv !== undefined) {
       form.append('set_as_default_tv', String(payload.set_as_default_tv));
+    }
+    if (payload.diagnostic_endpoints && payload.diagnostic_endpoints.length > 0) {
+      form.append('diagnostic_endpoints', JSON.stringify(payload.diagnostic_endpoints));
     }
     const raw = asRecord(
       await this.request<Record<string, unknown>>('/api/v1/partner/applications/quick-upload', {
@@ -1989,12 +2047,70 @@ class NewLauncherApiClient {
     is_commercial: boolean;
     requires_extra_license: boolean;
     default_vpn_eligible: boolean;
+    diagnostic_endpoints?: string[];
   }): Promise<ApplicationItem> {
     const res = await this.request<unknown>('/api/v1/partner/applications', {
       method: 'POST',
       body: payload,
     });
     return normalizeApplication(res);
+  }
+
+  public async updatePartnerApplication(
+    appId: string,
+    payload: {
+      name?: string;
+      default_vpn_eligible?: boolean;
+      diagnostic_endpoints?: string[];
+    },
+  ): Promise<ApplicationItem & { synced_policies_count?: number }> {
+    const res = await this.request<Record<string, unknown>>(
+      `/api/v1/partner/applications/${encodeURIComponent(appId)}`,
+      {
+        method: 'PATCH',
+        body: payload,
+      },
+    );
+    const raw = asRecord(res);
+    const appSource =
+      raw.application && typeof raw.application === 'object' ? raw.application : raw;
+    const normalized = normalizeApplication(appSource);
+    const syncedCount =
+      raw.synced_policies_count !== undefined ? asNum(raw.synced_policies_count, 0) : undefined;
+    return syncedCount !== undefined
+      ? { ...normalized, synced_policies_count: syncedCount }
+      : normalized;
+  }
+
+  public async testPartnerApplicationEndpoint(
+    endpoint: string,
+  ): Promise<EndpointProbeTestResponse> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/partner/applications/test-endpoint', {
+        method: 'POST',
+        body: { endpoint },
+      }),
+    );
+    return {
+      endpoint: String(raw.endpoint ?? endpoint),
+      normalized_url: String(raw.normalized_url ?? raw.endpoint ?? endpoint),
+      reachable: raw.reachable === true,
+      http_status_code:
+        typeof raw.http_status_code === 'number' && Number.isFinite(raw.http_status_code)
+          ? raw.http_status_code
+          : null,
+      latency_ms:
+        typeof raw.latency_ms === 'number' && Number.isFinite(raw.latency_ms)
+          ? raw.latency_ms
+          : null,
+      error_code: typeof raw.error_code === 'string' ? raw.error_code : null,
+      message: String(
+        raw.message ??
+          (raw.reachable === true
+            ? 'Servidor respondeu normalmente pela VPS.'
+            : 'Não foi possível alcançar o servidor informado.'),
+      ),
+    };
   }
 
   public async uploadPartnerApplicationVersion(

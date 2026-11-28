@@ -22,7 +22,10 @@ data class SmartConnectionConfig(
     val directRecoveryCheckIntervalMs: Long = 60_000L,
     val inactivityShutdownMs: Long = 300_000L,
     val antiLoopWindowMs: Long = 120_000L,
-    val maxActivationsPerWindow: Int = 3
+    val maxActivationsPerWindow: Int = 3,
+    val maxDirectRecoveryCheckIntervalMs: Long = 900_000L,
+    val idleTrafficThresholdBytesPerSec: Long = 40_960L,
+    val idleTrafficShutdownMs: Long = 180_000L
 )
 
 /**

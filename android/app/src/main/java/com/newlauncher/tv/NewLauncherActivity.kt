@@ -1228,10 +1228,8 @@ class NewLauncherActivity : AppCompatActivity() {
     }
 
     private fun launchTvApp(packageName: String) {
-        // Abre o app de TV prioritariamente em conexão direta; SmartConnectionEngine avalia rota em background
-        runtime.ioExecutor.execute {
-            runtime.engine.onTvAppOpened(packageName)
-        }
+        // Abre o app de TV prioritariamente em conexão direta; watchdog de rota monitora em background
+        runtime.onTvAppLaunched(packageName)
         if (runtime.appsRepo.launchPackage(packageName)) return
 
         AlertDialog.Builder(this)

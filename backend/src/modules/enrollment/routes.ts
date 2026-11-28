@@ -51,6 +51,11 @@ import {
   type LicensePlanType,
 } from '../licensing/service.js';
 import {
+  extractDiagnosticEndpointsFromTechnicalProfile,
+  probeUpstreamEndpoints,
+  recordDeviceHeartbeatIntelligence,
+} from '../vpn/isp-intelligence.js';
+import {
   allocateOrReuseVpnPeer,
   buildCanonicalInputFromPolicyRow,
   enforceVpnPackageAllowed,
@@ -332,6 +337,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         name: string;
         package_name: string;
         default_vpn_eligible: unknown;
+        technical_profile_json: string;
       } | null = null;
       let tvAppLatestVer: { id: string; version_name: string; cert_sha256: string } | null = null;
 
@@ -341,9 +347,11 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           name: string;
           package_name: string;
           default_vpn_eligible: unknown;
-        }>('SELECT id, name, package_name, default_vpn_eligible FROM applications WHERE id = ?', [
-          tokenRow.tv_app_id,
-        ]);
+          technical_profile_json: string;
+        }>(
+          'SELECT id, name, package_name, default_vpn_eligible, technical_profile_json FROM applications WHERE id = ?',
+          [tokenRow.tv_app_id],
+        );
         if (tvApp) {
           tvAppLatestVer = await tx.queryOne<{ id: string; version_name: string; cert_sha256: string }>(
             `SELECT id, version_name, cert_sha256 FROM application_versions
@@ -560,12 +568,17 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         });
 
         if (allowVpn) {
+          const appDiagnosticEndpoints = extractDiagnosticEndpointsFromTechnicalProfile(
+            tvApp.technical_profile_json,
+          );
           vpnPolicy = await upsertSignedVpnPolicy(app, tx, {
             tenantId: tokenRow.tenant_id,
             deviceId,
             applicationId: tvApp.id,
             packageName: tvApp.package_name,
             certSha256: tvAppLatestVer?.cert_sha256 ?? 'PENDING_APK_CERT',
+            allowedEndpoints: appDiagnosticEndpoints,
+            diagnosticEndpoints: appDiagnosticEndpoints,
             actorUserId: tokenRow.created_by_user_id,
             ipAddress: ctx.ip,
           });
@@ -1020,12 +1033,23 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       await app.db.execute(`UPDATE remote_commands SET status = 'DELIVERED' WHERE id = ?`, [cmd.id]);
     }
 
+    // Inteligência Coletiva por Operadora/Sub-rede anônima (sem salvar IP pessoal em banco)
+    const ispIntel = recordDeviceHeartbeatIntelligence({
+      tenantId: dev.tenantId,
+      deviceId: dev.deviceId,
+      clientIp: ctx.ip,
+      directOk,
+      vpnActive,
+    });
+
     sendJson(ctx.res, 200, {
       ack: true,
       tenant_id: dev.tenantId,
       server_time: now,
       online_status: onlineStatus,
       license_status: lic?.status ?? 'UNKNOWN',
+      direct_recovery_hint: ispIntel.direct_recovery_hint,
+      recommended_direct_check_interval_seconds: ispIntel.recommended_direct_check_interval_seconds,
       pending_commands: pendingCommands.map((c) => ({
         id: c.id,
         tenant_id: c.tenant_id,
@@ -1039,6 +1063,120 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         created_at: toIsoStringSafe(c.created_at),
       })),
     });
+  });
+
+  // POST /api/v1/device/vpn/probe-upstream (Validação pós-VPN SSRF-safe contra endpoints do app)
+  router.post('/api/v1/device/vpn/probe-upstream', async (ctx) => {
+    const dev = await authenticateDevice(app, ctx);
+    app.rateLimiter.check(`probe_upstream:${dev.deviceId}`, 60, 60_000);
+
+    let candidateEndpoints: string[] = [];
+    const rawBodyEndpoints = ctx.body.endpoints;
+    if (rawBodyEndpoints !== undefined && rawBodyEndpoints !== null) {
+      if (Array.isArray(rawBodyEndpoints)) {
+        for (const item of rawBodyEndpoints) {
+          if (typeof item !== 'string') {
+            throw new BadRequestError(
+              'O campo endpoints deve ser uma lista de strings (URLs ou domínios).',
+              'INVALID_ENDPOINTS',
+            );
+          }
+          const trimmed = item.trim();
+          if (trimmed) candidateEndpoints.push(trimmed);
+        }
+      } else if (typeof rawBodyEndpoints === 'string') {
+        candidateEndpoints = rawBodyEndpoints
+          .split(/[\r\n,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+      } else {
+        throw new BadRequestError(
+          'O campo endpoints deve ser uma lista de URLs ou domínios.',
+          'INVALID_ENDPOINTS',
+        );
+      }
+    }
+
+    // Se endpoints vier vazio, lê diagnostic_endpoints / allowed_endpoints da política ativa ou do technical_profile_json do app
+    if (candidateEndpoints.length === 0) {
+      const activePolicy = await app.db.queryOne<{
+        application_id: string;
+        allowed_endpoints_json: string;
+        diagnostic_profile_json: string;
+      }>(
+        `SELECT application_id, allowed_endpoints_json, diagnostic_profile_json
+         FROM vpn_app_policies
+         WHERE tenant_id = ? AND device_id = ? AND enabled = ?
+         ORDER BY policy_version DESC LIMIT 1`,
+        [dev.tenantId, dev.deviceId, true],
+      );
+
+      if (activePolicy) {
+        const diagProfile = parseJsonSafe<Record<string, unknown>>(
+          activePolicy.diagnostic_profile_json,
+          {},
+        );
+        const policyDiagEndpoints = Array.isArray(diagProfile.diagnostic_endpoints)
+          ? diagProfile.diagnostic_endpoints.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          : [];
+        const policyAllowedEndpoints = parseJsonSafe<string[]>(
+          activePolicy.allowed_endpoints_json,
+          [],
+        ).filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+
+        candidateEndpoints = [...policyDiagEndpoints, ...policyAllowedEndpoints];
+
+        if (candidateEndpoints.length === 0 && activePolicy.application_id) {
+          const appRow = await app.db.queryOne<{ technical_profile_json: string }>(
+            'SELECT technical_profile_json FROM applications WHERE id = ?',
+            [activePolicy.application_id],
+          );
+          if (appRow) {
+            candidateEndpoints = extractDiagnosticEndpointsFromTechnicalProfile(
+              appRow.technical_profile_json,
+            );
+          }
+        }
+      }
+
+      if (candidateEndpoints.length === 0) {
+        const assignedApp = await app.db.queryOne<{ technical_profile_json: string }>(
+          `SELECT a.technical_profile_json
+           FROM application_assignments aa
+           JOIN applications a ON a.id = aa.application_id
+           WHERE aa.tenant_id = ? AND aa.device_id = ? AND aa.role = 'PRIMARY_TV'
+             AND aa.status IN ('ASSIGNED', 'INSTALLED')
+           ORDER BY aa.updated_at DESC LIMIT 1`,
+          [dev.tenantId, dev.deviceId],
+        );
+        if (assignedApp) {
+          candidateEndpoints = extractDiagnosticEndpointsFromTechnicalProfile(
+            assignedApp.technical_profile_json,
+          );
+        }
+      }
+
+      if (candidateEndpoints.length === 0) {
+        const deviceApp = await app.db.queryOne<{ technical_profile_json: string }>(
+          `SELECT a.technical_profile_json
+           FROM devices d
+           JOIN applications a ON LOWER(a.package_name) = LOWER(d.tv_app_package)
+             AND (a.tenant_id = d.tenant_id OR a.tenant_id IS NULL)
+           WHERE d.id = ? AND d.tenant_id = ? AND d.tv_app_package IS NOT NULL
+           ORDER BY CASE WHEN a.tenant_id = d.tenant_id THEN 0 ELSE 1 END, a.updated_at DESC
+           LIMIT 1`,
+          [dev.deviceId, dev.tenantId],
+        );
+        if (deviceApp) {
+          candidateEndpoints = extractDiagnosticEndpointsFromTechnicalProfile(
+            deviceApp.technical_profile_json,
+          );
+        }
+      }
+    }
+
+    const result = await probeUpstreamEndpoints(candidateEndpoints);
+    sendJson(ctx.res, 200, result);
   });
 
   // POST /api/v1/device/vpn/session/start

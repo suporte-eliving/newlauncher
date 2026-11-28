@@ -1,8 +1,12 @@
 package com.newlauncher.tv.system
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.newlauncher.smartvpn.SmartVpnCore
 import com.newlauncher.smartvpn.engine.SmartConnectionConfig
 import com.newlauncher.smartvpn.engine.SmartConnectionEngine
@@ -11,11 +15,14 @@ import com.newlauncher.smartvpn.model.ConnectivityEvent
 import com.newlauncher.smartvpn.model.DeviceCapabilities
 import com.newlauncher.smartvpn.model.LicenseSnapshot
 import com.newlauncher.smartvpn.model.SecurityAuditEvent
+import com.newlauncher.smartvpn.model.SmartConnectionState
 import com.newlauncher.smartvpn.model.VpnPeerConfig
 import com.newlauncher.smartvpn.model.VpnServerProfile
 import com.newlauncher.smartvpn.model.VpnSessionTelemetry
+import com.newlauncher.smartvpn.player.SocketHttpNetworkProbe
 import com.newlauncher.smartvpn.policy.ProtectedAppsPolicy
 import com.newlauncher.tv.BuildConfig
+import com.newlauncher.tv.NewLauncherActivity
 import com.newlauncher.tv.cleaner.CleanSummaryCache
 import com.newlauncher.tv.cleaner.DeviceCleanerEngine
 import com.newlauncher.tv.core.AvailableUpdate
@@ -34,6 +41,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * Runtime central do NewLauncher TV integrando:
@@ -122,8 +132,38 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         policySecretProvider = { store.getPolicyHmacSecret() },
         playerSignalSecretProvider = { store.getPolicyHmacSecret() },
         sessionCoordinator = sessionCoordinator,
-        config = SmartConnectionConfig()
+        config = SmartConnectionConfig(),
+        networkProbe = SocketHttpNetworkProbe(
+            vpnEndpointValidator = { endpoints -> apiClient.probeUpstreamEndpoints(endpoints) }
+        )
     )
+
+    private val watchdogScheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "nl-smart-route-watchdog").apply { isDaemon = true }
+    }
+    private val watchdogLock = Any()
+    private var watchdogFuture: ScheduledFuture<*>? = null
+    private var hysteresisFuture: ScheduledFuture<*>? = null
+
+    @Volatile
+    private var isScreenOn: Boolean = true
+
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenOn = false
+                    cancelPendingHysteresisConfirm()
+                    ioExecutor.execute {
+                        engine.onScreenOff()
+                    }
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    isScreenOn = true
+                }
+            }
+        }
+    }
 
     val remoteCommandExecutor = RemoteCommandExecutor(
         expectedDeviceId = { store.getDeviceId() },
@@ -139,6 +179,134 @@ class NewLauncherAppRuntime private constructor(context: Context) {
     init {
         refreshDeviceCapabilities()
         restoreCachedBundleOffline()
+        registerScreenStateReceiver()
+        startSmartRouteWatchdog()
+    }
+
+    private fun registerScreenStateReceiver() {
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            ContextCompat.registerReceiver(
+                appContext,
+                screenStateReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        } catch (_: Throwable) {
+            // Ambiente de teste JVM sem contexto Android real
+        }
+    }
+
+    /**
+     * Chamado quando o usuário abre um app comercial de TV.
+     * Prioriza conexão direta; caso a 1ª sonda suspeite de falha de rota (`ROUTE_FAILURE_SUSPECTED`),
+     * agenda automaticamente a 2ª sonda de confirmação após 1.800ms para ativação seletiva em ~4s.
+     */
+    fun onTvAppLaunched(packageName: String) {
+        isScreenOn = true
+        startSmartRouteWatchdog()
+        cancelPendingHysteresisConfirm()
+        ioExecutor.execute {
+            val initialState = engine.onTvAppOpened(packageName)
+            if (initialState == SmartConnectionState.ROUTE_FAILURE_SUSPECTED) {
+                scheduleHysteresisConfirmation(packageName)
+            }
+        }
+    }
+
+    fun startSmartRouteWatchdog() {
+        synchronized(watchdogLock) {
+            val current = watchdogFuture
+            if (current != null && !current.isCancelled && !current.isDone) {
+                return
+            }
+            watchdogFuture = watchdogScheduler.scheduleWithFixedDelay(
+                { runWatchdogTickSafely() },
+                WATCHDOG_INTERVAL_MS,
+                WATCHDOG_INTERVAL_MS,
+                TimeUnit.MILLISECONDS
+            )
+        }
+    }
+
+    fun stopSmartRouteWatchdog() {
+        synchronized(watchdogLock) {
+            watchdogFuture?.cancel(false)
+            watchdogFuture = null
+            hysteresisFuture?.cancel(false)
+            hysteresisFuture = null
+        }
+    }
+
+    private fun cancelPendingHysteresisConfirm() {
+        synchronized(watchdogLock) {
+            hysteresisFuture?.cancel(false)
+            hysteresisFuture = null
+        }
+    }
+
+    private fun scheduleHysteresisConfirmation(packageName: String) {
+        synchronized(watchdogLock) {
+            hysteresisFuture?.cancel(false)
+            hysteresisFuture = watchdogScheduler.schedule(
+                {
+                    if (!isScreenOn) return@schedule
+                    val snap = engine.snapshotFlow.value
+                    if (snap.activeTvPackage != null && !snap.vpnActive) {
+                        ioExecutor.execute {
+                            val confirmedState = engine.evaluateExternalTvAppHealth(
+                                packageName = packageName,
+                                forceProbe = true,
+                                triggerHint = "HYSTERESIS_CONFIRM"
+                            )
+                            if (confirmedState == SmartConnectionState.VPN_ACTIVE) {
+                                sendHeartbeatAndProcessCommandsAsync()
+                            }
+                        }
+                    }
+                },
+                HYSTERESIS_CONFIRM_DELAY_MS,
+                TimeUnit.MILLISECONDS
+            )
+        }
+    }
+
+    private fun runWatchdogTickSafely() {
+        try {
+            val snapshot = engine.snapshotFlow.value
+            if (!isScreenOn) {
+                if (snapshot.vpnActive) {
+                    engine.onScreenOff()
+                }
+                return
+            }
+            val pkg = snapshot.activeTvPackage ?: return
+
+            if (snapshot.vpnActive || snapshot.state == SmartConnectionState.VPN_ACTIVE) {
+                val isSafeMoment = NewLauncherActivity.isCurrentlyVisible
+                engine.runPeriodicDirectRecoveryCheck(isSafeMomentNow = isSafeMoment)
+                engine.checkIdleTrafficShutdown()
+                sendHeartbeatAndProcessCommandsAsync()
+            } else if (
+                snapshot.state == SmartConnectionState.DIRECT_OK ||
+                snapshot.state == SmartConnectionState.ROUTE_FAILURE_SUSPECTED ||
+                snapshot.state == SmartConnectionState.DIRECT_DEGRADED
+            ) {
+                val nextState = engine.evaluateExternalTvAppHealth(
+                    packageName = pkg,
+                    forceProbe = true,
+                    triggerHint = "WATCHDOG_DIRECT"
+                )
+                if (nextState == SmartConnectionState.ROUTE_FAILURE_SUSPECTED) {
+                    scheduleHysteresisConfirmation(pkg)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "SmartRouteWatchdog tick falhou: ${t.message}")
+        }
     }
 
     fun refreshDeviceCapabilities() {
@@ -239,6 +407,12 @@ class NewLauncherAppRuntime private constructor(context: Context) {
                 return@execute
             }
             engine.setControlPlaneOffline(false)
+            if (outcome.directRecoveryHint && engine.snapshotFlow.value.vpnActive) {
+                engine.runPeriodicDirectRecoveryCheck(
+                    isSafeMomentNow = NewLauncherActivity.isCurrentlyVisible,
+                    forceCheck = true
+                )
+            }
             for (cmd in outcome.pendingCommands) {
                 val ack = remoteCommandExecutor.process(cmd)
                 apiClient.sendCommandAck(ack)
@@ -397,6 +571,8 @@ class NewLauncherAppRuntime private constructor(context: Context) {
 
     companion object {
         private const val TAG = "NewLauncherRuntime"
+        private const val WATCHDOG_INTERVAL_MS = 60_000L
+        private const val HYSTERESIS_CONFIRM_DELAY_MS = 1_800L
 
         @Volatile
         private var instance: NewLauncherAppRuntime? = null

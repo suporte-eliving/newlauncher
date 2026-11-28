@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   CheckCircle2,
   Eye,
   KeyRound,
@@ -29,11 +31,13 @@ import {
   StatusBadge,
   getHealthTone,
 } from '../../components/ui';
+import { validatePackageForVpn } from '../../security/protectedApps';
 import type {
   AlertItem,
   ApplicationItem,
   CustomerItem,
   DeviceItem,
+  EndpointProbeTestResponse,
   EnrollmentTokenResponse,
   InstallationJobItem,
   MfaSetupResponse,
@@ -44,6 +48,25 @@ import type {
 import { formatBytes, formatDateTime, parseJsonSafe } from '../../utils/format';
 
 export { PartnerCustomersPage } from './PartnerCustomersPage';
+
+const MAX_DIAGNOSTIC_ENDPOINTS = 5;
+
+function parseSmartVpnEndpoints(raw: string): { endpoints: string[]; overflow: number } {
+  const seen = new Set<string>();
+  const all: string[] = [];
+  for (const part of raw.split(/[\r\n,]+/)) {
+    const clean = part.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    all.push(clean);
+  }
+  return {
+    endpoints: all.slice(0, MAX_DIAGNOSTIC_ENDPOINTS),
+    overflow: Math.max(0, all.length - MAX_DIAGNOSTIC_ENDPOINTS),
+  };
+}
 
 export const PartnerAppsPage: React.FC = () => {
   const [apps, setApps] = useState<ApplicationItem[]>([]);
@@ -73,6 +96,15 @@ export const PartnerAppsPage: React.FC = () => {
   const [updateAppId, setUpdateAppId] = useState('');
   const [updateVerId, setUpdateVerId] = useState('');
 
+  const [smartVpnTarget, setSmartVpnTarget] = useState<ApplicationItem | null>(null);
+  const [smartVpnEligible, setSmartVpnEligible] = useState(false);
+  const [smartVpnEndpointsText, setSmartVpnEndpointsText] = useState('');
+  const [smartVpnSaving, setSmartVpnSaving] = useState(false);
+  const [smartVpnTesting, setSmartVpnTesting] = useState(false);
+  const [smartVpnError, setSmartVpnError] = useState<string | null>(null);
+  const [smartVpnProbeResult, setSmartVpnProbeResult] =
+    useState<EndpointProbeTestResponse | null>(null);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -97,6 +129,105 @@ export const PartnerAppsPage: React.FC = () => {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const openSmartVpnModal = (app: ApplicationItem) => {
+    const validation = validatePackageForVpn(app.package_name);
+    setSmartVpnTarget(app);
+    setSmartVpnEligible(validation.allowed ? Boolean(app.default_vpn_eligible) : false);
+    setSmartVpnEndpointsText((app.diagnostic_endpoints ?? []).join('\n'));
+    setSmartVpnError(null);
+    setSmartVpnProbeResult(null);
+  };
+
+  const closeSmartVpnModal = () => {
+    setSmartVpnTarget(null);
+    setSmartVpnError(null);
+    setSmartVpnProbeResult(null);
+  };
+
+  const smartVpnValidation = smartVpnTarget
+    ? validatePackageForVpn(smartVpnTarget.package_name)
+    : null;
+  const smartVpnPackageBlocked = Boolean(smartVpnValidation && !smartVpnValidation.allowed);
+  const { endpoints: parsedSmartVpnEndpoints, overflow: smartVpnEndpointsOverflow } =
+    parseSmartVpnEndpoints(smartVpnEndpointsText);
+
+  const handleTestSmartVpnEndpoint = async () => {
+    const targetEndpoint = parsedSmartVpnEndpoints[0];
+    if (!targetEndpoint) {
+      setSmartVpnError('Informe ao menos uma URL ou domínio do servidor de TV para testar.');
+      setSmartVpnProbeResult(null);
+      return;
+    }
+    setSmartVpnTesting(true);
+    setSmartVpnError(null);
+    setSmartVpnProbeResult(null);
+    try {
+      const result = await apiClient.testPartnerApplicationEndpoint(targetEndpoint);
+      setSmartVpnProbeResult(result);
+    } catch (err) {
+      setSmartVpnError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Erro ao testar conexão com o servidor de TV pela VPS.',
+      );
+    } finally {
+      setSmartVpnTesting(false);
+    }
+  };
+
+  const handleSaveSmartVpn = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!smartVpnTarget) return;
+    if (smartVpnEligible && smartVpnPackageBlocked) {
+      setSmartVpnError(
+        smartVpnValidation?.reason || 'Aplicativo protegido não pode utilizar a Smart VPN.',
+      );
+      return;
+    }
+    if (smartVpnEndpointsOverflow > 0) {
+      setSmartVpnError(
+        `Informe no máximo ${MAX_DIAGNOSTIC_ENDPOINTS} URLs ou domínios de monitoramento.`,
+      );
+      return;
+    }
+    setSmartVpnSaving(true);
+    setSmartVpnError(null);
+    try {
+      const updated = await apiClient.updatePartnerApplication(smartVpnTarget.id, {
+        default_vpn_eligible: smartVpnEligible,
+        diagnostic_endpoints: parsedSmartVpnEndpoints,
+      });
+      const syncedCount = updated.synced_policies_count;
+      const appName = smartVpnTarget.name;
+      setApps((prev) =>
+        prev.map((item) =>
+          item.id === smartVpnTarget.id
+            ? {
+                ...item,
+                ...updated,
+                diagnostic_endpoints: updated.diagnostic_endpoints ?? parsedSmartVpnEndpoints,
+              }
+            : item,
+        ),
+      );
+      closeSmartVpnModal();
+      setFeedback(
+        syncedCount !== undefined
+          ? `Smart VPN Econômica salva para "${appName}". ${syncedCount} ${syncedCount === 1 ? 'política de TV sincronizada' : 'políticas de TV sincronizadas'}.`
+          : `Smart VPN Econômica salva e sincronizada para "${appName}".`,
+      );
+      await load();
+    } catch (err) {
+      setSmartVpnError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Erro ao salvar configuração da Smart VPN Econômica.',
+      );
+    } finally {
+      setSmartVpnSaving(false);
+    }
+  };
 
   const handleUploadApk = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -206,6 +337,8 @@ export const PartnerAppsPage: React.FC = () => {
                   const latest = app.versions?.[0];
                   const abis = latest?.supported_abis ?? parseJsonSafe<string[]>(latest?.supported_abis_json, []);
                   const risk = latest?.risk_report ?? parseJsonSafe<Record<string, unknown>>(latest?.risk_report_json, {});
+                  const endpoints = app.diagnostic_endpoints ?? [];
+                  const isCommercialApp = app.is_commercial || app.category === 'COMMERCIAL_TV';
                   return (
                     <tr key={app.id}>
                       <td>
@@ -213,9 +346,37 @@ export const PartnerAppsPage: React.FC = () => {
                         <div className="nl-mono nl-helper">{app.package_name}</div>
                       </td>
                       <td>
-                        <StatusBadge tone={app.default_vpn_eligible ? 'primary' : 'neutral'}>
-                          {app.default_vpn_eligible ? 'Elegível (mediante licença)' : 'Direto'}
-                        </StatusBadge>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
+                          <StatusBadge tone={app.default_vpn_eligible ? 'primary' : 'neutral'}>
+                            {app.default_vpn_eligible ? 'Elegível (mediante licença)' : 'Direto'}
+                          </StatusBadge>
+                          {endpoints.length > 0 ? (
+                            <div
+                              style={{ display: 'flex', flexDirection: 'column', gap: 2, maxWidth: 260 }}
+                              title={endpoints.join(', ')}
+                            >
+                              {endpoints.slice(0, 2).map((endpoint) => (
+                                <span
+                                  key={endpoint}
+                                  className="nl-mono nl-helper"
+                                  style={{ color: 'var(--nl-text)' }}
+                                >
+                                  {endpoint}
+                                </span>
+                              ))}
+                              {endpoints.length > 2 ? (
+                                <span className="nl-helper">+{endpoints.length - 2} endereço(s)</span>
+                              ) : null}
+                            </div>
+                          ) : app.default_vpn_eligible ? (
+                            <span
+                              className="nl-helper"
+                              style={{ color: 'var(--nl-warning)', fontWeight: 500 }}
+                            >
+                              Sem URL de monitoramento
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
                       <td>
                         {latest ? (
@@ -233,13 +394,25 @@ export const PartnerAppsPage: React.FC = () => {
                         )}
                       </td>
                       <td>
-                        <button
-                          type="button"
-                          className="nl-btn nl-btn-sm nl-btn-secondary"
-                          onClick={() => setUploadTarget(app)}
-                        >
-                          <Upload size={14} aria-hidden="true" /> Enviar APK
-                        </button>
+                        <div className="nl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                          {isCommercialApp ? (
+                            <button
+                              type="button"
+                              className="nl-btn nl-btn-sm nl-btn-secondary"
+                              title={`Configurar Smart VPN Econômica para ${app.name}`}
+                              onClick={() => openSmartVpnModal(app)}
+                            >
+                              <Activity size={14} aria-hidden="true" /> Smart VPN
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-secondary"
+                            onClick={() => setUploadTarget(app)}
+                          >
+                            <Upload size={14} aria-hidden="true" /> Enviar APK
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -385,6 +558,203 @@ export const PartnerAppsPage: React.FC = () => {
             <button type="button" className="nl-btn nl-btn-secondary" onClick={() => setUploadTarget(null)}>Cancelar</button>
             <button type="submit" className="nl-btn nl-btn-primary" disabled={saving || !apkFile}>
               {saving ? 'Analisando APK...' : 'Enviar APK'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(smartVpnTarget)}
+        title="Configurar Smart VPN Econômica"
+        subtitle={
+          smartVpnTarget
+            ? `${smartVpnTarget.name} (${smartVpnTarget.package_name})`
+            : undefined
+        }
+        onClose={closeSmartVpnModal}
+      >
+        <form onSubmit={handleSaveSmartVpn} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="nl-banner nl-banner-info" role="note">
+            <ShieldCheck size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+            <div>
+              <strong>Monitoramento leve sem tráfego de vídeo:</strong> a TV tenta sempre a internet
+              direta primeiro. A Smart VPN só liga quando a operadora bloquear os endereços abaixo e
+              desliga automaticamente assim que a rota direta normalizar.
+            </div>
+          </div>
+
+          {smartVpnError ? (
+            <div className="nl-banner nl-banner-danger" role="alert">
+              <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+              <div>{smartVpnError}</div>
+            </div>
+          ) : null}
+
+          <div className="nl-field">
+            <label
+              htmlFor="smart-vpn-eligible-toggle"
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 10,
+                cursor: smartVpnPackageBlocked ? 'not-allowed' : 'pointer',
+                opacity: smartVpnPackageBlocked ? 0.7 : 1,
+              }}
+            >
+              <input
+                id="smart-vpn-eligible-toggle"
+                type="checkbox"
+                checked={smartVpnEligible}
+                disabled={smartVpnPackageBlocked}
+                onChange={(e) => {
+                  setSmartVpnEligible(e.target.checked);
+                  setSmartVpnError(null);
+                }}
+                style={{ marginTop: 3 }}
+              />
+              <span>
+                <strong>Permitir Smart VPN seletiva sob demanda para este app</strong>
+                <span className="nl-helper" style={{ display: 'block', marginTop: 2 }}>
+                  Aplicativos protegidos (Netflix, YouTube, Prime Video e sistema Android) nunca
+                  podem ser autorizados na VPN.
+                </span>
+              </span>
+            </label>
+            {smartVpnPackageBlocked && smartVpnValidation?.reason ? (
+              <div className="nl-banner nl-banner-danger" role="alert">
+                {smartVpnValidation.reason}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="nl-field">
+            <div className="nl-between" style={{ gap: 8 }}>
+              <label htmlFor="smart-vpn-endpoints-input" className="nl-label">
+                URLs ou domínios do servidor de TV para monitoramento (até {MAX_DIAGNOSTIC_ENDPOINTS})
+              </label>
+              <span
+                className="nl-helper"
+                style={{
+                  color: smartVpnEndpointsOverflow > 0 ? 'var(--nl-danger)' : undefined,
+                  fontWeight: smartVpnEndpointsOverflow > 0 ? 600 : undefined,
+                }}
+              >
+                {parsedSmartVpnEndpoints.length + smartVpnEndpointsOverflow}/{MAX_DIAGNOSTIC_ENDPOINTS} endereços
+              </span>
+            </div>
+            <textarea
+              id="smart-vpn-endpoints-input"
+              className="nl-textarea nl-mono"
+              rows={4}
+              placeholder={'https://painel.seuservidor.com\ncdn.seuservidor.com'}
+              value={smartVpnEndpointsText}
+              onChange={(e) => {
+                setSmartVpnEndpointsText(e.target.value);
+                setSmartVpnProbeResult(null);
+                setSmartVpnError(null);
+              }}
+              aria-invalid={smartVpnEndpointsOverflow > 0}
+            />
+            <div className="nl-helper">
+              Informe 1 endereço por linha ou separados por vírgula. Sondagens leves verificam
+              apenas disponibilidade e bloqueio de rota.
+            </div>
+            {smartVpnEndpointsOverflow > 0 ? (
+              <div className="nl-error-text" role="alert">
+                Limite máximo de {MAX_DIAGNOSTIC_ENDPOINTS} endereços. Remova{' '}
+                {smartVpnEndpointsOverflow} endereço(s) extra(s) para salvar.
+              </div>
+            ) : null}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div
+              className="nl-row"
+              style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}
+            >
+              <button
+                type="button"
+                className="nl-btn nl-btn-secondary"
+                disabled={smartVpnTesting || parsedSmartVpnEndpoints.length === 0}
+                onClick={() => void handleTestSmartVpnEndpoint()}
+              >
+                <Activity size={15} aria-hidden="true" />
+                {smartVpnTesting ? 'Testando conexão pela VPS...' : 'Testar conexão agora'}
+              </button>
+              {parsedSmartVpnEndpoints.length > 1 ? (
+                <span className="nl-helper">
+                  Testa o primeiro endereço:{' '}
+                  <span className="nl-mono">{parsedSmartVpnEndpoints[0]}</span>
+                </span>
+              ) : null}
+            </div>
+
+            {smartVpnProbeResult ? (
+              <div
+                data-testid="smart-vpn-probe-result"
+                className={`nl-banner ${smartVpnProbeResult.reachable ? 'nl-banner-success' : 'nl-banner-danger'}`}
+                role={smartVpnProbeResult.reachable ? 'status' : 'alert'}
+                aria-live="polite"
+              >
+                {smartVpnProbeResult.reachable ? (
+                  <CheckCircle2
+                    size={18}
+                    aria-hidden="true"
+                    style={{ flexShrink: 0, marginTop: 2 }}
+                  />
+                ) : (
+                  <AlertTriangle
+                    size={18}
+                    aria-hidden="true"
+                    style={{ flexShrink: 0, marginTop: 2 }}
+                  />
+                )}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
+                  <strong>
+                    {smartVpnProbeResult.reachable
+                      ? 'Acessível pela VPS'
+                      : 'Inacessível pela VPS'}
+                  </strong>
+                  <div>{smartVpnProbeResult.message}</div>
+                  <div className="nl-helper" style={{ color: 'inherit', opacity: 0.9 }}>
+                    URL: <span className="nl-mono">{smartVpnProbeResult.normalized_url}</span>
+                    {' • '}
+                    HTTP: <strong>{smartVpnProbeResult.http_status_code ?? '—'}</strong>
+                    {' • '}
+                    Latência:{' '}
+                    <strong>
+                      {smartVpnProbeResult.latency_ms !== null
+                        ? `${smartVpnProbeResult.latency_ms} ms`
+                        : '—'}
+                    </strong>
+                    {smartVpnProbeResult.error_code
+                      ? ` • Código: ${smartVpnProbeResult.error_code}`
+                      : ''}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="nl-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+            <button
+              type="button"
+              className="nl-btn nl-btn-secondary"
+              onClick={closeSmartVpnModal}
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="nl-btn nl-btn-primary"
+              disabled={
+                smartVpnSaving ||
+                smartVpnEndpointsOverflow > 0 ||
+                (smartVpnEligible && smartVpnPackageBlocked)
+              }
+            >
+              <ShieldCheck size={16} aria-hidden="true" />
+              {smartVpnSaving ? 'Salvando e sincronizando...' : 'Salvar e sincronizar TVs'}
             </button>
           </div>
         </form>

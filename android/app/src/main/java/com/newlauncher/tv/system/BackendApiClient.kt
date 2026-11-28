@@ -10,6 +10,7 @@ import com.newlauncher.smartvpn.model.SmartConnectionSnapshot
 import com.newlauncher.smartvpn.model.VpnPeerConfig
 import com.newlauncher.smartvpn.model.VpnServerProfile
 import com.newlauncher.smartvpn.model.VpnSessionTelemetry
+import com.newlauncher.smartvpn.player.EndpointProbeOutcome
 import com.newlauncher.tv.BuildConfig
 import com.newlauncher.tv.NewLauncherDeviceAdminReceiver
 import com.newlauncher.tv.cleaner.CleanExecutionReport
@@ -18,6 +19,7 @@ import com.newlauncher.tv.core.CommercialV3Parser
 import com.newlauncher.tv.core.RemoteCommandEnvelope
 import com.newlauncher.tv.core.RemoteConfigBundle
 import com.newlauncher.tv.core.WhiteLabelConfigParser
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class EnrollmentOutcome(
@@ -30,7 +32,9 @@ data class EnrollmentOutcome(
 data class HeartbeatOutcome(
     val ok: Boolean,
     val licenseStatus: String = "",
-    val pendingCommands: List<RemoteCommandEnvelope> = emptyList()
+    val pendingCommands: List<RemoteCommandEnvelope> = emptyList(),
+    val directRecoveryHint: Boolean = false,
+    val recommendedDirectCheckIntervalSeconds: Int = 180
 )
 
 class BackendApiClient(
@@ -205,10 +209,95 @@ class BackendApiClient(
             HeartbeatOutcome(
                 ok = true,
                 licenseStatus = data.optString("license_status", ""),
-                pendingCommands = commands
+                pendingCommands = commands,
+                directRecoveryHint = data.optBoolean("direct_recovery_hint", false),
+                recommendedDirectCheckIntervalSeconds = data
+                    .optInt("recommended_direct_check_interval_seconds", 180)
+                    .let { if (it > 0) it else 180 }
             )
         } catch (_: Exception) {
             HeartbeatOutcome(ok = true)
+        }
+    }
+
+    /**
+     * Valida saúde real dos endpoints autorizados do serviço de TV a partir do backend/VPS
+     * (fora da operadora bloqueada), via `POST /api/v1/device/vpn/probe-upstream` na rede direta.
+     *
+     * REGRA CRÍTICA (T30): se o backend estiver offline, sem token ou indisponível, retorna
+     * fallback seguro (`reachable = true`, `BACKEND_OFFLINE_ASSUMED_OK`) para nunca derrubar
+     * uma sessão VPN saudável durante queda do painel!
+     */
+    fun probeUpstreamEndpoints(endpoints: List<String>): EndpointProbeOutcome {
+        val token = store.getDeviceToken()
+        val base = store.getServerUrl()
+        if (token.isBlank() || base.isBlank()) {
+            return EndpointProbeOutcome(reachable = true, errorCode = "BACKEND_OFFLINE_ASSUMED_OK")
+        }
+        val cleaned = endpoints.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) {
+            return EndpointProbeOutcome(reachable = true, errorCode = "NO_ENDPOINTS_ASSUMED_OK")
+        }
+
+        val endpointsJson = JSONArray()
+        cleaned.forEach { endpointsJson.put(it) }
+        val payload = JSONObject().put("endpoints", endpointsJson)
+
+        val resp = http.postJson(
+            "$base/api/v1/device/vpn/probe-upstream",
+            payload.toString(),
+            bearerToken = token
+        ).getOrNull() ?: return EndpointProbeOutcome(
+            reachable = true,
+            errorCode = "BACKEND_OFFLINE_ASSUMED_OK"
+        )
+
+        if (resp.statusCode !in 200..299) {
+            return EndpointProbeOutcome(reachable = true, errorCode = "BACKEND_OFFLINE_ASSUMED_OK")
+        }
+
+        return try {
+            val root = JSONObject(resp.body)
+            val data = root.optJSONObject("data") ?: root
+            val reachable = when {
+                data.has("reachable") -> data.optBoolean("reachable", true)
+                data.has("upstream_reachable") -> data.optBoolean("upstream_reachable", true)
+                data.has("ok") -> data.optBoolean("ok", true)
+                else -> true
+            }
+            val latencyMs = if (data.has("latency_ms") && !data.isNull("latency_ms")) {
+                data.optLong("latency_ms")
+            } else {
+                null
+            }
+            val httpStatusCode = when {
+                data.has("http_status_code") && !data.isNull("http_status_code") -> data.optInt("http_status_code")
+                data.has("http_status") && !data.isNull("http_status") -> data.optInt("http_status")
+                else -> null
+            }
+            val dnsFailed = data.optBoolean("dns_failed", false)
+            val timeoutOrReset = data.optBoolean("timeout_or_reset", false)
+            val serverGlobalOutageSuspected = data.optBoolean(
+                "server_global_outage_suspected",
+                data.optBoolean(
+                    "outage_suspected",
+                    !reachable && (httpStatusCode == null || httpStatusCode in 500..599)
+                )
+            )
+            val errorCode = data.optString("error_code", "").trim().ifEmpty {
+                if (reachable) null else "UPSTREAM_UNREACHABLE_VIA_BACKEND"
+            }
+            EndpointProbeOutcome(
+                reachable = reachable,
+                latencyMs = latencyMs,
+                httpStatusCode = httpStatusCode,
+                dnsFailed = dnsFailed,
+                timeoutOrReset = timeoutOrReset,
+                serverGlobalOutageSuspected = serverGlobalOutageSuspected,
+                errorCode = errorCode
+            )
+        } catch (_: Exception) {
+            EndpointProbeOutcome(reachable = true, errorCode = "BACKEND_OFFLINE_ASSUMED_OK")
         }
     }
 

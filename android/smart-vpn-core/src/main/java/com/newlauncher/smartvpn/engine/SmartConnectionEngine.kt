@@ -86,6 +86,10 @@ class SmartConnectionEngine(
     private var reconnectAttempts: Int = 0
     private var nextAllowedConnectEpochMs: Long = 0L
     private var lastRecoveryCheckEpochMs: Long = 0L
+    private var currentDirectRecoveryIntervalMs: Long = config.directRecoveryCheckIntervalMs
+    private var lastObservedTrafficBytes: Long = 0L
+    private var lastTrafficCheckEpochMs: Long = 0L
+    private var lowTrafficSinceEpochMs: Long? = null
     private var cachedDiagnostic: DiagnosticResult? = null
     private var cachedDiagnosticPackage: String? = null
     private val activationTimestamps = ArrayDeque<Long>()
@@ -108,6 +112,7 @@ class SmartConnectionEngine(
     val isPendingSafeRecoveryDisconnect: Boolean get() = pendingSafeRecoveryDisconnect
     val currentReconnectAttempts: Int get() = reconnectAttempts
     val currentBackoffUntilEpochMs: Long get() = nextAllowedConnectEpochMs
+    val currentDirectRecoveryCheckIntervalMs: Long get() = currentDirectRecoveryIntervalMs
 
     // =========================================================================
     // Atualização de contexto (Política, Licença, Capacidades, Servidores, Painel)
@@ -468,7 +473,9 @@ class SmartConnectionEngine(
             return currentState
         }
         val now = clock.nowEpochMs()
-        if (!forceCheck && (now - lastRecoveryCheckEpochMs) < config.directRecoveryCheckIntervalMs) {
+        if (forceCheck) {
+            currentDirectRecoveryIntervalMs = config.directRecoveryCheckIntervalMs
+        } else if ((now - lastRecoveryCheckEpochMs) < currentDirectRecoveryIntervalMs) {
             return currentState
         }
         lastRecoveryCheckEpochMs = now
@@ -486,6 +493,7 @@ class SmartConnectionEngine(
                 transitionTo(SmartConnectionState.NETWORK_OFFLINE, "NETWORK_LOST_DURING_RECOVERY_CHECK")
             }
             DiagnosticCategory.DIRECT_OK -> {
+                currentDirectRecoveryIntervalMs = config.directRecoveryCheckIntervalMs
                 consecutiveDirectRecoveries += 1
                 if (consecutiveDirectRecoveries >= config.hysteresisRecoveryThreshold) {
                     val safeToDisconnect = isSafeMomentNow || !isActivelyPlaying || lastSafeTransitionPoint
@@ -502,9 +510,88 @@ class SmartConnectionEngine(
             else -> {
                 consecutiveDirectRecoveries = 0
                 pendingSafeRecoveryDisconnect = false
+                currentDirectRecoveryIntervalMs = if (forceCheck) {
+                    config.directRecoveryCheckIntervalMs
+                } else {
+                    val maxCap = maxOf(config.directRecoveryCheckIntervalMs, config.maxDirectRecoveryCheckIntervalMs)
+                    val baseStep = currentDirectRecoveryIntervalMs.coerceAtLeast(config.directRecoveryCheckIntervalMs)
+                    min(baseStep * 2L, maxCap)
+                }
                 transitionTo(SmartConnectionState.VPN_ACTIVE, "DIRECT_STILL_UNHEALTHY_${diagnostic.category.name}")
             }
         }
+    }
+
+    /**
+     * Monitora tráfego real do túnel ativo para economia de banda da VPS:
+     * se a taxa média permanecer abaixo de [SmartConnectionConfig.idleTrafficThresholdBytesPerSec]
+     * continuamente por [SmartConnectionConfig.idleTrafficShutdownMs] (ex.: vídeo pausado/menu),
+     * encerra o túnel seletivo com `VpnEndReason.INACTIVITY_TIMEOUT` (`IDLE_TRAFFIC_VPN_OFF`).
+     */
+    @Synchronized
+    fun checkIdleTrafficShutdown(): SmartConnectionState {
+        if (!tunnelAdapter.isTunnelActive()) {
+            resetTrafficIdleTracking()
+            return currentState
+        }
+
+        val now = clock.nowEpochMs()
+        val stats = tunnelAdapter.getTrafficStats()
+        val currentTotalBytes = (stats.rxBytes + stats.txBytes).coerceAtLeast(0L)
+
+        if (lastTrafficCheckEpochMs <= 0L) {
+            lastObservedTrafficBytes = currentTotalBytes
+            lastTrafficCheckEpochMs = now
+            lowTrafficSinceEpochMs = null
+            return currentState
+        }
+
+        val elapsedMs = now - lastTrafficCheckEpochMs
+        if (elapsedMs <= 0L) {
+            return currentState
+        }
+
+        val previousCheckEpochMs = lastTrafficCheckEpochMs
+        val deltaBytes = (currentTotalBytes - lastObservedTrafficBytes).coerceAtLeast(0L)
+        val bytesPerSec = (deltaBytes.toDouble() * 1_000.0) / elapsedMs.toDouble()
+
+        lastObservedTrafficBytes = currentTotalBytes
+        lastTrafficCheckEpochMs = now
+
+        if (bytesPerSec < config.idleTrafficThresholdBytesPerSec.toDouble()) {
+            val idleStart = lowTrafficSinceEpochMs ?: previousCheckEpochMs.also { lowTrafficSinceEpochMs = it }
+            if ((now - idleStart) >= config.idleTrafficShutdownMs) {
+                isActivelyPlaying = false
+                pendingSafeRecoveryDisconnect = false
+                resetTrafficIdleTracking()
+                stopActiveTunnel(VpnEndReason.INACTIVITY_TIMEOUT, recoveryConfirmed = false, unnecessary = false)
+                return transitionTo(SmartConnectionState.DIRECT_OK, "IDLE_TRAFFIC_VPN_OFF")
+            }
+        } else {
+            lowTrafficSinceEpochMs = null
+            lastActivityEpochMs = now
+        }
+        return currentState
+    }
+
+    /**
+     * Chamado quando a tela da TV/TV Box apaga (`ACTION_SCREEN_OFF`):
+     * encerra imediatamente eventual túnel seletivo ativo para não consumir banda da VPS
+     * com a TV desligada.
+     */
+    @Synchronized
+    fun onScreenOff(): SmartConnectionState {
+        cancelPendingProbes()
+        consecutiveRouteFailures = 0
+        if (tunnelAdapter.isTunnelActive()) {
+            isActivelyPlaying = false
+            pendingSafeRecoveryDisconnect = false
+            consecutiveDirectRecoveries = 0
+            resetTrafficIdleTracking()
+            stopActiveTunnel(VpnEndReason.INACTIVITY_TIMEOUT, recoveryConfirmed = false, unnecessary = false)
+            return transitionTo(SmartConnectionState.DIRECT_OK, "SCREEN_OFF_VPN_OFF")
+        }
+        return currentState
     }
 
     /**
@@ -658,6 +745,8 @@ class SmartConnectionEngine(
         consecutiveDirectRecoveries = 0
         reconnectAttempts = 0
         nextAllowedConnectEpochMs = 0L
+        currentDirectRecoveryIntervalMs = config.directRecoveryCheckIntervalMs
+        resetTrafficIdleTracking()
         if (tunnelAdapter.isTunnelActive()) {
             stopActiveTunnel(VpnEndReason.MANUAL_STOP, recoveryConfirmed = false, unnecessary = false)
         }
@@ -819,6 +908,11 @@ class SmartConnectionEngine(
                 activeServerId = startResult.serverId
                 activeSessionStartedEpochMs = nowEpochMs
                 lastRecoveryCheckEpochMs = nowEpochMs
+                currentDirectRecoveryIntervalMs = config.directRecoveryCheckIntervalMs
+                val initialStats = tunnelAdapter.getTrafficStats()
+                lastObservedTrafficBytes = (initialStats.rxBytes + initialStats.txBytes).coerceAtLeast(0L)
+                lastTrafficCheckEpochMs = nowEpochMs
+                lowTrafficSinceEpochMs = null
                 pendingSafeRecoveryDisconnect = false
                 consecutiveDirectRecoveries = 0
 
@@ -872,6 +966,8 @@ class SmartConnectionEngine(
         pendingSafeRecoveryDisconnect = false
         consecutiveRouteFailures = 0
         consecutiveDirectRecoveries = 0
+        currentDirectRecoveryIntervalMs = config.directRecoveryCheckIntervalMs
+        resetTrafficIdleTracking()
 
         // Confirma rota direta após desligar a VPN
         val confirm = if (endpoints.isNotEmpty()) {
@@ -933,6 +1029,8 @@ class SmartConnectionEngine(
         activeServerId = null
         activeSessionStartedEpochMs = 0L
         pendingSafeRecoveryDisconnect = false
+        currentDirectRecoveryIntervalMs = config.directRecoveryCheckIntervalMs
+        resetTrafficIdleTracking()
 
         if (sessionId != null && serverId != null) {
             val telemetry = VpnSessionTelemetry(
@@ -996,6 +1094,12 @@ class SmartConnectionEngine(
     private fun invalidateProbeCache() {
         cachedDiagnostic = null
         cachedDiagnosticPackage = null
+    }
+
+    private fun resetTrafficIdleTracking() {
+        lastObservedTrafficBytes = 0L
+        lastTrafficCheckEpochMs = 0L
+        lowTrafficSinceEpochMs = null
     }
 
     private fun findAuthorizedApp(normalizedPkg: String): AuthorizedTvApp? {

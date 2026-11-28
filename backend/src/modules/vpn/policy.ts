@@ -158,6 +158,7 @@ export function buildCanonicalInputFromPolicyRow(row: VpnPolicyDbRow): Canonical
 export function formatSignedVpnPolicyForApi(row: VpnPolicyDbRow): Record<string, unknown> {
   const canonical = buildCanonicalInputFromPolicyRow(row);
   const diag = parseJsonSafe<Record<string, unknown>>(row.diagnostic_profile_json, {});
+  const diagnosticEndpoints = canonical.allowed_apps[0]?.diagnostic_endpoints ?? [];
   return {
     id: row.id,
     policy_id: row.id,
@@ -169,6 +170,7 @@ export function formatSignedVpnPolicyForApi(row: VpnPolicyDbRow): Record<string,
     mode: row.mode,
     allowed_apps: canonical.allowed_apps,
     allowed_endpoints: canonical.allowed_endpoints,
+    diagnostic_endpoints: diagnosticEndpoints,
     diagnostic_profile: diag,
     policy_version: canonical.policy_version,
     issued_at_epoch_ms: canonical.issued_at_epoch_ms,
@@ -309,6 +311,64 @@ export async function upsertSignedVpnPolicy(
     valid_until: validUntil,
     updated_at: now,
   });
+}
+
+/**
+ * Re-assina e atualiza todas as políticas VPN ativas (`enabled = true`) de um aplicativo
+ * no tenant, propagando novos `diagnostic_endpoints` / `allowed_endpoints` com HMAC válido.
+ */
+export async function syncApplicationVpnPolicies(
+  app: AppContext,
+  db: DbExecutor,
+  params: {
+    tenantId: string;
+    applicationId: string;
+    packageName: string;
+    diagnosticEndpoints: string[];
+    actorUserId: string | null;
+    ipAddress?: string | null;
+  },
+): Promise<{ syncedCount: number; policies: Record<string, unknown>[] }> {
+  const activeRows = await db.query<VpnPolicyDbRow>(
+    `SELECT * FROM vpn_app_policies
+     WHERE tenant_id = ? AND application_id = ? AND enabled = ?
+     ORDER BY policy_version DESC`,
+    [params.tenantId, params.applicationId, true],
+  );
+
+  const seenDevices = new Set<string>();
+  const policies: Record<string, unknown>[] = [];
+
+  for (const row of activeRows) {
+    if (seenDevices.has(row.device_id)) continue;
+    seenDevices.add(row.device_id);
+
+    const existingDiag = parseJsonSafe<Record<string, unknown>>(row.diagnostic_profile_json, {});
+    const preservedDiag: Record<string, unknown> = {};
+    if (typeof existingDiag.probe_timeout_ms === 'number') {
+      preservedDiag.probe_timeout_ms = existingDiag.probe_timeout_ms;
+    }
+    if (typeof existingDiag.direct_first === 'boolean') {
+      preservedDiag.direct_first = existingDiag.direct_first;
+    }
+
+    const updated = await upsertSignedVpnPolicy(app, db, {
+      tenantId: params.tenantId,
+      deviceId: row.device_id,
+      applicationId: params.applicationId,
+      packageName: row.package_name || params.packageName,
+      certSha256: row.cert_sha256,
+      isPrimaryTv: typeof existingDiag.is_primary_tv === 'boolean' ? existingDiag.is_primary_tv : true,
+      allowedEndpoints: params.diagnosticEndpoints,
+      diagnosticEndpoints: params.diagnosticEndpoints,
+      diagnosticProfile: preservedDiag,
+      actorUserId: params.actorUserId,
+      ipAddress: params.ipAddress,
+    });
+    policies.push(updated);
+  }
+
+  return { syncedCount: policies.length, policies };
 }
 
 /**

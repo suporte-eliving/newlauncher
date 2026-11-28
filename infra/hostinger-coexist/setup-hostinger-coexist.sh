@@ -91,6 +91,19 @@ fi
 WG1_PUB="$(wg show wg1 public-key)"
 echo "wg1 ativa | public_key=${WG1_PUB}"
 
+# Shaping econômico opcional e não-destrutivo exclusivamente em wg1 (NUNCA mexe em wg0 ou eth0)
+if command -v tc >/dev/null 2>&1; then
+  if tc qdisc replace dev wg1 root cake bandwidth 180Mbit dual-dsthost nat 2>/dev/null; then
+    echo "Shaping CAKE aplicado com sucesso em wg1 (180Mbit dual-dsthost nat)."
+  elif tc qdisc replace dev wg1 root fq_codel 2>/dev/null; then
+    echo "Aviso: sch_cake indisponível no kernel; fallback fq_codel aplicado em wg1."
+  else
+    echo "Aviso: não foi possível aplicar qdisc tc em wg1; prosseguindo sem shaping inicial."
+  fi
+else
+  echo "Aviso: utilitário tc (iproute2) indisponível; shaping inicial em wg1 ignorado."
+fi
+
 echo "=== [4/8] Aplicando firewall isolado table inet newlauncher_wg + regras DOCKER-USER wg1 ==="
 cp "${COEXIST_DIR}/newlauncher-wg.nft" /etc/newlauncher/newlauncher-wg.nft
 chmod 600 /etc/newlauncher/newlauncher-wg.nft

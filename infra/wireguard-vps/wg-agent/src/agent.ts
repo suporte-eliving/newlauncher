@@ -12,6 +12,7 @@ import {
 } from './metrics-calculator.ts';
 import {
   computePeerDiff,
+  computeShapingBandwidthMbps,
   reconcilePeers,
   SystemWgCommandExecutor,
 } from './peer-reconciler.ts';
@@ -68,6 +69,8 @@ export class WgControlAgent {
   private reconciledAddedTotal = 0;
   private reconciledRemovedTotal = 0;
   private reconciledErrorsTotal = 0;
+  private lastShapingBandwidthMbps: number | null = null;
+  private lastShapingQdisc: 'cake' | 'fq_codel' | 'none' = 'none';
   private running = false;
 
   constructor(config: AgentConfig, deps: WgControlAgentDeps = {}) {
@@ -217,6 +220,14 @@ export class WgControlAgent {
       allDesiredAllowedIps,
     });
 
+    const configuredAfterReconcile =
+      diff.unchanged.length + diff.toAdd.length + diff.toUpdate.length;
+    await this.applyOptionalBandwidthShaping(
+      reconcile,
+      dump.active_peers_count,
+      configuredAfterReconcile,
+    );
+
     this.reconciledAddedTotal += reconcile.added.length;
     this.reconciledRemovedTotal += reconcile.removed.length;
     this.reconciledErrorsTotal += reconcile.errors.length;
@@ -233,6 +244,92 @@ export class WgControlAgent {
     };
     this.lastSummary = summary;
     return summary;
+  }
+
+  /**
+   * Aplica shaping econômico opcional (`NL_WG_PEER_MAX_MBPS`) via `tc qdisc replace` (CAKE/fq_codel)
+   * de forma 100% idempotente e resiliente — nunca falha o agente se `tc` estiver indisponível.
+   */
+  private async applyOptionalBandwidthShaping(
+    reconcile: ReconcileResult,
+    activePeersCount: number,
+    configuredPeersCount: number,
+  ): Promise<void> {
+    const peerMaxMbps = this.config.peerMaxMbps ?? 0;
+    if (peerMaxMbps <= 0 || !this.executor.applyBandwidthShaping) {
+      return;
+    }
+
+    const totalMbps = computeShapingBandwidthMbps({
+      peerMaxMbps,
+      activePeersCount,
+      configuredPeersCount,
+      maxServerMbps: this.capacity.measured_capacity_mbps,
+    });
+    if (totalMbps <= 0) {
+      return;
+    }
+
+    if (this.lastShapingBandwidthMbps === totalMbps && this.lastShapingQdisc !== 'none') {
+      reconcile.shaping_applied = true;
+      reconcile.shaping_qdisc = this.lastShapingQdisc;
+      reconcile.shaping_bandwidth_mbps = totalMbps;
+      return;
+    }
+
+    try {
+      const shaping = await this.executor.applyBandwidthShaping(
+        this.config.wgInterface,
+        totalMbps,
+        peerMaxMbps,
+      );
+      reconcile.shaping_applied = shaping.applied;
+      reconcile.shaping_qdisc = shaping.qdisc;
+      reconcile.shaping_bandwidth_mbps = shaping.bandwidth_mbps;
+
+      if (shaping.applied) {
+        this.lastShapingBandwidthMbps = shaping.bandwidth_mbps;
+        this.lastShapingQdisc = shaping.qdisc;
+        if (shaping.warning) {
+          console.warn(
+            JSON.stringify({
+              level: 'warn',
+              event: 'wg_shaping_fallback',
+              server_id: this.config.serverId,
+              interface: this.config.wgInterface,
+              qdisc: shaping.qdisc,
+              bandwidth_mbps: shaping.bandwidth_mbps,
+              message: shaping.warning,
+            }),
+          );
+        }
+      } else {
+        console.warn(
+          JSON.stringify({
+            level: 'warn',
+            event: 'wg_shaping_skipped',
+            server_id: this.config.serverId,
+            interface: this.config.wgInterface,
+            bandwidth_mbps: totalMbps,
+            message: shaping.warning ?? 'Shaping tc não disponível neste ambiente.',
+          }),
+        );
+      }
+    } catch (err) {
+      reconcile.shaping_applied = false;
+      reconcile.shaping_qdisc = 'none';
+      reconcile.shaping_bandwidth_mbps = totalMbps;
+      console.warn(
+        JSON.stringify({
+          level: 'warn',
+          event: 'wg_shaping_error_ignored',
+          server_id: this.config.serverId,
+          interface: this.config.wgInterface,
+          bandwidth_mbps: totalMbps,
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    }
   }
 
   getPrometheusMetrics(): string {

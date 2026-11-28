@@ -11,6 +11,7 @@ import type {
   AuthorizedPeer,
   PeerDiffPlan,
   ReconcileResult,
+  ShapingResult,
   WgCommandExecutor,
   WgPeerDump,
 } from './types.ts';
@@ -336,16 +337,47 @@ export function buildAtomicNftSetScript(ipv4List: string[], ipv6List: string[]):
 }
 
 /**
- * Executor real de produção utilizando `wg` e `nft` via execFile/spawn (sem shell).
+ * Calcula a largura de banda total (em Mbps) para o qdisc CAKE (`dual-dsthost nat`)
+ * com base em `NL_WG_PEER_MAX_MBPS`, quantidade de peers ativos/configurados e
+ * capacidade medida da VPS. Retorna `0` quando o shaping está desativado.
+ */
+export function computeShapingBandwidthMbps(params: {
+  peerMaxMbps: number;
+  activePeersCount: number;
+  configuredPeersCount: number;
+  maxServerMbps: number;
+}): number {
+  const peerMax = Number(params.peerMaxMbps);
+  if (!Number.isFinite(peerMax) || peerMax <= 0) {
+    return 0;
+  }
+  const effectivePeers = Math.max(
+    1,
+    Math.floor(params.activePeersCount > 0 ? params.activePeersCount : params.configuredPeersCount),
+  );
+  const desiredTotal = Math.round(effectivePeers * peerMax);
+  const serverCap =
+    Number.isFinite(params.maxServerMbps) && params.maxServerMbps > 0
+      ? Math.round(params.maxServerMbps)
+      : desiredTotal;
+  return Math.max(1, Math.min(desiredTotal, serverCap));
+}
+
+/**
+ * Executor real de produção utilizando `wg`, `nft` e `tc` via execFile/spawn (sem shell).
  */
 export class SystemWgCommandExecutor implements WgCommandExecutor {
   private readonly wgBinary: string;
   private readonly nftBinary: string;
+  private readonly tcBinary: string;
   private readonly timeoutMs: number;
 
-  constructor(options: { wgBinary?: string; nftBinary?: string; timeoutMs?: number } = {}) {
+  constructor(
+    options: { wgBinary?: string; nftBinary?: string; tcBinary?: string; timeoutMs?: number } = {},
+  ) {
     this.wgBinary = options.wgBinary ?? 'wg';
     this.nftBinary = options.nftBinary ?? 'nft';
+    this.tcBinary = options.tcBinary ?? 'tc';
     this.timeoutMs = options.timeoutMs ?? 8000;
   }
 
@@ -434,6 +466,61 @@ export class SystemWgCommandExecutor implements WgCommandExecutor {
 
       child.stdin.end(batchScript, 'utf8');
     });
+  }
+
+  async applyBandwidthShaping(
+    iface: string,
+    totalBandwidthMbps: number,
+    _peerMaxMbps: number,
+  ): Promise<ShapingResult> {
+    this.assertSafeIface(iface);
+    const safeMbps = Math.max(1, Math.min(100_000, Math.round(totalBandwidthMbps)));
+
+    // 1. Tenta aplicar CAKE com fairness por destino (dual-dsthost nat) — idempotente via `replace`
+    try {
+      await execFileAsync(
+        this.tcBinary,
+        [
+          'qdisc',
+          'replace',
+          'dev',
+          iface,
+          'root',
+          'cake',
+          'bandwidth',
+          `${safeMbps}Mbit`,
+          'dual-dsthost',
+          'nat',
+        ],
+        { timeout: this.timeoutMs },
+      );
+      return { applied: true, qdisc: 'cake', bandwidth_mbps: safeMbps };
+    } catch (cakeErr) {
+      const cakeMsg = cakeErr instanceof Error ? cakeErr.message : String(cakeErr);
+      // 2. Fallback seguro para fq_codel caso o kernel não tenha o módulo sch_cake
+      try {
+        await execFileAsync(
+          this.tcBinary,
+          ['qdisc', 'replace', 'dev', iface, 'root', 'fq_codel'],
+          { timeout: this.timeoutMs },
+        );
+        return {
+          applied: true,
+          qdisc: 'fq_codel',
+          bandwidth_mbps: safeMbps,
+          warning: `CAKE indisponível (${cakeMsg}); aplicado fallback fq_codel em ${iface}.`,
+        };
+      } catch (fqErr) {
+        const fqMsg = fqErr instanceof Error ? fqErr.message : String(fqErr);
+        // 3. Nunca falha o agente se `tc` não estiver disponível no container/kernel
+        return {
+          applied: false,
+          qdisc: 'none',
+          bandwidth_mbps: safeMbps,
+          warning: `Shaping tc indisponível em ${iface} (cake: ${cakeMsg} | fq_codel: ${fqMsg}).`,
+        };
+      }
+    }
   }
 
   private assertSafeIface(iface: string): void {

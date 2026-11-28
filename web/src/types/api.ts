@@ -617,9 +617,20 @@ export interface ApplicationItem {
   is_commercial: boolean;
   requires_extra_license: boolean;
   default_vpn_eligible: boolean;
+  diagnostic_endpoints?: string[];
   status: string;
   versions?: ApplicationVersion[];
   created_at?: string;
+}
+
+export interface EndpointProbeTestResponse {
+  endpoint: string;
+  normalized_url: string;
+  reachable: boolean;
+  http_status_code: number | null;
+  latency_ms: number | null;
+  error_code: string | null;
+  message: string;
 }
 
 export interface ProtectedApplicationItem {

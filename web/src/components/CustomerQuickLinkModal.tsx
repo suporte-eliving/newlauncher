@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Copy, ExternalLink, Laptop, Link2, MessageCircle } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, Laptop, Link2, MessageCircle, ShieldCheck } from 'lucide-react';
 import { Modal } from './ui';
 
 export interface CustomerQuickLinkModalProps {
@@ -9,6 +9,8 @@ export interface CustomerQuickLinkModalProps {
   customerPhone?: string | null;
   quickInstallCode: string;
   quickInstallUrl: string;
+  directApkUrl?: string | null;
+  shortApkUrl?: string | null;
   isNewlyCreated?: boolean;
   onOpenAdvancedToken?: () => void;
 }
@@ -51,20 +53,28 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
   customerPhone,
   quickInstallCode,
   quickInstallUrl,
+  directApkUrl,
+  shortApkUrl,
   isNewlyCreated = false,
   onOpenAdvancedToken,
 }) => {
-  const [copiedField, setCopiedField] = useState<'url' | 'code' | null>(null);
+  const [copiedField, setCopiedField] = useState<'url' | 'direct' | 'code' | null>(null);
 
   const firstName = customerName.trim().split(/\s+/)[0] || 'cliente';
   const cleanPhone = normalizeWhatsappDigits(customerPhone);
+  const resolvedDirectApkUrl =
+    (directApkUrl || '').trim() ||
+    (quickInstallCode ? `https://nossacidade.site/b/${quickInstallCode}` : 'https://nossacidade.site/tv');
+  const resolvedPendriveApkUrl = (shortApkUrl || '').trim() || 'https://nossacidade.site/tv';
+  const displayShortPage = quickInstallUrl.replace(/^https?:\/\//i, '');
+  const displayShortDirect = resolvedDirectApkUrl.replace(/^https?:\/\//i, '');
 
   const whatsappMessage = [
     `Olá, ${firstName}! Sua TV já está pronta para instalar.`,
     '',
     'Siga estes 3 passos simples na sua TV Box:',
-    `1. Abra o Google ou Downloader na TV Box e digite: ${quickInstallUrl}`,
-    '2. Clique no botão verde para baixar e instalar o NewLauncher.',
+    `1. Abra o Google na TV Box e digite: ${quickInstallUrl} (ou no Downloader: ${displayShortDirect})`,
+    '2. Baixe e instale o NewLauncher.',
     `3. Abra o NewLauncher e digite seu código: ${quickInstallCode}`,
     '',
     'Depois é só clicar em TV para baixar e abrir seus canais sozinho, ou em Limpar TV para deixar a TV Box rápida.',
@@ -74,7 +84,7 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
     ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(whatsappMessage)}`
     : `https://wa.me/?text=${encodeURIComponent(whatsappMessage)}`;
 
-  const handleCopy = (value: string, field: 'url' | 'code') => {
+  const handleCopy = (value: string, field: 'url' | 'direct' | 'code') => {
     copyTextSafe(value);
     setCopiedField(field);
     window.setTimeout(() => {
@@ -194,6 +204,100 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
                 </>
               )}
             </button>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap',
+              fontSize: 12.5,
+              color: '#d1fae5',
+            }}
+          >
+            <span>
+              Download direto p/ Downloader:{' '}
+              <strong data-testid="customer-direct-apk-url" className="nl-mono" style={{ color: '#ffffff' }}>
+                {displayShortDirect}
+              </strong>
+            </span>
+            <button
+              type="button"
+              className="nl-btn nl-btn-secondary nl-btn-sm"
+              style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
+              onClick={() => handleCopy(resolvedDirectApkUrl, 'direct')}
+            >
+              {copiedField === 'direct' ? (
+                <>
+                  <Check size={12} aria-hidden="true" /> Copiado!
+                </>
+              ) : (
+                <>
+                  <Copy size={12} aria-hidden="true" /> Copiar Downloader
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Opção 2: Baixar APK para Pendrive + Explicação de ID único e IP */}
+        <div
+          style={{
+            padding: '12px 14px',
+            borderRadius: 12,
+            background: 'rgba(12, 92, 171, 0.14)',
+            border: '1px solid rgba(56, 189, 248, 0.32)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <strong style={{ fontSize: 13.5, color: '#f4f4f5' }}>
+                Prefere instalar usando Pendrive?
+              </strong>
+              <span style={{ fontSize: 12.5, color: '#cbd5e1' }}>
+                Link curto universal: <strong className="nl-mono">nossacidade.site/tv</strong>
+              </span>
+            </div>
+            <a
+              href={resolvedPendriveApkUrl}
+              download
+              data-testid="customer-pendrive-apk-btn"
+              className="nl-btn nl-btn-primary nl-btn-sm"
+              style={{ textDecoration: 'none' }}
+            >
+              <Download size={14} aria-hidden="true" /> Baixar APK p/ Pendrive
+            </a>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 8,
+              fontSize: 12,
+              lineHeight: 1.45,
+              color: '#bae6fd',
+            }}
+          >
+            <ShieldCheck size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>
+              Mesmo usando o mesmo APK do pendrive em vários clientes, ao digitar o código{' '}
+              <strong className="nl-mono">{quickInstallCode}</strong> cada TV Box recebe seu próprio{' '}
+              <strong>ID único</strong> e envia o <strong>IP real</strong> para o seu painel.
+            </span>
           </div>
         </div>
 

@@ -614,14 +614,14 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       const sharedUidRisk = optionalBoolean(capabilities, 'shared_uid_risk') ?? false;
       const initialVpnStatus = !hasVpnService || !supportsPerAppVpn ? 'UNSUPPORTED' : 'OFF';
 
-      // 1. Cria dispositivo com NewLauncher Device ID UUID
+      // 1. Cria dispositivo com NewLauncher Device ID UUID e grava IP público da instalação
       await tx.execute(
         `INSERT INTO devices (
           id, tenant_id, customer_id, alias, model, manufacturer, android_version, api_level,
           firmware_build, abi, cpu_info, ram_mb, storage_total_mb, storage_free_mb, resolution,
-          local_ip, current_launcher, launcher_version, tv_app_package, tv_app_version,
+          local_ip, public_ip, current_launcher, launcher_version, tv_app_package, tv_app_version,
           online_status, vpn_status, direct_ok, last_seen_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?, ?, ?, ?)`,
         [
           deviceId,
           tenantId,
@@ -639,6 +639,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           optionalNumber(hardware, 'storage_free_mb'),
           optionalString(hardware, 'resolution'),
           optionalString(hardware, 'local_ip'),
+          ctx.ip || null,
           optionalString(hardware, 'current_launcher'),
           optionalString(hardware, 'launcher_version') ?? '2.0.0',
           tvApp?.package_name ?? fallbackTvAppPackage,
@@ -1265,6 +1266,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     await app.db.execute(
       `UPDATE devices
        SET online_status = ?, vpn_status = ?, direct_ok = ?,
+           public_ip = COALESCE(?, public_ip),
            storage_free_mb = COALESCE(?, storage_free_mb),
            tv_app_version = COALESCE(?, tv_app_version),
            launcher_version = COALESCE(?, launcher_version),
@@ -1274,6 +1276,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         onlineStatus,
         vpnStatus,
         directOk,
+        ctx.ip || null,
         storageFreeMb,
         tvAppVersion,
         launcherVersion,

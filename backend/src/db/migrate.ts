@@ -16,6 +16,7 @@ const PG_MIGRATION_FILES = [
   '004_commercial_v3.sql',
   '005_monetization_ai_v4.sql',
   '006_customer_quick_link_v41.sql',
+  '007_device_ip_and_download_tracking_v41.sql',
 ] as const;
 
 /**
@@ -297,6 +298,9 @@ export function runSqliteMonetizationV4Migration(db: SqliteRawDb): void {
  */
 export function runSqliteQuickLinkV41Migration(db: SqliteRawDb): void {
   addSqliteColumnIfMissing(db, 'customers', 'quick_install_code', 'TEXT');
+  addSqliteColumnIfMissing(db, 'customers', 'last_download_ip', 'TEXT');
+  addSqliteColumnIfMissing(db, 'customers', 'last_download_at', 'TEXT');
+  addSqliteColumnIfMissing(db, 'devices', 'public_ip', 'TEXT');
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_quick_install_code
       ON customers (quick_install_code) WHERE quick_install_code IS NOT NULL;

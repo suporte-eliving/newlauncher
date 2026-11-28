@@ -42,6 +42,8 @@ export const CustomerInstallPage: React.FC<{ info: PublicCustomerInstallInfo }> 
   const accent = info.theme?.accentColor || '#10b981';
   const isSixDigits = /^\d{6}$/.test(info.code.trim());
   const shortUrl = `nossacidade.site/${info.code}`;
+  const directDownloadHref = (info.direct_apk_url || '').trim() || info.download_apk_url;
+  const shortDirectLabel = `nossacidade.site/b/${info.code}`;
 
   const handleCopyCode = async () => {
     let copied = false;
@@ -230,7 +232,7 @@ export const CustomerInstallPage: React.FC<{ info: PublicCustomerInstallInfo }> 
           </p>
 
           <a
-            href={info.download_apk_url}
+            href={directDownloadHref}
             download
             autoFocus
             data-testid="customer-download-apk-btn"
@@ -260,7 +262,8 @@ export const CustomerInstallPage: React.FC<{ info: PublicCustomerInstallInfo }> 
           </a>
 
           <div style={{ fontSize: 13, color: '#a1a1aa' }}>
-            Versão oficial {info.apk_version_name} • Arquivo seguro (.APK) para TV Box Android
+            Versão oficial {info.apk_version_name} • Arquivo seguro (.APK) • No Downloader digite:{' '}
+            <strong className="nl-mono" style={{ color: '#e4e4e7' }}>{shortDirectLabel}</strong>
           </div>
         </section>
 

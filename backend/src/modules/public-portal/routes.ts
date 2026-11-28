@@ -470,6 +470,8 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
       return {
         code: matchedCode,
         public_url: buildPublicPortalUrl(basePublicUrl, matchedCode),
+        direct_apk_url: `${basePublicUrl}/b/${encodeURIComponent(matchedCode)}`,
+        short_apk_url: `${basePublicUrl}/tv`,
         customer_first_name: customerFirstName,
         reseller_slug: tenantSlug,
         display_brand: displayBrand,
@@ -493,6 +495,87 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
     }
 
     sendJson(ctx.res, 200, installInfo);
+  });
+
+  // ===========================================================================
+  // GET /api/v1/public/dl & GET /api/v1/public/dl/:code
+  // Link ultra-curto (`nossacidade.site/tv` e `nossacidade.site/b/CODIGO`):
+  // registra o IP + horário do download para o cliente e redireciona (302) ao APK no R2.
+  // ===========================================================================
+  const resolveCanonicalApkTarget = (): string => {
+    const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+    return (
+      app.config.launcherApkDownloadUrl ??
+      `${basePublicUrl}/downloads/newlauncher-tv-v4.1.0-release.apk`
+    );
+  };
+
+  router.get('/api/v1/public/dl', async (ctx) => {
+    app.rateLimiter.check(`public-dl:${ctx.ip}`, 240, 60_000);
+    const target = resolveCanonicalApkTarget();
+    ctx.res.writeHead(302, {
+      Location: target,
+      'Cache-Control': 'no-store',
+    });
+    ctx.res.end();
+  });
+
+  router.get('/api/v1/public/dl/:code', async (ctx) => {
+    app.rateLimiter.check(`public-dl-code:${ctx.ip}`, 180, 60_000);
+    const rawCode = String(ctx.params.code ?? '');
+    const normalized = rawCode.trim().replace(/[\s-]+/g, '').toUpperCase();
+
+    if (!normalized || normalized.length < 6 || normalized.length > 16 || !/^[A-Z0-9]+$/.test(normalized)) {
+      throw new NotFoundError('Link de download não encontrado.', 'INSTALL_CODE_NOT_FOUND');
+    }
+
+    const foundCustomerId = await runWithRlsContext({ role: 'super_admin', tenantId: null }, async () => {
+      const cust = await app.db.queryOne<{ id: string }>(
+        `SELECT c.id
+         FROM customers c
+         JOIN tenants t ON t.id = c.tenant_id
+         WHERE c.quick_install_code = ? AND c.status = 'ACTIVE' AND t.status = 'ACTIVE'
+         LIMIT 1`,
+        [normalized],
+      );
+      if (cust) {
+        await app.db.execute(
+          'UPDATE customers SET last_download_ip = ?, last_download_at = ? WHERE id = ?',
+          [ctx.ip, nowIso(), cust.id],
+        );
+        return cust.id;
+      }
+
+      const shortHash = sha256Hex(normalized);
+      const tok = await app.db.queryOne<{ customer_id: string; expires_at: string | Date }>(
+        `SELECT et.customer_id, et.expires_at
+         FROM enrollment_tokens et
+         JOIN customers c ON c.id = et.customer_id
+         JOIN tenants t ON t.id = et.tenant_id
+         WHERE et.short_code_hash = ? AND et.status = 'PENDING' AND c.status = 'ACTIVE' AND t.status = 'ACTIVE'
+         LIMIT 1`,
+        [shortHash],
+      );
+      if (tok && toEpochMsSafe(tok.expires_at, 0) > Date.now()) {
+        await app.db.execute(
+          'UPDATE customers SET last_download_ip = ?, last_download_at = ? WHERE id = ?',
+          [ctx.ip, nowIso(), tok.customer_id],
+        );
+        return tok.customer_id;
+      }
+      return null;
+    });
+
+    if (!foundCustomerId) {
+      throw new NotFoundError('Link de download não encontrado.', 'INSTALL_CODE_NOT_FOUND');
+    }
+
+    const target = resolveCanonicalApkTarget();
+    ctx.res.writeHead(302, {
+      Location: target,
+      'Cache-Control': 'no-store',
+    });
+    ctx.res.end();
   });
 
   // ===========================================================================

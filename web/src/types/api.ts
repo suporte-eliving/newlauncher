@@ -221,6 +221,8 @@ export interface CustomerDeviceSummary {
   id: string;
   alias?: string | null;
   model: string;
+  local_ip?: string | null;
+  public_ip?: string | null;
   online_status: DeviceOnlineStatus;
   launcher_locked?: boolean;
   lock_message?: string | null;
@@ -254,7 +256,11 @@ export interface CustomerItem {
   devices?: CustomerDeviceSummary[];
   quick_install_code?: string | null;
   quick_install_url?: string | null;
+  direct_apk_url?: string | null;
+  short_apk_url?: string | null;
   download_apk_url?: string | null;
+  last_download_ip?: string | null;
+  last_download_at?: string | null;
   created_at?: string;
 }
 
@@ -1251,6 +1257,8 @@ export interface PublicResellerPortal {
 export interface PublicCustomerInstallInfo {
   code: string;
   public_url: string;
+  direct_apk_url?: string;
+  short_apk_url?: string;
   customer_first_name: string;
   reseller_slug: string;
   display_brand: string;

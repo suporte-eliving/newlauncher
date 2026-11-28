@@ -750,4 +750,71 @@ describe('NewLauncher v4.1 — Link Rápido do Cliente (nossacidade.site/CODIGO)
     assert.equal(enrollExpiredTrial.status, 403);
     assert.equal(enrollExpiredTrial.json.error?.code, 'TRIAL_EXPIRED');
   });
+
+  it('6) Links ultra-curtos /api/v1/public/dl e /dl/:code redirecionam (302), registram IP do download e dispositivos salvam ID único + public_ip', async () => {
+    const custRes = await reqJson<{
+      id: string;
+      quick_install_code: string;
+      direct_apk_url: string;
+      short_apk_url: string;
+    }>(baseUrl, 'POST', '/api/v1/partner/customers', {
+      token: alphaToken,
+      body: { name: 'Marcos Pendrive' },
+    });
+    assert.equal(custRes.status, 201);
+    const code = custRes.json.data!.quick_install_code;
+    assert.match(custRes.json.data!.direct_apk_url, new RegExp(`/b/${code}$`));
+    assert.match(custRes.json.data!.short_apk_url, /\/tv$/);
+
+    // Redirect universal (/tv -> /api/v1/public/dl)
+    const dlUniversal = await fetch(`${baseUrl}/api/v1/public/dl`, { redirect: 'manual' });
+    assert.equal(dlUniversal.status, 302);
+    assert.ok(dlUniversal.headers.get('location')?.includes('.apk'));
+
+    // Redirect rastreado por cliente (/b/:code -> /api/v1/public/dl/:code)
+    const dlTracked = await fetch(`${baseUrl}/api/v1/public/dl/${code}`, { redirect: 'manual' });
+    assert.equal(dlTracked.status, 302);
+    assert.ok(dlTracked.headers.get('location')?.includes('.apk'));
+
+    // Verifica que o IP do download ficou registrado no cliente
+    const afterDl = await reqJson<{ last_download_ip: string | null; last_download_at: string | null }>(
+      baseUrl,
+      'GET',
+      `/api/v1/partner/customers/${custRes.json.data!.id}`,
+      { token: alphaToken },
+    );
+    assert.equal(afterDl.status, 200);
+    assert.ok(afterDl.json.data!.last_download_ip);
+    assert.ok(afterDl.json.data!.last_download_at);
+
+    // Duas TV Boxes diferentes ativadas com o mesmo APK + mesmo código ganham IDs únicos + public_ip
+    const dev1 = await reqJson<{ device_id: string }>(baseUrl, 'POST', '/api/v1/device/enroll', {
+      body: {
+        activation_code: code,
+        device_public_key: 'ed25519_pendrive_box1_0000000000001',
+        wg_public_key: 'wg_pub_pendrive_box1_0000000000001=',
+        hardware: { model: 'MXQ Pro 4K', local_ip: '192.168.1.50' },
+      },
+    });
+    const dev2 = await reqJson<{ device_id: string }>(baseUrl, 'POST', '/api/v1/device/enroll', {
+      body: {
+        activation_code: code,
+        device_public_key: 'ed25519_pendrive_box2_0000000000002',
+        wg_public_key: 'wg_pub_pendrive_box2_0000000000002=',
+        hardware: { model: 'TX3 Mini', local_ip: '192.168.1.51' },
+      },
+    });
+    assert.equal(dev1.status, 201);
+    assert.equal(dev2.status, 201);
+    assert.notEqual(dev1.json.data!.device_id, dev2.json.data!.device_id);
+
+    const custWithDevices = await reqJson<{
+      devices: Array<{ id: string; public_ip: string | null; local_ip: string | null }>;
+    }>(baseUrl, 'GET', `/api/v1/partner/customers/${custRes.json.data!.id}`, {
+      token: alphaToken,
+    });
+    assert.equal(custWithDevices.status, 200);
+    assert.equal(custWithDevices.json.data!.devices.length, 2);
+    assert.ok(custWithDevices.json.data!.devices.every((d) => Boolean(d.id && d.public_ip)));
+  });
 });

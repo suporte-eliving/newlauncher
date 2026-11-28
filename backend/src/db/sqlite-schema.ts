@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS customers (
     email              TEXT,
     notes              TEXT,
     quick_install_code TEXT,
+    last_download_ip   TEXT,
+    last_download_at   TEXT,
     status             TEXT NOT NULL DEFAULT 'ACTIVE'
                        CHECK (status IN ('ACTIVE', 'SUSPENDED', 'ARCHIVED')),
     created_at         TEXT NOT NULL,
@@ -80,6 +82,7 @@ CREATE TABLE IF NOT EXISTS devices (
     storage_free_mb     INTEGER,
     resolution          TEXT,
     local_ip            TEXT,
+    public_ip           TEXT,
     current_launcher    TEXT,
     launcher_version    TEXT,
     tv_app_package      TEXT,

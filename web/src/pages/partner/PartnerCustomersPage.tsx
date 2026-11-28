@@ -3,6 +3,7 @@ import {
   Calendar,
   CheckCircle2,
   Copy,
+  Download,
   Edit3,
   Eye,
   EyeOff,
@@ -107,6 +108,8 @@ export const PartnerCustomersPage: React.FC = () => {
     customerPhone?: string | null;
     quickInstallCode: string;
     quickInstallUrl: string;
+    directApkUrl?: string | null;
+    shortApkUrl?: string | null;
     isNewlyCreated?: boolean;
   } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -278,6 +281,8 @@ export const PartnerCustomersPage: React.FC = () => {
             customerPhone: created.phone ?? payload.phone ?? null,
             quickInstallCode: quickCode,
             quickInstallUrl: quickUrl,
+            directApkUrl: created.direct_apk_url ?? `https://nossacidade.site/b/${quickCode}`,
+            shortApkUrl: created.short_apk_url ?? 'https://nossacidade.site/tv',
             isNewlyCreated: true,
           });
         }
@@ -476,6 +481,15 @@ export const PartnerCustomersPage: React.FC = () => {
             >
               <Megaphone size={15} aria-hidden="true" /> Enviar Mensagem para Todas as TVs
             </button>
+            <a
+              href="https://nossacidade.site/tv"
+              download
+              className="nl-btn nl-btn-secondary"
+              style={{ textDecoration: 'none' }}
+              data-testid="customers-pendrive-download-btn"
+            >
+              <Download size={15} aria-hidden="true" /> Baixar APK p/ Pendrive
+            </a>
             <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
               <RefreshCw size={15} aria-hidden="true" /> Atualizar
             </button>
@@ -547,6 +561,8 @@ export const PartnerCustomersPage: React.FC = () => {
         customerPhone={quickLinkTarget?.customerPhone ?? null}
         quickInstallCode={quickLinkTarget?.quickInstallCode ?? ''}
         quickInstallUrl={quickLinkTarget?.quickInstallUrl ?? ''}
+        directApkUrl={quickLinkTarget?.directApkUrl ?? null}
+        shortApkUrl={quickLinkTarget?.shortApkUrl ?? null}
         isNewlyCreated={quickLinkTarget?.isNewlyCreated}
         onOpenAdvancedToken={
           quickLinkTarget
@@ -620,6 +636,8 @@ export const PartnerCustomersPage: React.FC = () => {
                                 customerPhone: c.phone ?? null,
                                 quickInstallCode: quickLink.code,
                                 quickInstallUrl: quickLink.url,
+                                directApkUrl: c.direct_apk_url ?? `https://nossacidade.site/b/${quickLink.code}`,
+                                shortApkUrl: c.short_apk_url ?? 'https://nossacidade.site/tv',
                                 isNewlyCreated: false,
                               })
                             }
@@ -671,6 +689,10 @@ export const PartnerCustomersPage: React.FC = () => {
                             <StatusBadge tone={isLocked ? 'danger' : 'success'}>
                               {isLocked ? 'TV Travada' : 'TV Ativa'}
                             </StatusBadge>
+                          ) : c.last_download_ip ? (
+                            <StatusBadge tone="primary">
+                              APK baixado • IP {c.last_download_ip}
+                            </StatusBadge>
                           ) : (
                             <StatusBadge tone="neutral">Sem TV vinculada</StatusBadge>
                           )}
@@ -680,6 +702,14 @@ export const PartnerCustomersPage: React.FC = () => {
                             </StatusBadge>
                           ) : null}
                         </div>
+                        {primaryDevice ? (
+                          <div className="nl-helper nl-mono" style={{ marginTop: 4, fontSize: 11.5 }}>
+                            ID #{primaryDevice.id.slice(0, 8)}
+                            {primaryDevice.public_ip || primaryDevice.local_ip
+                              ? ` • IP ${primaryDevice.public_ip || primaryDevice.local_ip}`
+                              : ''}
+                          </div>
+                        ) : null}
                         {c.tv_username || c.tv_password ? (
                           <div className="nl-row" style={{ gap: 6, marginTop: 6, fontSize: 12 }}>
                             <span className="nl-mono">
@@ -726,6 +756,8 @@ export const PartnerCustomersPage: React.FC = () => {
                                   customerPhone: c.phone ?? null,
                                   quickInstallCode: quickLink.code,
                                   quickInstallUrl: quickLink.url,
+                                  directApkUrl: c.direct_apk_url ?? `https://nossacidade.site/b/${quickLink.code}`,
+                                  shortApkUrl: c.short_apk_url ?? 'https://nossacidade.site/tv',
                                   isNewlyCreated: false,
                                 })
                               }

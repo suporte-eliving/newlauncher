@@ -164,6 +164,8 @@ function formatCustomerForPartner(
       ? row.quick_install_code.trim()
       : null;
   const quickInstallUrl = rawQuickCode ? `${linkOpts.publicBaseUrl}/${rawQuickCode}` : null;
+  const directApkUrl = rawQuickCode ? `${linkOpts.publicBaseUrl}/b/${rawQuickCode}` : null;
+  const shortApkUrl = `${linkOpts.publicBaseUrl}/tv`;
 
   const { tv_password_enc: _p, protected_doc_enc: _d, ...rest } = row;
   return {
@@ -171,7 +173,11 @@ function formatCustomerForPartner(
     full_name: row.name,
     quick_install_code: rawQuickCode,
     quick_install_url: quickInstallUrl,
+    direct_apk_url: directApkUrl,
+    short_apk_url: shortApkUrl,
     download_apk_url: linkOpts.downloadApkUrl,
+    last_download_ip: (row.last_download_ip as string | null) ?? null,
+    last_download_at: row.last_download_at ? toIsoStringSafe(row.last_download_at) : null,
     billing_due_day: dueDay,
     next_due_date: nextDueIso,
     monthly_price_brl: monthlyPriceBrl,
@@ -191,6 +197,8 @@ function formatCustomerForPartner(
       id: d.id,
       alias: d.alias,
       model: d.model,
+      local_ip: (d.local_ip as string | null) ?? null,
+      public_ip: (d.public_ip as string | null) ?? null,
       online_status: d.online_status,
       vpn_status: d.vpn_status,
       launcher_locked: asBool(d.launcher_locked),
@@ -228,7 +236,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
     );
 
     const allDevices = await app.db.query<Record<string, unknown>>(
-      `SELECT id, customer_id, alias, model, online_status, vpn_status, launcher_locked, lock_message
+      `SELECT id, customer_id, alias, model, local_ip, public_ip, online_status, vpn_status, launcher_locked, lock_message
        FROM devices
        WHERE tenant_id = ? AND customer_id IS NOT NULL`,
       [partner.tenantId],
@@ -302,7 +310,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       customer.quick_install_code,
     );
     const linked = await app.db.query<Record<string, unknown>>(
-      `SELECT id, alias, model, online_status, vpn_status, launcher_locked, lock_message
+      `SELECT id, alias, model, local_ip, public_ip, online_status, vpn_status, launcher_locked, lock_message
        FROM devices WHERE tenant_id = ? AND customer_id = ?`,
       [partner.tenantId, String(customer.id)],
     );

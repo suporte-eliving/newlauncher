@@ -5,6 +5,7 @@ import {
   Clock,
   ShieldCheck,
   SignIn,
+  Sparkle,
   UserPlus,
   WarningCircle,
 } from './icons';
@@ -74,27 +75,27 @@ export const QuickTrialRegisterSection: React.FC = () => {
           <div>
             <span className="nl-site-kicker">
               <Clock size={14} weight="bold" aria-hidden="true" />
-              Liberação instantânea
+              Liberação instantânea • Sem cartão
             </span>
             <h2 id="cadastro-titulo" className="nl-site-h2">
               Crie sua conta grátis agora e teste por 2 horas completas
             </h2>
             <p className="nl-site-sub" style={{ marginBottom: 22 }}>
-              Você entra direto no painel com sua marca, cadastra até 5 clientes, gera código curto para a TV Box e testa o simulador de PIX automático sem cadastrar cartão.
+              Entre no modo demonstração com até 5 clientes, prévia 16:9 Cinema 4K ao vivo e até 3 cadastros degustação na IA GPT-6 Luna (foto ou voz). Quando decidir ativar a Entrada Fixa de R$ 100, você libera até 100 clientes, 1ª Montagem Completa Grátis e 7 dias grátis de IA.
             </p>
 
             <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 22px', display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.9rem', color: '#d1d5db' }}>
               <li style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <CheckCircle size={17} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
-                Painel isolado exclusivo da sua revenda criado na hora
+                Painel isolado da sua marca com prévia 16:9 Cinema 4K ao vivo
               </li>
               <li style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <CheckCircle size={17} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
-                Download direto do APK v3.0.1 e código curto XXXX-XXXX
+                <Sparkle size={17} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
+                Até 3 cadastros degustação na IA GPT-6 Luna (foto ou voz) no teste 2h
               </li>
               <li style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <ShieldCheck size={17} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
-                Dados protegidos com criptografia AES-256 e HTTPS TLS 1.3
+                Código curto XXXX-XXXX, criptografia AES-256 e HTTPS TLS 1.3
               </li>
             </ul>
 

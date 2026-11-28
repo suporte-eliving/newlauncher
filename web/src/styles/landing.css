@@ -492,20 +492,25 @@ html {
   position: relative;
   aspect-ratio: 16 / 9;
   width: 100%;
-  border-radius: 14px;
+  border-radius: 18px;
   overflow: hidden;
-  border: 2px solid rgba(255, 255, 255, 0.14);
-  background-color: #090b0f;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background-color: #080a0f;
   background-image:
-    linear-gradient(125deg, rgba(9, 11, 15, 0.84) 0%, rgba(9, 11, 15, 0.65) 55%, rgba(9, 11, 15, 0.86) 100%),
+    radial-gradient(circle at 22% 18%, rgba(16, 185, 129, 0.14), transparent 52%),
+    radial-gradient(ellipse at center, transparent 42%, rgba(5, 7, 11, 0.86) 100%),
+    linear-gradient(125deg, rgba(8, 10, 15, 0.88) 0%, rgba(8, 10, 15, 0.62) 52%, rgba(8, 10, 15, 0.9) 100%),
     url('/tv-defaults/bg_tv_cinema_default.webp');
   background-size: cover;
   background-position: center;
-  padding: clamp(12px, 2vw, 18px);
+  padding: clamp(12px, 1.9vw, 18px);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 10px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 24px 48px -20px rgba(0, 0, 0, 0.88);
 }
 
 .nl-site-tv-top {
@@ -513,48 +518,131 @@ html {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(11, 14, 20, 0.76);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.11);
 }
 
 .nl-site-tv-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
+  gap: 5px;
+  padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(14, 17, 22, 0.84);
+  background: rgba(16, 20, 28, 0.84);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   font-weight: 600;
   color: var(--nls-text);
+  white-space: nowrap;
 }
 
+.nl-site-tv-pill-ok {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.44);
+  color: #a7f3d0;
+}
+
+.nl-site-tv-pill-warn {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.48);
+  color: #fde68a;
+}
+
+.nl-site-tv-pill-danger {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(239, 68, 68, 0.5);
+  color: #fecaca;
+}
+
+.nl-site-tv-pill-vpn {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.46);
+  color: #bae6fd;
+}
+
+.nl-site-tv-clock {
+  font-family: var(--nls-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #f4f5f7;
+  padding-inline: 4px;
+}
+
+.nl-site-tv-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.nl-site-tv-status-dot-pulse {
+  animation: nlsPulse 2.4s ease-in-out infinite;
+}
+
+/* Palco Assimétrico Cinema 4K: 62% Hero / 38% Carrossel & QR */
 .nl-site-tv-main-grid {
   display: grid;
-  grid-template-columns: 1.35fr 1fr;
+  grid-template-columns: minmax(0, 62fr) minmax(0, 38fr);
   gap: 10px;
   flex: 1;
   min-height: 0;
 }
 
 .nl-site-tv-hero-card {
-  border-radius: 12px;
-  border: 1.5px solid rgba(16, 185, 129, 0.65);
+  position: relative;
+  border-radius: 18px;
+  border: 1.5px solid rgba(16, 185, 129, 0.72);
   background-image:
-    linear-gradient(125deg, rgba(9, 11, 15, 0.9) 12%, rgba(9, 11, 15, 0.48) 65%, rgba(9, 11, 15, 0.84) 100%),
+    linear-gradient(120deg, rgba(8, 10, 15, 0.92) 10%, rgba(8, 10, 15, 0.44) 62%, rgba(8, 10, 15, 0.86) 100%),
     url('/tv-defaults/banner_tv_hero_default.webp');
   background-size: cover;
   background-position: center;
-  padding: 12px 14px;
+  padding: 13px 15px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 12px 28px -12px rgba(0, 0, 0, 0.78),
+    0 0 22px rgba(16, 185, 129, 0.16);
+}
+
+.nl-site-tv-cta-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: #03150e;
+  font-family: var(--nls-font-body);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow:
+    0 8px 20px -6px rgba(16, 185, 129, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: transform 150ms var(--nls-ease-out), background-color 160ms ease;
+}
+
+.nl-site-tv-cta-pill:active {
+  transform: scale(0.97);
 }
 
 .nl-site-tv-side-card {
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
   background-image:
-    linear-gradient(145deg, rgba(12, 15, 20, 0.9) 15%, rgba(12, 15, 20, 0.68) 60%, rgba(12, 15, 20, 0.92) 100%),
+    linear-gradient(148deg, rgba(11, 14, 20, 0.92) 15%, rgba(11, 14, 20, 0.72) 58%, rgba(11, 14, 20, 0.95) 100%),
     url('/tv-defaults/banner_promo_default.webp');
   background-size: cover;
   background-position: center;
@@ -562,29 +650,55 @@ html {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
+/* Moldura branca generosa ao redor do QR Code para leitura instantânea a 3m */
+.nl-site-tv-qr-frame {
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+}
+
+.nl-site-tv-qr-frame-lg {
+  padding: 12px;
+  border-radius: 14px;
+}
+
+/* Glass App Dock inferior flutuante */
 .nl-site-tv-bottom {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+  padding: 6px;
+  border-radius: 16px;
+  background: rgba(11, 14, 20, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .nl-site-tv-shortcut {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 10px;
-  border-radius: 10px;
-  background: rgba(14, 17, 22, 0.82);
+  padding: 6px 9px;
+  border-radius: 12px;
+  background: rgba(20, 25, 34, 0.8);
   border: 1px solid rgba(255, 255, 255, 0.1);
   color: var(--nls-text);
   font-size: 0.72rem;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
-  transition: transform 140ms var(--nls-ease-out), border-color 160ms ease;
+  transition: transform 150ms var(--nls-ease-out), border-color 160ms ease, background-color 160ms ease;
 }
 
 .nl-site-tv-shortcut:active {
@@ -592,8 +706,57 @@ html {
 }
 
 .nl-site-tv-shortcut-clean {
-  border-color: rgba(16, 185, 129, 0.45);
-  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.nl-site-tv-dock-capsule {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.nl-site-sim-state-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--nls-border);
+}
+
+.nl-site-sim-state-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nl-site-sim-state-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--nls-border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--nls-text-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+
+.nl-site-sim-state-btn[aria-pressed='true'] {
+  background: var(--nls-accent-soft);
+  border-color: var(--nls-accent-border);
+  color: #6ee7b7;
 }
 
 .nl-site-sim-caption {
@@ -830,7 +993,17 @@ html {
   border-color: var(--nls-accent-border);
 }
 
-/* Bento 2.0 — Grade Assimétrica Real (NUNCA 3 colunas iguais) */
+/* Bento 2.0 — Card Destaque IA GPT-6 Luna + Grade Assimétrica Real */
+.nl-site-bento-ai-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr);
+  gap: 22px;
+  align-items: center;
+  margin-bottom: 18px;
+  background: linear-gradient(145deg, rgba(16, 185, 129, 0.1) 0%, var(--nls-surface) 54%, #0c1017 100%);
+  border-color: var(--nls-accent-border);
+}
+
 .nl-site-bento-row-1 {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
@@ -943,6 +1116,44 @@ html {
   accent-color: var(--nls-accent);
   height: 6px;
   cursor: pointer;
+}
+
+.nl-site-pricing-addons {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  margin-top: 22px;
+}
+
+.nl-site-pack-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: rgba(9, 9, 11, 0.72);
+  border: 1px solid var(--nls-border);
+  font-size: 0.84rem;
+}
+
+.nl-site-pack-row-highlight {
+  border-color: var(--nls-accent-border);
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.nl-site-base-included-bar {
+  margin-top: 18px;
+  border-radius: 16px;
+  padding: 14px 18px;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid var(--nls-accent-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  font-size: 0.86rem;
 }
 
 /* ============================================================================
@@ -1120,8 +1331,10 @@ html {
 @media (max-width: 1080px) {
   .nl-site-hero-grid,
   .nl-site-pricing-layout,
+  .nl-site-pricing-addons,
   .nl-site-register-wrap,
-  .nl-site-tour-body {
+  .nl-site-tour-body,
+  .nl-site-bento-ai-hero {
     grid-template-columns: 1fr;
   }
 
@@ -1157,6 +1370,7 @@ html {
   .nl-site-bento-row-2,
   .nl-site-steps-grid,
   .nl-site-plans-pair,
+  .nl-site-pricing-addons,
   .nl-site-faq-grid {
     grid-template-columns: 1fr;
   }
@@ -1164,6 +1378,11 @@ html {
   .nl-site-tv-bezel {
     aspect-ratio: auto;
     min-height: 290px;
+  }
+
+  .nl-site-tv-top {
+    border-radius: 14px;
+    flex-wrap: wrap;
   }
 
   .nl-site-tv-main-grid,
@@ -1223,7 +1442,8 @@ html {
     scroll-behavior: auto;
   }
 
-  .nl-site-pulse-dot {
+  .nl-site-pulse-dot,
+  .nl-site-tv-status-dot-pulse {
     animation: none;
   }
 
@@ -1231,7 +1451,9 @@ html {
   .nl-site-bento-card,
   .nl-site-surface,
   .nl-site-sim-tab,
-  .nl-site-tv-shortcut {
+  .nl-site-tv-shortcut,
+  .nl-site-tv-cta-pill,
+  .nl-site-sim-state-btn {
     transition-duration: 0.01ms !important;
   }
 }

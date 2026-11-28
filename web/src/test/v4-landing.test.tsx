@@ -1,0 +1,183 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { AuthProvider } from '../auth/AuthContext';
+import { InteractiveTvSimulator } from '../pages/landing/InteractiveTvSimulator';
+import { LandingPage } from '../pages/landing/LandingPage';
+
+const EMOJI_REGEX = /\p{Extended_Pictographic}/u;
+
+const LANDING_DIR = path.resolve(__dirname, '../pages/landing');
+const INDEX_HTML_PATH = path.resolve(__dirname, '../../index.html');
+
+describe('NewLauncher v4.0 — Site Comercial (Landing Page) e Simulador Cinema 4K', () => {
+  it('renderiza a LandingPage com toda a tabela comercial v4.0 e calculadora com expansão +100 clientes e IA opcional', () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AuthProvider initialUser={null}>
+          <LandingPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const root = screen.getByTestId('landing-page-root');
+    expect(root).toBeInTheDocument();
+
+    // 1. Teste Grátis 2h (5 clientes, prévia 16:9 ao vivo e 3 cadastros degustação na IA)
+    const trialCard = screen.getByTestId('plan-card-trial');
+    expect(trialCard).toHaveTextContent(/Teste Grátis \(2 horas\)/i);
+    expect(trialCard).toHaveTextContent(/5 clientes/i);
+    expect(trialCard).toHaveTextContent(/prévia 16:9 Cinema 4K ao vivo/i);
+    expect(trialCard).toHaveTextContent(/3 cadastros degustação na IA GPT-6 Luna/i);
+
+    // 2. Entrada Fixa R$ 100 (até 100 clientes) + 1ª Montagem Completa Grátis + 7 dias grátis IA GPT-6 Luna
+    const fixedCard = screen.getByTestId('plan-card-fixed');
+    expect(fixedCard).toHaveTextContent(/1ª Montagem Completa Grátis/i);
+    expect(fixedCard).toHaveTextContent(/R\$ 100/);
+    expect(fixedCard).toHaveTextContent(/até 100 clientes/i);
+    expect(fixedCard).toHaveTextContent(/1 imagem gratuita/i);
+    expect(fixedCard).toHaveTextContent(/1 configuração\/upload gratuito de App\/APK/i);
+    expect(fixedCard).toHaveTextContent(/1ª configuração gratuita de PIX na tela/i);
+    expect(fixedCard).toHaveTextContent(/7 dias grátis de Cadastro por IA \(GPT-6 Luna/i);
+
+    // 3. Trocas sob demanda (R$ 20 / R$ 50 / R$ 90), IA mensal opcional (R$ 50/mês) e Expansão (+R$ 50 por +100 clientes)
+    const addons = screen.getByTestId('landing-v4-pricing-addons');
+    expect(addons).toHaveTextContent(/1 alteração avulsa/i);
+    expect(addons).toHaveTextContent(/R\$ 20/);
+    expect(addons).toHaveTextContent(/Pacote 3 alterações/i);
+    expect(addons).toHaveTextContent(/economize R\$ 10/i);
+    expect(addons).toHaveTextContent(/R\$ 50/);
+    expect(addons).toHaveTextContent(/Pacote 6 alterações/i);
+    expect(addons).toHaveTextContent(/economize R\$ 30/i);
+    expect(addons).toHaveTextContent(/R\$ 90/);
+    expect(addons).toHaveTextContent(/\/mês via PIX/i);
+    expect(addons).toHaveTextContent(/\+R\$ 50/);
+    expect(addons).toHaveTextContent(/\+100 clientes/i);
+
+    // 4. Inclusos na base sem custo extra
+    const baseIncluded = screen.getByTestId('landing-base-included');
+    expect(baseIncluded).toHaveTextContent(/Mensagens na TV/i);
+    expect(baseIncluded).toHaveTextContent(/Trava Remota/i);
+    expect(baseIncluded).toHaveTextContent(/Limpador On-Device/i);
+
+    // 5. Calculadora dinâmica (escopada com within para evitar varredura global do DOM)
+    const calculator = screen.getByTestId('landing-profit-calculator');
+    const calcScope = within(calculator);
+    const clientsSlider = calcScope.getByLabelText(/Clientes ativos na sua revenda/i);
+    fireEvent.change(clientsSlider, { target: { value: '200' } });
+    expect(calcScope.getByTestId('calc-clients-value')).toHaveTextContent('200 clientes');
+    expect(calcScope.getByTestId('calc-platform-cost')).toHaveTextContent(/150,00/);
+
+    fireEvent.click(calcScope.getByLabelText(/Incluir Cadastro por IA GPT-6 Luna opcional/i));
+    expect(calcScope.getByTestId('calc-platform-cost')).toHaveTextContent(/200,00/);
+
+    // 6. Destaque IA GPT-6 Luna no Bento (escopado com within)
+    const bentoAi = screen.getByTestId('bento-ai-gpt6-luna');
+    const bentoScope = within(bentoAi);
+    expect(bentoAi).toHaveTextContent(/GPT-6 Luna/i);
+    expect(bentoAi).toHaveTextContent(/5 a 20 clientes/i);
+    fireEvent.click(bentoScope.getByRole('button', { name: /Cadastro por voz/i }));
+    expect(bentoScope.getByTestId('bento-ai-voice-preview')).toHaveTextContent(/Roberto Alves/i);
+
+    // 7. Aba Cadastro IA no Tour do Painel (escopado com within)
+    const tourShell = screen.getByTestId('landing-panel-tour');
+    const tourScope = within(tourShell);
+    fireEvent.click(tourScope.getByRole('tab', { name: /Cadastro IA \(GPT-6 Luna\)/i }));
+    fireEvent.click(tourScope.getByRole('button', { name: /Simular Leitura de Foto \(5 clientes\)/i }));
+    expect(tourScope.getByTestId('tour-ai-review-list')).toHaveTextContent(
+      /Revisão editável antes de salvar \(5 clientes\)/i,
+    );
+    const firstDraftInput = tourScope.getByLabelText(/Editar nome do cliente ai1/i);
+    fireEvent.change(firstDraftInput, { target: { value: 'Ana Paula Editada' } });
+    expect(firstDraftInput).toHaveValue('Ana Paula Editada');
+    fireEvent.click(tourScope.getByRole('button', { name: /Confirmar e Salvar no Painel/i }));
+    expect(tourScope.getByTestId('tour-ai-saved-status')).toHaveTextContent(
+      /5 clientes salvos com sucesso/i,
+    );
+  }, 45_000);
+
+  it('renderiza o Simulador Cinema 4K alternando estados normal / VPN / vencimento / trava PIX, zona branca QR e micro-etiquetas', () => {
+    render(<InteractiveTvSimulator />);
+
+    const sim = within(screen.getByTestId('landing-tv-simulator'));
+
+    // Top HUD flutuante Cinema 4K (logo/marca + pílula vencimento + VPN + relógio)
+    expect(sim.getByTestId('sim-tv-top-hud')).toBeInTheDocument();
+    expect(sim.getByTestId('sim-tv-brand-display')).toHaveTextContent('SUA TV PRO');
+    expect(sim.getByTestId('sim-tv-due-pill')).toHaveTextContent(/Em dia · Dia 15/i);
+    expect(sim.getByTestId('sim-tv-vpn-pill')).toHaveTextContent(/Internet Direta/i);
+    expect(sim.getByTestId('sim-tv-clock')).toHaveTextContent('20:45');
+
+    // Hero AO VIVO · HD + botão Assistir TV em pílula + moldura branca QR Code legível a 3m
+    const stage = sim.getByTestId('sim-tv-cinema-stage');
+    expect(stage).toHaveTextContent(/AO VIVO · HD/i);
+    expect(within(stage).getByRole('button', { name: /Assistir TV/i })).toBeInTheDocument();
+    const qrFrame = within(stage).getByTestId('sim-tv-qr-frame');
+    expect(qrFrame).toHaveClass('nl-site-tv-qr-frame');
+    expect(qrFrame.querySelector('[data-testid="nl-qrcode-svg"]')).not.toBeNull();
+
+    // Dock inferior flutuante com micro-etiquetas oficiais
+    const dock = sim.getByTestId('sim-tv-glass-dock');
+    expect(dock).toHaveTextContent(/Internet direta/i);
+    expect(dock).toHaveTextContent(/Protegida/i);
+    expect(dock).toHaveTextContent(/Fora da VPN/i);
+
+    // Alternar para Smart VPN Ativa
+    fireEvent.click(sim.getByRole('button', { name: /Smart VPN Ativa/i }));
+    expect(sim.getByTestId('sim-tv-vpn-pill')).toHaveTextContent(/Smart VPN BR · 9 ms/i);
+
+    // Alternar para Aviso Vencimento
+    fireEvent.click(sim.getByRole('button', { name: /Aviso Vencimento/i }));
+    expect(sim.getByTestId('sim-tv-due-pill')).toHaveTextContent(/Vence em 2 dias · Dia 15/i);
+
+    // Alternar para Tela Trava PIX Premium + moldura branca generosa do QR Code
+    fireEvent.click(sim.getByRole('button', { name: /Tela Trava PIX/i }));
+    const lockScreen = sim.getByTestId('sim-tv-lock-screen');
+    expect(lockScreen).toHaveTextContent(/Trava PIX Premium/i);
+    const lockQrFrame = within(lockScreen).getByTestId('sim-lock-qr-frame');
+    expect(lockQrFrame).toHaveClass('nl-site-tv-qr-frame');
+    expect(lockQrFrame.querySelector('[data-testid="nl-qrcode-svg"]')).not.toBeNull();
+
+    // Simular PIX recebido retorna para estado Normal destravado
+    fireEvent.click(within(lockScreen).getByRole('button', { name: /Simular PIX Recebido \(R\$ 35,02\)/i }));
+    expect(sim.getByTestId('sim-tv-unlocked-toast')).toHaveTextContent(/\+1 mês renovado/i);
+    expect(sim.getByTestId('sim-tv-due-pill')).toHaveTextContent(/Em dia · Dia 15/i);
+  }, 30_000);
+
+  it('garante ZERO emojis nos componentes renderizados, nos arquivos da landing e no index.html com JSON-LD v4.0 válido', () => {
+    const { container } = render(
+      <MemoryRouter initialEntries={['/']}>
+        <AuthProvider initialUser={null}>
+          <LandingPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
+
+    // Varre todos os arquivos .ts/.tsx em web/src/pages/landing/
+    const landingFiles = fs.readdirSync(LANDING_DIR).filter((name) => /\.(ts|tsx)$/.test(name));
+    expect(landingFiles.length).toBeGreaterThanOrEqual(8);
+    for (const fileName of landingFiles) {
+      const content = fs.readFileSync(path.join(LANDING_DIR, fileName), 'utf8');
+      expect(EMOJI_REGEX.test(content), `Emoji encontrado em ${fileName}`).toBe(false);
+    }
+
+    // Valida index.html sem emojis e JSON-LD com ofertas v4.0 exatas
+    const html = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
+    expect(EMOJI_REGEX.test(html)).toBe(false);
+
+    const jsonLdMatch = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    expect(jsonLdMatch).not.toBeNull();
+    const parsed = JSON.parse(jsonLdMatch![1]);
+    const appNode = parsed['@graph'].find((n: { '@type': string }) => n['@type'] === 'SoftwareApplication');
+    expect(appNode.softwareVersion).toBe('4.0');
+
+    const prices = appNode.offers.map((o: { price: string }) => o.price);
+    expect(prices).toEqual(expect.arrayContaining(['0', '100', '20', '50', '90']));
+    expect(JSON.stringify(appNode.offers)).toContain('GPT-6 Luna');
+    expect(JSON.stringify(appNode.offers)).toContain('+100 clientes');
+  });
+});

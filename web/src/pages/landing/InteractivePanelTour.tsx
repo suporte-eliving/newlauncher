@@ -3,19 +3,23 @@ import {
   ArrowRight,
   BellRinging,
   Broom,
+  Camera,
   CheckCircle,
   Desktop,
   FileZip,
   Lightning,
   LockKeyOpen,
+  MagicWand,
+  Microphone,
   QrCode,
   ShieldCheck,
+  Sparkle,
   Television,
   UploadSimple,
   Users,
 } from './icons';
 
-type TourTab = 'customers' | 'pix' | 'apk' | 'gallery';
+type TourTab = 'customers' | 'ai' | 'pix' | 'apk' | 'gallery';
 
 interface DemoCustomer {
   id: string;
@@ -33,6 +37,14 @@ interface DemoDevice {
   freedMb: number;
 }
 
+interface DemoAiDraft {
+  id: string;
+  name: string;
+  phone: string;
+  dueDay: string;
+  price: string;
+}
+
 const INITIAL_CUSTOMERS: DemoCustomer[] = [
   { id: 'c1', name: 'Roberto Alves', dueDay: 'Dia 10', pixAmount: 'R$ 35,01', status: 'ok' },
   { id: 'c2', name: 'Cláudia Mendes', dueDay: 'Dia 15', pixAmount: 'R$ 35,02', status: 'due_today' },
@@ -45,43 +57,64 @@ const INITIAL_DEVICES: DemoDevice[] = [
   { id: 'd3', name: 'MXQ Comércio', status: 'locked', cleaned: false, freedMb: 215 },
 ];
 
+const AI_PHOTO_DRAFTS: DemoAiDraft[] = [
+  { id: 'ai1', name: 'Ana Paula Ferreira', phone: '(11) 98421-3301', dueDay: 'Dia 10', price: 'R$ 35,00' },
+  { id: 'ai2', name: 'Carlos Eduardo Lima', phone: '(21) 99104-8820', dueDay: 'Dia 15', price: 'R$ 40,00' },
+  { id: 'ai3', name: 'Juliana Rocha Santos', phone: '(31) 98765-4412', dueDay: 'Dia 20', price: 'R$ 35,00' },
+  { id: 'ai4', name: 'Paulo Henrique Costa', phone: '(41) 99612-7704', dueDay: 'Dia 05', price: 'R$ 35,00' },
+  { id: 'ai5', name: 'Sônia Maria Oliveira', phone: '(51) 98211-0098', dueDay: 'Dia 25', price: 'R$ 45,00' },
+];
+
+const AI_VOICE_DRAFTS: DemoAiDraft[] = [
+  { id: 'aiv1', name: 'Ricardo Nogueira', phone: '(11) 97744-5520', dueDay: 'Dia 12', price: 'R$ 35,00' },
+];
+
 const TAB_VALUE_COPY: Record<
   TourTab,
   { kicker: string; title: string; bullets: string[] }
 > = {
   customers: {
     kicker: 'Gestão simplificada',
-    title: 'Controle mensalidades, centavos PIX e travamento sem planilhas',
+    title: 'Controle até 100 clientes na entrada fixa de R$ 100 e expanda sob demanda',
     bullets: [
       'Cada cliente recebe um valor PIX único (ex.: R$ 35,01, R$ 35,02) exibido na TV.',
       'Confirme o pagamento em 1 clique para renovar +1 mês e destravar a caixinha na hora.',
-      'Cadastro leve com dados sensíveis opcionais protegidos por AES-256-GCM.',
+      'Precisou crescer? Adicione +100 clientes por +R$ 50 (200, 300, 400+) mantendo tudo no mesmo painel.',
+    ],
+  },
+  ai: {
+    kicker: 'IA GPT-6 Luna • Foto em lote & Voz',
+    title: 'Cadastre 5 a 20 clientes por foto de caderno, WhatsApp, planilha ou falando no microfone',
+    bullets: [
+      'Teste Grátis 2h inclui até 3 cadastros degustação na IA (foto ou voz) sem cartão.',
+      'Ao ativar a Entrada Fixa de R$ 100, você ganha 7 dias grátis de IA GPT-6 Luna 100% liberados.',
+      'Revisão 100% editável antes de salvar no painel — após os 7 dias, opcional por R$ 50/mês via PIX.',
     ],
   },
   pix: {
-    kicker: 'Zero taxa de gateway',
+    kicker: '1ª configuração grátis + zero taxa',
     title: 'Receba no seu banco e deixe o painel renovar o cliente sozinho',
     bullets: [
-      'Funciona com Nubank, Inter, Itaú, Caixa, PicPay, Mercado Pago e qualquer banco brasileiro.',
-      'O valor cai 100% na sua conta PIX com taxa R$ 0,00 — sem intermediário nem retenção.',
-      'Notificações do celular fazem match automático por centavos e disparam o desbloqueio.',
+      '1ª configuração de PIX na tela e baixa automática inclusa na Entrada Fixa de R$ 100.',
+      'Funciona com Nubank, Inter, Itaú, Caixa, PicPay, Mercado Pago e qualquer banco com taxa R$ 0,00.',
+      'Notificações do celular fazem match automático por centavos e destravam a TV sozinho.',
     ],
   },
   apk: {
-    kicker: 'Feito para quem não é técnico',
+    kicker: '1º upload grátis + prévia 16:9 ilimitada',
     title: 'Arraste o arquivo APK e o painel lê pacote, versão e SHA-256 sozinho',
     bullets: [
-      'Chega de digitar nome de pacote Android manualmente ou errar assinatura.',
-      'Validação automática bloqueia apps protegidos (Netflix, YouTube, Prime) de entrar na VPN.',
-      'Publique atualizações para todas as TVs ou apenas um cliente em segundos.',
+      '1 configuração/upload gratuito de App/APK incluído na 1ª Montagem Completa Grátis.',
+      'Validação automática bloqueia os 37 apps protegidos (Netflix, YouTube, Prime) de entrar na VPN.',
+      'Trocas futuras sob demanda só cobram ao publicar: R$ 20 avulsa, 3 por R$ 50 ou 6 por R$ 90.',
     ],
   },
   gallery: {
-    kicker: 'Controle remoto real',
-    title: 'Veja cada TV Box em tempo real e execute comandos assinados em 1 clique',
+    kicker: 'Incluso na base sem custo extra',
+    title: 'Mensagens na TV, Trava Remota e Limpador On-Device em 1 clique',
     bullets: [
-      'Saiba quais caixinhas estão Online, Assistindo TV ou Travadas com espaço livre visível.',
-      'Dispare Limpar TV (anti-brick) ou Destravar sem precisar ir na casa do cliente.',
+      'Veja quais TV Boxes estão Online, Assistindo TV ou Travadas com visual Cinema 4K.',
+      'Dispare Limpar TV (anti-brick), Mensagem com QR ou Destravar sem pagar nada a mais por isso.',
       'Todos os 16 comandos remotos usam assinatura HMAC-SHA256 isolada por aparelho.',
     ],
   },
@@ -98,6 +131,11 @@ export const InteractivePanelTour: React.FC = memo(() => {
   const [extraPixCount, setExtraPixCount] = useState<number>(0);
   const [apkExtracted, setApkExtracted] = useState<boolean>(false);
   const [devices, setDevices] = useState<DemoDevice[]>(INITIAL_DEVICES);
+
+  // Estado interativo da nova aba Cadastro IA GPT-6 Luna
+  const [aiInputMode, setAiInputMode] = useState<'photo' | 'voice'>('photo');
+  const [aiDrafts, setAiDrafts] = useState<DemoAiDraft[]>([]);
+  const [aiSavedCount, setAiSavedCount] = useState<number | null>(null);
 
   const handleConfirmCustomerPix = (id: string) => {
     setCustomers((prev) =>
@@ -122,6 +160,19 @@ export const InteractivePanelTour: React.FC = memo(() => {
     );
   };
 
+  const handleRunAiExtract = () => {
+    setAiSavedCount(null);
+    setAiDrafts(aiInputMode === 'photo' ? AI_PHOTO_DRAFTS.map((item) => ({ ...item })) : AI_VOICE_DRAFTS.map((item) => ({ ...item })));
+  };
+
+  const handleEditDraftName = (id: string, nextName: string) => {
+    setAiDrafts((prev) => prev.map((item) => (item.id === id ? { ...item, name: nextName } : item)));
+  };
+
+  const handleConfirmAiSave = () => {
+    setAiSavedCount(aiDrafts.length);
+  };
+
   const rightCopy = TAB_VALUE_COPY[activeTab];
 
   return (
@@ -133,10 +184,10 @@ export const InteractivePanelTour: React.FC = memo(() => {
             Tour interativo ao vivo
           </span>
           <h2 id="painel-titulo" className="nl-site-h2">
-            Veja o Painel do Revendedor por dentro antes mesmo de criar conta
+            Veja o Painel do Revendedor v4.0 por dentro antes mesmo de criar conta
           </h2>
           <p className="nl-site-sub">
-            Clique nas abas e teste os botões reais de cobrança PIX, extração de APK e controle remoto de TVs.
+            Clique nas abas e teste cobrança PIX, Cadastro por IA GPT-6 Luna (foto em lote e voz), extração de APK e controle remoto de TVs.
           </p>
         </div>
 
@@ -149,7 +200,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                 <span className="nl-site-tour-dot" />
               </span>
               <span className="nl-site-mono" style={{ fontSize: '0.76rem', color: 'var(--nls-text-muted)' }}>
-                NewLauncher Partner • Tenant Isolado
+                NewLauncher Partner v4.0 • Tenant Isolado
               </span>
             </div>
 
@@ -163,6 +214,16 @@ export const InteractivePanelTour: React.FC = memo(() => {
               >
                 <Users size={14} weight="bold" aria-hidden="true" />
                 Clientes &amp; Mensalidades
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'ai'}
+                className="nl-site-sim-tab"
+                onClick={() => setActiveTab('ai')}
+              >
+                <Sparkle size={14} weight="bold" aria-hidden="true" />
+                Cadastro IA (GPT-6 Luna)
               </button>
               <button
                 type="button"
@@ -207,7 +268,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                       Clientes &amp; Mensalidades (3 ativos de 100)
                     </strong>
                     <span className="nl-site-mono" style={{ fontSize: '0.72rem', color: '#6ee7b7' }}>
-                      Plano Fixo R$ 100/mês
+                      Entrada Fixa R$ 100 • 1ª Montagem Grátis
                     </span>
                   </div>
 
@@ -283,6 +344,122 @@ export const InteractivePanelTour: React.FC = memo(() => {
                     );
                   })}
                 </>
+              ) : null}
+
+              {activeTab === 'ai' ? (
+                <div data-testid="tour-ai-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                    <strong style={{ fontFamily: 'var(--nls-font-display)', fontSize: '0.96rem' }}>
+                      Cadastro Inteligente — IA GPT-6 Luna
+                    </strong>
+                    <span className="nl-site-mono" style={{ fontSize: '0.72rem', color: '#6ee7b7' }}>
+                      7 dias grátis • depois R$ 50/mês
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="nl-site-sim-state-btn"
+                      aria-pressed={aiInputMode === 'photo'}
+                      onClick={() => {
+                        setAiInputMode('photo');
+                        setAiDrafts([]);
+                        setAiSavedCount(null);
+                      }}
+                    >
+                      <Camera size={13} weight="bold" aria-hidden="true" />
+                      Foto em Lote (Caderno / WhatsApp / Planilha)
+                    </button>
+                    <button
+                      type="button"
+                      className="nl-site-sim-state-btn"
+                      aria-pressed={aiInputMode === 'voice'}
+                      onClick={() => {
+                        setAiInputMode('voice');
+                        setAiDrafts([]);
+                        setAiSavedCount(null);
+                      }}
+                    >
+                      <Microphone size={13} weight="bold" aria-hidden="true" />
+                      Cadastro por Voz
+                    </button>
+                  </div>
+
+                  <div
+                    className="nl-site-tour-row"
+                    style={{
+                      flexDirection: 'column',
+                      alignItems: 'stretch',
+                      gap: 10,
+                      borderStyle: 'dashed',
+                      borderColor: aiDrafts.length > 0 ? 'rgba(16, 185, 129, 0.55)' : 'rgba(255, 255, 255, 0.18)',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.8rem', color: '#d1d5db' }}>
+                      {aiInputMode === 'photo'
+                        ? 'Envie foto de caderno manuscrito, print do WhatsApp ou planilha (5 a 20 clientes em lote) e revise cada linha antes de salvar.'
+                        : 'Dite naturalmente: "Cadastrar Ricardo Nogueira, telefone 11 97744-5520, vence dia 12, plano 35 reais".'}
+                    </div>
+
+                    <button
+                      type="button"
+                      className="nl-site-btn nl-site-btn-primary"
+                      style={{ alignSelf: 'flex-start', minHeight: 38, padding: '0 16px', fontSize: '0.82rem' }}
+                      onClick={handleRunAiExtract}
+                    >
+                      <MagicWand size={15} weight="bold" aria-hidden="true" />
+                      {aiInputMode === 'photo'
+                        ? 'Simular Leitura de Foto (5 clientes)'
+                        : 'Simular Transcrição de Voz'}
+                    </button>
+                  </div>
+
+                  {aiDrafts.length > 0 ? (
+                    <div data-testid="tour-ai-review-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#6ee7b7' }}>
+                        Revisão editável antes de salvar ({aiDrafts.length} {aiDrafts.length === 1 ? 'cliente' : 'clientes'}):
+                      </div>
+                      {aiDrafts.map((draft) => (
+                        <div key={draft.id} className="nl-site-tour-row" style={{ gap: 8 }}>
+                          <input
+                            type="text"
+                            aria-label={`Editar nome do cliente ${draft.id}`}
+                            value={draft.name}
+                            onChange={(e) => handleEditDraftName(draft.id, e.target.value)}
+                            className="nl-site-input"
+                            style={{ minHeight: 34, padding: '0 10px', fontSize: '0.8rem', flex: '1 1 160px' }}
+                          />
+                          <span className="nl-site-mono" style={{ fontSize: '0.73rem', color: '#d1d5db' }}>
+                            {draft.phone} · {draft.dueDay} · {draft.price}
+                          </span>
+                        </div>
+                      ))}
+
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="nl-site-btn nl-site-btn-primary"
+                          style={{ minHeight: 36, padding: '0 14px', fontSize: '0.78rem' }}
+                          onClick={handleConfirmAiSave}
+                        >
+                          <CheckCircle size={14} weight="bold" aria-hidden="true" />
+                          Confirmar e Salvar no Painel
+                        </button>
+
+                        {aiSavedCount !== null ? (
+                          <span
+                            role="status"
+                            data-testid="tour-ai-saved-status"
+                            style={{ fontSize: '0.76rem', fontWeight: 700, color: '#6ee7b7' }}
+                          >
+                            {aiSavedCount} {aiSavedCount === 1 ? 'cliente salvo' : 'clientes salvos'} com sucesso
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
               ) : null}
 
               {activeTab === 'pix' ? (
@@ -394,7 +571,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                       </div>
                     ) : (
                       <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--nls-text-muted)' }}>
-                        Arraste seu aplicativo de TV aqui. O servidor lê o manifesto Android, ABIs e hash SHA-256 automaticamente — sem digitar pacote manual.
+                        Arraste seu aplicativo de TV aqui. O servidor lê o manifesto Android, ABIs e hash SHA-256 automaticamente — 1º upload grátis incluso na entrada fixa.
                       </p>
                     )}
 
@@ -439,7 +616,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                           <span className="nl-site-mono" style={{ fontSize: '0.72rem', color: device.cleaned ? '#6ee7b7' : 'var(--nls-text-muted)' }}>
                             {device.cleaned
                               ? `TV Limpa • ${device.freedMb} MB liberados • Protegida`
-                              : 'Android TV • Smart VPN pronta'}
+                              : 'Android TV Cinema 4K • Smart VPN pronta'}
                           </span>
                         </div>
 

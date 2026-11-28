@@ -50,16 +50,17 @@ CREATE TABLE IF NOT EXISTS reseller_profiles (
 );
 
 CREATE TABLE IF NOT EXISTS customers (
-    id          TEXT PRIMARY KEY,
-    tenant_id   TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
-    name        TEXT NOT NULL,
-    phone       TEXT,
-    email       TEXT,
-    notes       TEXT,
-    status      TEXT NOT NULL DEFAULT 'ACTIVE'
-                CHECK (status IN ('ACTIVE', 'SUSPENDED', 'ARCHIVED')),
-    created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
+    id                 TEXT PRIMARY KEY,
+    tenant_id          TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+    name               TEXT NOT NULL,
+    phone              TEXT,
+    email              TEXT,
+    notes              TEXT,
+    quick_install_code TEXT,
+    status             TEXT NOT NULL DEFAULT 'ACTIVE'
+                       CHECK (status IN ('ACTIVE', 'SUSPENDED', 'ARCHIVED')),
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS devices (

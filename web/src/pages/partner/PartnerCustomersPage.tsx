@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Link2,
   Lock,
   Megaphone,
   MessageSquare,
@@ -25,7 +26,9 @@ import {
   suggestUpgradeItemFromError,
 } from '../../api/client';
 import { AiCustomerImportModal } from '../../components/AiCustomerImportModal';
+import { CustomerQuickLinkModal } from '../../components/CustomerQuickLinkModal';
 import { EnrollmentActivationModal } from '../../components/EnrollmentActivationModal';
+import { HelpGuideButton } from '../../components/HelpGuideModal';
 import { emitQuotasUpdated, QUOTAS_UPDATED_EVENT } from '../../components/PartnerQuotaBar';
 import { UpgradePixModal } from '../../components/UpgradePixModal';
 import {
@@ -82,6 +85,13 @@ function getDueBadge(c: CustomerItem): { label: string; tone: BadgeTone } {
   return { label: `Em dia • ${dayLabel}`, tone: 'success' };
 }
 
+function getCustomerQuickLink(c: CustomerItem): { code: string; url: string } | null {
+  const code = (c.quick_install_code || '').trim();
+  if (!code) return null;
+  const url = (c.quick_install_url || '').trim() || `https://nossacidade.site/${code}`;
+  return { code, url };
+}
+
 export const PartnerCustomersPage: React.FC = () => {
   const [customers, setCustomers] = useState<CustomerItem[]>([]);
   const [plan, setPlan] = useState<PlanSummary | null>(null);
@@ -91,6 +101,14 @@ export const PartnerCustomersPage: React.FC = () => {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [tokenInfo, setTokenInfo] = useState<EnrollmentTokenResponse | null>(null);
   const [tokenCustomerName, setTokenCustomerName] = useState<string | null>(null);
+  const [quickLinkTarget, setQuickLinkTarget] = useState<{
+    customerId: string;
+    customerName: string;
+    customerPhone?: string | null;
+    quickInstallCode: string;
+    quickInstallUrl: string;
+    isNewlyCreated?: boolean;
+  } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   // Cadastro Inteligente por IA GPT-6 Luna + Modal PIX Upgrade
@@ -246,10 +264,23 @@ export const PartnerCustomersPage: React.FC = () => {
     try {
       if (editingCustomer) {
         await apiClient.updatePartnerCustomer(editingCustomer.id, payload);
-        setFeedback(`Cliente "${payload.name}" atualizado com dados protegidos em AES-256.`);
+        setFeedback(`Cliente "${payload.name}" atualizado com sucesso.`);
       } else {
-        await apiClient.createPartnerCustomer(payload);
-        setFeedback(`Cliente "${payload.name}" cadastrado com vencimento recorrente pronto!`);
+        const created = await apiClient.createPartnerCustomer(payload);
+        setFeedback(`Cliente "${payload.name}" cadastrado com sucesso!`);
+        const quickCode = (created?.quick_install_code || '').trim();
+        if (quickCode) {
+          const quickUrl =
+            (created.quick_install_url || '').trim() || `https://nossacidade.site/${quickCode}`;
+          setQuickLinkTarget({
+            customerId: created.id,
+            customerName: created.name || payload.name,
+            customerPhone: created.phone ?? payload.phone ?? null,
+            quickInstallCode: quickCode,
+            quickInstallUrl: quickUrl,
+            isNewlyCreated: true,
+          });
+        }
       }
       setFormOpen(false);
       emitQuotasUpdated();
@@ -398,8 +429,8 @@ export const PartnerCustomersPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        title="Clientes & Mensalidades"
-        subtitle="Tudo semi-preenchido e opcional: vencimento recorrente, dados protegidos AES-256, confirmação PIX (+1 mês), mensagem na TV e trava remota."
+        title="Meus Clientes"
+        subtitle="Cadastre seu cliente e receba na hora o link curto nossacidade.site/CODIGO para enviar no WhatsApp."
         actions={
           <>
             {plan && (plan.is_trial || plan.billing_mode === 'TRIAL') ? (
@@ -407,6 +438,32 @@ export const PartnerCustomersPage: React.FC = () => {
                 {plan.active_clients_count}/{plan.max_clients} clientes (Teste 2h)
               </StatusBadge>
             ) : null}
+            <HelpGuideButton
+              buttonLabel="Como instalar no cliente?"
+              title="Como o cliente instala a TV em 3 passos simples"
+              subtitle="Sem técnico na casa do cliente e sem computador — basta enviar o link no WhatsApp."
+              imageSrc="/guides/guide-step3-tvbox-install.jpg"
+              imageAlt="Passo a passo para o cliente instalar o NewLauncher na TV Box"
+              testId="customers-help-guide-btn"
+              steps={[
+                {
+                  title: 'Cadastre o cliente aqui',
+                  description:
+                    'Clique em Novo Cliente e informe o nome (e o WhatsApp se quiser). Na mesma hora abre o link curto nossacidade.site/CODIGO.',
+                },
+                {
+                  title: 'Envie no WhatsApp do cliente',
+                  description:
+                    'Clique no botão verde Enviar no WhatsApp. A mensagem já vai escrita em palavras simples para qualquer pessoa entender.',
+                },
+                {
+                  title: 'O cliente abre na TV Box e pronto',
+                  description:
+                    'Ele digita o link na TV Box, baixa o NewLauncher, coloca os 6 números do código e clica em TV para baixar seus canais sozinho.',
+                },
+              ]}
+              tip="Você pode abrir o link de qualquer cliente novamente clicando em Link do Cliente na lista abaixo."
+            />
             <button
               type="button"
               className="nl-btn nl-btn-secondary"
@@ -483,6 +540,25 @@ export const PartnerCustomersPage: React.FC = () => {
         </div>
       ) : null}
 
+      <CustomerQuickLinkModal
+        open={Boolean(quickLinkTarget)}
+        onClose={() => setQuickLinkTarget(null)}
+        customerName={quickLinkTarget?.customerName ?? ''}
+        customerPhone={quickLinkTarget?.customerPhone ?? null}
+        quickInstallCode={quickLinkTarget?.quickInstallCode ?? ''}
+        quickInstallUrl={quickLinkTarget?.quickInstallUrl ?? ''}
+        isNewlyCreated={quickLinkTarget?.isNewlyCreated}
+        onOpenAdvancedToken={
+          quickLinkTarget
+            ? () => {
+                const targetId = quickLinkTarget.customerId;
+                setQuickLinkTarget(null);
+                void handleGenerateToken(targetId);
+              }
+            : undefined
+        }
+      />
+
       <EnrollmentActivationModal
         open={Boolean(tokenInfo)}
         tokenInfo={tokenInfo}
@@ -514,9 +590,9 @@ export const PartnerCustomersPage: React.FC = () => {
             <table className="nl-table">
               <thead>
                 <tr>
-                  <th>Cliente / WhatsApp</th>
+                  <th>Cliente / Link Rápido</th>
                   <th>Vencimento & Valor</th>
-                  <th>TV Box / Acesso AES-256</th>
+                  <th>TV Box / Login do App</th>
                   <th>Ações Rápidas</th>
                 </tr>
               </thead>
@@ -526,13 +602,47 @@ export const PartnerCustomersPage: React.FC = () => {
                   const primaryDevice = c.devices?.[0] ?? null;
                   const isLocked = Boolean(primaryDevice?.launcher_locked);
                   const revealed = Boolean(revealedPasswordIds[c.id]);
+                  const quickLink = getCustomerQuickLink(c);
 
                   return (
                     <tr key={c.id}>
                       <td>
                         <div style={{ fontWeight: 600 }}>{c.name}</div>
                         <div className="nl-helper">{c.phone || c.email || 'Sem telefone'}</div>
-                        {c.notes ? <div className="nl-helper">{c.notes}</div> : null}
+                        {quickLink ? (
+                          <button
+                            type="button"
+                            data-testid={`customer-quick-link-pill-${c.id}`}
+                            onClick={() =>
+                              setQuickLinkTarget({
+                                customerId: c.id,
+                                customerName: c.name,
+                                customerPhone: c.phone ?? null,
+                                quickInstallCode: quickLink.code,
+                                quickInstallUrl: quickLink.url,
+                                isNewlyCreated: false,
+                              })
+                            }
+                            style={{
+                              marginTop: 6,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              padding: '3px 9px',
+                              borderRadius: 999,
+                              border: '1px solid rgba(16, 185, 129, 0.45)',
+                              background: 'rgba(16, 185, 129, 0.14)',
+                              color: '#6ee7b7',
+                              fontSize: 12,
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <Link2 size={11} aria-hidden="true" />
+                            <span className="nl-mono">nossacidade.site/{quickLink.code}</span>
+                          </button>
+                        ) : null}
+                        {c.notes ? <div className="nl-helper" style={{ marginTop: 4 }}>{c.notes}</div> : null}
                       </td>
                       <td>
                         <div className="nl-row" style={{ gap: 6 }}>
@@ -566,7 +676,7 @@ export const PartnerCustomersPage: React.FC = () => {
                           )}
                           {c.tv_username || c.has_protected_data ? (
                             <StatusBadge tone="primary">
-                              <Shield size={11} aria-hidden="true" /> AES-256
+                              <Shield size={11} aria-hidden="true" /> Protegido
                             </StatusBadge>
                           ) : null}
                         </div>
@@ -604,6 +714,26 @@ export const PartnerCustomersPage: React.FC = () => {
                       </td>
                       <td>
                         <div className="nl-row" style={{ gap: 6 }}>
+                          {quickLink ? (
+                            <button
+                              type="button"
+                              className="nl-btn nl-btn-sm nl-btn-primary"
+                              data-testid={`customer-quick-link-btn-${c.id}`}
+                              onClick={() =>
+                                setQuickLinkTarget({
+                                  customerId: c.id,
+                                  customerName: c.name,
+                                  customerPhone: c.phone ?? null,
+                                  quickInstallCode: quickLink.code,
+                                  quickInstallUrl: quickLink.url,
+                                  isNewlyCreated: false,
+                                })
+                              }
+                            >
+                              <Link2 size={13} aria-hidden="true" /> Link do Cliente
+                            </button>
+                          ) : null}
+
                           <button
                             type="button"
                             className="nl-btn nl-btn-sm nl-btn-success"
@@ -668,7 +798,7 @@ export const PartnerCustomersPage: React.FC = () => {
                             className="nl-btn nl-btn-sm nl-btn-secondary"
                             onClick={() => void handleGenerateToken(c.id)}
                           >
-                            <KeyRound size={13} aria-hidden="true" /> Token
+                            <KeyRound size={13} aria-hidden="true" /> Código / Token
                           </button>
 
                           <button
@@ -720,7 +850,7 @@ export const PartnerCustomersPage: React.FC = () => {
           </section>
 
           <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <h3 style={{ margin: 0, fontSize: 14.5 }}>2. Vencimento Recorrente (Opcional — já pré-preenchido)</h3>
+            <h3 style={{ margin: 0, fontSize: 14.5 }}>2. Mensalidade (já pré-preenchido)</h3>
             <div className="nl-grid-2">
               <div className="nl-field">
                 <label htmlFor="c-due-day" className="nl-label">Dia de vencimento todo mês (1 a 28)</label>
@@ -764,15 +894,15 @@ export const PartnerCustomersPage: React.FC = () => {
 
           <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <h3 style={{ margin: 0, fontSize: 14.5 }}>
-              3. Dados Protegidos & Acesso do Cliente (Opcional — Criptografado AES-256)
+              3. Login do App de TV (Opcional)
             </h3>
             <div className="nl-grid-3">
               <div className="nl-field">
-                <label htmlFor="c-tv-user" className="nl-label">Usuário do cliente (TV)</label>
+                <label htmlFor="c-tv-user" className="nl-label">Usuário do app de TV</label>
                 <input id="c-tv-user" className="nl-input" placeholder="Ex.: joao123" value={tvUsername} onChange={(e) => setTvUsername(e.target.value)} />
               </div>
               <div className="nl-field">
-                <label htmlFor="c-tv-pass" className="nl-label">Senha do cliente (AES-256)</label>
+                <label htmlFor="c-tv-pass" className="nl-label">Senha do app de TV</label>
                 <div className="nl-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
                   <input
                     id="c-tv-pass"

@@ -43,7 +43,12 @@
     <string name="dock_wifi">Wi-Fi</string>
     <string name="dock_settings">Configurações</string>
 
-    <string name="activate_modal_title">Ativar no Painel</string>
+    <string name="activate_modal_title">Ativar sua TV</string>
+    <string name="activate_modal_badge">ATIVAÇÃO RÁPIDA</string>
+    <string name="activate_modal_instruction">Digite o código de 6 números que você recebeu no WhatsApp (ex.: 482915)</string>
+    <string name="activate_code_label">Código da TV</string>
+    <string name="activate_advanced_show">Configuração avançada</string>
+    <string name="activate_advanced_hide">Ocultar configuração avançada</string>
     <string name="activate_action_now">Ativar TV Agora</string>
 
     <string name="update_modal_title">Uma atualização está disponível.</string>

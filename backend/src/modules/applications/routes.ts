@@ -1,4 +1,4 @@
-import { asBool, nowIso, parseJsonSafe } from '../../db/types.js';
+import { asBool, nowIso, parseJsonSafe, type DbExecutor } from '../../db/types.js';
 import { analyzeApkBuffer, parseApkBinary } from '../../shared/apk-analyzer.js';
 import { recordAuditLog } from '../../shared/audit.js';
 import type { AppContext } from '../../shared/context.js';
@@ -84,6 +84,22 @@ function formatVersionForApi(
     download_url: signed.url,
     signed_download_expires_at: signed.expiresAt,
   };
+}
+
+async function autoLinkDefaultTvAppIfUnset(
+  tx: DbExecutor,
+  tenantId: string,
+  packageName: string,
+  now: string,
+): Promise<boolean> {
+  const res = await tx.execute(
+    `UPDATE launcher_profiles
+     SET tv_app_package = ?, updated_at = ?
+     WHERE tenant_id = ? AND scope = 'TENANT_DEFAULT' AND is_active = ?
+       AND (tv_app_package IS NULL OR TRIM(tv_app_package) = '' OR LOWER(TRIM(tv_app_package)) = 'com.global.unitviptv')`,
+    [packageName, now, tenantId, true],
+  );
+  return res.changes > 0;
 }
 
 export function registerApplicationRoutes(router: MiniRouter, app: AppContext): void {
@@ -342,6 +358,7 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       id: string;
       name: string;
       package_name: string;
+      category: string;
       default_vpn_eligible: unknown;
     }>(app.db, 'applications', appId, partner, ctx.ip, 'Aplicativo não encontrado.');
 
@@ -434,6 +451,11 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
           now,
         ],
       );
+
+      // [v4.1] Auto-vincula o app de TV ao launcher padrão (custo 0 de cota!) quando ainda estiver vazio ou no padrão UniTV
+      if (String(appRow.category ?? '').toUpperCase() === 'COMMERCIAL_TV') {
+        await autoLinkDefaultTvAppIfUnset(tx, partner.tenantId, appRow.package_name, now);
+      }
 
       return consumption;
     });
@@ -914,9 +936,13 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
 
     const displayName = optionalString(ctx.body, 'name') ?? (baseCleanName || extractedPackage);
     const vpnEligible = optionalBoolean(ctx.body, 'vpn_eligible') ?? false;
-    const setAsDefaultTv = optionalBoolean(ctx.body, 'set_as_default_tv') ?? false;
+    const setAsDefaultTvRaw = optionalBoolean(ctx.body, 'set_as_default_tv');
+    const setAsDefaultTv = setAsDefaultTvRaw ?? false;
     const changelog = optionalString(ctx.body, 'changelog');
     const category = (optionalString(ctx.body, 'category') ?? 'COMMERCIAL_TV').toUpperCase();
+    const effectiveCategory = ['COMMERCIAL_TV', 'LAUNCHER', 'UTILITY'].includes(category)
+      ? category
+      : 'COMMERCIAL_TV';
     const hasDiagnosticEndpointsInput = Object.prototype.hasOwnProperty.call(
       ctx.body,
       'diagnostic_endpoints',
@@ -1092,6 +1118,14 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
            WHERE tenant_id = ? AND scope = 'TENANT_DEFAULT' AND is_active = ?`,
           [extractedPackage, now, scope.tenantId, true],
         );
+      } else if (
+        !scope.isMaster &&
+        scope.tenantId &&
+        setAsDefaultTvRaw !== false &&
+        effectiveCategory === 'COMMERCIAL_TV'
+      ) {
+        // [v4.1] Auto-vincula ao launcher padrão (custo 0!) quando ainda não houver app de TV configurado
+        await autoLinkDefaultTvAppIfUnset(tx, scope.tenantId, extractedPackage, now);
       }
 
       return {

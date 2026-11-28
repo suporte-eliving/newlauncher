@@ -38,27 +38,44 @@ import com.newlauncher.tv.system.SystemSettingsNavigator
 import java.util.concurrent.Executors
 
 /**
- * Modal de atualização extremamente simples (Seção 22):
- * "Uma atualização está disponível." + [Atualizar agora] e [Mais tarde].
+ * Modal simples de atualização ou primeira instalação do aplicativo de TV (Seção 22 / v4.1):
+ * - Atualização: "Uma atualização está disponível." + [Atualizar agora] e [Mais tarde].
+ * - Primeira instalação (`isFirstInstall = true`): "Instalar <App>" + [Baixar e Instalar Agora].
  */
 class UpdateAvailableDialog(
     context: Context,
     private val update: AvailableUpdate,
-    private val downloader: DirectApkDownloader
+    private val downloader: DirectApkDownloader,
+    private val isFirstInstall: Boolean = false,
+    private val appDisplayName: String = "",
+    private val onInstallerLaunched: (() -> Unit)? = null,
+    private val onCancelled: (() -> Unit)? = null
 ) : Dialog(context, R.style.Theme_NewLauncherDialog) {
 
     private val binding = DialogUpdateAvailableBinding.inflate(LayoutInflater.from(context))
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
+    private var installerLaunched = false
 
     init {
         setContentView(binding.root)
         setCancelable(true)
         setCanceledOnTouchOutside(true)
 
-        binding.tvUpdateTitle.text = context.getString(R.string.update_modal_title)
-        binding.tvUpdateDetails.text =
-            "Nova versão ${update.versionName} (${update.packageName}).\nO download é feito diretamente e verificado com SHA-256 antes da instalação."
+        if (isFirstInstall) {
+            val friendlyName = appDisplayName.trim().ifBlank { "Aplicativo de TV" }
+            binding.tvUpdateTitle.text = "Instalar $friendlyName"
+            binding.tvUpdateDetails.text =
+                "Seu aplicativo de TV ainda não está instalado nesta TV Box. Aperte OK em Baixar e Instalar — leva só alguns segundos!"
+            binding.btnUpdateNow.text = "Baixar e Instalar Agora"
+            binding.btnUpdateLater.text = context.getString(R.string.update_later)
+        } else {
+            binding.tvUpdateTitle.text = context.getString(R.string.update_modal_title)
+            binding.tvUpdateDetails.text =
+                "Nova versão ${update.versionName} (${update.packageName}).\nO download é feito diretamente e verificado com SHA-256 antes da instalação."
+            binding.btnUpdateNow.text = context.getString(R.string.update_now)
+            binding.btnUpdateLater.text = context.getString(R.string.update_later)
+        }
 
         binding.btnUpdateLater.setOnClickListener { dismiss() }
         binding.btnUpdateNow.setOnClickListener { startDownload() }
@@ -66,7 +83,12 @@ class UpdateAvailableDialog(
         FocusHelper.attachFocusScale(binding.btnUpdateLater, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
         FocusHelper.attachPressFeedback(binding.btnUpdateNow)
         FocusHelper.attachPressFeedback(binding.btnUpdateLater)
-        setOnDismissListener { executor.shutdownNow() }
+        setOnDismissListener {
+            executor.shutdownNow()
+            if (!installerLaunched) {
+                onCancelled?.invoke()
+            }
+        }
 
         binding.root.post {
             FocusHelper.animateDialogEnter(binding.root)
@@ -79,10 +101,17 @@ class UpdateAvailableDialog(
         binding.btnUpdateLater.isEnabled = false
         binding.pbUpdateDownload.visibility = View.VISIBLE
         binding.tvUpdateProgressStatus.visibility = View.VISIBLE
-        binding.tvUpdateProgressStatus.text = "Iniciando download direto…"
+        binding.tvUpdateProgressStatus.text = if (isFirstInstall) {
+            "Baixando seu aplicativo de TV pela rede direta…"
+        } else {
+            "Iniciando download direto…"
+        }
 
         executor.execute {
-            val outcome = downloader.downloadAndVerify(update) { pct, statusText ->
+            val outcome = downloader.downloadAndVerify(
+                update = update,
+                requireSha256 = !isFirstInstall
+            ) { pct, statusText ->
                 mainHandler.post {
                     if (!isShowing) return@post
                     binding.pbUpdateDownload.progress = pct
@@ -95,6 +124,8 @@ class UpdateAvailableDialog(
                     binding.tvUpdateProgressStatus.text = "Abrindo instalador oficial…"
                     val launched = downloader.launchOfficialInstaller(outcome.apkFile)
                     if (launched) {
+                        installerLaunched = true
+                        onInstallerLaunched?.invoke()
                         dismiss()
                     } else {
                         binding.btnUpdateNow.isEnabled = true

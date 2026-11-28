@@ -11,10 +11,10 @@ android {
         applicationId = "com.newlauncher.tv"
         minSdk = 21
         targetSdk = 35
-        versionCode = 30001
-        versionName = "3.0.1"
+        versionCode = 40100
+        versionName = "4.1.0"
 
-        buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://newlauncher.d9v63q.easypanel.host\"")
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://nossacidade.site\"")
         buildConfigField("String", "DEFAULT_TV_PACKAGE", "\"com.global.unitviptv\"")
         buildConfigField("long", "MIN_VALID_EPOCH_MS", "1735689600000L")
     }

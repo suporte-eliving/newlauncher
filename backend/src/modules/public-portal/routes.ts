@@ -2,6 +2,7 @@ import { runWithRlsContext } from '../../db/adapter.js';
 import { asBool, nowIso, parseJsonSafe } from '../../db/types.js';
 import { recordAuditLog } from '../../shared/audit.js';
 import type { AppContext } from '../../shared/context.js';
+import { sha256Hex, toEpochMsSafe } from '../../shared/crypto.js';
 import { ConflictError, NotFoundError } from '../../shared/errors.js';
 import { requireString, sendJson, type MiniRouter } from '../../shared/http.js';
 import {
@@ -37,6 +38,17 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
         available: false,
         reason: 'INVALID_LENGTH',
         message: 'Use entre 3 e 48 caracteres (letras minúsculas, números e hífen).',
+      });
+      return;
+    }
+
+    if (/^\d+$/.test(normalized)) {
+      sendJson(ctx.res, 200, {
+        slug: raw,
+        normalized,
+        available: false,
+        reason: 'NUMERIC_SLUG_RESERVED',
+        message: `O endereço '/${normalized}' usa apenas números e é reservado para links rápidos dos clientes.`,
       });
       return;
     }
@@ -78,7 +90,13 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
     app.rateLimiter.check(`public-portal:${ctx.ip}`, 180, 60_000);
     const rawSlug = String(ctx.params.slug ?? '').trim().toLowerCase();
 
-    if (!rawSlug || rawSlug.length < 2 || rawSlug.length > 64 || isReservedTenantSlug(rawSlug)) {
+    if (
+      !rawSlug ||
+      rawSlug.length < 2 ||
+      rawSlug.length > 64 ||
+      /^\d+$/.test(rawSlug) ||
+      isReservedTenantSlug(rawSlug)
+    ) {
       throw new NotFoundError('Página do revendedor não encontrada.', 'RESELLER_SLUG_NOT_FOUND');
     }
 
@@ -230,6 +248,251 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
     }
 
     sendJson(ctx.res, 200, portal);
+  });
+
+  // ===========================================================================
+  // GET /api/v1/public/install/:code — Link Rápido do Cliente `nossacidade.site/CODIGO`
+  // Aceita código numérico de 6 dígitos (customers.quick_install_code) OU short_code XXXX-XXXX
+  // de enrollment_tokens PENDING não expirado. Expõe APENAS dados públicos seguros (ZERO PII!).
+  // ===========================================================================
+  router.get('/api/v1/public/install/:code', async (ctx) => {
+    app.rateLimiter.check(`public-install:${ctx.ip}`, 180, 60_000);
+    const rawCode = String(ctx.params.code ?? '');
+    const normalized = rawCode.trim().replace(/[\s-]+/g, '').toUpperCase();
+
+    if (!normalized || normalized.length < 6 || normalized.length > 16 || !/^[A-Z0-9]+$/.test(normalized)) {
+      throw new NotFoundError('Link de instalação não encontrado.', 'INSTALL_CODE_NOT_FOUND');
+    }
+
+    const installInfo = await runWithRlsContext({ role: 'super_admin', tenantId: null }, async () => {
+      let matchedCode: string | null = null;
+      let customerName: string | null = null;
+      let tenantId: string | null = null;
+      let tenantSlug: string | null = null;
+      let tenantName: string | null = null;
+      let explicitProfileId: string | null = null;
+      let explicitTvAppId: string | null = null;
+
+      // 1. Busca primária por customers.quick_install_code (6 dígitos)
+      const customerMatch = await app.db.queryOne<{
+        customer_name: string;
+        quick_install_code: string;
+        tenant_id: string;
+        tenant_slug: string;
+        tenant_name: string;
+      }>(
+        `SELECT c.name AS customer_name, c.quick_install_code,
+                t.id AS tenant_id, t.slug AS tenant_slug, t.name AS tenant_name
+         FROM customers c
+         JOIN tenants t ON t.id = c.tenant_id
+         WHERE c.quick_install_code = ? AND c.status = 'ACTIVE' AND t.status = 'ACTIVE'
+         LIMIT 1`,
+        [normalized],
+      );
+
+      if (customerMatch) {
+        matchedCode = customerMatch.quick_install_code;
+        customerName = customerMatch.customer_name;
+        tenantId = customerMatch.tenant_id;
+        tenantSlug = customerMatch.tenant_slug;
+        tenantName = customerMatch.tenant_name;
+      } else {
+        // 2. Fallback por short_code de enrollment_tokens PENDING e não expirado
+        const shortHash = sha256Hex(normalized);
+        const tokenMatch = await app.db.queryOne<{
+          expires_at: string | Date;
+          profile_id: string | null;
+          tv_app_id: string | null;
+          customer_name: string;
+          tenant_id: string;
+          tenant_slug: string;
+          tenant_name: string;
+        }>(
+          `SELECT et.expires_at, et.profile_id, et.tv_app_id,
+                  c.name AS customer_name,
+                  t.id AS tenant_id, t.slug AS tenant_slug, t.name AS tenant_name
+           FROM enrollment_tokens et
+           JOIN customers c ON c.id = et.customer_id
+           JOIN tenants t ON t.id = et.tenant_id
+           WHERE et.short_code_hash = ?
+             AND et.status = 'PENDING'
+             AND c.status = 'ACTIVE'
+             AND t.status = 'ACTIVE'
+           LIMIT 1`,
+          [shortHash],
+        );
+
+        if (!tokenMatch || toEpochMsSafe(tokenMatch.expires_at, 0) <= Date.now()) {
+          return null;
+        }
+
+        matchedCode =
+          normalized.length === 8
+            ? `${normalized.slice(0, 4)}-${normalized.slice(4)}`
+            : normalized;
+        customerName = tokenMatch.customer_name;
+        tenantId = tokenMatch.tenant_id;
+        tenantSlug = tokenMatch.tenant_slug;
+        tenantName = tokenMatch.tenant_name;
+        explicitProfileId = tokenMatch.profile_id;
+        explicitTvAppId = tokenMatch.tv_app_id;
+      }
+
+      if (!tenantId || !tenantSlug || !matchedCode) {
+        return null;
+      }
+
+      const resellerProfile = await app.db.queryOne<{
+        brand_name: string | null;
+        support_whatsapp: string | null;
+      }>(
+        'SELECT brand_name, support_whatsapp FROM reseller_profiles WHERE tenant_id = ? LIMIT 1',
+        [tenantId],
+      );
+
+      let launcherProfile: Record<string, unknown> | null = null;
+      if (explicitProfileId) {
+        launcherProfile = await app.db.queryOne<Record<string, unknown>>(
+          'SELECT * FROM launcher_profiles WHERE id = ? AND tenant_id = ? LIMIT 1',
+          [explicitProfileId, tenantId],
+        );
+      }
+      if (!launcherProfile) {
+        launcherProfile = await app.db.queryOne<Record<string, unknown>>(
+          `SELECT * FROM launcher_profiles
+           WHERE tenant_id = ? AND scope = 'TENANT_DEFAULT' AND is_active = ?
+           ORDER BY version DESC LIMIT 1`,
+          [tenantId, true],
+        );
+      }
+
+      let logoUrl: string | null = null;
+      const logoAssetId = launcherProfile?.logo_asset_id;
+      if (typeof logoAssetId === 'string' && logoAssetId) {
+        const asset = await app.db.queryOne<{
+          storage_path: string;
+          filename: string;
+          mime_type: string;
+        }>(
+          'SELECT storage_path, filename, mime_type FROM branding_assets WHERE id = ? AND tenant_id = ?',
+          [logoAssetId, tenantId],
+        );
+        if (asset) {
+          logoUrl = app.storage.createSignedToken(
+            asset.storage_path,
+            asset.filename,
+            asset.mime_type,
+            3600,
+          ).url;
+        }
+      }
+
+      const themeRaw = parseJsonSafe<Record<string, unknown>>(launcherProfile?.theme_json, {});
+      const primaryColor = String(themeRaw.primaryColor ?? themeRaw.primary ?? '#0C5CAB');
+      const accentColor = String(themeRaw.accentColor ?? themeRaw.accent ?? '#10b981');
+      const backgroundColor = String(themeRaw.backgroundColor ?? themeRaw.background ?? '#09090b');
+
+      const displayBrand =
+        (typeof launcherProfile?.display_brand === 'string' &&
+          launcherProfile.display_brand.trim()) ||
+        resellerProfile?.brand_name?.trim() ||
+        tenantName ||
+        'NewLauncher';
+
+      const supportWhatsapp =
+        (typeof themeRaw.support_whatsapp === 'string' && themeRaw.support_whatsapp.trim()) ||
+        (typeof launcherProfile?.support_contact === 'string' &&
+          launcherProfile.support_contact.trim()) ||
+        resellerProfile?.support_whatsapp ||
+        null;
+
+      // Resolve nome do App de TV e se já existe APK ativo publicado pelo revendedor
+      let resolvedTvApp: { id: string; name: string } | null = null;
+      if (explicitTvAppId) {
+        resolvedTvApp = await app.db.queryOne<{ id: string; name: string }>(
+          `SELECT id, name FROM applications
+           WHERE id = ? AND (tenant_id = ? OR tenant_id IS NULL) AND status = 'ACTIVE'
+           LIMIT 1`,
+          [explicitTvAppId, tenantId],
+        );
+      }
+      if (!resolvedTvApp && typeof launcherProfile?.tv_app_package === 'string' && launcherProfile.tv_app_package.trim()) {
+        resolvedTvApp = await app.db.queryOne<{ id: string; name: string }>(
+          `SELECT id, name FROM applications
+           WHERE tenant_id = ? AND LOWER(package_name) = LOWER(?) AND status = 'ACTIVE'
+           ORDER BY updated_at DESC LIMIT 1`,
+          [tenantId, launcherProfile.tv_app_package.trim()],
+        );
+      }
+      if (!resolvedTvApp) {
+        resolvedTvApp = await app.db.queryOne<{ id: string; name: string }>(
+          `SELECT a.id, a.name
+           FROM applications a
+           JOIN application_versions av ON av.application_id = a.id AND av.status = 'ACTIVE'
+           WHERE a.tenant_id = ? AND a.category = 'COMMERCIAL_TV' AND a.status = 'ACTIVE'
+           ORDER BY a.updated_at DESC, av.version_code DESC
+           LIMIT 1`,
+          [tenantId],
+        );
+      }
+      if (!resolvedTvApp) {
+        resolvedTvApp = await app.db.queryOne<{ id: string; name: string }>(
+          `SELECT id, name FROM applications
+           WHERE tenant_id = ? AND category = 'COMMERCIAL_TV' AND status = 'ACTIVE'
+           ORDER BY updated_at DESC LIMIT 1`,
+          [tenantId],
+        );
+      }
+
+      let hasTvAppApk = false;
+      if (resolvedTvApp) {
+        const activeVer = await app.db.queryOne<{ id: string }>(
+          `SELECT id FROM application_versions
+           WHERE application_id = ? AND status = 'ACTIVE'
+           ORDER BY version_code DESC LIMIT 1`,
+          [resolvedTvApp.id],
+        );
+        hasTvAppApk = Boolean(activeVer);
+      }
+
+      const customerFirstName =
+        String(customerName ?? '')
+          .trim()
+          .split(/\s+/)[0] || 'Cliente';
+
+      const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+      const downloadApkUrl =
+        app.config.launcherApkDownloadUrl ??
+        `${basePublicUrl}/downloads/newlauncher-tv-v4.1.0-release.apk`;
+      const versionMatch = downloadApkUrl.match(/v(\d+\.\d+(?:\.\d+)?)/i);
+      const apkVersionName = versionMatch?.[1] ?? '4.1.0';
+
+      return {
+        code: matchedCode,
+        public_url: buildPublicPortalUrl(basePublicUrl, matchedCode),
+        customer_first_name: customerFirstName,
+        reseller_slug: tenantSlug,
+        display_brand: displayBrand,
+        logo_url: logoUrl,
+        support_whatsapp: supportWhatsapp,
+        whatsapp_url: buildWhatsAppUrl(supportWhatsapp),
+        download_apk_url: downloadApkUrl,
+        apk_version_name: apkVersionName,
+        tv_app_name: resolvedTvApp?.name ?? null,
+        has_tv_app_apk: hasTvAppApk,
+        theme: {
+          primaryColor,
+          accentColor,
+          backgroundColor,
+        },
+      };
+    });
+
+    if (!installInfo) {
+      throw new NotFoundError('Link de instalação não encontrado.', 'INSTALL_CODE_NOT_FOUND');
+    }
+
+    sendJson(ctx.res, 200, installInfo);
   });
 
   // ===========================================================================

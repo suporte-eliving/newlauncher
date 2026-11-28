@@ -275,10 +275,10 @@ class CommercialV3Test {
         val longToken = "nl_enroll_0123456789abcdef0123456789abcdef"
         assertEquals(longToken, CommercialV3Parser.normalizeActivationCode(longToken))
 
-        // URL padrão de produção Hostinger
-        assertEquals("https://newlauncher.d9v63q.easypanel.host", com.newlauncher.tv.BuildConfig.DEFAULT_SERVER_URL)
+        // URL padrão de produção (nossacidade.site)
+        assertEquals("https://nossacidade.site", com.newlauncher.tv.BuildConfig.DEFAULT_SERVER_URL)
         assertEquals(
-            "https://newlauncher.d9v63q.easypanel.host",
+            "https://nossacidade.site",
             CommercialV3Parser.normalizeServerUrl("  ", com.newlauncher.tv.BuildConfig.DEFAULT_SERVER_URL)
         )
         assertEquals(

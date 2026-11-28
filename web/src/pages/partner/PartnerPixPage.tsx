@@ -20,6 +20,7 @@ import {
   isUpgradeRequiredError,
   suggestUpgradeItemFromError,
 } from '../../api/client';
+import { HelpGuideButton } from '../../components/HelpGuideModal';
 import { emitQuotasUpdated } from '../../components/PartnerQuotaBar';
 import { QrCodeSvg } from '../../components/QrCodeSvg';
 import { UpgradePixModal } from '../../components/UpgradePixModal';
@@ -45,6 +46,33 @@ import type {
 import { formatDateTime } from '../../utils/format';
 
 const MACRODROID_JSON_BODY = '{"notification_text": "{not_title} {not_text}"}';
+
+const PIX_TUTORIAL_GUIDE = {
+  buttonLabel: 'Ver Tutorial com Imagens',
+  title: 'Como ativar a baixa automática de PIX (sem taxa)',
+  subtitle:
+    'Funciona com Nubank, Inter, Itaú, Caixa, Bradesco, PicPay, Mercado Pago e qualquer banco.',
+  imageSrc: '/guides/guide-pix-auto.jpg',
+  imageAlt: 'Guia ilustrado em 3 passos para ativar a confirmação automática de PIX',
+  steps: [
+    {
+      title: 'Salve sua chave PIX aqui no painel',
+      description:
+        'Informe sua chave PIX abaixo e clique em Salvar. Cada cliente recebe um valor com centavos diferentes (ex.: R$ 35,01) para o painel saber sozinho quem pagou.',
+    },
+    {
+      title: 'Instale o aplicativo MacroDroid grátis no celular',
+      description:
+        'Baixe o MacroDroid na Google Play, escolha avisos do seu banco e cole o Link Secreto e o Texto Pronto desta tela.',
+    },
+    {
+      title: 'Pronto — renova e destrava a TV na hora',
+      description:
+        'Sempre que cair um PIX na sua conta, seu celular avisa o painel automaticamente, renova +1 mês e libera a TV do cliente sozinho!',
+    },
+  ],
+  tip: 'Antes de configurar no celular, use o botão Simular Notificação Agora nesta tela para testar com total segurança.',
+};
 
 function formatBRL(val: number): string {
   return Number(val || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -341,11 +369,14 @@ export const PartnerPixPage: React.FC = () => {
     <>
       <PageHeader
         title="PIX & Pagamentos Recebidos"
-        subtitle="Receba PIX na sua própria conta (taxa zero), identifique quem pagou pelos centavos e dê baixa automática em qualquer banco."
+        subtitle="Receba PIX direto na sua conta (sem taxa), reconheça quem pagou pelos centavos e libere a TV automaticamente."
         actions={
-          <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
-            <RefreshCw size={15} aria-hidden="true" /> Atualizar
-          </button>
+          <>
+            <HelpGuideButton {...PIX_TUTORIAL_GUIDE} testId="pix-header-help-guide-btn" />
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
+              <RefreshCw size={15} aria-hidden="true" /> Atualizar
+            </button>
+          </>
         }
       />
 
@@ -501,17 +532,21 @@ export const PartnerPixPage: React.FC = () => {
               Aviso Automático de PIX — 100% Grátis (Nubank, Inter, Itaú, Caixa, PicPay, Mercado Pago)
             </h2>
             <p className="nl-page-subtitle" style={{ marginTop: 4 }}>
-              Sem gateway pago e sem API bancária: seu próprio celular avisa o painel quando cair um PIX, renova +1 mês e destrava a TV do cliente sozinho!
+              Quando cair um PIX no seu banco, seu celular avisa o painel sozinho, renova +1 mês e libera a TV do cliente na hora — sem taxa.
             </p>
           </div>
-          <StatusBadge tone="success">Taxa Zero • Qualquer Banco</StatusBadge>
+          <div className="nl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <HelpGuideButton {...PIX_TUTORIAL_GUIDE} testId="pix-card-help-guide-btn" />
+            <StatusBadge tone="success">Taxa Zero • Qualquer Banco</StatusBadge>
+          </div>
         </div>
 
-        {/* Link pronto do Webhook com token embutido */}
+        {/* Link secreto pronto + texto pronto para colar */}
         <div className="nl-grid-2" style={{ gap: 12 }}>
           <div className="nl-field">
             <label htmlFor="pix-ready-webhook" className="nl-label">
-              1. Seu Link Pronto do Webhook (copie e cole no celular)
+              1. Link Secreto de Conexão (só clicar em Copiar)
+              <span className="sr-only"> — Seu Link Pronto do Webhook</span>
             </label>
             <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
               <input
@@ -524,16 +559,16 @@ export const PartnerPixPage: React.FC = () => {
                 type="button"
                 className="nl-btn nl-btn-sm nl-btn-primary"
                 disabled={!readyWebhookLink}
-                onClick={() => copyToClipboard(readyWebhookLink, 'Link do Webhook')}
+                onClick={() => copyToClipboard(readyWebhookLink, 'Link Secreto')}
               >
-                <Copy size={14} aria-hidden="true" /> Copiar Link do Webhook
+                <Copy size={14} aria-hidden="true" /> Copiar Link
               </button>
             </div>
           </div>
 
           <div className="nl-field">
             <label htmlFor="pix-macro-json" className="nl-label">
-              2. Corpo JSON da Solicitação HTTP (POST)
+              2. Texto Pronto para Colar no Aplicativo
             </label>
             <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
               <input
@@ -545,11 +580,14 @@ export const PartnerPixPage: React.FC = () => {
               <button
                 type="button"
                 className="nl-btn nl-btn-sm nl-btn-secondary"
-                onClick={() => copyToClipboard(MACRODROID_JSON_BODY, 'Corpo JSON')}
+                onClick={() => copyToClipboard(MACRODROID_JSON_BODY, 'Texto Pronto')}
               >
-                <Copy size={14} aria-hidden="true" /> Copiar JSON
+                <Copy size={14} aria-hidden="true" /> Copiar Texto
               </button>
             </div>
+            <span className="nl-helper" style={{ fontSize: 12 }}>
+              Não precisa entender esse texto — apenas clique em Copiar e cole no passo 2 do MacroDroid.
+            </span>
           </div>
         </div>
 
@@ -589,29 +627,29 @@ export const PartnerPixPage: React.FC = () => {
           {autoTab === 'android' ? (
             <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, lineHeight: 1.5 }}>
               <li>
-                Baixe o app <strong>MacroDroid</strong> grátis na Google Play.
+                Abra a <strong>Google Play</strong> no seu celular e baixe o aplicativo grátis <strong>MacroDroid</strong>.
               </li>
               <li>
-                Crie 1 macro: Gatilho <em>Notificação Recebida</em> (marque seu banco) → Ação{' '}
-                <em>Solicitação HTTP (POST)</em> com o <strong>Link do Webhook</strong> copiado acima e o corpo JSON{' '}
-                <code className="nl-mono">{MACRODROID_JSON_BODY}</code>.
+                Crie uma regra nova: em Gatilho escolha <em>Notificação Recebida</em> e marque o app do seu banco. Em Ação escolha{' '}
+                <em>Solicitação HTTP (POST)</em>, cole o <strong>Link Secreto</strong> copiado acima e cole o{' '}
+                <strong>Texto Pronto</strong> <code className="nl-mono">{MACRODROID_JSON_BODY}</code> no corpo.
               </li>
               <li>
-                Salve a macro no celular e clique em <strong>Simular Notificação Agora</strong> abaixo para testar ao vivo!
+                Salve a regra no celular e clique em <strong>Simular Notificação Agora</strong> abaixo para ver funcionando na hora!
               </li>
             </ol>
           ) : (
             <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, lineHeight: 1.5 }}>
               <li>
-                Abra o app nativo <strong>Atalhos</strong> no iPhone → toque em <em>Automação</em> → <em>Nova Automação</em>.
+                Abra o aplicativo <strong>Atalhos</strong> (já vem no iPhone), toque em <em>Automação</em> e depois em <em>Nova Automação</em>.
               </li>
               <li>
-                Escolha mensagem/notificação do seu banco → adicione a ação <em>Obter Conteúdo do URL</em> (método{' '}
-                <strong>POST</strong>, cabeçalho JSON com campo <code className="nl-mono">notification_text</code> e o{' '}
-                <strong>Link do Webhook</strong> copiado acima).
+                Escolha quando chegar aviso do seu banco e adicione a ação <em>Obter Conteúdo do URL</em> (método{' '}
+                <strong>POST</strong>), colando o <strong>Link Secreto</strong> copiado acima com o campo{' '}
+                <code className="nl-mono">notification_text</code>.
               </li>
               <li>
-                Salve a automação e clique em <strong>Simular Notificação Agora</strong> abaixo para validar!
+                Salve a automação e clique em <strong>Simular Notificação Agora</strong> abaixo para testar!
               </li>
             </ol>
           )}
@@ -629,9 +667,14 @@ export const PartnerPixPage: React.FC = () => {
             gap: 10,
           }}
         >
-          <div className="nl-row" style={{ gap: 8 }}>
-            <FlaskConical size={16} aria-hidden="true" style={{ color: '#38bdf8' }} />
-            <strong style={{ fontSize: 14 }}>Simulador Ao Vivo (Teste em 1 Clique)</strong>
+          <div>
+            <div className="nl-row" style={{ gap: 8 }}>
+              <FlaskConical size={16} aria-hidden="true" style={{ color: '#38bdf8' }} />
+              <strong style={{ fontSize: 14 }}>Testar Agora (Simulação Segura)</strong>
+            </div>
+            <p className="nl-helper" style={{ margin: '4px 0 0', fontSize: 12.5 }}>
+              Clique para ver como o sistema reconhece o PIX do seu cliente antes de ativar no celular.
+            </p>
           </div>
           <div className="nl-field">
             <label htmlFor="pix-sim-text" className="nl-label">

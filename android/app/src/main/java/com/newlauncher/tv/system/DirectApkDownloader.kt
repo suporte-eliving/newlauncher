@@ -35,15 +35,17 @@ class DirectApkDownloader(
 
     fun downloadAndVerify(
         update: AvailableUpdate,
+        requireSha256: Boolean = true,
         onProgress: (percent: Int, statusText: String) -> Unit
     ): ApkDownloadOutcome {
         val updatesDir = File(context.applicationContext.cacheDir, "updates").apply { if (!exists()) mkdirs() }
         val safeName = "${update.packageName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}-${update.versionCode}.apk"
         val partialFile = File(updatesDir, "$safeName.part")
         val finalFile = File(updatesDir, safeName)
+        val shouldVerifySha256 = requireSha256 || update.fileSha256.isNotBlank()
 
         // Se o arquivo final já existe e tem o SHA-256 exato, reutiliza imediatamente!
-        if (finalFile.exists() && finalFile.length() > 0L) {
+        if (shouldVerifySha256 && finalFile.exists() && finalFile.length() > 0L) {
             onProgress(90, "Verificando integridade do arquivo já baixado…")
             val existingHash = FileInputStream(finalFile).use { UpdateVerifier.computeSha256Hex(it) }
             val certHash = extractApkSigningCertSha256(finalFile)
@@ -68,7 +70,7 @@ class DirectApkDownloader(
             val code = conn.responseCode
             val resumeAccepted = code == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L
             if (code != HttpURLConnection.HTTP_OK && !resumeAccepted) {
-                return ApkDownloadOutcome(false, message = "Servidor retornou HTTP $code ao baixar atualização.")
+                return ApkDownloadOutcome(false, message = "Servidor retornou HTTP $code ao baixar aplicativo.")
             }
 
             val contentLength = conn.contentLengthLong.takeIf { it > 0 } ?: -1L
@@ -93,23 +95,42 @@ class DirectApkDownloader(
                         } else {
                             45
                         }
-                        onProgress(pct, "Baixando atualização… $pct%")
+                        onProgress(pct, "Baixando… $pct%")
                     }
                 }
             }
 
-            onProgress(95, "Verificando assinatura e integridade SHA-256…")
-            val actualSha = FileInputStream(partialFile).use { UpdateVerifier.computeSha256Hex(it) }
-            val actualCert = extractApkSigningCertSha256(partialFile)
-            val verification = UpdateVerifier.verifyDownloadedArtifact(
-                actualFileSha256 = actualSha,
-                expectedFileSha256 = update.fileSha256,
-                actualCertSha256 = actualCert,
-                expectedCertSha256 = update.certSha256
-            )
-            if (!verification.valid) {
+            if (partialFile.length() <= 0L) {
                 partialFile.delete()
-                return ApkDownloadOutcome(false, message = verification.message)
+                return ApkDownloadOutcome(false, message = "Arquivo baixado está vazio.")
+            }
+
+            val verificationMessage = if (shouldVerifySha256) {
+                onProgress(95, "Verificando assinatura e integridade SHA-256…")
+                val actualSha = FileInputStream(partialFile).use { UpdateVerifier.computeSha256Hex(it) }
+                val actualCert = extractApkSigningCertSha256(partialFile)
+                val verification = UpdateVerifier.verifyDownloadedArtifact(
+                    actualFileSha256 = actualSha,
+                    expectedFileSha256 = update.fileSha256,
+                    actualCertSha256 = actualCert,
+                    expectedCertSha256 = update.certSha256
+                )
+                if (!verification.valid) {
+                    partialFile.delete()
+                    return ApkDownloadOutcome(false, message = verification.message)
+                }
+                verification.message
+            } else {
+                onProgress(95, "Preparando instalador…")
+                val expCert = UpdateVerifier.normalizeHex(update.certSha256)
+                if (expCert.isNotEmpty() && !expCert.equals("pending_apk_cert", ignoreCase = true)) {
+                    val actCert = UpdateVerifier.normalizeHex(extractApkSigningCertSha256(partialFile).orEmpty())
+                    if (actCert.isEmpty() || actCert != expCert) {
+                        partialFile.delete()
+                        return ApkDownloadOutcome(false, message = "Certificado de assinatura do APK não corresponde ao autorizado.")
+                    }
+                }
+                "Download concluído com sucesso."
             }
 
             if (finalFile.exists()) finalFile.delete()
@@ -119,7 +140,7 @@ class DirectApkDownloader(
             }
 
             onProgress(100, "Pronto para instalar!")
-            return ApkDownloadOutcome(true, finalFile, verification.message)
+            return ApkDownloadOutcome(true, finalFile, verificationMessage)
         } catch (e: Exception) {
             return ApkDownloadOutcome(false, message = "Falha no download direto: ${e.message}")
         } finally {

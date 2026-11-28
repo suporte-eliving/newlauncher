@@ -7,6 +7,7 @@ import {
   runPostgresMigrations,
   runSqliteCommercialV3Migration,
   runSqliteMonetizationV4Migration,
+  runSqliteQuickLinkV41Migration,
 } from './migrate.js';
 import { SQLITE_INIT_SCHEMA_SQL } from './sqlite-schema.js';
 import type { DbAdapter, DbExecutor, ExecuteResult, RlsContext, SqlParam } from './types.js';
@@ -109,6 +110,7 @@ export class SqliteAdapter implements DbAdapter {
     this.db.exec(SQLITE_INIT_SCHEMA_SQL);
     runSqliteCommercialV3Migration(this.db);
     runSqliteMonetizationV4Migration(this.db);
+    runSqliteQuickLinkV41Migration(this.db);
   }
 
   private getDb(): NodeSqliteDatabase {

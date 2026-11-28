@@ -1,7 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Coins, Palette, Plus, QrCode, RefreshCw, Tv, Users } from 'lucide-react';
+import {
+  AppWindow,
+  ArrowRight,
+  Coins,
+  Palette,
+  Plus,
+  QrCode,
+  RefreshCw,
+  Tv,
+  Users,
+} from 'lucide-react';
 import { apiClient, ApiClientError } from '../../api/client';
+import { HelpGuideButton } from '../../components/HelpGuideModal';
 import { PartnerSlugCard } from '../../components/PartnerSlugCard';
 import {
   BandwidthSavingsPanel,
@@ -16,6 +27,39 @@ import {
 import type { CreditTransaction, PartnerOverview } from '../../types/api';
 import { formatDateTime, generateIdempotencyKey } from '../../utils/format';
 
+const QUICKSTART_STEPS = [
+  {
+    number: '1',
+    title: '1. Coloque seu App de TV',
+    description: 'Suba o APK dos seus canais. Quando o cliente clicar em TV, baixa sozinho.',
+    to: '/partner/apps',
+    cta: 'Enviar meu App',
+    accent: 'rgba(12, 92, 171, 0.45)',
+    badgeBg: 'rgba(12, 92, 171, 0.25)',
+    icon: <AppWindow size={18} aria-hidden="true" />,
+  },
+  {
+    number: '2',
+    title: '2. Deixe a TV com a sua cara',
+    description: 'Coloque sua logo, cor e ative o Limpar TV automático.',
+    to: '/partner/whitelabel',
+    cta: 'Personalizar TV',
+    accent: 'rgba(168, 85, 247, 0.45)',
+    badgeBg: 'rgba(168, 85, 247, 0.22)',
+    icon: <Palette size={18} aria-hidden="true" />,
+  },
+  {
+    number: '3',
+    title: '3. Cadastre o cliente e mande o link',
+    description: 'Gera nossacidade.site/CODIGO na hora para mandar no WhatsApp.',
+    to: '/partner/customers',
+    cta: 'Adicionar Cliente',
+    accent: 'rgba(16, 185, 129, 0.45)',
+    badgeBg: 'rgba(16, 185, 129, 0.22)',
+    icon: <Users size={18} aria-hidden="true" />,
+  },
+];
+
 export const PartnerOverviewPage: React.FC = () => {
   const [overview, setOverview] = useState<PartnerOverview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -28,7 +72,7 @@ export const PartnerOverviewPage: React.FC = () => {
       const data = await apiClient.getPartnerOverview();
       setOverview(data);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Erro ao carregar visão geral do revendedor.');
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao carregar resumo da revenda.');
     } finally {
       setLoading(false);
     }
@@ -41,21 +85,47 @@ export const PartnerOverviewPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        title={`Visão Geral${overview?.brand_name ? ` — ${overview.brand_name}` : ''}`}
-        subtitle="Indicadores 100% isolados no seu tenant, ocupação do seu plano e saúde dos aparelhos."
+        title={`Início${overview?.brand_name ? ` — ${overview.brand_name}` : ''}`}
+        subtitle="Acompanhe seus clientes, suas TVs e siga os 3 passos simples abaixo para começar."
         actions={
           <>
+            <HelpGuideButton
+              buttonLabel="Ver Tutorial com Imagens"
+              title="Como colocar sua TV no ar em 3 passos"
+              subtitle="Sem computador e sem complicação: configure uma vez e entregue para todos os clientes."
+              imageSrc="/guides/guide-step3-tvbox-install.jpg"
+              imageAlt="Passo a passo visual para instalar e ativar o NewLauncher na TV Box"
+              testId="overview-help-guide-btn"
+              steps={[
+                {
+                  title: 'Envie o APK do seu App de TV',
+                  description:
+                    'Abra Meu App de TV (APK) e suba o arquivo dos seus canais. Depois disso, quando o cliente clicar em TV, o app baixa e instala sozinho.',
+                },
+                {
+                  title: 'Deixe a TV com a sua marca',
+                  description:
+                    'Em Visual da Minha TV, coloque sua logo, sua cor e ative o Limpar TV automático para deixar a TV Box sempre rápida.',
+                },
+                {
+                  title: 'Cadastre o cliente e envie o link no WhatsApp',
+                  description:
+                    'Em Meus Clientes, adicione o cliente e receba na hora o link curto nossacidade.site/CODIGO pronto para mandar no WhatsApp.',
+                },
+              ]}
+              tip="Você também pode clicar em Tutorial Interativo no topo do painel sempre que quiser rever cada passo."
+            />
             <Link to="/partner/customers" className="nl-btn nl-btn-secondary">
-              <Users size={15} aria-hidden="true" /> Clientes
+              <Users size={15} aria-hidden="true" /> Meus Clientes
             </Link>
             <Link to="/partner/pix" className="nl-btn nl-btn-secondary">
               <QrCode size={15} aria-hidden="true" /> PIX & Pagamentos
             </Link>
             <Link to="/partner/whitelabel" className="nl-btn nl-btn-secondary">
-              <Palette size={15} aria-hidden="true" /> Editor White Label 16:9
+              <Palette size={15} aria-hidden="true" /> Visual da Minha TV
             </Link>
             <Link to="/partner/devices" className="nl-btn nl-btn-primary">
-              <Tv size={15} aria-hidden="true" /> Galeria de Aparelhos
+              <Tv size={15} aria-hidden="true" /> TVs Conectadas
             </Link>
             <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
               <RefreshCw size={15} aria-hidden="true" /> Atualizar
@@ -63,6 +133,77 @@ export const PartnerOverviewPage: React.FC = () => {
           </>
         }
       />
+
+      <section
+        className="nl-card"
+        data-testid="partner-quickstart-card"
+        aria-label="Comece em 3 Passos Simples"
+        style={{
+          borderColor: 'rgba(56, 189, 248, 0.35)',
+          background:
+            'linear-gradient(135deg, rgba(12, 92, 171, 0.14), rgba(16, 185, 129, 0.08))',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 14,
+        }}
+      >
+        <div className="nl-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 17 }}>Comece em 3 Passos Simples</h2>
+            <p className="nl-page-subtitle" style={{ marginTop: 3 }}>
+              Siga a ordem abaixo para configurar sua revenda e entregar sua TV em poucos minutos.
+            </p>
+          </div>
+          <StatusBadge tone="success">Guia Rápido</StatusBadge>
+        </div>
+
+        <div className="nl-grid-3">
+          {QUICKSTART_STEPS.map((step) => (
+            <article
+              key={step.number}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                gap: 12,
+                padding: 16,
+                borderRadius: 12,
+                background: 'rgba(9, 9, 11, 0.62)',
+                border: `1px solid ${step.accent}`,
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="nl-row" style={{ gap: 10 }}>
+                  <span
+                    style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: 8,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      background: step.badgeBg,
+                      color: '#f8fafc',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {step.icon}
+                  </span>
+                  <h3 style={{ margin: 0, fontSize: 15, lineHeight: 1.3 }}>{step.title}</h3>
+                </div>
+                <p style={{ margin: 0, fontSize: 13.5, color: 'var(--nl-text-muted)', lineHeight: 1.45 }}>
+                  {step.description}
+                </p>
+              </div>
+              <div>
+                <Link to={step.to} className="nl-btn nl-btn-sm nl-btn-primary" style={{ width: '100%' }}>
+                  {step.cta} <ArrowRight size={14} aria-hidden="true" />
+                </Link>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
 
       <ProtectedAppsRuleBanner />
 
@@ -271,8 +412,8 @@ export const PartnerCreditsPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        title="Créditos & Extrato Financeiro"
-        subtitle="Operações atômicas com idempotency_key garantindo que nenhuma cobrança ou recarga seja duplicada."
+        title="Meus Créditos & Extrato"
+        subtitle="Consulte seu saldo disponível, faça recargas com proteção contra cobrança duplicada e acompanhe seu histórico."
         actions={
           <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
             <RefreshCw size={15} aria-hidden="true" /> Atualizar
@@ -299,7 +440,7 @@ export const PartnerCreditsPage: React.FC = () => {
               <input id="p-cr-amount" type="number" min={1} required className="nl-input" value={amount} onChange={(e) => setAmount(e.target.value)} />
             </div>
             <div className="nl-field">
-              <label htmlFor="p-cr-idem" className="nl-label">Chave de Idempotência</label>
+              <label htmlFor="p-cr-idem" className="nl-label">Código de segurança da recarga (automático)</label>
               <input id="p-cr-idem" required className="nl-input nl-mono" value={idempotencyKey} onChange={(e) => setIdempotencyKey(e.target.value)} />
             </div>
             <div className="nl-field">

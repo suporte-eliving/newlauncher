@@ -18,6 +18,14 @@ interface AppShellProps {
   badgeText: string;
   navItems: NavItemConfig[];
   topBanner?: React.ReactNode;
+  headerActions?: React.ReactNode;
+  topbarRightText?: string;
+}
+
+function getFriendlyRoleLabel(role?: string): string {
+  if (role === 'reseller_owner') return 'Dono da Revenda';
+  if (role === 'reseller_tech') return 'Técnico';
+  return role || 'Revendedor';
 }
 
 export const AppShell: React.FC<AppShellProps> = ({
@@ -26,6 +34,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   badgeText,
   navItems,
   topBanner,
+  headerActions,
+  topbarRightText = 'Smart VPN: Lista Positiva Estrita',
 }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -108,9 +118,12 @@ export const AppShell: React.FC<AppShellProps> = ({
               {user?.email}
             </div>
             <div>
-              Perfil: <strong>{user?.role}</strong>
+              Perfil:{' '}
+              <strong>
+                {user?.role === 'super_admin' ? user.role : getFriendlyRoleLabel(user?.role)}
+              </strong>
             </div>
-            {user?.tenant_id ? (
+            {user?.role === 'super_admin' && user?.tenant_id ? (
               <div className="nl-mono" style={{ fontSize: 11, marginTop: 2 }}>
                 Tenant: {user.tenant_id}
               </div>
@@ -146,7 +159,8 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
 
           <div className="nl-row" style={{ fontSize: 12.5, color: 'var(--nl-text-muted)' }}>
-            <span>Smart VPN: Lista Positiva Estrita</span>
+            {headerActions}
+            <span>{topbarRightText}</span>
             {user?.mfa_enabled ? <StatusBadge tone="success">MFA TOTP Ativo</StatusBadge> : null}
           </div>
         </header>

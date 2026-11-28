@@ -147,13 +147,59 @@ data class DeviceSigningKeys(
     fun hasAny(): Boolean = policyHmacSecret.isNotBlank() || commandHmacSecret.isNotBlank()
 }
 
+data class PrimaryTvAppDownload(
+    val applicationId: String = "",
+    val name: String = "",
+    val packageName: String = "",
+    val versionCode: Int = 1,
+    val versionName: String = "",
+    val fileSha256: String = "",
+    val certSha256: String = "",
+    val sizeBytes: Long = 0L,
+    val directDownloadUrl: String = "",
+    val downloadViaVpn: Boolean = false
+) {
+    fun isReadyForDownload(): Boolean =
+        packageName.isNotBlank() && directDownloadUrl.isNotBlank() && !downloadViaVpn
+
+    fun displayName(): String = name.trim().ifBlank { "Aplicativo de TV" }
+
+    fun toAvailableUpdate(): AvailableUpdate = AvailableUpdate(
+        updateJobId = "primary-tv-${applicationId.ifBlank { packageName }}",
+        applicationId = applicationId,
+        packageName = packageName,
+        versionCode = versionCode.coerceAtLeast(1),
+        versionName = versionName.ifBlank { "1.0" },
+        fileSha256 = fileSha256.trim().lowercase(Locale.US),
+        certSha256 = certSha256.trim().lowercase(Locale.US),
+        directDownloadUrl = directDownloadUrl.trim(),
+        // Download de APK sempre pela rede física direta (custo zero de VPN)
+        downloadViaVpn = false,
+        expiresAtIso = "",
+        minApiLevel = 21
+    )
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("application_id", applicationId)
+        .put("name", name)
+        .put("package_name", packageName)
+        .put("version_code", versionCode)
+        .put("version_name", versionName)
+        .put("file_sha256", fileSha256)
+        .put("cert_sha256", certSha256)
+        .put("size_bytes", sizeBytes)
+        .put("direct_download_url", directDownloadUrl)
+        .put("download_via_vpn", false)
+}
+
 data class CommercialV3Bundle(
     val customerBilling: CustomerBillingInfo = CustomerBillingInfo(),
     val pixPayment: PixPaymentConfig = PixPaymentConfig(),
     val carouselSlides: List<CarouselSlide> = emptyList(),
     val frontShortcuts: List<FrontShortcutItem> = emptyList(),
     val launcherLock: LauncherLockState = LauncherLockState(),
-    val directMessage: DirectSupportMessage? = null
+    val directMessage: DirectSupportMessage? = null,
+    val primaryTvAppDownload: PrimaryTvAppDownload? = null
 ) {
     fun toJsonString(): String {
         val slidesArr = JSONArray()
@@ -170,7 +216,43 @@ data class CommercialV3Bundle(
         if (directMessage != null && directMessage.isValid()) {
             obj.put("direct_message", directMessage.toJson())
         }
+        if (primaryTvAppDownload != null && primaryTvAppDownload.isReadyForDownload()) {
+            obj.put("primary_tv_app_download", primaryTvAppDownload.toJson())
+        }
         return obj.toString()
+    }
+}
+
+object EasyFlowPolicy {
+
+    /**
+     * Resolve o download direto do aplicativo de TV quando o pacote clicado não está instalado.
+     * - Prefere correspondência exata de `packageName`.
+     * - No botão principal da TV (`isPrimaryHeroClick`), usa `primaryTvAppDownload` como fallback.
+     */
+    fun resolveMissingTvAppDownload(
+        requestedPackage: String,
+        isPrimaryHeroClick: Boolean,
+        primaryDownload: PrimaryTvAppDownload?
+    ): PrimaryTvAppDownload? {
+        if (primaryDownload == null || !primaryDownload.isReadyForDownload()) return null
+        val req = requestedPackage.trim()
+        if (req.isNotEmpty() && primaryDownload.packageName.equals(req, ignoreCase = true)) {
+            return primaryDownload
+        }
+        return if (isPrimaryHeroClick) primaryDownload else null
+    }
+
+    /**
+     * Decide se o modal de ativação simples deve abrir automaticamente na inicialização.
+     */
+    fun shouldAutoPromptActivation(
+        isEnrolled: Boolean,
+        isLauncherLocked: Boolean,
+        alreadyPromptedThisSession: Boolean,
+        hasAutoEnrollIntent: Boolean
+    ): Boolean {
+        return !isEnrolled && !isLauncherLocked && !alreadyPromptedThisSession && !hasAutoEnrollIntent
     }
 }
 
@@ -336,13 +418,48 @@ object CommercialV3Parser {
             fallback.directMessage
         }
 
+        val primaryDownloadObj = data.optJSONObject("primary_tv_app_download")
+        val primaryTvAppDownload = if (primaryDownloadObj != null) {
+            val pkg = cleanStr(primaryDownloadObj, "package_name")
+            val rawUrl = cleanStr(primaryDownloadObj, "direct_download_url")
+            val resolvedUrl = if (serverBaseUrl.isBlank()) {
+                rawUrl.takeIf {
+                    it.startsWith("https://", ignoreCase = true) ||
+                        it.startsWith("http://", ignoreCase = true)
+                }.orEmpty()
+            } else {
+                WhiteLabelConfigParser.resolveAssetUrl(rawUrl, serverBaseUrl)
+            }
+            if (pkg.isNotEmpty() && resolvedUrl.isNotEmpty()) {
+                PrimaryTvAppDownload(
+                    applicationId = cleanStr(primaryDownloadObj, "application_id"),
+                    name = cleanStr(primaryDownloadObj, "name", "Aplicativo de TV"),
+                    packageName = pkg,
+                    versionCode = primaryDownloadObj.optInt("version_code", 1).coerceAtLeast(1),
+                    versionName = cleanStr(primaryDownloadObj, "version_name", "1.0"),
+                    fileSha256 = cleanStr(primaryDownloadObj, "file_sha256").lowercase(Locale.US),
+                    certSha256 = cleanStr(primaryDownloadObj, "cert_sha256").lowercase(Locale.US),
+                    sizeBytes = primaryDownloadObj.optLong("size_bytes", 0L).coerceAtLeast(0L),
+                    directDownloadUrl = resolvedUrl,
+                    downloadViaVpn = false
+                )
+            } else {
+                null
+            }
+        } else if (data.has("primary_tv_app_download") && data.isNull("primary_tv_app_download")) {
+            null
+        } else {
+            fallback.primaryTvAppDownload
+        }
+
         return CommercialV3Bundle(
             customerBilling = billing,
             pixPayment = pix,
             carouselSlides = slides,
             frontShortcuts = shortcuts,
             launcherLock = lock,
-            directMessage = directMsg
+            directMessage = directMsg,
+            primaryTvAppDownload = primaryTvAppDownload
         )
     }
 
@@ -469,13 +586,18 @@ object CommercialV3Parser {
     }
 
     /**
-     * Normaliza o código curto de 8 caracteres (ex.: `"a7k4 9m2p"` ou `"a7k49m2p"` -> `"A7K4-9M2P"`),
-     * preservando tokens completos de provisionamento quando o usuário colar o token longo.
+     * Normaliza o código de ativação digitado na TV:
+     * - Código numérico de 6 dígitos (ex.: `"482915"`, `"482 915"`, `"482-915"` -> `"482915"`, sem hífen);
+     * - Código curto de 8 caracteres (ex.: `"a7k4 9m2p"` ou `"a7k49m2p"` -> `"A7K4-9M2P"`);
+     * - Preserva tokens completos de provisionamento quando o usuário colar o token longo.
      */
     fun normalizeActivationCode(raw: String?): String {
         val trimmed = raw?.trim().orEmpty()
         if (trimmed.isEmpty()) return ""
         val alnumOnly = trimmed.replace("-", "").replace(" ", "")
+        if (alnumOnly.length == 6 && alnumOnly.all { it.isDigit() }) {
+            return alnumOnly
+        }
         val isShortCode = alnumOnly.length == 8 && alnumOnly.all { it.isLetterOrDigit() }
         return if (isShortCode) {
             val upper = alnumOnly.uppercase(Locale.US)

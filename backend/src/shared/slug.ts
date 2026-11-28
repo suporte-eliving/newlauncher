@@ -99,6 +99,12 @@ export function validateCustomTenantSlug(raw: string): string {
       'INVALID_SLUG',
     );
   }
+  if (/^\d+$/.test(normalized)) {
+    throw new BadRequestError(
+      `O endereço '/${normalized}' usa apenas números e é reservado para links rápidos dos clientes. Inclua pelo menos uma letra (ex.: tv-${normalized}).`,
+      'NUMERIC_SLUG_RESERVED',
+    );
+  }
   if (isReservedTenantSlug(normalized)) {
     throw new BadRequestError(
       `O endereço '/${normalized}' é reservado pela plataforma. Escolha outro slug exclusivo para sua revenda.`,
@@ -109,14 +115,14 @@ export function validateCustomTenantSlug(raw: string): string {
 }
 
 /**
- * Gera um slug base seguro para autocadastro (nunca colide com slugs reservados).
+ * Gera um slug base seguro para autocadastro (nunca colide com slugs reservados ou códigos numéricos).
  */
 export function buildSafeAutoTenantSlug(name: string): string {
   let base = slugifyTenantInput(name);
   if (base.length < 3) {
     base = `revenda-${base || crypto.randomBytes(2).toString('hex')}`;
   }
-  if (isReservedTenantSlug(base)) {
+  if (isReservedTenantSlug(base) || /^\d+$/.test(base)) {
     base = `${base}-tv`;
   }
   return base.slice(0, 44);

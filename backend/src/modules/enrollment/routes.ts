@@ -34,6 +34,7 @@ import {
   type MiniRouter,
 } from '../../shared/http.js';
 import { authenticateDevice, findTenantResourceOr404, requirePartner } from '../auth/guard.js';
+import { ensureCustomerQuickInstallCode } from '../partner/routes.js';
 import {
   assertTenantPlanActive,
   computeCustomerEffectivePixAmount,
@@ -67,6 +68,118 @@ import {
 
 const DEVICE_TOKEN_TTL_SEC = 365 * 24 * 60 * 60;
 const VALID_PLANS: LicensePlanType[] = ['MONTHLY', 'ANNUAL', 'LIFETIME', 'TRIAL'];
+
+interface PrimaryTvAppDownloadRow {
+  application_id: string;
+  name: string;
+  package_name: string;
+  version_code: number;
+  version_name: string;
+  file_sha256: string;
+  cert_sha256: string;
+  size_bytes: number;
+  storage_path: string;
+}
+
+interface PrimaryTvAppDownloadPayload {
+  application_id: string;
+  name: string;
+  package_name: string;
+  version_code: number;
+  version_name: string;
+  file_sha256: string;
+  cert_sha256: string;
+  size_bytes: number;
+  direct_download_url: string;
+  download_via_vpn: false;
+}
+
+async function resolvePrimaryTvAppDownload(
+  app: AppContext,
+  tenantId: string,
+  deviceId: string,
+  launcherProfileTvPkg: unknown,
+  deviceTvPkg: unknown,
+): Promise<PrimaryTvAppDownloadPayload | null> {
+  // (a) Prioridade máxima: atribuição PRIMARY_TV do dispositivo com última versão ACTIVE
+  let resolved = await app.db.queryOne<PrimaryTvAppDownloadRow>(
+    `SELECT a.id AS application_id, a.name, a.package_name,
+            av.version_code, av.version_name, av.file_sha256, av.cert_sha256, av.size_bytes, av.storage_path
+     FROM application_assignments aa
+     JOIN applications a ON a.id = aa.application_id
+     JOIN application_versions av ON av.application_id = a.id AND av.status = 'ACTIVE'
+     WHERE aa.tenant_id = ? AND aa.device_id = ? AND aa.role = 'PRIMARY_TV'
+       AND aa.status IN ('ASSIGNED', 'INSTALLED')
+       AND a.status = 'ACTIVE'
+     ORDER BY aa.updated_at DESC, av.version_code DESC, av.created_at DESC
+     LIMIT 1`,
+    [tenantId, deviceId],
+  );
+
+  // (b) App ativo do tenant correspondente a launcher_profile.tv_app_package ou device.tv_app_package
+  if (!resolved) {
+    const candidatePackages: string[] = [];
+    if (typeof launcherProfileTvPkg === 'string' && launcherProfileTvPkg.trim()) {
+      candidatePackages.push(launcherProfileTvPkg.trim());
+    }
+    if (
+      typeof deviceTvPkg === 'string' &&
+      deviceTvPkg.trim() &&
+      !candidatePackages.some((p) => p.toLowerCase() === deviceTvPkg.trim().toLowerCase())
+    ) {
+      candidatePackages.push(deviceTvPkg.trim());
+    }
+    for (const pkg of candidatePackages) {
+      resolved = await app.db.queryOne<PrimaryTvAppDownloadRow>(
+        `SELECT a.id AS application_id, a.name, a.package_name,
+                av.version_code, av.version_name, av.file_sha256, av.cert_sha256, av.size_bytes, av.storage_path
+         FROM applications a
+         JOIN application_versions av ON av.application_id = a.id AND av.status = 'ACTIVE'
+         WHERE a.tenant_id = ? AND a.status = 'ACTIVE' AND LOWER(a.package_name) = LOWER(?)
+         ORDER BY av.version_code DESC, av.created_at DESC
+         LIMIT 1`,
+        [tenantId, pkg],
+      );
+      if (resolved) break;
+    }
+  }
+
+  // (c) Último app COMMERCIAL_TV ativo do tenant que possua versão APK ACTIVE publicada
+  if (!resolved) {
+    resolved = await app.db.queryOne<PrimaryTvAppDownloadRow>(
+      `SELECT a.id AS application_id, a.name, a.package_name,
+              av.version_code, av.version_name, av.file_sha256, av.cert_sha256, av.size_bytes, av.storage_path
+       FROM applications a
+       JOIN application_versions av ON av.application_id = a.id AND av.status = 'ACTIVE'
+       WHERE a.tenant_id = ? AND a.category = 'COMMERCIAL_TV' AND a.status = 'ACTIVE'
+       ORDER BY a.updated_at DESC, av.version_code DESC, av.created_at DESC
+       LIMIT 1`,
+      [tenantId],
+    );
+  }
+
+  if (!resolved) return null;
+
+  const signed = app.storage.createSignedToken(
+    resolved.storage_path,
+    `${resolved.package_name}-${resolved.version_name}.apk`,
+    'application/vnd.android.package-archive',
+    3600,
+  );
+
+  return {
+    application_id: resolved.application_id,
+    name: resolved.name,
+    package_name: resolved.package_name,
+    version_code: asNumber(resolved.version_code, 1),
+    version_name: resolved.version_name,
+    file_sha256: resolved.file_sha256,
+    cert_sha256: resolved.cert_sha256,
+    size_bytes: asNumber(resolved.size_bytes, 0),
+    direct_download_url: signed.url,
+    download_via_vpn: false,
+  };
+}
 
 async function resolveDeviceLauncherProfile(
   app: AppContext,
@@ -143,7 +256,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       throw new BadRequestError(`plan_type inválido. Use: ${VALID_PLANS.join(', ')}.`);
     }
 
-    await findTenantResourceOr404(
+    const customerRow = await findTenantResourceOr404<Record<string, unknown>>(
       app.db,
       'customers',
       customerId,
@@ -226,6 +339,12 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     );
 
     const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+    const quickInstallCode = await ensureCustomerQuickInstallCode(
+      app.db,
+      partner.tenantId,
+      customerId,
+      customerRow.quick_install_code,
+    );
     const downloadApkUrl =
       app.config.launcherApkDownloadUrl ??
       `${basePublicUrl}/downloads/newlauncher-tv-v3.0.1-release.apk`;
@@ -234,6 +353,8 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       id,
       enrollment_token: rawToken,
       short_code: shortCode,
+      quick_install_code: quickInstallCode,
+      quick_install_url: `${basePublicUrl}/${quickInstallCode}`,
       download_apk_url: downloadApkUrl,
       customer_id: customerId,
       profile_id: profileId,
@@ -243,7 +364,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     });
   });
 
-  // POST /api/v1/device/enroll (aceita enrollment_token longo OU short_code XXXX-XXXX / activation_code)
+  // POST /api/v1/device/enroll (aceita enrollment_token longo, short_code XXXX-XXXX OU quick_install_code 6 dígitos)
   router.post('/api/v1/device/enroll', async (ctx) => {
     app.rateLimiter.check(`enroll:${ctx.ip}`, 15, 60_000);
 
@@ -269,11 +390,13 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
 
     const tokenHash = sha256Hex(rawToken);
     const normalizedShort = normalizeEnrollmentShortCode(rawToken);
+    const isSixDigitQuickCode = /^\d{6}$/.test(normalizedShort);
     const shortCodeHash = /^[A-Z2-9]{8}$/.test(normalizedShort)
       ? sha256Hex(normalizedShort)
       : null;
 
-    // [A-04] Consulta, validação e marcação USED do enrollment_token 100% dentro da transação SQL atômica!
+    // [A-04] Consulta, validação e marcação USED do enrollment_token (ou vínculo por quick_install_code 6 dígitos)
+    // 100% dentro da transação SQL atômica!
     const result = await app.db.transaction(async (tx) => {
       type EnrollmentTokenRow = {
         id: string;
@@ -286,72 +409,125 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         status: string;
         expires_at: string | Date;
       };
-      const tokenRow = shortCodeHash
-        ? await tx.queryOne<EnrollmentTokenRow>(
-            'SELECT * FROM enrollment_tokens WHERE token_hash = ? OR short_code_hash = ?',
-            [tokenHash, shortCodeHash],
-          )
-        : await tx.queryOne<EnrollmentTokenRow>(
-            'SELECT * FROM enrollment_tokens WHERE token_hash = ?',
-            [tokenHash],
-          );
-
-      if (!tokenRow) {
-        await recordSecurityEvent(tx, {
-          eventType: 'ENROLLMENT_INVALID_TOKEN',
-          severity: 'WARNING',
-          ipAddress: ctx.ip,
-          details: { reason: 'token_not_found' },
-        });
-        throw new UnauthorizedError('Token de provisionamento inválido.', 'INVALID_ENROLLMENT_TOKEN');
-      }
-
-      if (tokenRow.status !== 'PENDING') {
-        await recordSecurityEvent(tx, {
-          tenantId: tokenRow.tenant_id,
-          eventType: 'ENROLLMENT_TOKEN_REUSE_ATTEMPT',
-          severity: 'CRITICAL',
-          ipAddress: ctx.ip,
-          details: { enrollment_token_id: tokenRow.id, status: tokenRow.status },
-        });
-        throw new ConflictError(
-          'Este token de provisionamento já foi utilizado ou revogado.',
-          'ENROLLMENT_TOKEN_USED',
-        );
-      }
-
-      if (toEpochMsSafe(tokenRow.expires_at, 0) <= Date.now()) {
-        await tx.execute(`UPDATE enrollment_tokens SET status = 'EXPIRED' WHERE id = ?`, [tokenRow.id]);
-        throw new UnauthorizedError(
-          'Token de provisionamento expirado. Gere um novo token no instalador.',
-          'ENROLLMENT_TOKEN_EXPIRED',
-        );
-      }
-
-      const now = nowIso();
-      const deviceId = randomId();
-
-      // Carrega app de TV associado (se informado no token)
-      let tvApp: {
+      type TvAppRow = {
         id: string;
         name: string;
         package_name: string;
         default_vpn_eligible: unknown;
         technical_profile_json: string;
-      } | null = null;
-      let tvAppLatestVer: { id: string; version_name: string; cert_sha256: string } | null = null;
+      };
 
-      if (tokenRow.tv_app_id) {
-        tvApp = await tx.queryOne<{
+      let tokenRow: EnrollmentTokenRow | null = null;
+      let tenantId: string;
+      let customerId: string;
+      let actorUserId: string | null = null;
+      let profileId: string | null = null;
+      let planType: LicensePlanType = 'MONTHLY';
+      let tvApp: TvAppRow | null = null;
+      let tvAppLatestVer: { id: string; version_name: string; cert_sha256: string } | null = null;
+      let fallbackTvAppPackage: string | null = null;
+
+      if (isSixDigitQuickCode) {
+        // [v4.1] Ativação direta pelo código numérico de 6 dígitos do cliente (nossacidade.site/CODIGO)
+        const quickCustomer = await tx.queryOne<{
           id: string;
+          tenant_id: string;
           name: string;
-          package_name: string;
-          default_vpn_eligible: unknown;
-          technical_profile_json: string;
+          quick_install_code: string;
         }>(
-          'SELECT id, name, package_name, default_vpn_eligible, technical_profile_json FROM applications WHERE id = ?',
-          [tokenRow.tv_app_id],
+          `SELECT c.id, c.tenant_id, c.name, c.quick_install_code
+           FROM customers c
+           JOIN tenants t ON t.id = c.tenant_id
+           WHERE c.quick_install_code = ? AND c.status = 'ACTIVE' AND t.status = 'ACTIVE'
+           LIMIT 1`,
+          [normalizedShort],
         );
+
+        if (!quickCustomer) {
+          await recordSecurityEvent(tx, {
+            eventType: 'ENROLLMENT_INVALID_TOKEN',
+            severity: 'WARNING',
+            ipAddress: ctx.ip,
+            details: { reason: 'quick_install_code_not_found' },
+          });
+          throw new UnauthorizedError(
+            'Código de instalação inválido ou cliente inativo.',
+            'INVALID_ENROLLMENT_TOKEN',
+          );
+        }
+
+        const quickPlan = await assertTenantPlanActive(tx, quickCustomer.tenant_id);
+        if (
+          (quickPlan.billing_mode === 'FIXED_PLAN' || quickPlan.billing_mode === 'TRIAL') &&
+          quickPlan.active_clients_count > quickPlan.max_clients
+        ) {
+          throw new ConflictError(
+            quickPlan.billing_mode === 'TRIAL'
+              ? `Limite do teste grátis excedido (${quickPlan.active_clients_count}/${quickPlan.max_clients} clientes ativos).`
+              : `Limite do plano fixo excedido (${quickPlan.active_clients_count}/${quickPlan.max_clients} clientes ativos).`,
+            'PLAN_CLIENT_LIMIT_REACHED',
+          );
+        }
+
+        tenantId = quickCustomer.tenant_id;
+        customerId = quickCustomer.id;
+        planType = 'MONTHLY';
+
+        const ownerUser = await tx.queryOne<{ id: string }>(
+          `SELECT id FROM users
+           WHERE tenant_id = ? AND status = 'ACTIVE'
+           ORDER BY CASE WHEN role = 'reseller_owner' THEN 0 ELSE 1 END, created_at ASC
+           LIMIT 1`,
+          [tenantId],
+        );
+        actorUserId = ownerUser?.id ?? null;
+
+        const defaultProfile = await tx.queryOne<{ id: string; tv_app_package: string | null }>(
+          `SELECT id, tv_app_package FROM launcher_profiles
+           WHERE tenant_id = ? AND scope = 'TENANT_DEFAULT' AND is_active = ?
+           ORDER BY version DESC LIMIT 1`,
+          [tenantId, true],
+        );
+        profileId = defaultProfile?.id ?? null;
+        fallbackTvAppPackage =
+          typeof defaultProfile?.tv_app_package === 'string' && defaultProfile.tv_app_package.trim()
+            ? defaultProfile.tv_app_package.trim()
+            : null;
+
+        // Resolve app COMMERCIAL_TV ativo do tenant (preferência: app do launcher padrão -> app com APK publicado -> último app ativo)
+        if (fallbackTvAppPackage) {
+          tvApp = await tx.queryOne<TvAppRow>(
+            `SELECT id, name, package_name, default_vpn_eligible, technical_profile_json
+             FROM applications
+             WHERE tenant_id = ? AND LOWER(package_name) = LOWER(?) AND status = 'ACTIVE'
+             ORDER BY updated_at DESC LIMIT 1`,
+            [tenantId, fallbackTvAppPackage],
+          );
+        }
+        if (!tvApp) {
+          tvApp = await tx.queryOne<TvAppRow>(
+            `SELECT a.id, a.name, a.package_name, a.default_vpn_eligible, a.technical_profile_json
+             FROM applications a
+             WHERE a.tenant_id = ? AND a.category = 'COMMERCIAL_TV' AND a.status = 'ACTIVE'
+               AND EXISTS (
+                 SELECT 1 FROM application_versions av
+                 WHERE av.application_id = a.id AND av.status = 'ACTIVE'
+               )
+             ORDER BY a.updated_at DESC, a.created_at DESC
+             LIMIT 1`,
+            [tenantId],
+          );
+        }
+        if (!tvApp) {
+          tvApp = await tx.queryOne<TvAppRow>(
+            `SELECT id, name, package_name, default_vpn_eligible, technical_profile_json
+             FROM applications
+             WHERE tenant_id = ? AND category = 'COMMERCIAL_TV' AND status = 'ACTIVE'
+             ORDER BY updated_at DESC, created_at DESC
+             LIMIT 1`,
+            [tenantId],
+          );
+        }
         if (tvApp) {
           tvAppLatestVer = await tx.queryOne<{ id: string; version_name: string; cert_sha256: string }>(
             `SELECT id, version_name, cert_sha256 FROM application_versions
@@ -360,7 +536,74 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
             [tvApp.id],
           );
         }
+      } else {
+        tokenRow = shortCodeHash
+          ? await tx.queryOne<EnrollmentTokenRow>(
+              'SELECT * FROM enrollment_tokens WHERE token_hash = ? OR short_code_hash = ?',
+              [tokenHash, shortCodeHash],
+            )
+          : await tx.queryOne<EnrollmentTokenRow>(
+              'SELECT * FROM enrollment_tokens WHERE token_hash = ?',
+              [tokenHash],
+            );
+
+        if (!tokenRow) {
+          await recordSecurityEvent(tx, {
+            eventType: 'ENROLLMENT_INVALID_TOKEN',
+            severity: 'WARNING',
+            ipAddress: ctx.ip,
+            details: { reason: 'token_not_found' },
+          });
+          throw new UnauthorizedError('Token de provisionamento inválido.', 'INVALID_ENROLLMENT_TOKEN');
+        }
+
+        if (tokenRow.status !== 'PENDING') {
+          await recordSecurityEvent(tx, {
+            tenantId: tokenRow.tenant_id,
+            eventType: 'ENROLLMENT_TOKEN_REUSE_ATTEMPT',
+            severity: 'CRITICAL',
+            ipAddress: ctx.ip,
+            details: { enrollment_token_id: tokenRow.id, status: tokenRow.status },
+          });
+          throw new ConflictError(
+            'Este token de provisionamento já foi utilizado ou revogado.',
+            'ENROLLMENT_TOKEN_USED',
+          );
+        }
+
+        if (toEpochMsSafe(tokenRow.expires_at, 0) <= Date.now()) {
+          await tx.execute(`UPDATE enrollment_tokens SET status = 'EXPIRED' WHERE id = ?`, [tokenRow.id]);
+          throw new UnauthorizedError(
+            'Token de provisionamento expirado. Gere um novo token no instalador.',
+            'ENROLLMENT_TOKEN_EXPIRED',
+          );
+        }
+
+        tenantId = tokenRow.tenant_id;
+        customerId = tokenRow.customer_id;
+        actorUserId = tokenRow.created_by_user_id;
+        profileId = tokenRow.profile_id;
+        planType = tokenRow.plan_type;
+
+        // Carrega app de TV associado (se informado no token)
+        if (tokenRow.tv_app_id) {
+          tvApp = await tx.queryOne<TvAppRow>(
+            'SELECT id, name, package_name, default_vpn_eligible, technical_profile_json FROM applications WHERE id = ?',
+            [tokenRow.tv_app_id],
+          );
+          if (tvApp) {
+            tvAppLatestVer = await tx.queryOne<{ id: string; version_name: string; cert_sha256: string }>(
+              `SELECT id, version_name, cert_sha256 FROM application_versions
+               WHERE application_id = ? AND status = 'ACTIVE'
+               ORDER BY version_code DESC LIMIT 1`,
+              [tvApp.id],
+            );
+          }
+        }
       }
+
+      const now = nowIso();
+      const deviceId = randomId();
 
       const alias =
         optionalString(ctx.body, 'alias') ??
@@ -381,8 +624,8 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?, ?, ?, ?)`,
         [
           deviceId,
-          tokenRow.tenant_id,
-          tokenRow.customer_id,
+          tenantId,
+          customerId,
           alias,
           optionalString(hardware, 'model'),
           optionalString(hardware, 'manufacturer'),
@@ -398,7 +641,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           optionalString(hardware, 'local_ip'),
           optionalString(hardware, 'current_launcher'),
           optionalString(hardware, 'launcher_version') ?? '2.0.0',
-          tvApp?.package_name ?? null,
+          tvApp?.package_name ?? fallbackTvAppPackage,
           tvAppLatestVer?.version_name ?? null,
           initialVpnStatus,
           true,
@@ -410,17 +653,19 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
 
       // 1b. [A-04] Consome token atomicamente de forma condicional dentro da transação (anti-race em PG READ COMMITTED!)
       // Executado logo após inserir o device (FK) e ANTES de consumir créditos ou emitir licença.
-      const consumed = await tx.execute(
-        `UPDATE enrollment_tokens
-         SET status = 'USED', used_by_device_id = ?
-         WHERE id = ? AND status = 'PENDING'`,
-        [deviceId, tokenRow.id],
-      );
-      if (consumed.changes !== 1) {
-        throw new ConflictError(
-          'Este token de provisionamento já foi utilizado ou revogado.',
-          'ENROLLMENT_TOKEN_USED',
+      if (tokenRow) {
+        const consumed = await tx.execute(
+          `UPDATE enrollment_tokens
+           SET status = 'USED', used_by_device_id = ?
+           WHERE id = ? AND status = 'PENDING'`,
+          [deviceId, tokenRow.id],
         );
+        if (consumed.changes !== 1) {
+          throw new ConflictError(
+            'Este token de provisionamento já foi utilizado ou revogado.',
+            'ENROLLMENT_TOKEN_USED',
+          );
+        }
       }
 
       // 2. Salva device_capabilities
@@ -432,7 +677,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         [
           randomId(),
           deviceId,
-          tokenRow.tenant_id,
+          tenantId,
           hasVpnService,
           supportsPerAppVpn,
           sharedUidRisk,
@@ -451,7 +696,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           sub: deviceId,
           typ: 'device',
           role: 'device',
-          tenant_id: tokenRow.tenant_id,
+          tenant_id: tenantId,
           device_id: deviceId,
         },
         app.config.jwtSecret,
@@ -466,7 +711,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         [
           randomId(),
           deviceId,
-          tokenRow.tenant_id,
+          tenantId,
           devicePublicKey,
           wgPublicKey,
           sha256Hex(signedDeviceJwt.token),
@@ -478,35 +723,35 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
 
       // 4. Emite licença automática (no FIXED_PLAN e TRIAL ativo, licença mensal/trial não bloqueia por créditos avulsos!)
       // [v3.1] Rejeita com 403 TRIAL_EXPIRED se o teste grátis do revendedor já terminou!
-      const tenantPlan = await assertTenantPlanActive(tx, tokenRow.tenant_id);
+      const tenantPlan = await assertTenantPlanActive(tx, tenantId);
       const creditsNeeded =
         (tenantPlan.billing_mode === 'FIXED_PLAN' || tenantPlan.billing_mode === 'TRIAL') &&
-        (tokenRow.plan_type === 'MONTHLY' || tokenRow.plan_type === 'TRIAL')
+        (planType === 'MONTHLY' || planType === 'TRIAL')
           ? 0
-          : computeCreditsForPlan(tokenRow.plan_type);
+          : computeCreditsForPlan(planType);
       const resellerProfile = await tx.queryOne<{ default_offline_grace_hours: number }>(
         'SELECT default_offline_grace_hours FROM reseller_profiles WHERE tenant_id = ?',
-        [tokenRow.tenant_id],
+        [tenantId],
       );
       const licenseId = randomId();
-      if (creditsNeeded > 0) {
+      if (creditsNeeded > 0 && actorUserId) {
         await applyAtomicCreditTransaction(
           app,
           {
-            tenantId: tokenRow.tenant_id,
-            actorUserId: tokenRow.created_by_user_id,
-            idempotencyKey: `enroll_lic:${tokenRow.id}`,
+            tenantId,
+            actorUserId,
+            idempotencyKey: tokenRow ? `enroll_lic:${tokenRow.id}` : `enroll_quick:${deviceId}`,
             type: 'CONSUME_LICENSE',
             delta: -creditsNeeded,
             referenceType: 'license',
             referenceId: licenseId,
-            notes: `Licença automática ${tokenRow.plan_type} criada no provisionamento do aparelho ${deviceId}`,
+            notes: `Licença automática ${planType} criada no provisionamento do aparelho ${deviceId}`,
           },
           tx,
         );
       }
 
-      const licenseExpiresAt = computeLicenseExpiry(tokenRow.plan_type);
+      const licenseExpiresAt = computeLicenseExpiry(planType);
       const offlineGraceHours = asNumber(resellerProfile?.default_offline_grace_hours, 72);
       await tx.execute(
         `INSERT INTO licenses (
@@ -515,10 +760,10 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         ) VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?)`,
         [
           licenseId,
-          tokenRow.tenant_id,
+          tenantId,
           deviceId,
-          tokenRow.customer_id,
-          tokenRow.plan_type,
+          customerId,
+          planType,
           now,
           licenseExpiresAt,
           offlineGraceHours,
@@ -536,8 +781,8 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         if (allowVpn) {
           await enforceVpnPackageAllowed(app, tx, {
             packageName: tvApp.package_name,
-            tenantId: tokenRow.tenant_id,
-            actorUserId: tokenRow.created_by_user_id,
+            tenantId,
+            actorUserId,
             deviceId,
             ipAddress: ctx.ip,
             contextAction: 'DEVICE_ENROLL_PRIMARY_TV',
@@ -548,14 +793,14 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           `INSERT INTO license_entitlements (
             id, license_id, tenant_id, application_id, is_primary_tv, vpn_authorized, status, created_at
           ) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?)`,
-          [randomId(), licenseId, tokenRow.tenant_id, tvApp.id, true, allowVpn, now],
+          [randomId(), licenseId, tenantId, tvApp.id, true, allowVpn, now],
         );
 
         await tx.execute(
           `INSERT INTO application_assignments (
             id, tenant_id, device_id, application_id, application_version_id, role, status, assigned_at, updated_at
           ) VALUES (?, ?, ?, ?, ?, 'PRIMARY_TV', 'ASSIGNED', ?, ?)`,
-          [randomId(), tokenRow.tenant_id, deviceId, tvApp.id, tvAppLatestVer?.id ?? null, now, now],
+          [randomId(), tenantId, deviceId, tvApp.id, tvAppLatestVer?.id ?? null, now, now],
         );
 
         assignedApps.push({
@@ -572,14 +817,14 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
             tvApp.technical_profile_json,
           );
           vpnPolicy = await upsertSignedVpnPolicy(app, tx, {
-            tenantId: tokenRow.tenant_id,
+            tenantId,
             deviceId,
             applicationId: tvApp.id,
             packageName: tvApp.package_name,
             certSha256: tvAppLatestVer?.cert_sha256 ?? 'PENDING_APK_CERT',
             allowedEndpoints: appDiagnosticEndpoints,
             diagnosticEndpoints: appDiagnosticEndpoints,
-            actorUserId: tokenRow.created_by_user_id,
+            actorUserId,
             ipAddress: ctx.ip,
           });
         }
@@ -587,7 +832,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
 
       // 6. Emite alerta informativo de novo aparelho provisionado
       await upsertGroupedAlert(tx, {
-        tenantId: tokenRow.tenant_id,
+        tenantId,
         deviceId,
         severity: 'INFO',
         category: 'DEVICE_ENROLLED',
@@ -603,8 +848,8 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       };
 
       return {
-        tenantId: tokenRow.tenant_id,
-        profileId: tokenRow.profile_id,
+        tenantId,
+        profileId,
         deviceId,
         deviceToken: signedDeviceJwt.token,
         signingKeys,
@@ -612,7 +857,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         assignedApps,
         license: {
           id: licenseId,
-          plan_type: tokenRow.plan_type,
+          plan_type: planType,
           status: 'ACTIVE',
           starts_at: now,
           expires_at: licenseExpiresAt,
@@ -715,9 +960,30 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
        WHERE aa.tenant_id = ? AND aa.device_id = ? AND aa.status IN ('ASSIGNED', 'INSTALLED')`,
       [dev.tenantId, dev.deviceId],
     );
+    // [v4.1] Resolve download 1-clique do aplicativo de TV do revendedor (sem passar pela VPN)
+    const primaryTvAppDownload = await resolvePrimaryTvAppDownload(
+      app,
+      dev.tenantId,
+      dev.deviceId,
+      launcherProfile?.tv_app_package,
+      deviceRow?.tv_app_package,
+    );
+    if (launcherProfile && primaryTvAppDownload) {
+      const currentTvPkg =
+        typeof launcherProfile.tv_app_package === 'string'
+          ? launcherProfile.tv_app_package.trim()
+          : '';
+      if (!currentTvPkg || currentTvPkg.toLowerCase() === 'com.global.unitviptv') {
+        launcherProfile.tv_app_package = primaryTvAppDownload.package_name;
+      }
+    }
+
     const authorizedDeviceTvPackages: string[] = [];
     if (deviceRow?.tv_app_package) authorizedDeviceTvPackages.push(deviceRow.tv_app_package);
     if (vpnPolicyRow?.package_name) authorizedDeviceTvPackages.push(vpnPolicyRow.package_name);
+    if (primaryTvAppDownload?.package_name) {
+      authorizedDeviceTvPackages.push(primaryTvAppDownload.package_name);
+    }
     if (typeof launcherProfile?.tv_app_package === 'string' && launcherProfile.tv_app_package.trim()) {
       authorizedDeviceTvPackages.push(launcherProfile.tv_app_package.trim());
     }
@@ -908,6 +1174,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       device_id: dev.deviceId,
       tenant_id: dev.tenantId,
       launcher_profile: launcherProfile,
+      primary_tv_app_download: primaryTvAppDownload,
       vpn_policy: vpnPolicyRow ? formatSignedVpnPolicyForApi(vpnPolicyRow) : null,
       vpn_servers: eligibleServers.map((s) => ({
         id: s.id,

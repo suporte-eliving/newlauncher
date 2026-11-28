@@ -12,9 +12,11 @@ import com.newlauncher.tv.cleaner.CleanerPolicyConfig
 import com.newlauncher.tv.core.CommercialV3Bundle
 import com.newlauncher.tv.core.CommercialV3Parser
 import com.newlauncher.tv.core.NonceReplayStore
+import com.newlauncher.tv.core.PrimaryTvAppDownload
 import com.newlauncher.tv.core.WhiteLabelConfigParser
 import com.newlauncher.tv.core.WhiteLabelProfile
 import org.json.JSONArray
+import org.json.JSONObject
 import java.security.SecureRandom
 
 /**
@@ -63,7 +65,11 @@ class DeviceCredentialsStore(context: Context) : NonceReplayStore {
     fun getServerUrl(): String {
         val saved = prefs()?.getString(KEY_SERVER_URL, "")?.trim().orEmpty()
         if (saved.isEmpty()) return BuildConfig.DEFAULT_SERVER_URL
-        if (!isEnrolled() && saved.equals("https://api.newlauncher.tv", ignoreCase = true)) {
+        if (!isEnrolled() && (
+                saved.equals("https://api.newlauncher.tv", ignoreCase = true) ||
+                    saved.equals("https://newlauncher.d9v63q.easypanel.host", ignoreCase = true)
+                )
+        ) {
             return BuildConfig.DEFAULT_SERVER_URL
         }
         return saved
@@ -213,12 +219,46 @@ class DeviceCredentialsStore(context: Context) : NonceReplayStore {
         if (isUserUnlocked()) {
             deviceProtectedPrefs()?.edit()?.putString(KEY_COMMERCIAL_V3_JSON, raw)?.apply()
         }
+        savePrimaryTvAppDownloadOffline(bundle.primaryTvAppDownload)
     }
 
     fun loadCommercialV3Offline(): CommercialV3Bundle {
         val raw = prefs()?.getString(KEY_COMMERCIAL_V3_JSON, null)
             ?: deviceProtectedPrefs()?.getString(KEY_COMMERCIAL_V3_JSON, null)
-        return CommercialV3Parser.fromCacheJson(raw)
+        val parsed = CommercialV3Parser.fromCacheJson(raw)
+        return if (parsed.primaryTvAppDownload != null) {
+            parsed
+        } else {
+            val fallbackDownload = loadPrimaryTvAppDownloadOffline()
+            if (fallbackDownload != null) parsed.copy(primaryTvAppDownload = fallbackDownload) else parsed
+        }
+    }
+
+    fun savePrimaryTvAppDownloadOffline(download: PrimaryTvAppDownload?) {
+        val raw = download?.takeIf { it.isReadyForDownload() }?.toJson()?.toString()
+        if (raw == null) {
+            prefs()?.edit()?.remove(KEY_PRIMARY_TV_APP_DOWNLOAD_JSON)?.apply()
+            if (isUserUnlocked()) {
+                deviceProtectedPrefs()?.edit()?.remove(KEY_PRIMARY_TV_APP_DOWNLOAD_JSON)?.apply()
+            }
+        } else {
+            prefs()?.edit()?.putString(KEY_PRIMARY_TV_APP_DOWNLOAD_JSON, raw)?.apply()
+            if (isUserUnlocked()) {
+                deviceProtectedPrefs()?.edit()?.putString(KEY_PRIMARY_TV_APP_DOWNLOAD_JSON, raw)?.apply()
+            }
+        }
+    }
+
+    fun loadPrimaryTvAppDownloadOffline(): PrimaryTvAppDownload? {
+        val raw = prefs()?.getString(KEY_PRIMARY_TV_APP_DOWNLOAD_JSON, null)
+            ?: deviceProtectedPrefs()?.getString(KEY_PRIMARY_TV_APP_DOWNLOAD_JSON, null)
+            ?: return null
+        return try {
+            val wrapped = JSONObject().put("primary_tv_app_download", JSONObject(raw))
+            CommercialV3Parser.parseFromConfigData(wrapped, profileObj = null, serverBaseUrl = "").primaryTvAppDownload
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun getLastSeenDirectMessageId(): String {
@@ -284,6 +324,7 @@ class DeviceCredentialsStore(context: Context) : NonceReplayStore {
         private const val KEY_CLEANER_POLICY_JSON = "cleaner_policy_json"
         private const val KEY_CLEAN_SUMMARY_JSON = "clean_summary_json"
         private const val KEY_COMMERCIAL_V3_JSON = "commercial_v3_json"
+        private const val KEY_PRIMARY_TV_APP_DOWNLOAD_JSON = "primary_tv_app_download_json"
         private const val KEY_LAST_SEEN_MSG_ID = "last_seen_direct_msg_id"
     }
 }

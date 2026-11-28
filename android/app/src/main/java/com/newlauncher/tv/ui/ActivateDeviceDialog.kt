@@ -7,6 +7,7 @@ import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.newlauncher.tv.BuildConfig
@@ -16,10 +17,12 @@ import com.newlauncher.tv.databinding.DialogActivateDeviceBinding
 import com.newlauncher.tv.system.NewLauncherAppRuntime
 
 /**
- * Modal simples de ativação na própria TV Box sem PC (`Ativar no Painel`).
- * Aceita código curto de 8 caracteres (ex.: `A7K4-9M2P`) ou token completo,
- * conecta pela rede física direta (`NOT_VPN`), salva `signing_keys` HMAC automaticamente
- * e aplica o perfil White Label + carrossel + PIX na hora.
+ * Modal ultra-simples de ativação na própria TV Box (`Ativar sua TV`):
+ * - Aceita código de 6 números recebido no WhatsApp (ex.: `482915`),
+ *   código curto de 8 caracteres (ex.: `A7K4-9M2P`) ou token completo.
+ * - Oculta o campo técnico do servidor atrás do botão sutil "Configuração avançada",
+ *   já preenchido automaticamente com `https://nossacidade.site`.
+ * - Conecta pela rede física direta (`NOT_VPN`), salva `signing_keys` HMAC e aplica o perfil na hora.
  */
 class ActivateDeviceDialog(
     context: Context,
@@ -31,6 +34,7 @@ class ActivateDeviceDialog(
     private val binding = DialogActivateDeviceBinding.inflate(LayoutInflater.from(context))
     private val mainHandler = Handler(Looper.getMainLooper())
     private var submitting = false
+    private var advancedServerVisible = false
 
     init {
         setContentView(binding.root)
@@ -41,11 +45,38 @@ class ActivateDeviceDialog(
         window?.setLayout(targetWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
 
         binding.etServerUrl.setText(runtime.store.getServerUrl().ifBlank { BuildConfig.DEFAULT_SERVER_URL })
+        applyAdvancedServerVisibility(visible = false, focusServerInput = false)
 
         FocusHelper.attachFocusScale(binding.btnActivateNow, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnActivateCancel, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
+        FocusHelper.attachFocusScale(binding.btnToggleAdvancedServer, FocusHelper.DEFAULT_FOCUSED_SCALE, 6f)
         FocusHelper.attachPressFeedback(binding.btnActivateNow)
         FocusHelper.attachPressFeedback(binding.btnActivateCancel)
+        FocusHelper.attachPressFeedback(binding.btnToggleAdvancedServer)
+
+        binding.btnToggleAdvancedServer.setOnClickListener {
+            if (!submitting) {
+                applyAdvancedServerVisibility(visible = !advancedServerVisible, focusServerInput = !advancedServerVisible)
+            }
+        }
+
+        binding.etActivationCode.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO) {
+                submitActivation()
+                true
+            } else {
+                false
+            }
+        }
+
+        binding.etServerUrl.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO) {
+                submitActivation()
+                true
+            } else {
+                false
+            }
+        }
 
         binding.btnActivateCancel.setOnClickListener {
             if (!submitting) dismiss()
@@ -61,6 +92,22 @@ class ActivateDeviceDialog(
         }
     }
 
+    private fun applyAdvancedServerVisibility(visible: Boolean, focusServerInput: Boolean) {
+        advancedServerVisible = visible
+        binding.boxAdvancedServer.visibility = if (visible) View.VISIBLE else View.GONE
+        binding.btnToggleAdvancedServer.text = context.getString(
+            if (visible) R.string.activate_advanced_hide else R.string.activate_advanced_show
+        )
+        val upTargetForButtons = if (visible) R.id.etServerUrl else R.id.etActivationCode
+        binding.etActivationCode.nextFocusDownId = if (visible) R.id.etServerUrl else R.id.btnActivateNow
+        binding.btnToggleAdvancedServer.nextFocusUpId = upTargetForButtons
+        binding.btnActivateCancel.nextFocusUpId = upTargetForButtons
+        binding.btnActivateNow.nextFocusUpId = upTargetForButtons
+        if (visible && focusServerInput) {
+            binding.etServerUrl.requestFocus()
+        }
+    }
+
     private fun submitActivation() {
         if (submitting) return
         val normalizedCode = CommercialV3Parser.normalizeActivationCode(binding.etActivationCode.text?.toString())
@@ -70,7 +117,7 @@ class ActivateDeviceDialog(
         )
 
         if (normalizedCode.length < 6) {
-            binding.tvActivateStatus.text = "Digite o código de ativação gerado no painel (ex.: A7K4-9M2P)."
+            binding.tvActivateStatus.text = "Digite o código de 6 números recebido no WhatsApp (ex.: 482915)."
             binding.tvActivateStatus.setTextColor(ContextCompat.getColor(context, R.color.amber_bright))
             binding.tvActivateStatus.visibility = View.VISIBLE
             binding.etActivationCode.requestFocus()
@@ -83,9 +130,10 @@ class ActivateDeviceDialog(
         submitting = true
         binding.btnActivateNow.isEnabled = false
         binding.btnActivateCancel.isEnabled = false
+        binding.btnToggleAdvancedServer.isEnabled = false
         binding.etActivationCode.isEnabled = false
         binding.etServerUrl.isEnabled = false
-        binding.tvActivateStatus.text = "Conectando ao painel pela rede direta…"
+        binding.tvActivateStatus.text = "Ativando sua TV, aguarde..."
         binding.tvActivateStatus.setTextColor(ContextCompat.getColor(context, R.color.emerald_bright))
         binding.tvActivateStatus.visibility = View.VISIBLE
 
@@ -98,16 +146,17 @@ class ActivateDeviceDialog(
                 if (!isShowing) return@post
                 submitting = false
                 if (outcome.success) {
-                    Toast.makeText(context, "TV vinculada ao painel com sucesso!", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "TV ativada com sucesso!", Toast.LENGTH_LONG).show()
                     dismiss()
                     onActivated()
                 } else {
                     binding.btnActivateNow.isEnabled = true
                     binding.btnActivateCancel.isEnabled = true
+                    binding.btnToggleAdvancedServer.isEnabled = true
                     binding.etActivationCode.isEnabled = true
                     binding.etServerUrl.isEnabled = true
                     binding.tvActivateStatus.text = outcome.message.ifBlank {
-                        "Código inválido ou expirado. Gere um novo código no painel do revendedor."
+                        "Código inválido ou expirado. Peça um novo código ao seu revendedor no WhatsApp."
                     }
                     binding.tvActivateStatus.setTextColor(ContextCompat.getColor(context, R.color.amber_bright))
                     binding.tvActivateStatus.visibility = View.VISIBLE

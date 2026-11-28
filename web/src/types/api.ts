@@ -252,6 +252,9 @@ export interface CustomerItem {
   has_protected_data?: boolean;
   auto_lock_on_overdue?: boolean;
   devices?: CustomerDeviceSummary[];
+  quick_install_code?: string | null;
+  quick_install_url?: string | null;
+  download_apk_url?: string | null;
   created_at?: string;
 }
 
@@ -797,6 +800,8 @@ export interface BandwidthMetricsResponse {
 export interface EnrollmentTokenResponse {
   enrollment_token: string;
   short_code?: string;
+  quick_install_code?: string | null;
+  quick_install_url?: string | null;
   download_apk_url?: string;
   expires_at: string;
   customer_id?: string;
@@ -1241,6 +1246,22 @@ export interface PublicResellerPortal {
     default_amount_brl: number;
     brcode_payload?: string | null;
   };
+}
+
+export interface PublicCustomerInstallInfo {
+  code: string;
+  public_url: string;
+  customer_first_name: string;
+  reseller_slug: string;
+  display_brand: string;
+  logo_url: string | null;
+  support_whatsapp: string | null;
+  whatsapp_url: string | null;
+  download_apk_url: string;
+  apk_version_name: string;
+  tv_app_name: string | null;
+  has_tv_app_apk: boolean;
+  theme: { primaryColor: string; accentColor: string; backgroundColor: string };
 }
 
 export interface PartnerSlugInfo {

@@ -18,6 +18,7 @@ import {
 } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { EnrollmentTokenDetails } from '../../components/EnrollmentActivationModal';
+import { HelpGuideButton } from '../../components/HelpGuideModal';
 import { emitQuotasUpdated } from '../../components/PartnerQuotaBar';
 import { QuickApkUploadModal } from '../../components/QuickApkUploadModal';
 import { UpgradePixModal } from '../../components/UpgradePixModal';
@@ -289,10 +290,36 @@ export const PartnerAppsPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        title="Aplicativos & Atualizações (APK Direto)"
-        subtitle="Envie seu arquivo .apk em 1 clique — pacote, versão e SHA-256 são extraídos automaticamente. Downloads diretos fora da VPN."
+        title="Meu App de TV (APK)"
+        subtitle="Envie seu aplicativo de canais uma única vez. Os clientes baixam direto pelo botão TV."
         actions={
           <>
+            <HelpGuideButton
+              buttonLabel="Como funciona? (Ver Guia)"
+              title="Como funciona o envio do seu App de TV"
+              subtitle="Configure uma única vez para que todas as TV Boxes dos seus clientes baixem seu app automaticamente."
+              imageSrc="/guides/guide-step1-app.jpg"
+              imageAlt="Guia ilustrado de envio do aplicativo de TV APK"
+              testId="apps-help-guide-btn"
+              steps={[
+                {
+                  title: 'Envie o APK do seu aplicativo de TV aqui',
+                  description:
+                    'Clique em Adicionar Aplicativo (APK Direto) e escolha o arquivo .apk dos seus canais. O painel identifica o nome e a versão automaticamente.',
+                },
+                {
+                  title: 'Download automático na TV Box do cliente',
+                  description:
+                    'Pronto: na TV Box do cliente, assim que ele clicar no botão TV, o NewLauncher baixa e instala seu app automaticamente!',
+                },
+                {
+                  title: 'Atualizações simples quando precisar',
+                  description:
+                    'Sempre que sair uma versão nova do seu app, basta enviar o novo arquivo aqui para disponibilizar para suas TVs.',
+                },
+              ]}
+              tip="O download do seu aplicativo acontece pela internet direta da casa do cliente, com máxima velocidade."
+            />
             <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
               <RefreshCw size={15} aria-hidden="true" /> Atualizar
             </button>

@@ -51,6 +51,7 @@ import type {
   PixPaymentsResponse,
   PlanSummary,
   ProtectedApplicationItem,
+  PublicCustomerInstallInfo,
   PublicResellerPortal,
   QuotaLedgerEntry,
   RegisterPartnerPayload,
@@ -2461,6 +2462,48 @@ class NewLauncherApiClient {
   }
 
   // ===================== PORTAL PÚBLICO `nossacidade.site/:slug` =====================
+  public async getPublicCustomerInstall(code: string): Promise<PublicCustomerInstallInfo> {
+    const cleanCode = code.trim();
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>(
+        `/api/v1/public/install/${encodeURIComponent(cleanCode)}`,
+        { skipAuth: true },
+      ),
+    );
+    const theme = normalizeThemeConfig(raw.theme);
+    const resolvedCode = String(raw.code ?? cleanCode);
+    return {
+      code: resolvedCode,
+      public_url: String(raw.public_url ?? `https://nossacidade.site/${resolvedCode}`),
+      customer_first_name: String(raw.customer_first_name ?? 'Cliente'),
+      reseller_slug: String(raw.reseller_slug ?? ''),
+      display_brand: String(raw.display_brand ?? 'NewLauncher TV'),
+      logo_url: resolveSignedUrl(raw.logo_url),
+      support_whatsapp:
+        typeof raw.support_whatsapp === 'string' && raw.support_whatsapp.trim()
+          ? raw.support_whatsapp.trim()
+          : null,
+      whatsapp_url:
+        typeof raw.whatsapp_url === 'string' && raw.whatsapp_url.trim()
+          ? raw.whatsapp_url.trim()
+          : null,
+      download_apk_url: String(
+        raw.download_apk_url ?? '/downloads/newlauncher-tv-v3.0.1-release.apk',
+      ),
+      apk_version_name: String(raw.apk_version_name ?? '4.1.0'),
+      tv_app_name:
+        typeof raw.tv_app_name === 'string' && raw.tv_app_name.trim()
+          ? raw.tv_app_name.trim()
+          : null,
+      has_tv_app_apk: raw.has_tv_app_apk === true,
+      theme: {
+        primaryColor: String(theme.primaryColor ?? '#0C5CAB'),
+        accentColor: String(theme.accentColor ?? '#10b981'),
+        backgroundColor: String(theme.backgroundColor ?? '#09090b'),
+      },
+    };
+  }
+
   public async getPublicResellerPortal(slug: string): Promise<PublicResellerPortal> {
     const raw = asRecord(
       await this.request<Record<string, unknown>>(

@@ -105,6 +105,9 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         return buildSet {
             val prof = _profileFlow.value
             if (prof.tvAppPackage.isNotBlank()) add(prof.tvAppPackage.trim())
+            _commercialV3Flow.value.primaryTvAppDownload?.packageName?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { add(it) }
             prof.licensedExtraApps.forEach { if (it.packageName.isNotBlank()) add(it.packageName.trim()) }
             prof.commonApps.forEach { if (it.isNotBlank()) add(it.trim()) }
             _commercialV3Flow.value.frontShortcuts.forEach { sc ->
@@ -422,6 +425,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
     }
 
     private fun restoreCachedBundleOffline() {
+        val cachedV3 = store.loadCommercialV3Offline()
         val raw = store.loadLastRawConfig() ?: return
         try {
             val bundle = WhiteLabelConfigParser.parseRemoteConfigResponse(
@@ -429,7 +433,12 @@ class NewLauncherAppRuntime private constructor(context: Context) {
                 serverBaseUrl = store.getServerUrl(),
                 fallbackProfile = store.loadProfileOffline()
             )
-            applyBundle(bundle)
+            val mergedV3 = if (bundle.commercialV3.primaryTvAppDownload == null && cachedV3.primaryTvAppDownload != null) {
+                bundle.commercialV3.copy(primaryTvAppDownload = cachedV3.primaryTvAppDownload)
+            } else {
+                bundle.commercialV3
+            }
+            applyBundle(bundle.copy(commercialV3 = mergedV3))
         } catch (_: Exception) {
         }
     }
@@ -524,6 +533,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         _licenseFlow.value = bundle.license
         _commercialV3Flow.value = bundle.commercialV3
         store.saveCommercialV3Offline(bundle.commercialV3)
+        store.savePrimaryTvAppDownloadOffline(bundle.commercialV3.primaryTvAppDownload)
         engine.updatePolicy(bundle.vpnPolicy)
         engine.updateLicense(bundle.license)
         engine.updateAvailableServers(bundle.vpnServers)

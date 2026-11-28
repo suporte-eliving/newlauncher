@@ -15,10 +15,11 @@ const PG_MIGRATION_FILES = [
   '003_seed_protected_apps.sql',
   '004_commercial_v3.sql',
   '005_monetization_ai_v4.sql',
+  '006_customer_quick_link_v41.sql',
 ] as const;
 
 /**
- * Executa todas as migrations oficiais PostgreSQL 16 (001..005) de forma 100% idempotente,
+ * Executa todas as migrations oficiais PostgreSQL 16 (001..006) de forma 100% idempotente,
  * garantindo compatibilidade tanto com bancos novos quanto com bancos PG16 já em produção.
  */
 export async function runPostgresMigrations(
@@ -287,5 +288,17 @@ export function runSqliteMonetizationV4Migration(db: SqliteRawDb): void {
       ON ai_usage_logs (tenant_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_mode_created
       ON ai_usage_logs (input_mode, created_at DESC);
+  `);
+}
+
+/**
+ * Aplica a Migration 006 (Link Rápido do Cliente v4.1) de forma 100% idempotente
+ * em bancos SQLite novos ou já existentes, espelhando 1:1 PG16.
+ */
+export function runSqliteQuickLinkV41Migration(db: SqliteRawDb): void {
+  addSqliteColumnIfMissing(db, 'customers', 'quick_install_code', 'TEXT');
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_quick_install_code
+      ON customers (quick_install_code) WHERE quick_install_code IS NOT NULL;
   `);
 }

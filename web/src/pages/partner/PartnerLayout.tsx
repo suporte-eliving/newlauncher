@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   AppWindow,
   BellRing,
+  BookOpen,
   Coins,
   DownloadCloud,
   KeyRound,
@@ -15,24 +16,39 @@ import {
 import { apiClient } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { AppShell, type NavItemConfig } from '../../components/AppShell';
+import {
+  PARTNER_TOUR_STORAGE_KEY,
+  PartnerOnboardingTourModal,
+} from '../../components/PartnerOnboardingTourModal';
 import { PartnerQuotaBar, QUOTAS_UPDATED_EVENT } from '../../components/PartnerQuotaBar';
 import { TrialCountdownBanner } from '../../components/TrialCountdownBanner';
 import { UpgradePixModal } from '../../components/UpgradePixModal';
 import type { PartnerQuotaSummary, PlanSummary, UpgradeItemCode } from '../../types/api';
 
 export const PARTNER_NAV_ITEMS: NavItemConfig[] = [
-  { to: '/partner', label: 'Visão Geral', icon: <LayoutDashboard size={17} />, group: 'Operação', end: true },
-  { to: '/partner/customers', label: 'Clientes & Mensalidades', icon: <Users size={17} />, group: 'Operação' },
-  { to: '/partner/pix', label: 'PIX & Pagamentos', icon: <QrCode size={17} />, group: 'Operação' },
-  { to: '/partner/devices', label: 'Aparelhos (Galeria 16:9)', icon: <Tv size={17} />, group: 'Operação' },
-  { to: '/partner/whitelabel', label: 'Editor White Label 16:9', icon: <Palette size={17} />, group: 'Personalização' },
-  { to: '/partner/apps', label: 'Aplicativos (APK Direto)', icon: <AppWindow size={17} />, group: 'Personalização' },
-  { to: '/partner/licenses', label: 'Licenças & Entitlements', icon: <KeyRound size={17} />, group: 'Operação Técnica' },
-  { to: '/partner/installations', label: 'Instalações (Installer)', icon: <DownloadCloud size={17} />, group: 'Operação Técnica' },
-  { to: '/partner/credits', label: 'Créditos & Extrato', icon: <Coins size={17} />, group: 'Financeiro Extra' },
-  { to: '/partner/alerts', label: 'Alertas', icon: <BellRing size={17} />, group: 'Suporte' },
-  { to: '/partner/support', label: 'Suporte & Segurança', icon: <LifeBuoy size={17} />, group: 'Suporte' },
+  { to: '/partner', label: 'Início (Passo a Passo)', icon: <LayoutDashboard size={17} />, group: 'Dia a Dia', end: true },
+  { to: '/partner/customers', label: 'Meus Clientes', icon: <Users size={17} />, group: 'Dia a Dia' },
+  { to: '/partner/pix', label: 'PIX & Pagamentos', icon: <QrCode size={17} />, group: 'Dia a Dia' },
+  { to: '/partner/devices', label: 'TVs Conectadas', icon: <Tv size={17} />, group: 'Dia a Dia' },
+  { to: '/partner/whitelabel', label: 'Visual da Minha TV', icon: <Palette size={17} />, group: 'Minha Marca' },
+  { to: '/partner/apps', label: 'Meu App de TV (APK)', icon: <AppWindow size={17} />, group: 'Minha Marca' },
+  { to: '/partner/licenses', label: 'Licenças Ativas', icon: <KeyRound size={17} />, group: 'Ferramentas' },
+  { to: '/partner/installations', label: 'Instalar na TV Box', icon: <DownloadCloud size={17} />, group: 'Ferramentas' },
+  { to: '/partner/credits', label: 'Meus Créditos', icon: <Coins size={17} />, group: 'Ferramentas' },
+  { to: '/partner/alerts', label: 'Avisos', icon: <BellRing size={17} />, group: 'Ferramentas' },
+  { to: '/partner/support', label: 'Ajuda & Suporte', icon: <LifeBuoy size={17} />, group: 'Ferramentas' },
 ];
+
+function shouldAutoOpenOnboardingTour(): boolean {
+  if (typeof window === 'undefined' || import.meta.env.VITEST) {
+    return false;
+  }
+  try {
+    return window.localStorage.getItem(PARTNER_TOUR_STORAGE_KEY) === null;
+  } catch {
+    return false;
+  }
+}
 
 export const PartnerLayout: React.FC = () => {
   const { user } = useAuth();
@@ -41,6 +57,7 @@ export const PartnerLayout: React.FC = () => {
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [upgradeDefaultItem, setUpgradeDefaultItem] = useState<UpgradeItemCode>('CHANGE_CREDITS_3');
   const [upgradeReason, setUpgradeReason] = useState<string | undefined>(undefined);
+  const [tourOpen, setTourOpen] = useState<boolean>(() => shouldAutoOpenOnboardingTour());
 
   const loadPlanAndQuotas = useCallback(async () => {
     const [planRes, quotasRes] = await Promise.all([
@@ -66,8 +83,8 @@ export const PartnerLayout: React.FC = () => {
   const badgeText = isTrial && plan
     ? `Teste Grátis 2h: ${plan.active_clients_count}/${plan.max_clients} clientes`
     : plan && plan.billing_mode === 'FIXED_PLAN'
-      ? `Tenant Isolado: ${user?.tenant_id || 'JWT'} • Plano Fixo: ${plan.active_clients_count}/${plan.max_clients} clientes`
-      : `Tenant Isolado: ${user?.tenant_id || 'JWT'}`;
+      ? `${user?.brand_name || 'Sua Revenda'} • ${plan.active_clients_count}/${plan.max_clients} clientes`
+      : user?.brand_name || 'Sua Revenda';
 
   return (
     <>
@@ -76,6 +93,17 @@ export const PartnerLayout: React.FC = () => {
         panelSubtitle={user?.brand_name || 'Painel do Revendedor'}
         badgeText={badgeText}
         navItems={PARTNER_NAV_ITEMS}
+        topbarRightText="Conexão Inteligente Ativa"
+        headerActions={
+          <button
+            type="button"
+            className="nl-btn nl-btn-sm nl-btn-primary"
+            data-testid="open-partner-tour-btn"
+            onClick={() => setTourOpen(true)}
+          >
+            <BookOpen size={14} aria-hidden="true" /> Tutorial Interativo
+          </button>
+        }
         topBanner={
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <TrialCountdownBanner plan={plan} />
@@ -89,6 +117,12 @@ export const PartnerLayout: React.FC = () => {
             />
           </div>
         }
+      />
+
+      <PartnerOnboardingTourModal
+        open={tourOpen}
+        onClose={() => setTourOpen(false)}
+        brandName={user?.brand_name}
       />
 
       <UpgradePixModal

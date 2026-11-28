@@ -1,4 +1,6 @@
-import { asBool, asNumber, nowIso, parseJsonSafe } from '../../db/types.js';
+import crypto from 'node:crypto';
+import { runWithRlsContext } from '../../db/adapter.js';
+import { asBool, asNumber, nowIso, parseJsonSafe, type DbExecutor } from '../../db/types.js';
 import { recordAuditLog } from '../../shared/audit.js';
 import type { AppContext } from '../../shared/context.js';
 import {
@@ -38,6 +40,84 @@ import {
   setDeviceLauncherLock,
 } from '../commercial/service.js';
 
+const DEFAULT_LAUNCHER_APK_PATH = '/downloads/newlauncher-tv-v4.1.0-release.apk';
+
+export function resolvePartnerQuickLinkOptions(app: AppContext): {
+  publicBaseUrl: string;
+  downloadApkUrl: string;
+} {
+  const publicBaseUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+  const downloadApkUrl =
+    app.config.launcherApkDownloadUrl ?? `${publicBaseUrl}${DEFAULT_LAUNCHER_APK_PATH}`;
+  return { publicBaseUrl, downloadApkUrl };
+}
+
+/**
+ * Gera um código numérico criptograficamente aleatório de 6 dígitos (100000..999999)
+ * garantindo unicidade global em `customers.quick_install_code` (inclusive sob PG16 FORCE RLS).
+ */
+export async function allocateUniqueQuickInstallCode(
+  db: DbExecutor,
+  excludeSet?: Set<string>,
+): Promise<string> {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const code = String(crypto.randomInt(100000, 1000000));
+    if (excludeSet?.has(code)) continue;
+    const existing = await runWithRlsContext({ role: 'super_admin', tenantId: null }, () =>
+      db.queryOne<{ id: string }>(
+        'SELECT id FROM customers WHERE quick_install_code = ? LIMIT 1',
+        [code],
+      ),
+    );
+    if (!existing) {
+      excludeSet?.add(code);
+      return code;
+    }
+  }
+  throw new ConflictError(
+    'Não foi possível gerar um código de instalação único. Tente novamente.',
+    'QUICK_INSTALL_CODE_EXHAUSTED',
+  );
+}
+
+/**
+ * Garante que um cliente existente possua `quick_install_code` de 6 dígitos persistido.
+ */
+export async function ensureCustomerQuickInstallCode(
+  db: DbExecutor,
+  tenantId: string,
+  customerId: string,
+  existingCode: unknown,
+): Promise<string> {
+  const current = typeof existingCode === 'string' ? existingCode.trim() : '';
+  if (/^\d{6}$/.test(current)) {
+    return current;
+  }
+
+  for (let retry = 0; retry < 3; retry++) {
+    const code = await allocateUniqueQuickInstallCode(db);
+    try {
+      await db.execute(
+        `UPDATE customers SET quick_install_code = ?
+         WHERE id = ? AND tenant_id = ? AND (quick_install_code IS NULL OR quick_install_code = '')`,
+        [code, customerId, tenantId],
+      );
+      const persisted = await db.queryOne<{ quick_install_code: string | null }>(
+        'SELECT quick_install_code FROM customers WHERE id = ? AND tenant_id = ?',
+        [customerId, tenantId],
+      );
+      if (persisted?.quick_install_code && /^\d{6}$/.test(persisted.quick_install_code)) {
+        return persisted.quick_install_code;
+      }
+      return code;
+    } catch {
+      // Em caso de colisão rara por corrida no índice único, tenta novo código
+    }
+  }
+
+  return allocateUniqueQuickInstallCode(db);
+}
+
 function formatCustomerForPartner(
   row: Record<string, unknown>,
   pepper: string,
@@ -45,6 +125,10 @@ function formatCustomerForPartner(
   pixOpts: { useUniqueCents: boolean; defaultAmountBrl: number } = {
     useUniqueCents: true,
     defaultAmountBrl: 35,
+  },
+  linkOpts: { publicBaseUrl: string; downloadApkUrl: string } = {
+    publicBaseUrl: 'https://nossacidade.site',
+    downloadApkUrl: `https://nossacidade.site${DEFAULT_LAUNCHER_APK_PATH}`,
   },
 ): Record<string, unknown> {
   const dueDay =
@@ -75,10 +159,19 @@ function formatCustomerForPartner(
     pixOpts.useUniqueCents,
   );
 
+  const rawQuickCode =
+    typeof row.quick_install_code === 'string' && row.quick_install_code.trim()
+      ? row.quick_install_code.trim()
+      : null;
+  const quickInstallUrl = rawQuickCode ? `${linkOpts.publicBaseUrl}/${rawQuickCode}` : null;
+
   const { tv_password_enc: _p, protected_doc_enc: _d, ...rest } = row;
   return {
     ...rest,
     full_name: row.name,
+    quick_install_code: rawQuickCode,
+    quick_install_url: quickInstallUrl,
+    download_apk_url: linkOpts.downloadApkUrl,
     billing_due_day: dueDay,
     next_due_date: nextDueIso,
     monthly_price_brl: monthlyPriceBrl,
@@ -149,9 +242,10 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       devicesByCustomer.set(cid, list);
     }
 
+    const linkOpts = resolvePartnerQuickLinkOptions(app);
     const enriched: Array<Record<string, unknown>> = [];
     for (const r of rows) {
-      let rowWithCent = r;
+      let rowEnriched = r;
       if (r.pix_cent_code === null || r.pix_cent_code === undefined) {
         const allocated = await ensureCustomerPixCentCode(
           app.db,
@@ -159,14 +253,24 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
           String(r.id),
           r.pix_cent_code,
         );
-        rowWithCent = { ...r, pix_cent_code: allocated };
+        rowEnriched = { ...rowEnriched, pix_cent_code: allocated };
+      }
+      if (typeof r.quick_install_code !== 'string' || !/^\d{6}$/.test(r.quick_install_code.trim())) {
+        const quickCode = await ensureCustomerQuickInstallCode(
+          app.db,
+          partner.tenantId,
+          String(r.id),
+          r.quick_install_code,
+        );
+        rowEnriched = { ...rowEnriched, quick_install_code: quickCode };
       }
       enriched.push(
         formatCustomerForPartner(
-          rowWithCent,
+          rowEnriched,
           app.config.passwordPepper,
           devicesByCustomer.get(String(r.id)) ?? [],
           pixOpts,
+          linkOpts,
         ),
       );
     }
@@ -176,6 +280,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
   router.get('/api/v1/partner/customers/:id', async (ctx) => {
     const partner = await requirePartner(app, ctx);
     const pixOpts = await loadTenantPixOpts(partner.tenantId);
+    const linkOpts = resolvePartnerQuickLinkOptions(app);
     const customer = await findTenantResourceOr404<Record<string, unknown>>(
       app.db,
       'customers',
@@ -190,6 +295,12 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       String(customer.id),
       customer.pix_cent_code,
     );
+    const quickCode = await ensureCustomerQuickInstallCode(
+      app.db,
+      partner.tenantId,
+      String(customer.id),
+      customer.quick_install_code,
+    );
     const linked = await app.db.query<Record<string, unknown>>(
       `SELECT id, alias, model, online_status, vpn_status, launcher_locked, lock_message
        FROM devices WHERE tenant_id = ? AND customer_id = ?`,
@@ -199,10 +310,11 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       ctx.res,
       200,
       formatCustomerForPartner(
-        { ...customer, pix_cent_code: centCode },
+        { ...customer, pix_cent_code: centCode, quick_install_code: quickCode },
         app.config.passwordPepper,
         linked,
         pixOpts,
+        linkOpts,
       ),
     );
   });
@@ -257,14 +369,16 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
     const id = randomId();
     const now = nowIso();
     const pixCentCode = await allocateUniquePixCentCode(app.db, partner.tenantId, id);
+    const quickInstallCode = await allocateUniqueQuickInstallCode(app.db);
+    const linkOpts = resolvePartnerQuickLinkOptions(app);
 
     await app.db.execute(
       `INSERT INTO customers (
         id, tenant_id, name, phone, email, notes, status,
         billing_due_day, next_due_date, monthly_price_brl, show_due_date_on_tv,
         tv_username, tv_password_enc, protected_doc_enc, auto_lock_on_overdue,
-        pix_cent_code, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        pix_cent_code, quick_install_code, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         partner.tenantId,
@@ -281,6 +395,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
         protectedDocEnc,
         autoLockOnOverdue,
         pixCentCode,
+        quickInstallCode,
         now,
         now,
       ],
@@ -293,7 +408,9 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
     sendJson(
       ctx.res,
       201,
-      created ? formatCustomerForPartner(created, app.config.passwordPepper, [], pixOpts) : { id },
+      created
+        ? formatCustomerForPartner(created, app.config.passwordPepper, [], pixOpts, linkOpts)
+        : { id },
     );
   });
 
@@ -423,19 +540,21 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
         });
       }
 
-      // 3. Insere todos os clientes atomicamente com pix_cent_code único e senhas AES-256-GCM
+      // 3. Insere todos os clientes atomicamente com pix_cent_code único, quick_install_code 6 dígitos e senhas AES-256-GCM
       const now = nowIso();
       const inserted: Array<Record<string, unknown>> = [];
+      const usedQuickCodes = new Set<string>();
       for (const item of preparedItems) {
         const id = randomId();
         const pixCentCode = await allocateUniquePixCentCode(tx, partner.tenantId, id);
+        const quickInstallCode = await allocateUniqueQuickInstallCode(app.db, usedQuickCodes);
         await tx.execute(
           `INSERT INTO customers (
             id, tenant_id, name, phone, email, notes, status,
             billing_due_day, next_due_date, monthly_price_brl, show_due_date_on_tv,
             tv_username, tv_password_enc, protected_doc_enc, auto_lock_on_overdue,
-            pix_cent_code, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            pix_cent_code, quick_install_code, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             id,
             partner.tenantId,
@@ -452,6 +571,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
             item.protectedDocEnc,
             item.autoLockOnOverdue,
             pixCentCode,
+            quickInstallCode,
             now,
             now,
           ],
@@ -476,8 +596,9 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       return inserted;
     });
 
+    const linkOpts = resolvePartnerQuickLinkOptions(app);
     const formatted = createdRows.map((row) =>
-      formatCustomerForPartner(row, app.config.passwordPepper, [], pixOpts),
+      formatCustomerForPartner(row, app.config.passwordPepper, [], pixOpts, linkOpts),
     );
     const quotas = await getPartnerQuotaSummary(app.db, partner.tenantId);
     const planSummary = await getTenantPlanSummary(app.db, partner.tenantId);
@@ -606,18 +727,29 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       [id, partner.tenantId],
     );
     const pixOpts = await loadTenantPixOpts(partner.tenantId);
+    const linkOpts = resolvePartnerQuickLinkOptions(app);
     const linked = await app.db.query<Record<string, unknown>>(
       `SELECT id, alias, model, online_status, vpn_status, launcher_locked, lock_message
        FROM devices WHERE tenant_id = ? AND customer_id = ?`,
       [partner.tenantId, id],
     );
-    sendJson(
-      ctx.res,
-      200,
-      updated
-        ? formatCustomerForPartner(updated, app.config.passwordPepper, linked, pixOpts)
-        : null,
-    );
+    let formattedUpdated: Record<string, unknown> | null = null;
+    if (updated) {
+      const quickCode = await ensureCustomerQuickInstallCode(
+        app.db,
+        partner.tenantId,
+        id,
+        updated.quick_install_code,
+      );
+      formattedUpdated = formatCustomerForPartner(
+        { ...updated, quick_install_code: quickCode },
+        app.config.passwordPepper,
+        linked,
+        pixOpts,
+        linkOpts,
+      );
+    }
+    sendJson(ctx.res, 200, formattedUpdated);
   });
 
   // [v3.0] DELETE /api/v1/partner/customers/:id (?lock_devices=true trava todas as TVs vinculadas!)

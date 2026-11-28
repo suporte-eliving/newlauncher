@@ -13,10 +13,11 @@ import {
   Sparkles,
   Tv,
 } from 'lucide-react';
-import { apiClient } from '../api/client';
+import { ApiClientError, apiClient } from '../api/client';
 import { QrCodeSvg } from '../components/QrCodeSvg';
 import { TvLauncherPreview16x9 } from '../components/TvLauncherPreview16x9';
-import type { PublicResellerPortal } from '../types/api';
+import type { PublicCustomerInstallInfo, PublicResellerPortal } from '../types/api';
+import { CustomerInstallPage } from './CustomerInstallPage';
 import { NotFoundPage } from './landing/NotFoundPage';
 
 const RESERVED_CLIENT_SLUGS = new Set([
@@ -36,9 +37,11 @@ const RESERVED_CLIENT_SLUGS = new Set([
 
 export const ResellerPublicPage: React.FC = () => {
   const { slug = '' } = useParams<{ slug: string }>();
-  const normalizedSlug = slug.trim().toLowerCase();
+  const rawSlug = slug.trim();
+  const normalizedSlug = rawSlug.toLowerCase();
 
   const [portal, setPortal] = useState<PublicResellerPortal | null>(null);
+  const [customerInstall, setCustomerInstall] = useState<PublicCustomerInstallInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [copiedPix, setCopiedPix] = useState(false);
@@ -47,6 +50,8 @@ export const ResellerPublicPage: React.FC = () => {
     let cancelled = false;
 
     if (!normalizedSlug || RESERVED_CLIENT_SLUGS.has(normalizedSlug)) {
+      setPortal(null);
+      setCustomerInstall(null);
       setNotFound(true);
       setLoading(false);
       return;
@@ -54,25 +59,61 @@ export const ResellerPublicPage: React.FC = () => {
 
     setLoading(true);
     setNotFound(false);
+    setPortal(null);
+    setCustomerInstall(null);
 
-    apiClient
-      .getPublicResellerPortal(normalizedSlug)
-      .then((data) => {
+    const isDirectInstallCode =
+      /^\d{6}$/.test(normalizedSlug) || /^[a-z0-9]{4}-[a-z0-9]{4}$/i.test(rawSlug);
+    const isFallbackInstallCandidate = /^[a-z0-9]{6,9}$/i.test(normalizedSlug);
+
+    const resolveRoute = async () => {
+      if (isDirectInstallCode) {
+        try {
+          const installInfo = await apiClient.getPublicCustomerInstall(rawSlug);
+          if (cancelled) return;
+          setCustomerInstall(installInfo);
+          setLoading(false);
+          return;
+        } catch {
+          if (cancelled) return;
+          setNotFound(true);
+          setLoading(false);
+          return;
+        }
+      }
+
+      try {
+        const data = await apiClient.getPublicResellerPortal(normalizedSlug);
         if (cancelled) return;
         setPortal(data);
         setLoading(false);
-      })
-      .catch(() => {
+      } catch (err) {
         if (cancelled) return;
+        const is404 = !(err instanceof ApiClientError) || err.status === 404;
+        if (is404 && isFallbackInstallCandidate) {
+          try {
+            const installInfo = await apiClient.getPublicCustomerInstall(rawSlug);
+            if (cancelled) return;
+            setCustomerInstall(installInfo);
+            setLoading(false);
+            return;
+          } catch {
+            if (cancelled) return;
+          }
+        }
         setPortal(null);
+        setCustomerInstall(null);
         setNotFound(true);
         setLoading(false);
-      });
+      }
+    };
+
+    void resolveRoute();
 
     return () => {
       cancelled = true;
     };
-  }, [normalizedSlug]);
+  }, [normalizedSlug, rawSlug]);
 
   useEffect(() => {
     if (!portal) return;
@@ -128,6 +169,10 @@ export const ResellerPublicPage: React.FC = () => {
         </div>
       </div>
     );
+  }
+
+  if (customerInstall) {
+    return <CustomerInstallPage info={customerInstall} />;
   }
 
   if (notFound || !portal) {
@@ -388,15 +433,16 @@ export const ResellerPublicPage: React.FC = () => {
             >
               <li>
                 <strong>Baixe e instale o aplicativo oficial (.APK)</strong> na sua TV Box Android
-                usando o botão acima ou o aplicativo Downloader.
+                usando o botão acima ou pelo app Downloader.
               </li>
               <li>
-                <strong>Digite o código de 8 dígitos (XXXX-XXXX)</strong> enviado pelo atendimento{' '}
+                <strong>Digite o código de ativação</strong> que você recebeu no WhatsApp de{' '}
                 {portal.display_brand}.
               </li>
               <li>
-                <strong>Pronto:</strong> sua TV abre direto no visual Cinema 4K com Smart VPN
-                seletiva (YouTube e Netflix na internet direta) e Limpador integrado.
+                <strong>Pronto:</strong> clique em <strong>TV</strong> para baixar e abrir seus
+                canais sozinho, ou em <strong>Limpar TV</strong> para tirar vírus e deixar a TV Box
+                rápida.
               </li>
             </ol>
 

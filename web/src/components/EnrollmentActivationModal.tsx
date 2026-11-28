@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Copy, Download, KeyRound, Laptop, Tv } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, KeyRound, Laptop, Link2, Tv } from 'lucide-react';
 import type { CustomerItem, EnrollmentTokenResponse } from '../types/api';
 import { formatDateTime } from '../utils/format';
 import { Modal, StatusBadge } from './ui';
@@ -16,13 +16,15 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
   tokenInfo,
   customerName,
 }) => {
-  const [copiedKey, setCopiedKey] = useState<'code' | 'apk' | 'token' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'code' | 'apk' | 'token' | 'quick_url' | null>(null);
 
   const primaryCode = (tokenInfo.short_code || '').trim() || tokenInfo.enrollment_token;
   const hasShortCode = Boolean((tokenInfo.short_code || '').trim());
   const apkUrl = (tokenInfo.download_apk_url || '').trim() || DEFAULT_APK_DOWNLOAD_URL;
+  const quickInstallUrl = (tokenInfo.quick_install_url || '').trim();
+  const quickInstallCode = (tokenInfo.quick_install_code || '').trim();
 
-  const handleCopy = (value: string, key: 'code' | 'apk' | 'token') => {
+  const handleCopy = (value: string, key: 'code' | 'apk' | 'token' | 'quick_url') => {
     if (navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(value);
     }
@@ -34,6 +36,90 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="enrollment-activation-card">
+      {quickInstallUrl ? (
+        <div
+          data-testid="enrollment-quick-link-box"
+          style={{
+            padding: '14px 16px',
+            borderRadius: 12,
+            background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.20), rgba(6, 182, 212, 0.10))',
+            border: '1px solid rgba(16, 185, 129, 0.50)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div className="nl-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <div className="nl-row" style={{ gap: 8 }}>
+              <Link2 size={16} aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
+              <strong style={{ fontSize: 14, color: '#ecfdf5' }}>
+                Link Curto Pronto para o Cliente (mais fácil)
+              </strong>
+            </div>
+            {quickInstallCode ? (
+              <StatusBadge tone="success">Código: {quickInstallCode}</StatusBadge>
+            ) : null}
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '10px 12px',
+              borderRadius: 10,
+              background: 'rgba(9, 9, 11, 0.68)',
+              border: '1px solid rgba(16, 185, 129, 0.35)',
+            }}
+          >
+            <span
+              data-testid="enrollment-quick-link-url"
+              className="nl-mono"
+              style={{
+                fontSize: 15,
+                fontWeight: 700,
+                color: '#6ee7b7',
+                wordBreak: 'break-all',
+                userSelect: 'all',
+              }}
+            >
+              {quickInstallUrl}
+            </span>
+            <div className="nl-row" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-success"
+                onClick={() => handleCopy(quickInstallUrl, 'quick_url')}
+              >
+                {copiedKey === 'quick_url' ? (
+                  <>
+                    <Check size={13} aria-hidden="true" /> Link Copiado!
+                  </>
+                ) : (
+                  <>
+                    <Copy size={13} aria-hidden="true" /> Copiar Link
+                  </>
+                )}
+              </button>
+              <a
+                href={quickInstallUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="nl-btn nl-btn-sm nl-btn-secondary"
+              >
+                <ExternalLink size={13} aria-hidden="true" /> Abrir
+              </a>
+            </div>
+          </div>
+
+          <div className="nl-helper" style={{ fontSize: 12.5, color: '#d1fae5' }}>
+            Envie esse link no WhatsApp do cliente. Ele abre na TV Box, baixa o app e digita o código de 6 números sem precisar de computador.
+          </div>
+        </div>
+      ) : null}
+
       {/* Bloco de Destaque Gigante — Código Curto de 8 dígitos */}
       <div
         style={{

@@ -51,6 +51,7 @@ import com.newlauncher.tv.core.CommonAppsResolver
 import com.newlauncher.tv.core.CustomerBillingInfo
 import com.newlauncher.tv.core.DateFormatterPtBr
 import com.newlauncher.tv.core.DirectSupportMessage
+import com.newlauncher.tv.core.EasyFlowPolicy
 import com.newlauncher.tv.core.FrontRowTile
 import com.newlauncher.tv.core.LaunchableApp
 import com.newlauncher.tv.core.LauncherLockState
@@ -112,6 +113,7 @@ class NewLauncherActivity : AppCompatActivity() {
     private var activeCleanerSubtitleView: TextView? = null
     private var pendingRealtimeUninstallPackage: String? = null
     private var lastPromptedRealtimeThreatPackage: String? = null
+    private var pendingAutoLaunchAfterInstallPackage: String? = null
     private var lastQrPayload: String? = null
     private var receiversRegistered = false
     private var networkCallbackRegistered = false
@@ -147,6 +149,24 @@ class NewLauncherActivity : AppCompatActivity() {
             val pkg = intent.data?.schemeSpecificPart
             if (!pkg.isNullOrBlank()) {
                 when (action) {
+                    Intent.ACTION_PACKAGE_ADDED -> {
+                        val pendingPkg = pendingAutoLaunchAfterInstallPackage
+                        if (!pendingPkg.isNullOrBlank() && pkg.equals(pendingPkg, ignoreCase = true)) {
+                            pendingAutoLaunchAfterInstallPackage = null
+                            Toast.makeText(
+                                this@NewLauncherActivity,
+                                "Aplicativo de TV instalado! Abrindo...",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            reloadAppsAndFrontRow()
+                            mainHandler.postDelayed({
+                                if (!isFinishing && !isDestroyed && !currentCommercialV3.launcherLock.locked) {
+                                    launchTvApp(pkg, isPrimaryHeroClick = true)
+                                }
+                            }, 350L)
+                            return
+                        }
+                    }
                     Intent.ACTION_PACKAGE_REMOVED, Intent.ACTION_PACKAGE_FULLY_REMOVED -> {
                         runtime.engine.onPackageRemoved(pkg)
                         if (lastPromptedRealtimeThreatPackage == pkg) {
@@ -211,6 +231,28 @@ class NewLauncherActivity : AppCompatActivity() {
         handleIncomingIntent(intent)
         runtime.syncRemoteConfigAsync()
 
+        val hasAutoEnrollIntent = intent?.action == EnrollmentReceiver.ACTION_ENROLL ||
+            intent?.getBooleanExtra("auto_enroll", false) == true
+        if (EasyFlowPolicy.shouldAutoPromptActivation(
+                isEnrolled = runtime.store.isEnrolled(),
+                isLauncherLocked = currentCommercialV3.launcherLock.locked,
+                alreadyPromptedThisSession = hasAutoPromptedActivationInSession,
+                hasAutoEnrollIntent = hasAutoEnrollIntent
+            )
+        ) {
+            hasAutoPromptedActivationInSession = true
+            mainHandler.postDelayed({
+                if (!isFinishing &&
+                    !isDestroyed &&
+                    !runtime.store.isEnrolled() &&
+                    !currentCommercialV3.launcherLock.locked &&
+                    activeDialog?.isShowing != true
+                ) {
+                    showActivateDeviceDialog(allowRebind = false)
+                }
+            }, AUTO_PROMPT_ACTIVATION_DELAY_MS)
+        }
+
         binding.cardHeroTv.post {
             if (currentCommercialV3.launcherLock.locked) {
                 binding.btnLockVerifyNow.requestFocus()
@@ -228,7 +270,9 @@ class NewLauncherActivity : AppCompatActivity() {
         runtime.uiCommandCallbacks = object : NewLauncherAppRuntime.UiCommandCallbacks {
             override fun onOpenTvRequested(packageName: String) {
                 runOnUiThread {
-                    if (!currentCommercialV3.launcherLock.locked) launchTvApp(packageName)
+                    if (!currentCommercialV3.launcherLock.locked) {
+                        launchTvApp(packageName, isPrimaryHeroClick = packageName == currentProfile.tvAppPackage)
+                    }
                 }
             }
 
@@ -291,6 +335,20 @@ class NewLauncherActivity : AppCompatActivity() {
         // Ao voltar para o Launcher, sinaliza ponto seguro para encerrar eventual VPN seletiva ociosa
         runtime.ioExecutor.execute {
             runtime.engine.onSafeTransitionPointReached()
+        }
+        val pendingInstallPkg = pendingAutoLaunchAfterInstallPackage
+        if (!pendingInstallPkg.isNullOrBlank() &&
+            !currentCommercialV3.launcherLock.locked &&
+            runtime.appsRepo.isPackageInstalled(pendingInstallPkg)
+        ) {
+            pendingAutoLaunchAfterInstallPackage = null
+            Toast.makeText(this, "Aplicativo de TV instalado! Abrindo...", Toast.LENGTH_LONG).show()
+            reloadAppsAndFrontRow()
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed && !currentCommercialV3.launcherLock.locked) {
+                    launchTvApp(pendingInstallPkg, isPrimaryHeroClick = true)
+                }
+            }, 350L)
         }
         val pendingThreat = runtime.pendingRealtimeThreatFlow.value
         if (pendingThreat != null &&
@@ -434,7 +492,9 @@ class NewLauncherActivity : AppCompatActivity() {
 
     private fun setupListeners() {
         binding.cardHeroTv.setOnClickListener {
-            if (!currentCommercialV3.launcherLock.locked) launchTvApp(currentProfile.tvAppPackage)
+            if (!currentCommercialV3.launcherLock.locked) {
+                launchTvApp(currentProfile.tvAppPackage, isPrimaryHeroClick = true)
+            }
         }
         binding.cardSideBanner.setOnClickListener {
             if (!currentCommercialV3.launcherLock.locked) handleSideCarouselClick()
@@ -1273,18 +1333,54 @@ class NewLauncherActivity : AppCompatActivity() {
         }
     }
 
-    private fun launchTvApp(packageName: String) {
+    private fun launchTvApp(packageName: String, isPrimaryHeroClick: Boolean = false) {
         // Abre o app de TV prioritariamente em conexão direta; watchdog de rota monitora em background
         runtime.onTvAppLaunched(packageName)
         if (runtime.appsRepo.launchPackage(packageName)) return
 
-        AlertDialog.Builder(this)
-            .setTitle("Aplicativo de TV não instalado")
-            .setMessage("O aplicativo configurado ($packageName) não foi encontrado nesta TV Box.")
-            .setPositiveButton("Mais Apps") { _, _ -> showMoreAppsDialog() }
-            .setNeutralButton("Suporte") { _, _ -> showSupportDialog() }
+        val primaryDownload = currentCommercialV3.primaryTvAppDownload
+        if (isPrimaryHeroClick &&
+            primaryDownload != null &&
+            primaryDownload.packageName.isNotBlank() &&
+            !primaryDownload.packageName.equals(packageName, ignoreCase = true) &&
+            runtime.appsRepo.isPackageInstalled(primaryDownload.packageName)
+        ) {
+            runtime.onTvAppLaunched(primaryDownload.packageName)
+            if (runtime.appsRepo.launchPackage(primaryDownload.packageName)) return
+        }
+
+        val download = EasyFlowPolicy.resolveMissingTvAppDownload(
+            requestedPackage = packageName,
+            isPrimaryHeroClick = isPrimaryHeroClick,
+            primaryDownload = primaryDownload
+        )
+        if (download != null) {
+            pendingAutoLaunchAfterInstallPackage = download.packageName
+            showDialog(
+                UpdateAvailableDialog(
+                    context = this,
+                    update = download.toAvailableUpdate(),
+                    downloader = runtime.apkDownloader,
+                    isFirstInstall = true,
+                    appDisplayName = download.displayName(),
+                    onCancelled = {
+                        if (pendingAutoLaunchAfterInstallPackage == download.packageName) {
+                            pendingAutoLaunchAfterInstallPackage = null
+                        }
+                    }
+                )
+            )
+            return
+        }
+
+        val fallbackDialog = AlertDialog.Builder(this)
+            .setTitle("Aplicativo de TV ainda não configurado")
+            .setMessage("Fale com seu revendedor no WhatsApp para liberar o aplicativo da TV.")
+            .setPositiveButton("Suporte") { _, _ -> showSupportDialog() }
+            .setNeutralButton("Mais Apps") { _, _ -> showMoreAppsDialog() }
             .setNegativeButton("Fechar", null)
-            .show()
+            .create()
+        showDialog(fallbackDialog)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -1513,8 +1609,12 @@ class NewLauncherActivity : AppCompatActivity() {
         private const val REQ_GUIDED_UNINSTALL = 9042
         private const val REQ_REALTIME_UNINSTALL = 9043
         private const val HEARTBEAT_INTERVAL_MS = 60_000L
+        private const val AUTO_PROMPT_ACTIVATION_DELAY_MS = 450L
 
         @Volatile
         var isCurrentlyVisible: Boolean = false
+
+        @Volatile
+        private var hasAutoPromptedActivationInSession: Boolean = false
     }
 }

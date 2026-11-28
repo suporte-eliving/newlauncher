@@ -8,10 +8,17 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react';
-import { apiClient, ApiClientError } from '../../api/client';
+import {
+  apiClient,
+  ApiClientError,
+  isUpgradeRequiredError,
+  suggestUpgradeItemFromError,
+} from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { EnrollmentTokenDetails } from '../../components/EnrollmentActivationModal';
+import { emitQuotasUpdated } from '../../components/PartnerQuotaBar';
 import { QuickApkUploadModal } from '../../components/QuickApkUploadModal';
+import { UpgradePixModal } from '../../components/UpgradePixModal';
 import {
   EmptyState,
   ErrorBanner,
@@ -30,7 +37,9 @@ import type {
   EnrollmentTokenResponse,
   InstallationJobItem,
   MfaSetupResponse,
+  PartnerQuotaSummary,
   UpdateJobItem,
+  UpgradeItemCode,
 } from '../../types/api';
 import { formatBytes, formatDateTime, parseJsonSafe } from '../../utils/format';
 
@@ -40,6 +49,12 @@ export const PartnerAppsPage: React.FC = () => {
   const [apps, setApps] = useState<ApplicationItem[]>([]);
   const [updates, setUpdates] = useState<UpdateJobItem[]>([]);
   const [devices, setDevices] = useState<DeviceItem[]>([]);
+  const [quotas, setQuotas] = useState<PartnerQuotaSummary | null>(null);
+  const [upgradeModal, setUpgradeModal] = useState<{
+    open: boolean;
+    reason?: string;
+    defaultItemCode: UpgradeItemCode;
+  }>({ open: false, defaultItemCode: 'CHANGE_CREDITS_1' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -62,14 +77,16 @@ export const PartnerAppsPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [a, u, d] = await Promise.all([
+      const [a, u, d, q] = await Promise.all([
         apiClient.getPartnerApplications(),
         apiClient.getPartnerUpdateJobs().catch(() => []),
         apiClient.getPartnerDevices().catch(() => []),
+        apiClient.getPartnerQuotas().catch(() => null),
       ]);
       setApps(a);
       setUpdates(u);
       setDevices(d);
+      if (q) setQuotas(q);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao listar aplicativos e atualizações.');
     } finally {
@@ -96,9 +113,19 @@ export const PartnerAppsPage: React.FC = () => {
       });
       setUploadTarget(null);
       setApkFile(null);
+      emitQuotasUpdated();
       setFeedback(`APK verificado! SHA-256: ${ver.file_sha256 || 'gerado no servidor'}.`);
       await load();
     } catch (err) {
+      if (isUpgradeRequiredError(err)) {
+        setUploadTarget(null);
+        setUpgradeModal({
+          open: true,
+          reason: err.message,
+          defaultItemCode: suggestUpgradeItemFromError(err),
+        });
+        return;
+      }
       setError(err instanceof ApiClientError ? err.message : 'Erro no upload real de APK.');
     } finally {
       setSaving(false);
@@ -303,6 +330,26 @@ export const PartnerAppsPage: React.FC = () => {
         onClose={() => setQuickUploadOpen(false)}
         onSuccess={(msg) => {
           setFeedback(msg);
+          void load();
+        }}
+        onUpgradeRequired={(err) => {
+          setUpgradeModal({
+            open: true,
+            reason: err.message,
+            defaultItemCode: suggestUpgradeItemFromError(err),
+          });
+        }}
+      />
+
+      <UpgradePixModal
+        open={upgradeModal.open}
+        onClose={() => setUpgradeModal((prev) => ({ ...prev, open: false }))}
+        quotas={quotas}
+        blockedFeature="Upload / Configuração de Aplicativo APK"
+        blockedReason={upgradeModal.reason}
+        defaultItemCode={upgradeModal.defaultItemCode}
+        onOrderPaid={(nextQuotas) => {
+          if (nextQuotas) setQuotas(nextQuotas);
           void load();
         }}
       />

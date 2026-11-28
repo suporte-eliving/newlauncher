@@ -74,6 +74,8 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
         directOk={device.direct_ok}
         cleanHealthStatus={device.clean_health_status}
         remainingRiskCount={device.remaining_risk_count}
+        locked={Boolean(device.launcher_locked)}
+        lockMessage={device.lock_message}
         compact
       />
 

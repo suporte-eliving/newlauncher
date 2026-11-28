@@ -13,11 +13,21 @@ import {
   Plus,
   RefreshCw,
   Shield,
+  Sparkles,
   Trash2,
   Unlock,
+  Zap,
 } from 'lucide-react';
-import { apiClient, ApiClientError } from '../../api/client';
+import {
+  apiClient,
+  ApiClientError,
+  isUpgradeRequiredError,
+  suggestUpgradeItemFromError,
+} from '../../api/client';
+import { AiCustomerImportModal } from '../../components/AiCustomerImportModal';
 import { EnrollmentActivationModal } from '../../components/EnrollmentActivationModal';
+import { emitQuotasUpdated, QUOTAS_UPDATED_EVENT } from '../../components/PartnerQuotaBar';
+import { UpgradePixModal } from '../../components/UpgradePixModal';
 import {
   EmptyState,
   ErrorBanner,
@@ -27,7 +37,13 @@ import {
   StatusBadge,
   type BadgeTone,
 } from '../../components/ui';
-import type { CustomerItem, EnrollmentTokenResponse, PlanSummary } from '../../types/api';
+import type {
+  CustomerItem,
+  EnrollmentTokenResponse,
+  PartnerQuotaSummary,
+  PlanSummary,
+  UpgradeItemCode,
+} from '../../types/api';
 
 const MESSAGE_TEMPLATES = [
   {
@@ -69,12 +85,22 @@ function getDueBadge(c: CustomerItem): { label: string; tone: BadgeTone } {
 export const PartnerCustomersPage: React.FC = () => {
   const [customers, setCustomers] = useState<CustomerItem[]>([]);
   const [plan, setPlan] = useState<PlanSummary | null>(null);
+  const [quotas, setQuotas] = useState<PartnerQuotaSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [tokenInfo, setTokenInfo] = useState<EnrollmentTokenResponse | null>(null);
   const [tokenCustomerName, setTokenCustomerName] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  // Cadastro Inteligente por IA GPT-6 Luna + Modal PIX Upgrade
+  const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [upgradeModal, setUpgradeModal] = useState<{
+    open: boolean;
+    feature?: string;
+    reason?: string;
+    defaultItemCode: UpgradeItemCode;
+  }>({ open: false, defaultItemCode: 'AI_30_DAYS' });
 
   // Modal Criar / Editar Cliente (tudo semi-preenchido!)
   const [formOpen, setFormOpen] = useState(false);
@@ -122,17 +148,29 @@ export const PartnerCustomersPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [custs, planInfo] = await Promise.all([
+      const [custs, planInfo, quotaInfo] = await Promise.all([
         apiClient.getPartnerCustomers(),
         apiClient.getPartnerPlan().catch(() => null),
+        apiClient.getPartnerQuotas().catch(() => null),
       ]);
       setCustomers(custs);
       if (planInfo) setPlan(planInfo);
+      if (quotaInfo) setQuotas(quotaInfo);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao listar clientes.');
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const onQuotasUpdated = () => {
+      void apiClient.getPartnerQuotas().then((q) => {
+        if (q) setQuotas(q);
+      }).catch(() => {});
+    };
+    window.addEventListener(QUOTAS_UPDATED_EVENT, onQuotasUpdated);
+    return () => window.removeEventListener(QUOTAS_UPDATED_EVENT, onQuotasUpdated);
   }, []);
 
   const formatPlanError = (err: unknown, fallback: string): string => {
@@ -214,8 +252,17 @@ export const PartnerCustomersPage: React.FC = () => {
         setFeedback(`Cliente "${payload.name}" cadastrado com vencimento recorrente pronto!`);
       }
       setFormOpen(false);
+      emitQuotasUpdated();
       await load();
     } catch (err) {
+      if (isUpgradeRequiredError(err)) {
+        setUpgradeModal({
+          open: true,
+          feature: 'Expansão de Carteira de Clientes',
+          reason: err.message,
+          defaultItemCode: suggestUpgradeItemFromError(err),
+        });
+      }
       setError(formatPlanError(err, 'Erro ao salvar cliente.'));
     } finally {
       setSaving(false);
@@ -375,12 +422,60 @@ export const PartnerCustomersPage: React.FC = () => {
             <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
               <RefreshCw size={15} aria-hidden="true" /> Atualizar
             </button>
+            <button
+              type="button"
+              className="nl-btn nl-btn-ai"
+              data-testid="open-ai-import-btn"
+              onClick={() => setAiModalOpen(true)}
+            >
+              <Sparkles size={16} aria-hidden="true" /> Cadastrar com IA (Foto ou Voz)
+            </button>
             <button type="button" className="nl-btn nl-btn-primary" onClick={openNewCustomer}>
               <Plus size={16} aria-hidden="true" /> Novo Cliente
             </button>
           </>
         }
       />
+
+      {quotas?.ai ? (
+        <div
+          data-testid="customers-ai-status-banner"
+          className={`nl-banner ${!quotas.ai.allowed ? 'nl-banner-danger' : quotas.is_trial ? 'nl-banner-warning' : 'nl-banner-info'}`}
+          style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}
+        >
+          <div className="nl-row" style={{ gap: 8 }}>
+            <Sparkles size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span>
+              <strong>{quotas.ai.badge_text}</strong>
+            </span>
+          </div>
+          {!quotas.ai.allowed ? (
+            <button
+              type="button"
+              className="nl-btn nl-btn-sm nl-btn-primary"
+              onClick={() =>
+                setUpgradeModal({
+                  open: true,
+                  feature: 'IA GPT-6 Luna',
+                  reason: quotas.ai.blocked_reason || quotas.ai.badge_text,
+                  defaultItemCode: quotas.is_trial ? 'ACTIVATE_PLAN_100' : 'AI_30_DAYS',
+                })
+              }
+            >
+              <Zap size={14} aria-hidden="true" />
+              {quotas.is_trial ? 'Ativar Plano R$ 100 (+7d IA)' : 'Liberar +30 dias R$ 50'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="nl-btn nl-btn-sm nl-btn-secondary"
+              onClick={() => setAiModalOpen(true)}
+            >
+              <Sparkles size={13} aria-hidden="true" /> Abrir Cadastro por Foto ou Voz
+            </button>
+          )}
+        </div>
+      ) : null}
 
       {feedback ? (
         <div className="nl-banner nl-banner-success" role="status" aria-live="polite">
@@ -848,6 +943,42 @@ export const PartnerCustomersPage: React.FC = () => {
           </div>
         </div>
       </Modal>
+
+      <AiCustomerImportModal
+        open={aiModalOpen}
+        onClose={() => setAiModalOpen(false)}
+        quotas={quotas}
+        onImported={(count) => {
+          setFeedback(
+            count === 1
+              ? '1 cliente cadastrado com IA GPT-6 Luna com sucesso!'
+              : `${count} clientes cadastrados em lote com IA GPT-6 Luna com sucesso!`,
+          );
+          void load();
+        }}
+        onRequestUpgrade={(itemCode, reason) => {
+          setAiModalOpen(false);
+          setUpgradeModal({
+            open: true,
+            feature: 'Cadastro Inteligente por IA GPT-6 Luna',
+            reason,
+            defaultItemCode: itemCode,
+          });
+        }}
+      />
+
+      <UpgradePixModal
+        open={upgradeModal.open}
+        onClose={() => setUpgradeModal((prev) => ({ ...prev, open: false }))}
+        quotas={quotas}
+        blockedFeature={upgradeModal.feature}
+        blockedReason={upgradeModal.reason}
+        defaultItemCode={upgradeModal.defaultItemCode}
+        onOrderPaid={(nextQuotas) => {
+          if (nextQuotas) setQuotas(nextQuotas);
+          void load();
+        }}
+      />
     </>
   );
 };

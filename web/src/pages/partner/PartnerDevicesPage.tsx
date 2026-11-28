@@ -12,10 +12,17 @@ import {
   Terminal,
   Trash2,
 } from 'lucide-react';
-import { apiClient, ApiClientError } from '../../api/client';
+import {
+  apiClient,
+  ApiClientError,
+  isUpgradeRequiredError,
+  suggestUpgradeItemFromError,
+} from '../../api/client';
 import { DeviceCleanHistoryModal } from '../../components/DeviceCleanHistoryModal';
 import { DeviceGalleryCard } from '../../components/DeviceGalleryCard';
 import { EnrollmentActivationModal } from '../../components/EnrollmentActivationModal';
+import { emitQuotasUpdated } from '../../components/PartnerQuotaBar';
+import { UpgradePixModal } from '../../components/UpgradePixModal';
 import {
   EmptyState,
   ErrorBanner,
@@ -35,6 +42,8 @@ import {
   type DeviceItem,
   type EnrollmentTokenResponse,
   type LauncherProfile,
+  type PartnerQuotaSummary,
+  type UpgradeItemCode,
 } from '../../types/api';
 import { formatRelativeSeen } from '../../utils/format';
 
@@ -81,6 +90,12 @@ export const PartnerDevicesPage: React.FC = () => {
   const [confirmVpnInvalidation, setConfirmVpnInvalidation] = useState(false);
   const [supportCmdMessage, setSupportCmdMessage] = useState('');
   const [replacing, setReplacing] = useState(false);
+  const [quotas, setQuotas] = useState<PartnerQuotaSummary | null>(null);
+  const [upgradeModal, setUpgradeModal] = useState<{
+    open: boolean;
+    reason?: string;
+    defaultItemCode: UpgradeItemCode;
+  }>({ open: false, defaultItemCode: 'CHANGE_CREDITS_1' });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -223,8 +238,18 @@ export const PartnerDevicesPage: React.FC = () => {
       );
       setConfirmVpnInvalidation(false);
       setReplaceVpnAuthorized(false);
+      emitQuotasUpdated();
       await load();
     } catch (err) {
+      if (isUpgradeRequiredError(err)) {
+        const q = await apiClient.getPartnerQuotas().catch(() => null);
+        if (q) setQuotas(q);
+        setUpgradeModal({
+          open: true,
+          reason: err.message,
+          defaultItemCode: suggestUpgradeItemFromError(err),
+        });
+      }
       setCmdError(err instanceof ApiClientError ? err.message : 'Erro ao substituir App de TV.');
     } finally {
       setReplacing(false);
@@ -779,6 +804,19 @@ export const PartnerDevicesPage: React.FC = () => {
           </div>
         </div>
       </Modal>
+
+      <UpgradePixModal
+        open={upgradeModal.open}
+        onClose={() => setUpgradeModal((prev) => ({ ...prev, open: false }))}
+        quotas={quotas}
+        blockedFeature="Substituição de Aplicativo de TV"
+        blockedReason={upgradeModal.reason}
+        defaultItemCode={upgradeModal.defaultItemCode}
+        onOrderPaid={(nextQuotas) => {
+          if (nextQuotas) setQuotas(nextQuotas);
+          void load();
+        }}
+      />
     </>
   );
 };

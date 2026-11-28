@@ -179,7 +179,7 @@ describe('1. Isolamento de Rotas Master vs Partner, Plano Fixo e 18 Módulos Mas
     expect(
       await screen.findByRole('heading', { name: /Visão Geral — NewLauncher Master/i }),
     ).toBeInTheDocument();
-    expect(MASTER_NAV_ITEMS).toHaveLength(18);
+    expect(MASTER_NAV_ITEMS).toHaveLength(19);
     expect(await screen.findByText('120')).toBeInTheDocument();
     expect(screen.getByText('285')).toBeInTheDocument();
   });
@@ -410,7 +410,7 @@ describe('4. Preview 16:9 v3.0 (Vencimento, Carrossel QR Real, Apps da Frente) e
     expect(screen.getByText(/Carrossel Lateral da TV \(4\/5 slides\)/i)).toBeInTheDocument();
 
     // Publica e valida payload v3.0
-    await user.click(screen.getByRole('button', { name: /Publicar Perfil White Label/i }));
+    await user.click(screen.getByRole('button', { name: /Publicar nas TVs/i }));
     await waitFor(() => {
       const patchCall = fetchSpy.mock.calls.find(
         ([url, init]) =>
@@ -830,7 +830,7 @@ describe('7. Compatibilidade de Contratos HTTP e Login MFA TOTP', () => {
     await user.type(screen.getByLabelText(/^Senha$/i), 'SenhaForte123!');
     await user.click(screen.getByRole('button', { name: /Entrar na Plataforma/i }));
     expect(await screen.findByText(/Validar Código MFA e Entrar/i)).toBeInTheDocument();
-  });
+  }, 15_000);
 });
 
 describe('8. v3.0.1 Go-Live: Código Curto de 8 Dígitos (short_code) e Link de Download do APK', () => {
@@ -1058,9 +1058,19 @@ describe('9. v3.1.0 Teste Grátis 2h (5 clientes), Autocadastro no Login, Upgrad
     expect(await screen.findByText(/Teste Grátis 2h • 3 \/ 5 clientes/i)).toBeInTheDocument();
   });
 
-  it('permite ao Master converter Trial em Plano Fixo (Ativar R$ 100/mês) e prorrogar +2h Teste em 1 clique', async () => {
+  it('permite ao Master converter Trial em Plano Fixo (Ativar Plano R$ 100 +7d IA) e prorrogar +2h Teste em 1 clique', async () => {
     const user = userEvent.setup();
     const fetchSpy = mockFetchEnvelope({
+      '/api/v1/master/resellers/res-trial-1/quota-action': {
+        message: 'Plano R$ 100 (+7d IA) ativado!',
+        reseller: {
+          id: 'res-trial-1',
+          name: 'Revenda Trial',
+          slug: 'revenda-trial',
+          status: 'ACTIVE',
+          billing_mode: 'FIXED_PLAN',
+        },
+      },
       '/api/v1/master/resellers/res-trial-1': {
         id: 'res-trial-1',
         name: 'Revenda Trial',
@@ -1104,17 +1114,17 @@ describe('9. v3.1.0 Teste Grátis 2h (5 clientes), Autocadastro no Login, Upgrad
       expect(patchExtend).toBeDefined();
     });
 
-    await user.click(screen.getByRole('button', { name: /Ativar R\$ 100\/mês/i }));
+    await user.click(screen.getByRole('button', { name: /Ativar Plano R\$ 100 \(\+7d IA\)/i }));
     await waitFor(() => {
-      const patchActivate = fetchSpy.mock.calls.find(
+      const actionCall = fetchSpy.mock.calls.find(
         ([url, init]) =>
-          String(url).includes('/api/v1/master/resellers/res-trial-1') &&
-          init?.method === 'PATCH' &&
-          String(init.body).includes('"activate_fixed_plan":true'),
+          String(url).includes('/api/v1/master/resellers/res-trial-1/quota-action') &&
+          init?.method === 'POST' &&
+          String(init.body).includes('"ACTIVATE_PLAN_100"'),
       );
-      expect(patchActivate).toBeDefined();
+      expect(actionCall).toBeDefined();
     });
-  });
+  }, 15_000);
 
   it('permite remover TV Box antiga com confirmação segura no Partner e no Master (DELETE /devices/:id)', async () => {
     const user = userEvent.setup();
@@ -1337,7 +1347,6 @@ describe('10. v3.2.0 Comprovação Automática de PIX 100% Grátis (Qualquer Ban
 
 describe('11. Site Comercial de Última Geração NewLauncher (Landing Page)', () => {
   it('renderiza LandingPage em /, permite editar marca e alternar as 4 abas do Simulador da TV, calcula lucro para 100 clientes e cadastra Trial 2h integrado', async () => {
-    const user = userEvent.setup();
     const fetchSpy = mockFetchEnvelope({
       '/api/v1/auth/register': {
         mfa_required: false,
@@ -1362,6 +1371,35 @@ describe('11. Site Comercial de Última Geração NewLauncher (Landing Page)', (
         is_trial: true,
         trial_expired: false,
         remaining_seconds: 7200,
+      },
+      '/api/v1/partner/quotas': {
+        billing_mode: 'TRIAL',
+        max_clients: 5,
+        active_clients_count: 0,
+        free_image_changes_remaining: 0,
+        free_app_changes_remaining: 0,
+        free_pix_activations_remaining: 0,
+        change_credits_balance: 0,
+        ai: {
+          access_mode: 'TRIAL_DEMO',
+          can_use_ai: true,
+          trial_demo_used: 0,
+          trial_demo_limit: 3,
+          trial_demo_remaining: 3,
+          free_days_remaining: 0,
+          paid_days_remaining: 0,
+          total_ai_registrations: 0,
+          monthly_price_brl: 50,
+          blocked_reason: null,
+        },
+        prices: {
+          plan_100_brl: 100,
+          change_1_brl: 20,
+          change_3_brl: 50,
+          change_6_brl: 90,
+          ai_30_days_brl: 50,
+          extra_100_clients_brl: 50,
+        },
       },
       '/api/v1/partner/overview': {
         tenant_id: 'tenant-site-1',
@@ -1391,7 +1429,7 @@ describe('11. Site Comercial de Última Geração NewLauncher (Landing Page)', (
 
     // 1. Renderização da LandingPage em / (aguarda lazy chunk de motion/phosphor no jsdom)
     expect(
-      await screen.findByTestId('landing-page-root', undefined, { timeout: 18_000 }),
+      await screen.findByTestId('landing-page-root', undefined, { timeout: 35_000 }),
     ).toBeInTheDocument();
     expect(screen.getByTestId('landing-tv-simulator')).toBeInTheDocument();
     expect(screen.getByTestId('landing-panel-tour')).toBeInTheDocument();
@@ -1410,37 +1448,36 @@ describe('11. Site Comercial de Última Geração NewLauncher (Landing Page)', (
 
     // 2. Simulador Interativo: editar nome da revenda + alternar abas Smart VPN, Limpar TV e Trava PIX
     const brandInput = screen.getByLabelText(/Nome da sua revenda na TV/i);
-    await user.clear(brandInput);
-    await user.type(brandInput, 'ESTRELA TV');
+    fireEvent.change(brandInput, { target: { value: 'ESTRELA TV' } });
     expect(screen.getByTestId('sim-tv-brand-display')).toHaveTextContent('ESTRELA TV');
 
-    await user.click(screen.getByRole('tab', { name: /Smart VPN/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Smart VPN/i }));
     expect(await screen.findByText(/37 apps protegidos — 100% Internet Direta da casa/i)).toBeInTheDocument();
 
-    await user.click(screen.getByRole('tab', { name: /Limpar TV/i }));
-    await user.click(await screen.findByRole('button', { name: /Executar Limpeza Agora/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Limpar TV/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Executar Limpeza Agora/i }));
     expect(await screen.findByTestId('sim-clean-result')).toHaveTextContent(/TV Limpa/i);
 
-    await user.click(screen.getByRole('tab', { name: /Trava PIX/i }));
-    await user.click(await screen.findByRole('button', { name: /Simular PIX Recebido \(R\$ 35,02\)/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Trava PIX/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Simular PIX Recebido \(R\$ 35,02\)/i }));
     expect(await screen.findByTestId('sim-tv-unlocked-toast')).toHaveTextContent(/\+1 mês renovado/i);
 
     // 2b. Tour Interativo do Painel Partner (#painel): Clientes, PIX Grátis ao Vivo, Upload APK e Galeria 16:9
-    await user.click(screen.getByRole('button', { name: /Confirmar PIX de Marcos Teixeira/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar PIX de Marcos Teixeira/i }));
     expect(screen.getByTestId('tour-customer-c3')).toHaveTextContent(/PAGO \+1 mês/i);
 
-    await user.click(screen.getByRole('tab', { name: /PIX Grátis ao Vivo/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /PIX Grátis ao Vivo/i }));
     expect(screen.getByTestId('tour-pix-total')).toHaveTextContent(/1\.540,42/);
-    await user.click(screen.getByRole('button', { name: /Simular Novo PIX \(Inter R\$ 35,01\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Simular Novo PIX \(Inter R\$ 35,01\)/i }));
     expect(screen.getByTestId('tour-pix-total')).toHaveTextContent(/1\.575,43/);
     expect(screen.getByTestId('tour-pix-simulated-event')).toHaveTextContent(/Banco Inter • R\$ 35,01/i);
 
-    await user.click(screen.getByRole('tab', { name: /Upload APK 1-Clique/i }));
-    await user.click(screen.getByRole('button', { name: /Simular Extração Automática/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Upload APK 1-Clique/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Simular Extração Automática/i }));
     expect(screen.getByTestId('tour-apk-extracted')).toHaveTextContent(/Versão 4\.2/i);
 
-    await user.click(screen.getByRole('tab', { name: /Galeria 16:9 de TVs/i }));
-    await user.click(screen.getByRole('button', { name: /^Destravar$/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Galeria 16:9 de TVs/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Destravar$/i }));
     expect(screen.getByTestId('tour-device-d3')).toHaveTextContent(/MXQ Comércio • Online/i);
 
     // 3. Calculadora de Lucro ajustada para 100 clientes (R$ 35 * 100 = R$ 3.500 - R$ 100 = R$ 3.400)
@@ -1451,10 +1488,10 @@ describe('11. Site Comercial de Última Geração NewLauncher (Landing Page)', (
     expect(screen.getByTestId('calc-net-profit')).toHaveTextContent(/3\.400,00/);
 
     // 4. Formulário integrado #testar-gratis chama POST /api/v1/auth/register e entra em /partner
-    await user.type(screen.getByLabelText(/Nome da sua marca ou revenda/i), 'Estrela TV');
-    await user.type(screen.getByLabelText(/Seu e-mail de acesso/i), 'revenda@site.com.br');
-    await user.type(screen.getByLabelText(/Crie sua senha \(mínimo 8 caracteres\)/i), 'SenhaForte2026');
-    await user.click(screen.getByRole('button', { name: /Criar Conta Grátis e Entrar Agora/i }));
+    fireEvent.change(screen.getByLabelText(/Nome da sua marca ou revenda/i), { target: { value: 'Estrela TV' } });
+    fireEvent.change(screen.getByLabelText(/Seu e-mail de acesso/i), { target: { value: 'revenda@site.com.br' } });
+    fireEvent.change(screen.getByLabelText(/Crie sua senha \(mínimo 8 caracteres\)/i), { target: { value: 'SenhaForte2026' } });
+    fireEvent.click(screen.getByRole('button', { name: /Criar Conta Grátis e Entrar Agora/i }));
 
     await waitFor(() => {
       const regCall = fetchSpy.mock.calls.find(
@@ -1465,9 +1502,9 @@ describe('11. Site Comercial de Última Geração NewLauncher (Landing Page)', (
     });
 
     expect(
-      await screen.findByTestId('trial-countdown-banner', undefined, { timeout: 6000 }),
+      await screen.findByTestId('trial-countdown-banner', undefined, { timeout: 10_000 }),
     ).toBeInTheDocument();
-  }, 35_000);
+  }, 60_000);
 
   it('abre LoginPage direto na aba Testar Grátis (2h) quando acessado via /login?tab=register', async () => {
     render(

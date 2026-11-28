@@ -13,6 +13,7 @@ import {
   MasterSettingsPage,
 } from './pages/master/MasterGovernancePages';
 import { MasterLayout } from './pages/master/MasterLayout';
+import { MasterMonetizationAiPage } from './pages/master/MasterMonetizationAiPage';
 import {
   MasterBandwidthPage,
   MasterCreditsPage,
@@ -65,7 +66,7 @@ export const AppRoutes: React.FC = () => (
     <Route path="/site" element={<LandingRoute />} />
     <Route path="/login" element={<LoginPage />} />
 
-    {/* Painel Master — 18 Módulos exclusivos super_admin */}
+    {/* Painel Master — 19 Módulos exclusivos super_admin */}
     <Route
       path="/master"
       element={
@@ -76,6 +77,7 @@ export const AppRoutes: React.FC = () => (
     >
       <Route index element={<MasterOverviewPage />} />
       <Route path="resellers" element={<MasterResellersPage />} />
+      <Route path="monetization" element={<MasterMonetizationAiPage />} />
       <Route path="customers" element={<MasterCustomersPage />} />
       <Route path="devices" element={<MasterDevicesPage />} />
       <Route path="licenses" element={<MasterLicensesPage />} />

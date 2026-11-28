@@ -622,58 +622,1175 @@ body {
   transition: width 0.25s ease;
 }
 
-/* Prévia 16:9 Smart TV Cinematográfica v2.1 */
+/* Prévia 16:9 Smart TV Cinema 4K & Obsidian Glass v4.0 */
 .nl-tv-frame {
   position: relative;
   width: 100%;
+  max-width: 100%;
   aspect-ratio: 16 / 9;
-  border-radius: var(--nl-radius-md);
+  border-radius: 20px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 20px 52px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 4%;
+  padding: 0;
+  background-color: #05070d;
   background-size: cover;
   background-position: center;
   user-select: none;
+  container-type: inline-size;
+  container-name: tv-preview;
+}
+
+.nl-tv-frame-compact {
+  border-radius: 14px;
 }
 
 .nl-tv-frame-overlay {
   position: absolute;
   inset: 0;
-  background: linear-gradient(
-    180deg,
-    rgba(9, 9, 11, 0.72) 0%,
-    rgba(9, 9, 11, 0.36) 45%,
-    rgba(9, 9, 11, 0.84) 100%
-  );
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(5, 7, 13, 0.12) 0%, rgba(5, 7, 13, 0.74) 100%),
+    linear-gradient(
+      180deg,
+      rgba(5, 7, 13, 0.82) 0%,
+      rgba(5, 7, 13, 0.34) 44%,
+      rgba(5, 7, 13, 0.9) 100%
+    );
   pointer-events: none;
 }
 
 .nl-tv-content {
   position: relative;
   z-index: 1;
+  width: 100%;
   height: 100%;
+  padding: 3.2%;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 8px;
 }
 
+.nl-tv-hud {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.nl-tv-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 9999px;
+  background: rgba(11, 14, 22, 0.72);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.nl-tv-brand-pill {
+  padding: 4px 12px 4px 5px;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.nl-tv-brand-logo {
+  height: 24px;
+  max-width: 96px;
+  object-fit: contain;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.nl-tv-brand-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.nl-tv-brand-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13.5px;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.65);
+}
+
+.nl-tv-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.nl-tv-hud-pill {
+  padding: 4px 10px;
+  font-size: 10.5px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.nl-tv-hud-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nl-tv-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.nl-tv-clock-pill {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.nl-tv-stage-62-38 {
+  display: grid;
+  grid-template-columns: minmax(0, 62fr) minmax(0, 38fr);
+  gap: 12px;
+  flex: 1;
+  align-items: stretch;
+  min-height: 0;
+  min-width: 0;
+}
+
+.nl-tv-stage-compact {
+  gap: 7px;
+}
+
+.nl-tv-glass-card {
+  border-radius: var(--nl-tv-card-radius, 20px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.nl-tv-hero-card {
+  position: relative;
+  padding: 16px 18px;
+  background-size: cover;
+  background-position: center;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.nl-tv-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.22);
+  border: 1px solid rgba(52, 211, 153, 0.52);
+  color: #a7f3d0;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+}
+
+.nl-tv-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+  flex-shrink: 0;
+}
+
+.nl-tv-hero-title {
+  margin-top: 10px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nl-tv-hero-pkg {
+  margin-top: 4px;
+  font-size: 11px;
+  color: rgba(244, 244, 245, 0.8);
+  font-family: var(--nl-font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nl-tv-hero-cta {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  align-self: flex-start;
+  padding: 8px 18px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.nl-tv-carousel-card {
+  padding: 13px 14px;
+  background-size: cover;
+  background-position: center;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nl-tv-carousel-body {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+
+.nl-tv-carousel-copy {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.nl-tv-carousel-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nl-tv-carousel-title {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #ffffff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.nl-tv-carousel-subtitle {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: rgba(244, 244, 245, 0.84);
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nl-tv-carousel-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.nl-tv-carousel-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.nl-tv-carousel-nav-btn {
+  background: rgba(0, 0, 0, 0.6);
+  color: #fafafa;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.nl-tv-carousel-dot {
+  height: 5px;
+  border-radius: 999px;
+  transition: width 180ms ease;
+  flex-shrink: 0;
+}
+
+.nl-tv-carousel-footer-text {
+  font-size: 9.5px;
+  color: #d4d4d8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.nl-tv-lock-card {
+  flex: 1;
+  min-height: 0;
+  padding: 18px 22px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 20px;
+}
+
+.nl-tv-lock-info {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.nl-tv-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.22);
+  border: 1px solid rgba(248, 113, 113, 0.48);
+  color: #fecaca;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  max-width: 100%;
+}
+
+.nl-tv-lock-title {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #ffffff;
+}
+
+.nl-tv-lock-desc {
+  font-size: 11.5px;
+  color: rgba(244, 244, 245, 0.86);
+  line-height: 1.4;
+}
+
+.nl-tv-lock-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.nl-tv-lock-pill {
+  padding: 3px 10px;
+  font-size: 10.5px;
+}
+
+.nl-tv-dock {
+  display: grid;
+  gap: 8px;
+  padding: 6px;
+  border-radius: var(--nl-tv-dock-radius, 16px);
+  background: rgba(10, 12, 18, 0.72);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.nl-tv-dock-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: max(8px, calc(var(--nl-tv-dock-radius, 16px) - 4px));
+  min-width: 0;
+}
+
+.nl-tv-dock-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.nl-tv-dock-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nl-tv-dock-sub {
+  font-size: 9.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nl-tv-qr-frame {
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  flex-shrink: 0;
+}
+
+.nl-tv-qr-frame svg {
+  display: block;
+  box-shadow: none !important;
+  border-radius: 2px !important;
+}
+
+.nl-tv-qr-frame-compact {
+  border-radius: 7px;
+  padding: 4px;
+}
+
+/* Modo compact explícito (ex.: cards da galeria) */
+.nl-tv-frame-compact .nl-tv-content {
+  padding: 2.8%;
+  gap: 5px;
+}
+.nl-tv-frame-compact .nl-tv-brand-pill {
+  padding: 2px 7px 2px 3px;
+  gap: 4px;
+}
+.nl-tv-frame-compact .nl-tv-brand-badge {
+  width: 16px;
+  height: 16px;
+}
+.nl-tv-frame-compact .nl-tv-brand-logo {
+  height: 16px;
+  max-width: 52px;
+}
+.nl-tv-frame-compact .nl-tv-brand-name {
+  font-size: 10px;
+}
+.nl-tv-frame-compact .nl-tv-hud-right {
+  gap: 4px;
+}
+.nl-tv-frame-compact .nl-tv-hud-pill,
+.nl-tv-frame-compact .nl-tv-clock-pill {
+  padding: 2px 6px;
+  font-size: 7.5px;
+}
+.nl-tv-frame-compact .nl-tv-hero-card {
+  padding: 8px 10px;
+}
+.nl-tv-frame-compact .nl-tv-live-badge {
+  padding: 2px 6px;
+  font-size: 7px;
+}
+.nl-tv-frame-compact .nl-tv-hero-title {
+  margin-top: 4px;
+  font-size: 11.5px;
+}
+.nl-tv-frame-compact .nl-tv-hero-pkg {
+  margin-top: 2px;
+  font-size: 7.5px;
+}
+.nl-tv-frame-compact .nl-tv-hero-cta {
+  margin-top: 5px;
+  padding: 4px 10px;
+  font-size: 9px;
+}
+.nl-tv-frame-compact .nl-tv-carousel-card {
+  padding: 7px 8px;
+  gap: 4px;
+}
+.nl-tv-frame-compact .nl-tv-carousel-badge {
+  font-size: 7px;
+}
+.nl-tv-frame-compact .nl-tv-carousel-title {
+  font-size: 9px;
+}
+.nl-tv-frame-compact .nl-tv-carousel-subtitle {
+  font-size: 7.5px;
+}
+.nl-tv-frame-compact .nl-tv-dock {
+  padding: 4px;
+  gap: 4px;
+}
+.nl-tv-frame-compact .nl-tv-dock-item {
+  padding: 4px 6px;
+  gap: 5px;
+}
+.nl-tv-frame-compact .nl-tv-dock-icon {
+  width: 18px;
+  height: 18px;
+}
+.nl-tv-frame-compact .nl-tv-dock-label {
+  font-size: 8.5px;
+}
+.nl-tv-frame-compact .nl-tv-dock-sub {
+  font-size: 7px;
+}
+.nl-tv-frame-compact .nl-tv-lock-card {
+  padding: 10px 12px;
+  gap: 10px;
+}
+.nl-tv-frame-compact .nl-tv-lock-title {
+  font-size: 11.5px;
+}
+.nl-tv-frame-compact .nl-tv-lock-desc {
+  font-size: 8px;
+}
+.nl-tv-frame-compact .nl-tv-lock-pill {
+  padding: 2px 6px;
+  font-size: 7.5px;
+}
+
+/* Responsividade por largura real do quadro 16:9 (Desktop meia coluna ~470px) */
+@container tv-preview (max-width: 560px) {
+  .nl-tv-content {
+    padding: 2.6%;
+    gap: 6px;
+  }
+
+  .nl-tv-hud {
+    gap: 5px;
+  }
+
+  .nl-tv-brand-pill {
+    padding: 3px 8px 3px 4px;
+    gap: 5px;
+    max-width: 35%;
+  }
+
+  .nl-tv-brand-badge {
+    width: 18px;
+    height: 18px;
+  }
+
+  .nl-tv-brand-logo {
+    height: 18px;
+    max-width: 60px;
+  }
+
+  .nl-tv-brand-name {
+    font-size: 11px;
+  }
+
+  .nl-tv-hud-right {
+    gap: 4px;
+  }
+
+  .nl-tv-hud-pill {
+    padding: 2.5px 7px;
+    font-size: 8.5px;
+    gap: 3.5px;
+  }
+
+  .nl-tv-clock-pill {
+    padding: 2.5px 7px;
+    font-size: 9px;
+  }
+
+  .nl-tv-stage-62-38 {
+    gap: 8px;
+  }
+
+  .nl-tv-glass-card {
+    border-radius: min(var(--nl-tv-card-radius, 20px), 14px);
+  }
+
+  .nl-tv-hero-card {
+    padding: 10px 12px;
+  }
+
+  .nl-tv-live-badge {
+    padding: 2px 7px;
+    font-size: 8px;
+    gap: 4px;
+  }
+
+  .nl-tv-live-dot,
+  .nl-tv-status-dot {
+    width: 5px;
+    height: 5px;
+  }
+
+  .nl-tv-hero-title {
+    margin-top: 6px;
+    font-size: 14.5px;
+  }
+
+  .nl-tv-hero-pkg {
+    margin-top: 2px;
+    font-size: 9px;
+  }
+
+  .nl-tv-hero-cta {
+    margin-top: 6px;
+    padding: 5px 12px;
+    font-size: 10.5px;
+    gap: 5px;
+  }
+
+  /* Empilha texto acima + QR Code centralizado abaixo para eliminar sobreposição na coluna 38% */
+  .nl-tv-carousel-card {
+    padding: 8px 9px;
+    gap: 4px;
+  }
+
+  .nl-tv-carousel-body {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: space-between;
+    gap: 4px;
+  }
+
+  .nl-tv-carousel-copy {
+    flex: 0 0 auto;
+  }
+
+  .nl-tv-carousel-badge {
+    font-size: 7.5px;
+  }
+
+  .nl-tv-carousel-title {
+    margin-top: 1px;
+    font-size: 10px;
+    line-height: 1.15;
+    -webkit-line-clamp: 1;
+  }
+
+  .nl-tv-carousel-subtitle {
+    margin-top: 1px;
+    font-size: 8px;
+    line-height: 1.15;
+  }
+
+  .nl-tv-carousel-qr {
+    align-self: center;
+    padding: 4px;
+    border-radius: 8px;
+  }
+
+  .nl-tv-carousel-qr svg {
+    width: 50px;
+    height: 50px;
+  }
+
+  .nl-tv-carousel-footer {
+    justify-content: center;
+  }
+
+  .nl-tv-carousel-footer-text {
+    display: none;
+  }
+
+  .nl-tv-carousel-nav-btn {
+    width: 18px;
+    height: 18px;
+  }
+
+  .nl-tv-carousel-dot {
+    height: 4px;
+  }
+
+  .nl-tv-dock {
+    padding: 4px;
+    gap: 5px;
+    border-radius: min(var(--nl-tv-dock-radius, 16px), 12px);
+  }
+
+  .nl-tv-dock-item {
+    padding: 4px 6px;
+    gap: 5px;
+    border-radius: 8px;
+  }
+
+  .nl-tv-dock-icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .nl-tv-dock-label {
+    font-size: 9.5px;
+  }
+
+  .nl-tv-dock-sub {
+    font-size: 7.5px;
+  }
+
+  .nl-tv-lock-card {
+    padding: 12px 14px;
+    gap: 12px;
+  }
+
+  .nl-tv-lock-info {
+    gap: 5px;
+  }
+
+  .nl-tv-lock-badge {
+    padding: 2px 7px;
+    font-size: 8px;
+  }
+
+  .nl-tv-lock-title {
+    font-size: 13px;
+  }
+
+  .nl-tv-lock-desc {
+    font-size: 9px;
+    line-height: 1.3;
+  }
+
+  .nl-tv-lock-pill {
+    padding: 2px 7px;
+    font-size: 8px;
+  }
+
+  .nl-tv-lock-qr {
+    padding: 5px;
+    border-radius: 9px;
+  }
+
+  .nl-tv-lock-qr svg {
+    width: 72px;
+    height: 72px;
+  }
+}
+
+/* Responsividade Mobile (393x852 -> quadro ~315px) — evita cortes no relógio, título e base do QR */
+@container tv-preview (max-width: 420px) {
+  .nl-tv-content {
+    padding: 2.2%;
+    gap: 4px;
+  }
+
+  .nl-tv-hud {
+    gap: 3px;
+  }
+
+  .nl-tv-brand-pill {
+    padding: 2px 5px 2px 3px;
+    gap: 3px;
+    max-width: 30%;
+  }
+
+  .nl-tv-brand-badge {
+    width: 14px;
+    height: 14px;
+  }
+
+  .nl-tv-brand-badge svg {
+    width: 8px;
+    height: 8px;
+  }
+
+  .nl-tv-brand-logo {
+    height: 13px;
+    max-width: 38px;
+  }
+
+  .nl-tv-brand-name {
+    font-size: 8px;
+  }
+
+  .nl-tv-hud-right {
+    gap: 2.5px;
+  }
+
+  .nl-tv-hud-pill {
+    padding: 1.5px 4.5px;
+    font-size: 6.5px;
+    gap: 2.5px;
+  }
+
+  .nl-tv-hud-pill svg {
+    width: 7.5px;
+    height: 7.5px;
+  }
+
+  .nl-tv-clock-pill {
+    padding: 1.5px 4.5px;
+    font-size: 7px;
+  }
+
+  .nl-tv-stage-62-38 {
+    gap: 5px;
+  }
+
+  .nl-tv-glass-card {
+    border-radius: min(var(--nl-tv-card-radius, 20px), 10px);
+  }
+
+  .nl-tv-hero-card {
+    padding: 6px 8px;
+  }
+
+  .nl-tv-live-badge {
+    padding: 1.5px 5px;
+    font-size: 6px;
+    gap: 3px;
+  }
+
+  .nl-tv-live-dot,
+  .nl-tv-status-dot {
+    width: 4px;
+    height: 4px;
+  }
+
+  .nl-tv-hero-title {
+    margin-top: 3px;
+    font-size: 10.5px;
+    line-height: 1.15;
+  }
+
+  .nl-tv-hero-pkg {
+    margin-top: 1px;
+    font-size: 6.5px;
+  }
+
+  .nl-tv-hero-cta {
+    margin-top: 4px;
+    padding: 3px 8px;
+    font-size: 8px;
+    gap: 4px;
+  }
+
+  .nl-tv-hero-cta svg {
+    width: 8px;
+    height: 8px;
+  }
+
+  .nl-tv-carousel-card {
+    padding: 5px 6px;
+    gap: 2px;
+  }
+
+  .nl-tv-carousel-body {
+    gap: 2px;
+  }
+
+  .nl-tv-carousel-badge {
+    font-size: 6px;
+  }
+
+  .nl-tv-carousel-title {
+    font-size: 7.5px;
+    line-height: 1.12;
+  }
+
+  .nl-tv-carousel-subtitle {
+    font-size: 6px;
+    line-height: 1.12;
+  }
+
+  .nl-tv-carousel-qr {
+    padding: 3px;
+    border-radius: 6px;
+  }
+
+  .nl-tv-carousel-qr svg {
+    width: 32px;
+    height: 32px;
+  }
+
+  .nl-tv-carousel-controls {
+    gap: 3px;
+  }
+
+  .nl-tv-carousel-nav-btn {
+    width: 14px;
+    height: 14px;
+  }
+
+  .nl-tv-carousel-nav-btn svg {
+    width: 8px;
+    height: 8px;
+  }
+
+  .nl-tv-carousel-dot {
+    height: 3px;
+  }
+
+  .nl-tv-dock {
+    padding: 3px;
+    gap: 3px;
+    border-radius: min(var(--nl-tv-dock-radius, 16px), 9px);
+  }
+
+  .nl-tv-dock-item {
+    padding: 3px 4px;
+    gap: 3.5px;
+    border-radius: 6px;
+  }
+
+  .nl-tv-dock-icon {
+    width: 15px;
+    height: 15px;
+  }
+
+  .nl-tv-dock-icon svg {
+    width: 8.5px;
+    height: 8.5px;
+  }
+
+  .nl-tv-dock-label {
+    font-size: 7.5px;
+  }
+
+  .nl-tv-dock-sub {
+    font-size: 6px;
+  }
+
+  .nl-tv-lock-card {
+    padding: 7px 9px;
+    gap: 8px;
+  }
+
+  .nl-tv-lock-info {
+    gap: 3px;
+  }
+
+  .nl-tv-lock-badge {
+    padding: 1.5px 5px;
+    font-size: 6px;
+  }
+
+  .nl-tv-lock-title {
+    font-size: 9.5px;
+    line-height: 1.15;
+  }
+
+  .nl-tv-lock-desc {
+    font-size: 6.5px;
+    line-height: 1.25;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .nl-tv-lock-pills {
+    gap: 4px;
+  }
+
+  .nl-tv-lock-pill {
+    padding: 1.5px 5px;
+    font-size: 6px;
+  }
+
+  .nl-tv-lock-qr {
+    padding: 4px;
+    border-radius: 6px;
+  }
+
+  .nl-tv-lock-qr svg {
+    width: 46px;
+    height: 46px;
+  }
+}
+
+@keyframes nlTvPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.86);
+  }
+}
+
+.nl-tv-pulse-dot {
+  animation: nlTvPulse 2.2s ease-in-out infinite;
+}
+
 .nl-tv-tile {
   transition:
     transform 180ms cubic-bezier(0.23, 1, 0.32, 1),
-    opacity 180ms cubic-bezier(0.23, 1, 0.32, 1);
+    opacity 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .nl-tv-tile:hover {
   transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, 0.24);
 }
 
 .nl-tv-tile:active {
   transform: scale(0.97);
+}
+
+/* Barra de Cotas Partner v4.0 */
+.nl-quota-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--nl-radius-md);
+  background: linear-gradient(135deg, rgba(16, 20, 30, 0.92), rgba(12, 92, 171, 0.14));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+  max-width: 100%;
+}
+
+.nl-quota-items {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.nl-quota-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--nl-radius-pill);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 12px;
+  font-weight: 500;
+  color: #e4e4e7;
+  max-width: 100%;
+}
+
+.nl-btn-ai {
+  background: linear-gradient(135deg, #0c5cab 0%, #0d9488 100%);
+  color: #ffffff;
+  border: 1px solid rgba(45, 212, 191, 0.45);
+  box-shadow: 0 6px 18px rgba(13, 148, 136, 0.28);
+}
+
+.nl-btn-ai:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.nl-package-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.nl-package-card {
+  text-align: left;
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--nl-text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: inherit;
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    transform 180ms ease;
+}
+
+.nl-package-card:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.nl-package-card.selected {
+  border-color: #10b981;
+  background: rgba(16, 185, 129, 0.12);
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.45);
+}
+
+@media (max-width: 640px) {
+  .nl-topbar {
+    padding: 8px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .nl-content {
+    padding: 12px;
+    gap: 14px;
+  }
+
+  .nl-card {
+    padding: 14px;
+  }
+
+  .nl-gallery-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .nl-package-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .nl-btn {
+    white-space: normal;
+    text-align: center;
+  }
+
+  .nl-tv-frame {
+    border-radius: 14px;
+  }
 }
 
 .nl-card-interactive {

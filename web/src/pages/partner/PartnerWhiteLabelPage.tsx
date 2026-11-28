@@ -4,14 +4,23 @@ import {
   ArrowUp,
   Check,
   History,
+  Lock,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
+  ShieldCheck,
   Trash2,
+  Tv,
   Upload,
 } from 'lucide-react';
-import { apiClient, ApiClientError } from '../../api/client';
+import {
+  apiClient,
+  ApiClientError,
+  isUpgradeRequiredError,
+  suggestUpgradeItemFromError,
+} from '../../api/client';
+import { emitQuotasUpdated } from '../../components/PartnerQuotaBar';
 import {
   DEFAULT_FRONT_SHORTCUTS,
   TvLauncherPreview16x9,
@@ -19,10 +28,12 @@ import {
   buildWhatsappQrUrl,
   canonicalizeFrontShortcut,
 } from '../../components/TvLauncherPreview16x9';
+import { UpgradePixModal } from '../../components/UpgradePixModal';
 import {
   EmptyState,
   ErrorBanner,
   LoadingBlock,
+  Modal,
   PageHeader,
   StatusBadge,
 } from '../../components/ui';
@@ -30,11 +41,15 @@ import type {
   ApplicationItem,
   CarouselSlide,
   CarouselSlideType,
+  CustomerDueStatus,
   DeviceItem,
   FrontShortcutItem,
   LauncherLayoutConfig,
   LauncherProfile,
   LauncherThemeConfig,
+  PartnerQuotaSummary,
+  UpgradeItemCode,
+  WhiteLabelPreviewCostResponse,
 } from '../../types/api';
 import { formatDateTime, parseJsonSafe } from '../../utils/format';
 
@@ -107,6 +122,23 @@ export const PartnerWhiteLabelPage: React.FC = () => {
   const [uploadingKind, setUploadingKind] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [quotas, setQuotas] = useState<PartnerQuotaSummary | null>(null);
+
+  // Controles de visualização da Prévia 16:9 Cinema 4K (Normal vs Trava PIX + Semântica de Vencimento)
+  const [previewLocked, setPreviewLocked] = useState(false);
+  const [previewDueStatus, setPreviewDueStatus] = useState<CustomerDueStatus>('OK');
+
+  // Blindagem #2: Modal de confirmação antes de debitar cota grátis ou crédito + Modal PIX Upgrade
+  const [confirmPublish, setConfirmPublish] = useState<{
+    cost: WhiteLabelPreviewCostResponse;
+    asNewVersion: boolean;
+    payload: Record<string, unknown>;
+  } | null>(null);
+  const [upgradeModal, setUpgradeModal] = useState<{
+    open: boolean;
+    reason?: string;
+    defaultItemCode: UpgradeItemCode;
+  }>({ open: false, defaultItemCode: 'CHANGE_CREDITS_1' });
 
   // Estado semi-preenchido do Editor White Label v3.0
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -115,7 +147,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
   const [targetId, setTargetId] = useState('');
   const [displayBrand, setDisplayBrand] = useState('Minha TV Premium');
   const [primaryButtonLabel, setPrimaryButtonLabel] = useState('Assistir TV');
-  const [tvAppPackage, setTvAppPackage] = useState('com.global.unitviptv');
+  const [tvAppPackage, setTvAppPackage] = useState('');
   const [customTvPackageMode, setCustomTvPackageMode] = useState(false);
   const [bannerTitle, setBannerTitle] = useState('Indique um Amigo');
   const [bannerSubtitle, setBannerSubtitle] = useState('Qualidade e estabilidade na sua Smart TV');
@@ -162,7 +194,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     setTargetId(p.target_id || '');
     setDisplayBrand(p.display_brand || '');
     setPrimaryButtonLabel(p.primary_button_label || 'Assistir TV');
-    setTvAppPackage(p.tv_app_package || 'com.global.unitviptv');
+    setTvAppPackage(p.tv_app_package || '');
     setBannerTitle(p.banner_title || 'Indique um Amigo');
     setBannerSubtitle(p.banner_subtitle || 'Qualidade e estabilidade na sua Smart TV');
     const wa = p.support_whatsapp || theme.support_whatsapp || p.support_contact || '(11) 99999-0000';
@@ -221,16 +253,18 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [profs, devs, appList, pixCfg] = await Promise.all([
+      const [profs, devs, appList, pixCfg, quotaRes] = await Promise.all([
         apiClient.getPartnerProfiles(true),
         apiClient.getPartnerDevices().catch(() => []),
         apiClient.getPartnerApplications().catch(() => []),
         apiClient.getPartnerPixConfig().catch(() => null),
+        apiClient.getPartnerQuotas().catch(() => null),
       ]);
       setProfiles(profs);
       setDevices(devs);
       setApps(appList);
       setSamplePixBrcode(pixCfg?.sample_brcode ?? null);
+      if (quotaRes) setQuotas(quotaRes);
       const active = profs.find((p) => p.is_active) ?? profs[0];
       if (active) {
         hydrateFromProfile(active, pixCfg?.sample_brcode ?? null);
@@ -429,39 +463,95 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     layout_json: layoutPayload,
   };
 
+  const executePublish = async (payload: Record<string, unknown>, asNewVersion: boolean) => {
+    setSaving(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      if (editingId && !asNewVersion) {
+        await apiClient.updatePartnerProfile(editingId, payload);
+        setFeedback('Perfil White Label publicado nas TVs! Carrossel, Apps da Frente e visual salvos no histórico.');
+      } else {
+        await apiClient.createPartnerProfile(payload);
+        setFeedback('Nova versão do perfil White Label publicada para suas TVs!');
+      }
+      setConfirmPublish(null);
+      emitQuotasUpdated();
+      await load();
+    } catch (err) {
+      if (isUpgradeRequiredError(err)) {
+        setConfirmPublish(null);
+        setUpgradeModal({
+          open: true,
+          reason: err.message,
+          defaultItemCode: suggestUpgradeItemFromError(err),
+        });
+        return;
+      }
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao salvar perfil White Label.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSave = async (event: React.FormEvent, asNewVersion = false) => {
     event.preventDefault();
     setSaving(true);
     setError(null);
     setFeedback(null);
+    const payload: Record<string, unknown> = {
+      ...liveProfileDraft,
+      theme: themePayload,
+      theme_json: themePayload,
+      layout: layoutPayload,
+      layout_json: layoutPayload,
+      common_apps: parsedCommonApps,
+      common_apps_json: parsedCommonApps,
+      carousel_slides: resolvedSlides,
+      front_shortcuts: canonicalFrontShortcuts,
+      support_whatsapp: supportWhatsapp,
+      show_pix_on_tv: showPixOnTv,
+      show_due_date_on_tv: showDueDateOnTv,
+    };
+
     try {
-      const payload = {
-        ...liveProfileDraft,
-        theme: themePayload,
-        theme_json: themePayload,
-        layout: layoutPayload,
-        layout_json: layoutPayload,
-        common_apps: parsedCommonApps,
-        common_apps_json: parsedCommonApps,
-        carousel_slides: resolvedSlides,
-        front_shortcuts: canonicalFrontShortcuts,
-        support_whatsapp: supportWhatsapp,
-        show_pix_on_tv: showPixOnTv,
-        show_due_date_on_tv: showDueDateOnTv,
-      };
-      if (editingId && !asNewVersion) {
-        await apiClient.updatePartnerProfile(editingId, payload);
-        setFeedback('Perfil White Label atualizado! Carrossel, Apps da Frente e visual salvos no histórico.');
-      } else {
-        await apiClient.createPartnerProfile(payload);
-        setFeedback('Nova versão do perfil White Label publicada para suas TVs!');
+      // Blindagem #2: consulta preview-cost antes de debitar cota grátis ou crédito
+      const cost = await apiClient
+        .previewWhiteLabelCost({
+          ...payload,
+          ...(editingId ? { profile_id: editingId } : {}),
+        })
+        .catch(() => null);
+      if (cost) {
+        if (!cost.has_enough_quota) {
+          setSaving(false);
+          setUpgradeModal({
+            open: true,
+            reason:
+              cost.confirmation_message ||
+              'Você não possui cota grátis ou créditos de alteração suficientes para publicar esta mudança.',
+            defaultItemCode:
+              cost.suggested_item_code ||
+              (quotas?.is_trial
+                ? 'ACTIVATE_PLAN_100'
+                : cost.missing_credits >= 3
+                  ? 'CHANGE_CREDITS_3'
+                  : 'CHANGE_CREDITS_1'),
+          });
+          return;
+        }
+
+        if (cost.free_image_will_be_used || cost.free_app_will_be_used || cost.credits_required > 0) {
+          setSaving(false);
+          setConfirmPublish({ cost, asNewVersion, payload });
+          return;
+        }
       }
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Erro ao salvar perfil White Label.');
-    } finally {
-      setSaving(false);
+    } catch {
+      // se preview-cost não estiver disponível, prossegue e trata eventual HTTP 402 na publicação
     }
+
+    await executePublish(payload, asNewVersion);
   };
 
   const handleRestore = async (profileId: string) => {
@@ -477,7 +567,10 @@ export const PartnerWhiteLabelPage: React.FC = () => {
   };
 
   const tvAppOptions = useMemo(() => {
-    const base = [{ label: 'UniTV (Padrão)', pkg: 'com.global.unitviptv' }];
+    const base = [
+      { label: 'UniTV — Padrão da TV', pkg: '' },
+      { label: 'UniTV (com.global.unitviptv)', pkg: 'com.global.unitviptv' },
+    ];
     for (const app of apps) {
       if (!base.some((b) => b.pkg === app.package_name)) {
         base.push({ label: `${app.name} (${app.package_name})`, pkg: app.package_name });
@@ -507,8 +600,24 @@ export const PartnerWhiteLabelPage: React.FC = () => {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <section className="nl-card">
             <div className="nl-between" style={{ marginBottom: 10 }}>
-              <h2 style={{ margin: 0, fontSize: 16 }}>Prévia 16:9 ao Vivo (Smart TV)</h2>
-              <StatusBadge tone="primary">Escopo: {scope}</StatusBadge>
+              <h2 style={{ margin: 0, fontSize: 16 }}>Prévia 16:9 Cinema 4K ao Vivo (Smart TV)</h2>
+              <div className="nl-row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className={`nl-btn nl-btn-sm ${!previewLocked ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+                  onClick={() => setPreviewLocked(false)}
+                >
+                  <Tv size={13} aria-hidden="true" /> Tela Inicial
+                </button>
+                <button
+                  type="button"
+                  className={`nl-btn nl-btn-sm ${previewLocked ? 'nl-btn-danger' : 'nl-btn-secondary'}`}
+                  onClick={() => setPreviewLocked(true)}
+                >
+                  <Lock size={13} aria-hidden="true" /> Trava PIX
+                </button>
+                <StatusBadge tone="primary">Escopo: {scope}</StatusBadge>
+              </div>
             </div>
             <TvLauncherPreview16x9
               profile={liveProfileDraft}
@@ -518,15 +627,28 @@ export const PartnerWhiteLabelPage: React.FC = () => {
               cleanHealthStatus="CLEAN"
               interactiveCarousel
               dueDateLabel="Vencimento: Dia 10"
+              dueStatus={previewDueStatus}
+              locked={previewLocked}
               samplePixBrcode={samplePixBrcode}
               resolvedLogoUrl={logoUrl}
               resolvedBannerUrl={bannerUrl}
               resolvedBackgroundUrl={bgUrl}
             />
             <div className="nl-between" style={{ marginTop: 10 }}>
-              <p className="nl-helper" style={{ margin: 0 }}>
-                Use as setas <strong>&lt; &gt;</strong> no cartão direito para testar todos os slides do carrossel e o QR Code real.
-              </p>
+              <div className="nl-row" style={{ gap: 6 }}>
+                <span className="nl-helper">Simular vencimento:</span>
+                {(['OK', 'DUE_SOON', 'OVERDUE'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    className={`nl-btn nl-btn-sm ${previewDueStatus === st ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+                    style={{ minHeight: 28, padding: '0 8px', fontSize: 11.5 }}
+                    onClick={() => setPreviewDueStatus(st)}
+                  >
+                    {st === 'OK' ? 'Em dia' : st === 'DUE_SOON' ? 'Vence logo' : 'Vencido'}
+                  </button>
+                ))}
+              </div>
               {bannerUrl || bgUrl || logoUrl ? (
                 <button
                   type="button"
@@ -543,6 +665,12 @@ export const PartnerWhiteLabelPage: React.FC = () => {
                   Restaurar Artes Padrão
                 </button>
               ) : null}
+            </div>
+            <div className="nl-banner nl-banner-info" style={{ marginTop: 10, padding: '10px 12px', fontSize: 12.5 }}>
+              <ShieldCheck size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>
+                <strong>Teste sem gastar nada:</strong> envie quantas imagens, cores, banners e slides quiser na prévia acima. Sua cota grátis ou crédito de alteração só é debitado ao confirmar em <strong>Publicar nas TVs</strong>.
+              </span>
             </div>
           </section>
 
@@ -1014,11 +1142,94 @@ export const PartnerWhiteLabelPage: React.FC = () => {
               Salvar como Nova Versão
             </button>
             <button type="submit" className="nl-btn nl-btn-primary" disabled={saving}>
-              <Save size={15} aria-hidden="true" /> {saving ? 'Publicando...' : 'Publicar Perfil White Label'}
+              <Save size={15} aria-hidden="true" /> {saving ? 'Publicando...' : 'Publicar nas TVs'}
             </button>
           </div>
         </form>
       </div>
+
+      {/* Blindagem #2: Modal de Confirmação Antes de Debitar Cota Grátis ou Crédito */}
+      <Modal
+        open={Boolean(confirmPublish)}
+        title="Confirmar Publicação nas TVs"
+        subtitle="Revise exatamente qual cota grátis ou crédito de alteração será utilizado antes de confirmar."
+        onClose={() => setConfirmPublish(null)}
+      >
+        {confirmPublish ? (
+          <div
+            data-testid="whitelabel-confirm-cost-modal"
+            style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+          >
+            <div className="nl-banner nl-banner-warning" role="status">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {confirmPublish.cost.free_image_will_be_used ? (
+                  <div>
+                    <strong>Imagem:</strong> Usar sua 1 imagem grátis inclusa no plano.
+                  </div>
+                ) : null}
+                {confirmPublish.cost.free_app_will_be_used ? (
+                  <div>
+                    <strong>Aplicativo:</strong> Usar sua 1 configuração grátis de app inclusa no plano.
+                  </div>
+                ) : null}
+                {confirmPublish.cost.credits_required > 0 ? (
+                  <div>
+                    <strong>Créditos de alteração:</strong> Consumir{' '}
+                    <strong>{confirmPublish.cost.credits_required} crédito(s) de alteração</strong> —
+                    saldo restante:{' '}
+                    <strong>
+                      {Math.max(
+                        0,
+                        confirmPublish.cost.current_credits - confirmPublish.cost.credits_required,
+                      )}
+                    </strong>
+                    .
+                  </div>
+                ) : null}
+                {confirmPublish.cost.confirmation_message ? (
+                  <div className="nl-helper" style={{ color: '#fef3c7' }}>
+                    {confirmPublish.cost.confirmation_message}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="nl-btn nl-btn-secondary"
+                onClick={() => setConfirmPublish(null)}
+              >
+                Voltar e continuar testando
+              </button>
+              <button
+                type="button"
+                className="nl-btn nl-btn-primary"
+                disabled={saving}
+                onClick={() =>
+                  void executePublish(confirmPublish.payload, confirmPublish.asNewVersion)
+                }
+              >
+                <Save size={15} aria-hidden="true" />
+                {saving ? 'Publicando...' : 'Confirmar e Publicar nas TVs'}
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+
+      <UpgradePixModal
+        open={upgradeModal.open}
+        onClose={() => setUpgradeModal((prev) => ({ ...prev, open: false }))}
+        quotas={quotas}
+        blockedFeature="Publicação White Label nas TVs"
+        blockedReason={upgradeModal.reason}
+        defaultItemCode={upgradeModal.defaultItemCode}
+        onOrderPaid={(nextQuotas) => {
+          if (nextQuotas) setQuotas(nextQuotas);
+          void load();
+        }}
+      />
     </>
   );
 };

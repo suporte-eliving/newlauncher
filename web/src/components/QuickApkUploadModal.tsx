@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { CheckCircle2, ChevronDown, ShieldCheck, Upload } from 'lucide-react';
-import { apiClient, ApiClientError } from '../api/client';
+import { apiClient, ApiClientError, isUpgradeRequiredError } from '../api/client';
 import { validatePackageForVpn } from '../security/protectedApps';
+import { emitQuotasUpdated } from './PartnerQuotaBar';
 import { Modal } from './ui';
 
 interface QuickApkUploadModalProps {
@@ -9,6 +10,7 @@ interface QuickApkUploadModalProps {
   scope: 'partner' | 'master';
   onClose: () => void;
   onSuccess: (message: string) => void;
+  onUpgradeRequired?: (err: ApiClientError) => void;
 }
 
 const ADVANCED_PRESETS = [
@@ -37,6 +39,7 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
   scope,
   onClose,
   onSuccess,
+  onUpgradeRequired,
 }) => {
   const [apkFile, setApkFile] = useState<File | null>(null);
   const [friendlyName, setFriendlyName] = useState('');
@@ -98,11 +101,17 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
       const pkg = res.application?.package_name || 'extraído automaticamente';
       const ver = res.version?.version_name || '1.0';
       resetForm();
+      if (scope === 'partner') emitQuotasUpdated();
       onSuccess(
         `Aplicativo "${res.application?.name || payload.name}" (${pkg} • v${ver}) enviado direto e liberado automaticamente para suas TVs!`,
       );
       onClose();
     } catch (err) {
+      if (scope === 'partner' && onUpgradeRequired && isUpgradeRequiredError(err)) {
+        onClose();
+        onUpgradeRequired(err);
+        return;
+      }
       setError(
         err instanceof ApiClientError
           ? err.message

@@ -15,6 +15,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldBan,
+  Sparkles,
   Tv,
   Users,
   Wallet,
@@ -24,6 +25,7 @@ import { AppShell, type NavItemConfig } from '../../components/AppShell';
 export const MASTER_NAV_ITEMS: NavItemConfig[] = [
   { to: '/master', label: 'Visão Geral', icon: <LayoutDashboard size={17} />, group: 'Operação', end: true },
   { to: '/master/resellers', label: 'Revendedores', icon: <Users size={17} />, group: 'Operação' },
+  { to: '/master/monetization', label: 'Monetização & IA', icon: <Sparkles size={17} />, group: 'Operação' },
   { to: '/master/customers', label: 'Clientes', icon: <Users size={17} />, group: 'Operação' },
   { to: '/master/devices', label: 'Aparelhos', icon: <Tv size={17} />, group: 'Operação' },
   { to: '/master/licenses', label: 'Licenças', icon: <KeyRound size={17} />, group: 'Operação' },

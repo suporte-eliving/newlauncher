@@ -1,4 +1,8 @@
 import type {
+  AiParseCustomersPayload,
+  AiParseCustomersResponse,
+  AiProvider,
+  AiTranscribeResponse,
   AlertItem,
   ApiErrorEnvelope,
   ApiSuccessEnvelope,
@@ -9,6 +13,8 @@ import type {
   BandwidthMetricsResponse,
   BillingMode,
   BrandingAssetResponse,
+  BulkCustomersPayload,
+  BulkCustomersResponse,
   CarouselSlide,
   CleanHealthStatus,
   CleanReportRecord,
@@ -26,23 +32,35 @@ import type {
   LicenseEntitlement,
   LicenseItem,
   LoginResponseData,
+  MasterAiMetrics,
+  MasterAiTestConnectionResponse,
   MasterOverview,
+  MasterQuotaActionPayload,
   MfaSetupResponse,
+  MonetizationSettings,
+  PartnerAiQuotaStatus,
   PartnerOverview,
+  PartnerQuotaSummary,
   PixConfig,
+  PixKeyType,
   PixNotificationTestPayload,
   PixNotificationTestResponse,
   PixPaymentItem,
   PixPaymentsResponse,
   PlanSummary,
   ProtectedApplicationItem,
+  QuotaLedgerEntry,
   RegisterPartnerPayload,
   RegisterPartnerResponseData,
   ResellerItem,
+  ResellerUpgradeOrder,
   SecurityEventItem,
   UpdateJobItem,
+  UpdateMonetizationSettingsPayload,
   UpdateResellerPayload,
+  UpgradeItemCode,
   VpnServerItem,
+  WhiteLabelPreviewCostResponse,
 } from '../types/api';
 import { parseJsonSafe } from '../utils/format';
 
@@ -62,6 +80,51 @@ export class ApiClientError extends Error {
     this.code = code;
     this.details = details;
   }
+}
+
+export const UPGRADE_REQUIRED_ERROR_CODES = new Set([
+  'INSUFFICIENT_CHANGE_CREDITS',
+  'QUOTA_EXHAUSTED',
+  'TRIAL_UPGRADE_REQUIRED',
+  'AI_SUBSCRIPTION_REQUIRED',
+  'AI_DEMO_LIMIT_REACHED',
+  'AI_CAP_REACHED',
+  'AI_CYCLE_CAP_REACHED',
+  'PLAN_CLIENT_LIMIT_REACHED',
+  'TRIAL_EXPIRED',
+]);
+
+export function isUpgradeRequiredError(err: unknown): err is ApiClientError {
+  return (
+    err instanceof ApiClientError &&
+    (err.status === 402 || UPGRADE_REQUIRED_ERROR_CODES.has(err.code))
+  );
+}
+
+export function suggestUpgradeItemFromError(err: ApiClientError): UpgradeItemCode {
+  if (err.code === 'TRIAL_UPGRADE_REQUIRED' || err.code === 'TRIAL_EXPIRED') {
+    return 'ACTIVATE_PLAN_100';
+  }
+  if (
+    err.code === 'AI_SUBSCRIPTION_REQUIRED' ||
+    err.code === 'AI_CAP_REACHED' ||
+    err.code === 'AI_CYCLE_CAP_REACHED'
+  ) {
+    return 'AI_30_DAYS';
+  }
+  if (err.code === 'AI_DEMO_LIMIT_REACHED') {
+    return 'ACTIVATE_PLAN_100';
+  }
+  if (err.code === 'PLAN_CLIENT_LIMIT_REACHED') {
+    return 'EXTRA_100_CLIENTS';
+  }
+  const details =
+    err.details && typeof err.details === 'object' ? (err.details as Record<string, unknown>) : null;
+  const recommended = details?.recommended_item_code ?? details?.suggested_item_code;
+  if (typeof recommended === 'string') {
+    return recommended as UpgradeItemCode;
+  }
+  return 'CHANGE_CREDITS_1';
 }
 
 export interface SessionTokens {
@@ -362,6 +425,269 @@ export function normalizeReseller(rawInput: unknown): ResellerItem {
     customers_count: asNum(raw.customers_count, 0),
     licenses_count: activeLic,
     active_licenses_count: activeLic,
+    change_credits: asNum(raw.change_credits, 0),
+    free_image_quota_total: asNum(raw.free_image_quota_total, 0),
+    free_image_quota_used: asNum(raw.free_image_quota_used, 0),
+    free_app_quota_total: asNum(raw.free_app_quota_total, 0),
+    free_app_quota_used: asNum(raw.free_app_quota_used, 0),
+    free_pix_quota_total: asNum(raw.free_pix_quota_total, 0),
+    free_pix_quota_used: asNum(raw.free_pix_quota_used, 0),
+    ai_free_until: typeof raw.ai_free_until === 'string' ? raw.ai_free_until : null,
+    ai_paid_until: typeof raw.ai_paid_until === 'string' ? raw.ai_paid_until : null,
+    ai_demo_used: asNum(raw.ai_demo_used, 0),
+    ai_cycle_registrations_used: asNum(raw.ai_cycle_registrations_used, 0),
+    ai_total_registrations: asNum(raw.ai_total_registrations, 0),
+    quota_summary: raw.quota_summary ? normalizePartnerQuotaSummary(raw.quota_summary) : undefined,
+  };
+}
+
+export function normalizePartnerAiQuota(rawInput: unknown): PartnerAiQuotaStatus {
+  const raw = asRecord(rawInput);
+  const demoUsed = asNum(raw.demo_used ?? raw.ai_demo_used, 0);
+  const demoLimit = asNum(raw.demo_limit ?? raw.trial_ai_demo_limit, 3);
+  const cycleUsed = asNum(raw.cycle_used ?? raw.ai_cycle_registrations_used, 0);
+  const cycleCap = asNum(raw.cycle_cap, 150);
+  const totalRegs = asNum(raw.total_registrations ?? raw.ai_total_registrations, 0);
+  const daysRemaining = asNum(raw.days_remaining, 0);
+  const status = String(raw.status ?? (daysRemaining > 0 ? 'FREE_TRIAL_7D' : 'EXPIRED_LOCKED'));
+  const allowed = raw.allowed === true || (raw.allowed === undefined && daysRemaining > 0);
+  const defaultBadge =
+    status === 'TRIAL_DEMO'
+      ? `Degustação IA: ${demoUsed}/${demoLimit}`
+      : status === 'PAID_ACTIVE'
+        ? `IA GPT-6 Luna: ${daysRemaining} ${daysRemaining === 1 ? 'dia' : 'dias'} (${totalRegs} cadastros)`
+        : status === 'FREE_TRIAL_7D' && daysRemaining > 0
+          ? `IA Grátis: faltam ${daysRemaining} ${daysRemaining === 1 ? 'dia' : 'dias'} — você já cadastrou ${totalRegs} clientes com IA`
+          : `IA bloqueada — Liberar +30 dias R$ ${asNum(raw.monthly_price_brl, 50)}`;
+
+  const lockReason =
+    typeof raw.lock_reason === 'string'
+      ? raw.lock_reason
+      : typeof raw.blocked_reason === 'string'
+        ? raw.blocked_reason
+        : null;
+
+  return {
+    status,
+    allowed,
+    is_trial_demo: raw.is_trial_demo === true || status === 'TRIAL_DEMO' || raw.mode === 'DEMO',
+    days_remaining: daysRemaining,
+    free_until: typeof raw.free_until === 'string' ? raw.free_until : null,
+    paid_until: typeof raw.paid_until === 'string' ? raw.paid_until : null,
+    active_until: typeof raw.active_until === 'string' ? raw.active_until : null,
+    demo_used: demoUsed,
+    demo_limit: demoLimit,
+    cycle_used: cycleUsed,
+    cycle_cap: cycleCap,
+    total_registrations: totalRegs,
+    badge_text: typeof raw.badge_text === 'string' && raw.badge_text.trim() ? raw.badge_text : defaultBadge,
+    blocked_reason: lockReason,
+    monthly_price_brl: asNum(raw.monthly_price_brl, 50),
+  };
+}
+
+export function normalizePartnerQuotaSummary(rawInput: unknown): PartnerQuotaSummary | undefined {
+  const raw = asRecord(rawInput);
+  if (Object.keys(raw).length === 0) return undefined;
+  const billingMode = parseBillingMode(raw.billing_mode);
+  const isTrial = raw.is_trial === true || billingMode === 'TRIAL';
+
+  // Suporta tanto formato aninhado canônico do backend (`clients`, `free_quotas`, `pricing`) quanto formato plano
+  const clientsObj = asRecord(raw.clients);
+  const freeQuotasObj = asRecord(raw.free_quotas);
+  const imgObj = asRecord(freeQuotasObj.image);
+  const appObj = asRecord(freeQuotasObj.app);
+  const pixObj = asRecord(freeQuotasObj.pix);
+  const pricesRaw = asRecord(raw.pricing ?? raw.prices);
+
+  const maxClients = asNum(clientsObj.max ?? raw.max_clients, isTrial ? 5 : 100);
+  const activeClients = asNum(clientsObj.active ?? raw.active_clients_count, 0);
+  const remainingSlots = asNum(
+    clientsObj.remaining ?? raw.remaining_slots,
+    Math.max(0, maxClients - activeClients),
+  );
+
+  const freeImgTotal = asNum(imgObj.total ?? raw.free_image_quota_total, isTrial ? 0 : 1);
+  const freeImgUsed = asNum(imgObj.used ?? raw.free_image_quota_used, 0);
+  const freeImgRemaining = asNum(
+    imgObj.remaining ?? raw.free_image_remaining,
+    Math.max(0, freeImgTotal - freeImgUsed),
+  );
+
+  const freeAppTotal = asNum(appObj.total ?? raw.free_app_quota_total, isTrial ? 0 : 1);
+  const freeAppUsed = asNum(appObj.used ?? raw.free_app_quota_used, 0);
+  const freeAppRemaining = asNum(
+    appObj.remaining ?? raw.free_app_remaining,
+    Math.max(0, freeAppTotal - freeAppUsed),
+  );
+
+  const freePixTotal = asNum(pixObj.total ?? raw.free_pix_quota_total, isTrial ? 0 : 1);
+  const freePixUsed = asNum(pixObj.used ?? raw.free_pix_quota_used, 0);
+  const freePixRemaining = asNum(
+    pixObj.remaining ?? raw.free_pix_remaining,
+    Math.max(0, freePixTotal - freePixUsed),
+  );
+
+  const aiObj = asRecord(raw.ai);
+  const aiNormalized = normalizePartnerAiQuota({
+    ...aiObj,
+    monthly_price_brl: aiObj.monthly_price_brl ?? pricesRaw.ai_monthly_price_brl ?? 50,
+  });
+
+  return {
+    tenant_id: typeof raw.tenant_id === 'string' ? raw.tenant_id : undefined,
+    billing_mode: billingMode,
+    is_trial: isTrial,
+    plan_name: typeof raw.plan_name === 'string' ? raw.plan_name : undefined,
+    plan_price_brl: asNum(raw.plan_price_brl, isTrial ? 0 : 100),
+    max_clients: maxClients,
+    active_clients_count: activeClients,
+    remaining_slots: remainingSlots,
+    plan_activated_at: typeof raw.plan_activated_at === 'string' ? raw.plan_activated_at : null,
+    plan_expires_at: typeof raw.plan_expires_at === 'string' ? raw.plan_expires_at : null,
+    change_credits: asNum(raw.change_credits, 0),
+    free_image_quota_total: freeImgTotal,
+    free_image_quota_used: freeImgUsed,
+    free_image_remaining: freeImgRemaining,
+    free_app_quota_total: freeAppTotal,
+    free_app_quota_used: freeAppUsed,
+    free_app_remaining: freeAppRemaining,
+    free_pix_quota_total: freePixTotal,
+    free_pix_quota_used: freePixUsed,
+    free_pix_remaining: freePixRemaining,
+    charge_first_pix_activation:
+      raw.charge_first_pix_activation === true || pricesRaw.charge_first_pix_activation === true,
+    ai: aiNormalized,
+    prices:
+      Object.keys(pricesRaw).length > 0
+        ? {
+            base_plan_price_brl: asNum(pricesRaw.base_plan_price_brl, 100),
+            single_change_price_brl: asNum(pricesRaw.single_change_price_brl, 20),
+            pack_3_changes_price_brl: asNum(pricesRaw.pack_3_changes_price_brl, 50),
+            pack_6_changes_price_brl: asNum(pricesRaw.pack_6_changes_price_brl, 90),
+            ai_monthly_price_brl: asNum(pricesRaw.ai_monthly_price_brl, 50),
+            extra_100_clients_price_brl: asNum(pricesRaw.extra_100_clients_price_brl, 50),
+            ai_free_days: asNum(pricesRaw.ai_free_days, 7),
+          }
+        : undefined,
+    recent_ledger: Array.isArray(raw.recent_ledger)
+      ? (raw.recent_ledger as QuotaLedgerEntry[])
+      : undefined,
+    pending_orders: Array.isArray(raw.pending_orders)
+      ? (raw.pending_orders as ResellerUpgradeOrder[])
+      : undefined,
+  };
+}
+
+export function normalizeMasterAiMetrics(rawInput: unknown): MasterAiMetrics {
+  const raw = asRecord(rawInput);
+  const byModeRaw = Array.isArray(raw.by_mode) ? raw.by_mode : [];
+  return {
+    total_calls: asNum(raw.total_calls, 0),
+    success_calls: asNum(raw.successful_calls ?? raw.success_calls, asNum(raw.total_calls, 0)),
+    failed_calls: asNum(raw.failed_calls, 0),
+    total_registrations: asNum(
+      raw.total_ai_registrations ??
+        raw.total_registrations ??
+        raw.total_extracted_customers ??
+        raw.extracted_count,
+      0,
+    ),
+    total_prompt_tokens: asNum(raw.total_prompt_tokens ?? raw.prompt_tokens, 0),
+    total_completion_tokens: asNum(raw.total_completion_tokens ?? raw.completion_tokens, 0),
+    total_tokens: asNum(raw.total_tokens, 0),
+    estimated_cost_brl: asNum(raw.total_estimated_cost_brl ?? raw.estimated_cost_brl, 0),
+    by_mode: byModeRaw.map((item) => {
+      const m = asRecord(item);
+      return {
+        input_mode: String(m.input_mode ?? ''),
+        calls: asNum(m.calls_count ?? m.calls, 0),
+        extracted_count: asNum(m.extracted_count, 0),
+        total_tokens: asNum(m.total_tokens, 0),
+        estimated_cost_brl: asNum(m.estimated_cost_brl, 0),
+      };
+    }),
+    recent_logs: Array.isArray(raw.recent_logs)
+      ? (raw.recent_logs as MasterAiMetrics['recent_logs'])
+      : [],
+  };
+}
+
+export function normalizeUpgradeOrder(rawInput: unknown): ResellerUpgradeOrder {
+  const raw = asRecord(rawInput);
+  return {
+    ...(raw as unknown as ResellerUpgradeOrder),
+    id: String(raw.id ?? ''),
+    tenant_id: String(raw.tenant_id ?? ''),
+    reseller_name:
+      typeof (raw.reseller_name ?? raw.tenant_name ?? raw.brand_name) === 'string'
+        ? String(raw.reseller_name ?? raw.tenant_name ?? raw.brand_name)
+        : undefined,
+    reseller_slug:
+      typeof (raw.reseller_slug ?? raw.tenant_slug) === 'string'
+        ? String(raw.reseller_slug ?? raw.tenant_slug)
+        : undefined,
+    base_amount_brl: asNum(raw.base_amount_brl, 0),
+    unique_cents: asNum(raw.unique_cents, 0),
+    amount_brl: asNum(raw.amount_brl, 0),
+  };
+}
+
+export function normalizeMonetizationSettings(rawInput: unknown): MonetizationSettings {
+  const raw = asRecord(rawInput);
+  const settings = asRecord(raw.settings ?? raw);
+  const providerRaw = String(settings.ai_provider ?? 'openai').toLowerCase();
+  const aiProvider: AiProvider = providerRaw === 'openrouter' ? 'openrouter' : 'openai';
+  return {
+    trial_duration_hours: asNum(settings.trial_duration_hours, 2),
+    trial_max_clients: asNum(settings.trial_max_clients, 5),
+    trial_ai_demo_limit: asNum(settings.trial_ai_demo_limit, 3),
+    base_plan_price_brl: asNum(settings.base_plan_price_brl, 100),
+    base_plan_max_clients: asNum(settings.base_plan_max_clients, 100),
+    extra_100_clients_price_brl: asNum(settings.extra_100_clients_price_brl, 50),
+    single_change_price_brl: asNum(settings.single_change_price_brl, 20),
+    pack_3_changes_price_brl: asNum(settings.pack_3_changes_price_brl, 50),
+    pack_6_changes_price_brl: asNum(settings.pack_6_changes_price_brl, 90),
+    ai_free_days: asNum(settings.ai_free_days, 7),
+    ai_monthly_price_brl: asNum(settings.ai_monthly_price_brl, 50),
+    ai_free_period_cap: asNum(settings.ai_free_period_cap, 150),
+    ai_monthly_cap: asNum(settings.ai_monthly_cap, 300),
+    charge_first_pix_activation:
+      settings.charge_first_pix_activation === true || settings.charge_first_pix_activation === 1,
+    free_tv_messages_enabled:
+      settings.free_tv_messages_enabled !== false && settings.free_tv_messages_enabled !== 0,
+    free_remote_lock_enabled:
+      settings.free_remote_lock_enabled !== false && settings.free_remote_lock_enabled !== 0,
+    free_cleaner_enabled:
+      settings.free_cleaner_enabled !== false && settings.free_cleaner_enabled !== 0,
+    master_pix_key: String(settings.master_pix_key ?? ''),
+    master_pix_key_type: ((settings.master_pix_key_type as PixKeyType) || 'PHONE'),
+    master_pix_merchant_name: String(settings.master_pix_merchant_name ?? 'NEWLAUNCHER'),
+    master_pix_merchant_city: String(settings.master_pix_merchant_city ?? 'SAO PAULO'),
+    master_pix_webhook_token:
+      typeof settings.master_pix_webhook_token === 'string'
+        ? settings.master_pix_webhook_token
+        : undefined,
+    master_pix_webhook_url:
+      typeof (settings.master_pix_webhook_url ?? raw.webhook_url) === 'string'
+        ? String(settings.master_pix_webhook_url ?? raw.webhook_url)
+        : undefined,
+    master_pix_webhook_url_with_token:
+      typeof (settings.master_pix_webhook_url_with_token ?? raw.webhook_url_with_token) === 'string'
+        ? String(settings.master_pix_webhook_url_with_token ?? raw.webhook_url_with_token)
+        : undefined,
+    ai_provider: aiProvider,
+    ai_model: String(
+      settings.ai_model ?? (aiProvider === 'openrouter' ? 'openai/gpt-6-luna' : 'gpt-6-luna'),
+    ),
+    ai_api_key_configured:
+      settings.ai_api_key_configured === true || Boolean(settings.ai_api_key_mask),
+    ai_api_key_mask: typeof settings.ai_api_key_mask === 'string' ? settings.ai_api_key_mask : null,
+    ai_estimated_brl_per_1k_tokens: asNum(settings.ai_estimated_brl_per_1k_tokens, 0.02),
+    metrics:
+      raw.ai_metrics || raw.metrics
+        ? normalizeMasterAiMetrics(raw.ai_metrics ?? raw.metrics)
+        : undefined,
   };
 }
 
@@ -637,17 +963,19 @@ class NewLauncherApiClient {
       const fallbackMessage =
         response.status === 401
           ? 'Sessão expirada ou credenciais inválidas. Faça login novamente.'
-          : response.status === 403
-            ? 'Você não possui permissão para executar esta operação.'
-            : response.status === 404
-              ? 'Recurso não encontrado ou inacessível neste ambiente.'
-              : response.status === 422
-                ? 'Operação bloqueada pelas regras de segurança ou validação.'
-                : response.status === 423
-                  ? 'Conta temporariamente bloqueada após múltiplas tentativas inválidas.'
-                  : response.status === 429
-                    ? 'Muitas tentativas seguidas. Aguarde alguns instantes antes de tentar novamente.'
-                    : `Erro na API (HTTP ${response.status}).`;
+          : response.status === 402
+            ? 'Cota esgotada ou recurso pago. Recarregue seus créditos ou libere o recurso via PIX.'
+            : response.status === 403
+              ? 'Você não possui permissão para executar esta operação.'
+              : response.status === 404
+                ? 'Recurso não encontrado ou inacessível neste ambiente.'
+                : response.status === 422
+                  ? 'Operação bloqueada pelas regras de segurança ou validação.'
+                  : response.status === 423
+                    ? 'Conta temporariamente bloqueada após múltiplas tentativas inválidas.'
+                    : response.status === 429
+                      ? 'Muitas tentativas seguidas. Aguarde alguns instantes antes de tentar novamente.'
+                      : `Erro na API (HTTP ${response.status}).`;
 
       throw new ApiClientError(
         errObj?.message || fallbackMessage,
@@ -1728,6 +2056,263 @@ class NewLauncherApiClient {
       method: 'PATCH',
       body: { status },
     });
+  }
+
+  // ===================== NEWLAUNCHER v4.0 — MASTER MONETIZAÇÃO & IA =====================
+  public async getMasterMonetizationSettings(): Promise<MonetizationSettings> {
+    const raw = await this.request<unknown>('/api/v1/master/monetization/settings');
+    return normalizeMonetizationSettings(raw);
+  }
+
+  public async updateMasterMonetizationSettings(
+    payload: UpdateMonetizationSettingsPayload,
+  ): Promise<MonetizationSettings> {
+    const raw = await this.request<unknown>('/api/v1/master/monetization/settings', {
+      method: 'PUT',
+      body: payload,
+    });
+    return normalizeMonetizationSettings(raw);
+  }
+
+  public async testMasterAiConnection(payload?: {
+    ai_provider?: AiProvider;
+    ai_model?: string;
+    ai_api_key?: string;
+  }): Promise<MasterAiTestConnectionResponse> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/master/ai/test-connection', {
+        method: 'POST',
+        body: payload ?? {},
+      }),
+    );
+    const providerRaw = String(raw.provider ?? payload?.ai_provider ?? 'openai').toLowerCase();
+    return {
+      ok: raw.ok !== false,
+      provider: providerRaw === 'openrouter' ? 'openrouter' : 'openai',
+      model: String(raw.model ?? payload?.ai_model ?? 'gpt-6-luna'),
+      latency_ms: raw.latency_ms !== undefined ? asNum(raw.latency_ms, 0) : undefined,
+      message: String(raw.message ?? 'Conexão validada com sucesso com o modelo GPT-6 Luna.'),
+      reply_preview: typeof raw.reply_preview === 'string' ? raw.reply_preview : undefined,
+    };
+  }
+
+  public async getMasterAiMetrics(): Promise<MasterAiMetrics> {
+    const raw = await this.request<unknown>('/api/v1/master/ai/metrics');
+    return normalizeMasterAiMetrics(raw);
+  }
+
+  public async getMasterUpgradeOrders(status?: string): Promise<ResellerUpgradeOrder[]> {
+    const res = await this.request<unknown>('/api/v1/master/upgrade-orders', {
+      query: status ? { status } : undefined,
+    });
+    return extractList<unknown>(res, ['orders', 'upgrade_orders', 'items']).map(normalizeUpgradeOrder);
+  }
+
+  public async confirmMasterUpgradeOrder(
+    orderId: string,
+    payload?: { payer_name?: string; notes?: string },
+  ): Promise<{ order: ResellerUpgradeOrder; quotas?: PartnerQuotaSummary }> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>(
+        `/api/v1/master/upgrade-orders/${encodeURIComponent(orderId)}/confirm`,
+        {
+          method: 'POST',
+          body: payload ?? {},
+        },
+      ),
+    );
+    return {
+      order: normalizeUpgradeOrder(raw.order ?? raw),
+      quotas: raw.quotas ? normalizePartnerQuotaSummary(raw.quotas) : undefined,
+    };
+  }
+
+  public async cancelMasterUpgradeOrder(
+    orderId: string,
+    payload?: { reason?: string },
+  ): Promise<ResellerUpgradeOrder> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>(
+        `/api/v1/master/upgrade-orders/${encodeURIComponent(orderId)}/cancel`,
+        {
+          method: 'POST',
+          body: payload ?? {},
+        },
+      ),
+    );
+    return normalizeUpgradeOrder(raw.order ?? raw);
+  }
+
+  public async executeMasterResellerQuotaAction(
+    resellerId: string,
+    payload: MasterQuotaActionPayload,
+  ): Promise<{ reseller?: ResellerItem; quotas?: PartnerQuotaSummary; message?: string }> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>(
+        `/api/v1/master/resellers/${encodeURIComponent(resellerId)}/quota-action`,
+        {
+          method: 'POST',
+          body: payload,
+        },
+      ),
+    );
+    return {
+      reseller: raw.reseller ? normalizeReseller(raw.reseller) : undefined,
+      quotas: raw.quotas ? normalizePartnerQuotaSummary(raw.quotas) : undefined,
+      message: typeof raw.message === 'string' ? raw.message : undefined,
+    };
+  }
+
+  // ===================== NEWLAUNCHER v4.0 — PARTNER COTAS, UPGRADE PIX & IA =====================
+  public async getPartnerQuotas(): Promise<PartnerQuotaSummary | null> {
+    const raw = await this.request<unknown>('/api/v1/partner/quotas');
+    return normalizePartnerQuotaSummary(raw) ?? null;
+  }
+
+  public async createPartnerUpgradeOrder(payload: {
+    item_code: UpgradeItemCode;
+  }): Promise<ResellerUpgradeOrder> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/partner/upgrade-orders', {
+        method: 'POST',
+        body: payload,
+      }),
+    );
+    return (raw.order ?? raw) as ResellerUpgradeOrder;
+  }
+
+  public async getPartnerUpgradeOrders(): Promise<ResellerUpgradeOrder[]> {
+    const res = await this.request<unknown>('/api/v1/partner/upgrade-orders');
+    return extractList<ResellerUpgradeOrder>(res, ['orders', 'upgrade_orders', 'items']);
+  }
+
+  public async getPartnerUpgradeOrder(
+    orderId: string,
+  ): Promise<{ order: ResellerUpgradeOrder; quotas?: PartnerQuotaSummary }> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>(
+        `/api/v1/partner/upgrade-orders/${encodeURIComponent(orderId)}`,
+      ),
+    );
+    return {
+      order: (raw.order ?? raw) as ResellerUpgradeOrder,
+      quotas: raw.quotas ? normalizePartnerQuotaSummary(raw.quotas) : undefined,
+    };
+  }
+
+  public async previewWhiteLabelCost(
+    payload: Record<string, unknown>,
+  ): Promise<WhiteLabelPreviewCostResponse | null> {
+    const res = await this.request<unknown>('/api/v1/partner/white-label/preview-cost', {
+      method: 'POST',
+      body: payload,
+    });
+    const raw = asRecord(res);
+    const hasExplicitShape =
+      typeof raw.has_enough_quota === 'boolean' ||
+      typeof raw.credits_required === 'number' ||
+      typeof raw.free_image_will_be_used === 'boolean' ||
+      typeof raw.free_app_will_be_used === 'boolean' ||
+      typeof raw.image_changed === 'boolean' ||
+      typeof raw.app_changed === 'boolean';
+    if (!hasExplicitShape) return null;
+
+    return {
+      image_changed: raw.image_changed === true,
+      app_changed: raw.app_changed === true,
+      free_image_will_be_used: raw.free_image_will_be_used === true,
+      free_app_will_be_used: raw.free_app_will_be_used === true,
+      credits_required: asNum(raw.credits_required, 0),
+      current_credits: asNum(raw.current_credits, 0),
+      has_enough_quota: raw.has_enough_quota !== false && raw.requires_trial_upgrade !== true,
+      confirmation_message: String(raw.confirmation_message ?? ''),
+      missing_credits: asNum(raw.missing_credits, 0),
+      suggested_item_code:
+        typeof raw.suggested_item_code === 'string'
+          ? (raw.suggested_item_code as UpgradeItemCode)
+          : raw.requires_trial_upgrade === true
+            ? 'ACTIVATE_PLAN_100'
+            : undefined,
+    };
+  }
+
+  public async parseCustomersWithAi(
+    payload: AiParseCustomersPayload,
+  ): Promise<AiParseCustomersResponse> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/partner/ai/parse-customers', {
+        method: 'POST',
+        body: payload,
+      }),
+    );
+    const customers = extractList<AiParseCustomersResponse['customers'][number]>(
+      raw.customers ?? raw,
+      ['customers', 'items'],
+    );
+    return {
+      customers,
+      usage: raw.usage ? (raw.usage as AiParseCustomersResponse['usage']) : undefined,
+      ai_quota: raw.ai_quota ? normalizePartnerAiQuota(raw.ai_quota) : undefined,
+    };
+  }
+
+  public async transcribeAudioWithAi(
+    payload:
+      | File
+      | {
+          audio_base64: string;
+          filename?: string;
+          mime_type?: string;
+        },
+  ): Promise<AiTranscribeResponse> {
+    let raw: Record<string, unknown>;
+    if (typeof File !== 'undefined' && payload instanceof File) {
+      const form = new FormData();
+      form.append('file', payload);
+      raw = asRecord(
+        await this.request<Record<string, unknown>>('/api/v1/partner/ai/transcribe', {
+          method: 'POST',
+          body: form,
+          isFormData: true,
+        }),
+      );
+    } else {
+      raw = asRecord(
+        await this.request<Record<string, unknown>>('/api/v1/partner/ai/transcribe', {
+          method: 'POST',
+          body: payload,
+        }),
+      );
+    }
+    const text = String(raw.transcript_text ?? raw.text ?? '');
+    return {
+      transcript_text: text,
+      text,
+      language: typeof raw.language === 'string' ? raw.language : 'pt',
+      provider: typeof raw.provider === 'string' ? raw.provider : undefined,
+      model: typeof raw.model === 'string' ? raw.model : undefined,
+    };
+  }
+
+  public async bulkCreatePartnerCustomers(
+    payload: BulkCustomersPayload,
+  ): Promise<BulkCustomersResponse> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/partner/customers/bulk', {
+        method: 'POST',
+        body: payload,
+      }),
+    );
+    const customers = extractList<CustomerItem>(raw.customers ?? raw, ['customers', 'items']);
+    const quotasObj = asRecord(raw.quotas);
+    return {
+      created_count: asNum(raw.imported_count ?? raw.created_count, customers.length),
+      customers,
+      ai_quota:
+        raw.ai_quota || quotasObj.ai
+          ? normalizePartnerAiQuota(raw.ai_quota ?? quotasObj.ai)
+          : undefined,
+    };
   }
 }
 

@@ -14,8 +14,15 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
-import { apiClient, ApiClientError } from '../../api/client';
+import {
+  apiClient,
+  ApiClientError,
+  isUpgradeRequiredError,
+  suggestUpgradeItemFromError,
+} from '../../api/client';
+import { emitQuotasUpdated } from '../../components/PartnerQuotaBar';
 import { QrCodeSvg } from '../../components/QrCodeSvg';
+import { UpgradePixModal } from '../../components/UpgradePixModal';
 import {
   EmptyState,
   ErrorBanner,
@@ -27,11 +34,13 @@ import {
 } from '../../components/ui';
 import type {
   CustomerItem,
+  PartnerQuotaSummary,
   PixConfig,
   PixKeyType,
   PixNotificationTestResponse,
   PixPaymentItem,
   PixPaymentsResponse,
+  UpgradeItemCode,
 } from '../../types/api';
 import { formatDateTime } from '../../utils/format';
 
@@ -78,6 +87,12 @@ export const PartnerPixPage: React.FC = () => {
   const [config, setConfig] = useState<PixConfig | null>(null);
   const [paymentsData, setPaymentsData] = useState<PixPaymentsResponse | null>(null);
   const [customers, setCustomers] = useState<CustomerItem[]>([]);
+  const [quotas, setQuotas] = useState<PartnerQuotaSummary | null>(null);
+  const [upgradeModal, setUpgradeModal] = useState<{
+    open: boolean;
+    reason?: string;
+    defaultItemCode: UpgradeItemCode;
+  }>({ open: false, defaultItemCode: 'CHANGE_CREDITS_1' });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -117,14 +132,16 @@ export const PartnerPixPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [cfg, pay, custs] = await Promise.all([
+      const [cfg, pay, custs, quotaInfo] = await Promise.all([
         apiClient.getPartnerPixConfig(),
         apiClient.getPartnerPayments(),
         apiClient.getPartnerCustomers().catch(() => []),
+        apiClient.getPartnerQuotas().catch(() => null),
       ]);
       setConfig(cfg);
       setPaymentsData(pay);
       setCustomers(custs);
+      if (quotaInfo) setQuotas(quotaInfo);
       prevCountsRef.current = {
         paid: pay.summary.paid_count,
         pending: pay.summary.pending_count,
@@ -215,8 +232,16 @@ export const PartnerPixPage: React.FC = () => {
         auto_unlock_on_payment: autoUnlockOnPayment,
       });
       setConfig(updated);
+      emitQuotasUpdated();
       setFeedback('Configuração PIX salva! QR Code EMV e identificação automática atualizados.');
     } catch (err) {
+      if (isUpgradeRequiredError(err)) {
+        setUpgradeModal({
+          open: true,
+          reason: err.message,
+          defaultItemCode: suggestUpgradeItemFromError(err),
+        });
+      }
       setError(err instanceof ApiClientError ? err.message : 'Erro ao salvar configuração PIX.');
     } finally {
       setSaving(false);
@@ -1028,6 +1053,19 @@ export const PartnerPixPage: React.FC = () => {
           </div>
         )}
       </section>
+
+      <UpgradePixModal
+        open={upgradeModal.open}
+        onClose={() => setUpgradeModal((prev) => ({ ...prev, open: false }))}
+        quotas={quotas}
+        blockedFeature="Alteração da Chave PIX na TV"
+        blockedReason={upgradeModal.reason}
+        defaultItemCode={upgradeModal.defaultItemCode}
+        onOrderPaid={(nextQuotas) => {
+          if (nextQuotas) setQuotas(nextQuotas);
+          void load();
+        }}
+      />
     </>
   );
 };

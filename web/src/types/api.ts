@@ -195,6 +195,21 @@ export interface ResellerItem {
   active_licenses_count?: number;
   owner_email?: string;
   created_at?: string;
+  // Campos e resumo de cotas v4.0
+  plan_activated_at?: string | null;
+  change_credits?: number;
+  free_image_quota_total?: number;
+  free_image_quota_used?: number;
+  free_app_quota_total?: number;
+  free_app_quota_used?: number;
+  free_pix_quota_total?: number;
+  free_pix_quota_used?: number;
+  ai_free_until?: string | null;
+  ai_paid_until?: string | null;
+  ai_demo_used?: number;
+  ai_cycle_registrations_used?: number;
+  ai_total_registrations?: number;
+  quota_summary?: PartnerQuotaSummary;
 }
 
 export interface CustomerDeviceSummary {
@@ -897,3 +912,283 @@ export const REMOTE_COMMANDS_16: readonly RemoteCommandDefinition[] = [
 /** Aliases retrocompatíveis apontando para a lista oficial completa (16 comandos em v3.0). */
 export const REMOTE_COMMANDS_14 = REMOTE_COMMANDS_16;
 export const REMOTE_COMMANDS_13 = REMOTE_COMMANDS_16;
+
+// ===================== NEWLAUNCHER v4.0 — MONETIZAÇÃO, COTAS & IA GPT-6 LUNA =====================
+
+export type UpgradeItemCode =
+  | 'ACTIVATE_PLAN_100'
+  | 'CHANGE_CREDITS_1'
+  | 'CHANGE_CREDITS_3'
+  | 'CHANGE_CREDITS_6'
+  | 'AI_30_DAYS'
+  | 'EXTRA_100_CLIENTS';
+
+export type AiProvider = 'openai' | 'openrouter';
+
+export type MasterQuotaActionType =
+  | 'ACTIVATE_PLAN_100'
+  | 'GRANT_CREDITS'
+  | 'GRANT_AI_30_DAYS'
+  | 'ADD_100_CLIENTS'
+  | 'RESET_FREE_QUOTAS';
+
+export interface MasterQuotaActionPayload {
+  action: MasterQuotaActionType;
+  credits_amount?: number;
+  ai_days?: number;
+  extra_clients?: number;
+  justification?: string;
+}
+
+export interface MasterAiUsageLogItem {
+  id: string;
+  tenant_id?: string | null;
+  reseller_name?: string;
+  provider: string;
+  model: string;
+  input_mode: 'PHOTO' | 'VOICE_TEXT' | 'AUDIO_TRANSCRIBE' | 'TEST_CONNECTION' | string;
+  extracted_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  estimated_cost_brl: number;
+  success: boolean;
+  error_message?: string | null;
+  created_at: string;
+}
+
+export interface MasterAiMetrics {
+  total_calls: number;
+  success_calls: number;
+  failed_calls: number;
+  total_registrations: number;
+  total_prompt_tokens: number;
+  total_completion_tokens: number;
+  total_tokens: number;
+  estimated_cost_brl: number;
+  by_mode?: Array<{
+    input_mode: string;
+    calls: number;
+    extracted_count: number;
+    total_tokens: number;
+    estimated_cost_brl: number;
+  }>;
+  recent_logs?: MasterAiUsageLogItem[];
+}
+
+export interface MonetizationSettings {
+  trial_duration_hours: number;
+  trial_max_clients: number;
+  trial_ai_demo_limit: number;
+  base_plan_price_brl: number;
+  base_plan_max_clients: number;
+  extra_100_clients_price_brl: number;
+  single_change_price_brl: number;
+  pack_3_changes_price_brl: number;
+  pack_6_changes_price_brl: number;
+  ai_free_days: number;
+  ai_monthly_price_brl: number;
+  ai_free_period_cap: number;
+  ai_monthly_cap: number;
+  charge_first_pix_activation: boolean;
+  free_tv_messages_enabled: boolean;
+  free_remote_lock_enabled: boolean;
+  free_cleaner_enabled: boolean;
+  master_pix_key: string;
+  master_pix_key_type: PixKeyType;
+  master_pix_merchant_name: string;
+  master_pix_merchant_city: string;
+  master_pix_webhook_token?: string;
+  master_pix_webhook_url?: string;
+  master_pix_webhook_url_with_token?: string;
+  ai_provider: AiProvider;
+  ai_model: string;
+  ai_api_key_configured: boolean;
+  ai_api_key_mask?: string | null;
+  ai_estimated_brl_per_1k_tokens: number;
+  metrics?: MasterAiMetrics;
+}
+
+export interface UpdateMonetizationSettingsPayload extends Partial<Omit<MonetizationSettings, 'ai_api_key_configured' | 'ai_api_key_mask' | 'metrics'>> {
+  ai_api_key?: string;
+  clear_ai_api_key?: boolean;
+}
+
+export interface MasterAiTestConnectionResponse {
+  ok: boolean;
+  provider: AiProvider;
+  model: string;
+  latency_ms?: number;
+  message: string;
+  reply_preview?: string;
+}
+
+export interface ResellerUpgradeOrder {
+  id: string;
+  tenant_id: string;
+  reseller_name?: string;
+  reseller_slug?: string;
+  created_by_user_id?: string | null;
+  item_code: UpgradeItemCode;
+  item_label: string;
+  base_amount_brl: number;
+  unique_cents: number;
+  amount_brl: number;
+  txid: string;
+  pix_key: string;
+  brcode_payload?: string | null;
+  status: 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED';
+  payment_source?: 'WEBHOOK' | 'MANUAL_MASTER' | null;
+  payer_name?: string | null;
+  confirmed_by_user_id?: string | null;
+  expires_at?: string | null;
+  paid_at?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface QuotaLedgerEntry {
+  id: string;
+  tenant_id: string;
+  event_type: string;
+  resource_type?: string | null;
+  delta_credits: number;
+  credits_after: number;
+  reference_order_id?: string | null;
+  notes?: string | null;
+  created_at: string;
+}
+
+export interface PartnerAiQuotaStatus {
+  status: 'TRIAL_DEMO' | 'FREE_TRIAL_7D' | 'PAID_ACTIVE' | 'EXPIRED_LOCKED' | 'CAP_REACHED' | string;
+  allowed: boolean;
+  is_trial_demo?: boolean;
+  days_remaining: number;
+  free_until?: string | null;
+  paid_until?: string | null;
+  active_until?: string | null;
+  demo_used: number;
+  demo_limit: number;
+  cycle_used: number;
+  cycle_cap: number;
+  total_registrations: number;
+  badge_text: string;
+  blocked_reason?: string | null;
+  monthly_price_brl?: number;
+}
+
+export interface PartnerQuotaPrices {
+  base_plan_price_brl: number;
+  single_change_price_brl: number;
+  pack_3_changes_price_brl: number;
+  pack_6_changes_price_brl: number;
+  ai_monthly_price_brl: number;
+  extra_100_clients_price_brl: number;
+  ai_free_days: number;
+}
+
+export interface PartnerQuotaSummary {
+  tenant_id?: string;
+  billing_mode: BillingMode;
+  is_trial: boolean;
+  plan_name?: string;
+  plan_price_brl?: number;
+  max_clients: number;
+  active_clients_count: number;
+  remaining_slots?: number;
+  plan_activated_at?: string | null;
+  plan_expires_at?: string | null;
+  change_credits: number;
+  free_image_quota_total: number;
+  free_image_quota_used: number;
+  free_image_remaining: number;
+  free_app_quota_total: number;
+  free_app_quota_used: number;
+  free_app_remaining: number;
+  free_pix_quota_total: number;
+  free_pix_quota_used: number;
+  free_pix_remaining: number;
+  charge_first_pix_activation?: boolean;
+  ai: PartnerAiQuotaStatus;
+  prices?: PartnerQuotaPrices;
+  recent_ledger?: QuotaLedgerEntry[];
+  pending_orders?: ResellerUpgradeOrder[];
+}
+
+export interface WhiteLabelPreviewCostResponse {
+  image_changed: boolean;
+  app_changed: boolean;
+  free_image_will_be_used: boolean;
+  free_app_will_be_used: boolean;
+  credits_required: number;
+  current_credits: number;
+  has_enough_quota: boolean;
+  confirmation_message: string;
+  missing_credits: number;
+  suggested_item_code?: UpgradeItemCode;
+}
+
+export interface AiParsedCustomerCandidate {
+  full_name: string;
+  phone?: string | null;
+  due_day?: number | null;
+  monthly_fee_cents?: number | null;
+  monthly_price_brl?: number | null;
+  app_username?: string | null;
+  app_password?: string | null;
+  notes?: string | null;
+  confidence?: number | 'HIGH' | 'MEDIUM' | 'LOW';
+}
+
+export interface AiParseCustomersPayload {
+  mode: 'PHOTO' | 'VOICE_TEXT';
+  image_base64?: string;
+  image_mime?: string;
+  transcript_text?: string;
+  prompt_hint?: string;
+}
+
+export interface AiParseCustomersResponse {
+  customers: AiParsedCustomerCandidate[];
+  usage?: {
+    provider?: string;
+    model?: string;
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    estimated_cost_brl?: number;
+  };
+  ai_quota?: PartnerAiQuotaStatus;
+}
+
+export interface AiTranscribeResponse {
+  transcript_text: string;
+  text?: string;
+  language?: string;
+  provider?: string;
+  model?: string;
+}
+
+export interface BulkCustomerInput {
+  name: string;
+  phone?: string;
+  notes?: string;
+  billing_due_day?: number | null;
+  monthly_price_brl?: number;
+  show_due_date_on_tv?: boolean;
+  auto_lock_on_overdue?: boolean;
+  tv_username?: string;
+  tv_password?: string;
+  protected_doc?: string;
+}
+
+export interface BulkCustomersPayload {
+  customers: BulkCustomerInput[];
+  source?: 'AI_PHOTO' | 'AI_VOICE' | 'MANUAL_BULK' | string;
+}
+
+export interface BulkCustomersResponse {
+  created_count: number;
+  customers: CustomerItem[];
+  ai_quota?: PartnerAiQuotaStatus;
+}

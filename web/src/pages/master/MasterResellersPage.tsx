@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Clock, Coins, Lock, Plus, RefreshCw, Sparkles, Unlock, Zap } from 'lucide-react';
+import { Clock, Coins, Lock, Plus, RefreshCw, Sparkles, Unlock, UserPlus, Zap } from 'lucide-react';
 import { apiClient, ApiClientError } from '../../api/client';
 import { formatCountdownHms } from '../../components/TrialCountdownBanner';
 import {
@@ -11,8 +11,61 @@ import {
   StatusBadge,
   getHealthTone,
 } from '../../components/ui';
-import type { BillingMode, ResellerItem } from '../../types/api';
+import type { BillingMode, MasterQuotaActionPayload, ResellerItem } from '../../types/api';
 import { formatCurrencyBRL, generateIdempotencyKey } from '../../utils/format';
+
+function computeDaysLeft(iso?: string | null): number {
+  if (!iso) return 0;
+  const ms = new Date(iso).getTime() - Date.now();
+  if (Number.isNaN(ms) || ms <= 0) return 0;
+  return Math.ceil(ms / (24 * 60 * 60 * 1000));
+}
+
+function getResellerQuotaSummaryView(r: ResellerItem) {
+  if (r.quota_summary) {
+    const q = r.quota_summary;
+    return {
+      changeCredits: q.change_credits,
+      freeImgRemaining: q.free_image_remaining,
+      freeImgTotal: q.free_image_quota_total,
+      freeAppRemaining: q.free_app_remaining,
+      freeAppTotal: q.free_app_quota_total,
+      aiAllowed: q.ai.allowed,
+      aiLabel: q.ai.badge_text,
+      aiDays: q.ai.days_remaining,
+      aiStatus: q.ai.status,
+    };
+  }
+
+  const isTrial = r.billing_mode === 'TRIAL' || Boolean(r.is_trial);
+  const imgTotal = r.free_image_quota_total ?? (isTrial ? 0 : 1);
+  const imgUsed = r.free_image_quota_used ?? 0;
+  const appTotal = r.free_app_quota_total ?? (isTrial ? 0 : 1);
+  const appUsed = r.free_app_quota_used ?? 0;
+  const paidDays = computeDaysLeft(r.ai_paid_until);
+  const freeDays = computeDaysLeft(r.ai_free_until);
+  const days = Math.max(paidDays, freeDays);
+
+  const aiLabel = isTrial
+    ? `Degustação IA: ${r.ai_demo_used ?? 0}/3`
+    : paidDays > 0
+      ? `IA Paga: ${paidDays}d`
+      : freeDays > 0
+        ? `IA Grátis: ${freeDays}d`
+        : 'IA bloqueada';
+
+  return {
+    changeCredits: r.change_credits ?? 0,
+    freeImgRemaining: Math.max(0, imgTotal - imgUsed),
+    freeImgTotal: imgTotal,
+    freeAppRemaining: Math.max(0, appTotal - appUsed),
+    freeAppTotal: appTotal,
+    aiAllowed: isTrial ? (r.ai_demo_used ?? 0) < 3 : days > 0,
+    aiLabel,
+    aiDays: days,
+    aiStatus: isTrial ? 'TRIAL_DEMO' : paidDays > 0 ? 'PAID_ACTIVE' : freeDays > 0 ? 'FREE_TRIAL_7D' : 'EXPIRED_LOCKED',
+  };
+}
 
 export const MasterResellersPage: React.FC = () => {
   const [resellers, setResellers] = useState<ResellerItem[]>([]);
@@ -124,21 +177,25 @@ export const MasterResellersPage: React.FC = () => {
     }
   };
 
-  const handleActivateFixedPlan = async (reseller: ResellerItem) => {
-    setQuickBusyId(`activate-${reseller.id}`);
+  const handleQuotaAction = async (
+    reseller: ResellerItem,
+    actionKey: string,
+    payload: MasterQuotaActionPayload,
+    successMsg: string,
+  ) => {
+    setQuickBusyId(`${actionKey}-${reseller.id}`);
     setError(null);
     setFeedback(null);
     try {
-      await apiClient.updateMasterReseller(reseller.id, {
-        activate_fixed_plan: true,
-        justification: 'Upgrade 1-clique de Teste Grátis para Plano Fixo R$ 100/mês (100 clientes)',
-      });
-      setFeedback(
-        `Revendedor "${reseller.name}" ativado no Plano Fixo (R$ 100,00/mês · até 100 clientes)!`,
-      );
+      const res = await apiClient.executeMasterResellerQuotaAction(reseller.id, payload);
+      setFeedback(res.message || successMsg);
       await load();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Erro ao ativar Plano Fixo.');
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Erro ao executar ação rápida de cota do revendedor.',
+      );
     } finally {
       setQuickBusyId(null);
     }
@@ -292,12 +349,15 @@ export const MasterResellersPage: React.FC = () => {
                   <th>Slug / Tenant ID</th>
                   <th>Status</th>
                   <th>Plano / Modelo</th>
-                  <th>Clientes / Créditos</th>
-                  <th>Ações</th>
+                  <th>Cotas & IA GPT-6 Luna</th>
+                  <th>Ações Rápidas (1-Clique)</th>
                 </tr>
               </thead>
               <tbody>
-                {resellers.map((r) => (
+                {resellers.map((r) => {
+                  const qv = getResellerQuotaSummaryView(r);
+                  const isTrialRow = r.billing_mode === 'TRIAL' || Boolean(r.is_trial);
+                  return (
                   <tr key={r.id}>
                     <td>
                       <div style={{ fontWeight: 600 }}>{r.name}</div>
@@ -311,7 +371,7 @@ export const MasterResellersPage: React.FC = () => {
                       <StatusBadge tone={getHealthTone(r.status)}>{r.status}</StatusBadge>
                     </td>
                     <td>
-                      {r.billing_mode === 'TRIAL' || r.is_trial ? (
+                      {isTrialRow ? (
                         <div>
                           {r.trial_expired || (typeof r.remaining_seconds === 'number' && r.remaining_seconds <= 0) ? (
                             <StatusBadge tone="danger">Teste Expirado</StatusBadge>
@@ -346,44 +406,176 @@ export const MasterResellersPage: React.FC = () => {
                       )}
                     </td>
                     <td>
-                      <div>
-                        <strong>{r.customers_count ?? 0}</strong> / {r.max_clients ?? (r.billing_mode === 'TRIAL' ? 5 : 100)} clientes
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div>
+                          <strong>{r.customers_count ?? 0}</strong> / {r.max_clients ?? (isTrialRow ? 5 : 100)} clientes
+                        </div>
+                        <div className="nl-helper">
+                          Imagem grátis: <strong>{qv.freeImgRemaining}/{qv.freeImgTotal}</strong> · App grátis:{' '}
+                          <strong>{qv.freeAppRemaining}/{qv.freeAppTotal}</strong>
+                        </div>
+                        <div className="nl-helper">
+                          Créditos de alteração: <strong>{qv.changeCredits}</strong> · Saldo legado: {r.credit_balance}
+                        </div>
+                        <div>
+                          <StatusBadge
+                            tone={
+                              !qv.aiAllowed
+                                ? 'danger'
+                                : isTrialRow
+                                  ? 'warning'
+                                  : 'success'
+                            }
+                          >
+                            <Sparkles size={11} aria-hidden="true" /> {qv.aiLabel}
+                          </StatusBadge>
+                        </div>
                       </div>
-                      <div className="nl-helper">{r.credit_balance} créditos</div>
                     </td>
                     <td>
                       <div className="nl-row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                        {r.billing_mode === 'TRIAL' || r.is_trial ? (
-                          <>
-                            <button
-                              type="button"
-                              className="nl-btn nl-btn-sm nl-btn-success"
-                              disabled={quickBusyId === `activate-${r.id}`}
-                              onClick={() => void handleActivateFixedPlan(r)}
-                            >
-                              <Zap size={13} aria-hidden="true" />
-                              {quickBusyId === `activate-${r.id}` ? 'Ativando...' : 'Ativar R$ 100/mês'}
-                            </button>
-                            <button
-                              type="button"
-                              className="nl-btn nl-btn-sm nl-btn-warning"
-                              disabled={quickBusyId === `extend-${r.id}`}
-                              onClick={() => void handleExtendTrial(r)}
-                            >
-                              <Clock size={13} aria-hidden="true" />
-                              {quickBusyId === `extend-${r.id}` ? 'Prorrogando...' : '+2h Teste'}
-                            </button>
-                          </>
-                        ) : null}
                         <button
                           type="button"
                           className="nl-btn nl-btn-sm nl-btn-success"
+                          disabled={quickBusyId === `act100-${r.id}`}
+                          onClick={() =>
+                            void handleQuotaAction(
+                              r,
+                              'act100',
+                              {
+                                action: 'ACTIVATE_PLAN_100',
+                                justification: 'Ativação 1-clique Plano R$ 100 (+7d IA) via Master',
+                              },
+                              `Plano R$ 100 (+7d IA e 1ª Montagem Grátis) ativado para "${r.name}"!`,
+                            )
+                          }
+                        >
+                          <Zap size={13} aria-hidden="true" />
+                          {quickBusyId === `act100-${r.id}`
+                            ? 'Ativando...'
+                            : 'Ativar Plano R$ 100 (+7d IA)'}
+                        </button>
+
+                        <button
+                          type="button"
+                          className="nl-btn nl-btn-sm nl-btn-secondary"
+                          disabled={quickBusyId === `cr1-${r.id}`}
+                          onClick={() =>
+                            void handleQuotaAction(
+                              r,
+                              'cr1',
+                              {
+                                action: 'GRANT_CREDITS',
+                                credits_amount: 1,
+                                justification: 'Cortesia +1 crédito de alteração via Master',
+                              },
+                              `+1 crédito de alteração concedido para "${r.name}"!`,
+                            )
+                          }
+                        >
+                          <Coins size={13} aria-hidden="true" /> Dar +1 Crédito Cortesia
+                        </button>
+
+                        <button
+                          type="button"
+                          className="nl-btn nl-btn-sm nl-btn-secondary"
+                          disabled={quickBusyId === `cr3-${r.id}`}
+                          onClick={() =>
+                            void handleQuotaAction(
+                              r,
+                              'cr3',
+                              {
+                                action: 'GRANT_CREDITS',
+                                credits_amount: 3,
+                                justification: 'Pacote +3 créditos de alteração via Master',
+                              },
+                              `+3 créditos de alteração concedidos para "${r.name}"!`,
+                            )
+                          }
+                        >
+                          +3 Créditos
+                        </button>
+
+                        <button
+                          type="button"
+                          className="nl-btn nl-btn-sm nl-btn-secondary"
+                          disabled={quickBusyId === `cr6-${r.id}`}
+                          onClick={() =>
+                            void handleQuotaAction(
+                              r,
+                              'cr6',
+                              {
+                                action: 'GRANT_CREDITS',
+                                credits_amount: 6,
+                                justification: 'Pacote +6 créditos de alteração via Master',
+                              },
+                              `+6 créditos de alteração concedidos para "${r.name}"!`,
+                            )
+                          }
+                        >
+                          +6 Créditos
+                        </button>
+
+                        <button
+                          type="button"
+                          className="nl-btn nl-btn-sm nl-btn-ai"
+                          disabled={quickBusyId === `ai30-${r.id}`}
+                          onClick={() =>
+                            void handleQuotaAction(
+                              r,
+                              'ai30',
+                              {
+                                action: 'GRANT_AI_30_DAYS',
+                                ai_days: 30,
+                                justification: 'Liberação IA GPT-6 Luna +30 dias via Master',
+                              },
+                              `IA GPT-6 Luna liberada por +30 dias para "${r.name}"!`,
+                            )
+                          }
+                        >
+                          <Sparkles size={13} aria-hidden="true" /> Liberar IA +30 dias
+                        </button>
+
+                        <button
+                          type="button"
+                          className="nl-btn nl-btn-sm nl-btn-primary"
+                          disabled={quickBusyId === `cli100-${r.id}`}
+                          onClick={() =>
+                            void handleQuotaAction(
+                              r,
+                              'cli100',
+                              {
+                                action: 'ADD_100_CLIENTS',
+                                extra_clients: 100,
+                                justification: 'Expansão +100 clientes na carteira via Master',
+                              },
+                              `+100 vagas de clientes liberadas para "${r.name}"!`,
+                            )
+                          }
+                        >
+                          <UserPlus size={13} aria-hidden="true" /> +100 Clientes
+                        </button>
+
+                        {isTrialRow ? (
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-warning"
+                            disabled={quickBusyId === `extend-${r.id}`}
+                            onClick={() => void handleExtendTrial(r)}
+                          >
+                            <Clock size={13} aria-hidden="true" />
+                            {quickBusyId === `extend-${r.id}` ? 'Prorrogando...' : '+2h Teste'}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="nl-btn nl-btn-sm nl-btn-secondary"
                           onClick={() => {
                             setGrantTarget(r);
                             setGrantKey(generateIdempotencyKey('grant'));
                           }}
                         >
-                          <Coins size={14} aria-hidden="true" /> Créditos
+                          <Coins size={14} aria-hidden="true" /> Saldo Legado
                         </button>
                         <button
                           type="button"
@@ -432,7 +624,8 @@ export const MasterResellersPage: React.FC = () => {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   AppWindow,
   BellRing,
@@ -15,8 +15,10 @@ import {
 import { apiClient } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { AppShell, type NavItemConfig } from '../../components/AppShell';
+import { PartnerQuotaBar, QUOTAS_UPDATED_EVENT } from '../../components/PartnerQuotaBar';
 import { TrialCountdownBanner } from '../../components/TrialCountdownBanner';
-import type { PlanSummary } from '../../types/api';
+import { UpgradePixModal } from '../../components/UpgradePixModal';
+import type { PartnerQuotaSummary, PlanSummary, UpgradeItemCode } from '../../types/api';
 
 export const PARTNER_NAV_ITEMS: NavItemConfig[] = [
   { to: '/partner', label: 'Visão Geral', icon: <LayoutDashboard size={17} />, group: 'Operação', end: true },
@@ -35,21 +37,30 @@ export const PARTNER_NAV_ITEMS: NavItemConfig[] = [
 export const PartnerLayout: React.FC = () => {
   const { user } = useAuth();
   const [plan, setPlan] = useState<PlanSummary | null>(null);
+  const [quotas, setQuotas] = useState<PartnerQuotaSummary | null>(null);
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [upgradeDefaultItem, setUpgradeDefaultItem] = useState<UpgradeItemCode>('CHANGE_CREDITS_3');
+  const [upgradeReason, setUpgradeReason] = useState<string | undefined>(undefined);
+
+  const loadPlanAndQuotas = useCallback(async () => {
+    const [planRes, quotasRes] = await Promise.all([
+      apiClient.getPartnerPlan().catch(() => null),
+      apiClient.getPartnerQuotas().catch(() => null),
+    ]);
+    if (planRes) setPlan(planRes);
+    if (quotasRes) setQuotas(quotasRes);
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    apiClient
-      .getPartnerPlan()
-      .then((res) => {
-        if (!cancelled) setPlan(res);
-      })
-      .catch(() => {
-        // fallback silencioso se rota ainda não existir em servidor antigo
-      });
-    return () => {
-      cancelled = true;
+    void loadPlanAndQuotas();
+    const onUpdated = () => {
+      void loadPlanAndQuotas();
     };
-  }, []);
+    window.addEventListener(QUOTAS_UPDATED_EVENT, onUpdated);
+    return () => {
+      window.removeEventListener(QUOTAS_UPDATED_EVENT, onUpdated);
+    };
+  }, [loadPlanAndQuotas]);
 
   const isTrial = Boolean(plan && (plan.is_trial || plan.billing_mode === 'TRIAL'));
   const badgeText = isTrial && plan
@@ -59,12 +70,38 @@ export const PartnerLayout: React.FC = () => {
       : `Tenant Isolado: ${user?.tenant_id || 'JWT'}`;
 
   return (
-    <AppShell
-      panelTitle="NewLauncher Partner"
-      panelSubtitle={user?.brand_name || 'Painel do Revendedor'}
-      badgeText={badgeText}
-      navItems={PARTNER_NAV_ITEMS}
-      topBanner={<TrialCountdownBanner plan={plan} />}
-    />
+    <>
+      <AppShell
+        panelTitle="NewLauncher Partner"
+        panelSubtitle={user?.brand_name || 'Painel do Revendedor'}
+        badgeText={badgeText}
+        navItems={PARTNER_NAV_ITEMS}
+        topBanner={
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <TrialCountdownBanner plan={plan} />
+            <PartnerQuotaBar
+              quotas={quotas}
+              onOpenUpgrade={(itemCode, reason) => {
+                setUpgradeDefaultItem(itemCode || 'CHANGE_CREDITS_3');
+                setUpgradeReason(reason);
+                setUpgradeOpen(true);
+              }}
+            />
+          </div>
+        }
+      />
+
+      <UpgradePixModal
+        open={upgradeOpen}
+        onClose={() => setUpgradeOpen(false)}
+        quotas={quotas}
+        defaultItemCode={upgradeDefaultItem}
+        blockedReason={upgradeReason}
+        onOrderPaid={(nextQuotas) => {
+          if (nextQuotas) setQuotas(nextQuotas);
+          void loadPlanAndQuotas();
+        }}
+      />
+    </>
   );
 };

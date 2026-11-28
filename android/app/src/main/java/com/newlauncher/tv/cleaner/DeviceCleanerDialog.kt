@@ -46,8 +46,8 @@ class DeviceCleanerDialog(
         val targetWidth = (context.resources.displayMetrics.widthPixels * 0.76f).toInt().coerceAtLeast(720)
         window?.setLayout(targetWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
 
-        FocusHelper.attachFocusScale(binding.btnCleanerPrimary, 1.03f, 10f)
-        FocusHelper.attachFocusScale(binding.btnCleanerSecondary, 1.03f, 8f)
+        FocusHelper.attachFocusScale(binding.btnCleanerPrimary, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
+        FocusHelper.attachFocusScale(binding.btnCleanerSecondary, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
         FocusHelper.attachPressFeedback(binding.btnCleanerPrimary)
         FocusHelper.attachPressFeedback(binding.btnCleanerSecondary)
 

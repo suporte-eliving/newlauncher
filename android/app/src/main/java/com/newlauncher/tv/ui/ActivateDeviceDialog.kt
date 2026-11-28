@@ -42,8 +42,8 @@ class ActivateDeviceDialog(
 
         binding.etServerUrl.setText(runtime.store.getServerUrl().ifBlank { BuildConfig.DEFAULT_SERVER_URL })
 
-        FocusHelper.attachFocusScale(binding.btnActivateNow, 1.03f, 10f)
-        FocusHelper.attachFocusScale(binding.btnActivateCancel, 1.03f, 8f)
+        FocusHelper.attachFocusScale(binding.btnActivateNow, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
+        FocusHelper.attachFocusScale(binding.btnActivateCancel, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
         FocusHelper.attachPressFeedback(binding.btnActivateNow)
         FocusHelper.attachPressFeedback(binding.btnActivateCancel)
 

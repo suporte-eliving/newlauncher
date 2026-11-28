@@ -1,5 +1,6 @@
 package com.newlauncher.tv
 
+import android.animation.ObjectAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
@@ -9,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -22,7 +22,8 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
-import android.view.animation.PathInterpolator
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -64,6 +65,7 @@ import com.newlauncher.tv.system.PhysicalMedium
 import com.newlauncher.tv.system.QrBitmapRenderer
 import com.newlauncher.tv.system.SystemSettingsNavigator
 import com.newlauncher.tv.ui.ActivateDeviceDialog
+import com.newlauncher.tv.ui.CinemaFocusColors
 import com.newlauncher.tv.ui.DirectMessageDialog
 import com.newlauncher.tv.ui.FocusHelper
 import com.newlauncher.tv.ui.MoreAppsDialog
@@ -110,8 +112,11 @@ class NewLauncherActivity : AppCompatActivity() {
     private var lastQrPayload: String? = null
     private var receiversRegistered = false
     private var networkCallbackRegistered = false
+    private var currentPrimaryArgb: Int = CinemaFocusColors.DEFAULT_PRIMARY_ARGB
+    private var currentFocusAccentArgb: Int = CinemaFocusColors.DEFAULT_ACCENT_ARGB
+    private var statusDotPulseAnimator: ObjectAnimator? = null
 
-    private val carouselEaseOut = PathInterpolator(0.23f, 1f, 0.32f, 1f)
+    private val carouselEaseOut = DecelerateInterpolator()
 
     private val carouselTicker = object : Runnable {
         override fun run() {
@@ -253,6 +258,7 @@ class NewLauncherActivity : AppCompatActivity() {
         }
         updateHeaderDateAndNetworkIcon()
         reloadAppsAndFrontRow()
+        currentSnapshot?.let { applyConnectionStatusToUi(it) }
         scheduleNextCarouselTick()
         mainHandler.removeCallbacks(heartbeatTicker)
         mainHandler.postDelayed(heartbeatTicker, 10_000L)
@@ -269,6 +275,7 @@ class NewLauncherActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         isCurrentlyVisible = false
+        stopStatusDotPulse()
         mainHandler.removeCallbacks(heartbeatTicker)
         mainHandler.removeCallbacks(carouselTicker)
         unregisterDynamicReceivers()
@@ -278,6 +285,7 @@ class NewLauncherActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        stopStatusDotPulse()
         dismissActiveDialog()
         uiScope.cancel()
         iconCache.shutdown()
@@ -356,24 +364,24 @@ class NewLauncherActivity : AppCompatActivity() {
         FocusHelper.applyRoundedClip(binding.cardHeroTv, radiusPx)
         FocusHelper.applyRoundedClip(binding.cardSideBanner, radiusPx)
 
-        FocusHelper.attachFocusScale(binding.cardHeroTv, 1.028f, 16f)
-        FocusHelper.attachFocusScale(binding.cardSideBanner, 1.028f, 16f)
+        FocusHelper.attachFocusScale(binding.cardHeroTv, FocusHelper.DEFAULT_FOCUSED_SCALE, 18f)
+        FocusHelper.attachFocusScale(binding.cardSideBanner, FocusHelper.DEFAULT_FOCUSED_SCALE, 18f)
         FocusHelper.attachPressFeedback(binding.cardHeroTv)
         FocusHelper.attachPressFeedback(binding.cardSideBanner)
 
-        FocusHelper.attachFocusScale(binding.btnDockUpdate, 1.04f, 8f)
-        FocusHelper.attachFocusScale(binding.btnDockActivate, 1.04f, 8f)
-        FocusHelper.attachFocusScale(binding.btnDockSupport, 1.04f, 8f)
-        FocusHelper.attachFocusScale(binding.btnDockWifi, 1.04f, 8f)
-        FocusHelper.attachFocusScale(binding.btnDockSettings, 1.04f, 8f)
+        FocusHelper.attachFocusScale(binding.btnDockUpdate, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
+        FocusHelper.attachFocusScale(binding.btnDockActivate, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
+        FocusHelper.attachFocusScale(binding.btnDockSupport, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
+        FocusHelper.attachFocusScale(binding.btnDockWifi, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
+        FocusHelper.attachFocusScale(binding.btnDockSettings, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachPressFeedback(binding.btnDockUpdate)
         FocusHelper.attachPressFeedback(binding.btnDockActivate)
         FocusHelper.attachPressFeedback(binding.btnDockSupport)
         FocusHelper.attachPressFeedback(binding.btnDockWifi)
         FocusHelper.attachPressFeedback(binding.btnDockSettings)
 
-        FocusHelper.attachFocusScale(binding.btnLockVerifyNow, 1.03f, 10f)
-        FocusHelper.attachFocusScale(binding.btnLockWifiSupport, 1.03f, 8f)
+        FocusHelper.attachFocusScale(binding.btnLockVerifyNow, FocusHelper.DEFAULT_FOCUSED_SCALE, 12f)
+        FocusHelper.attachFocusScale(binding.btnLockWifiSupport, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachPressFeedback(binding.btnLockVerifyNow)
         FocusHelper.attachPressFeedback(binding.btnLockWifiSupport)
     }
@@ -445,31 +453,27 @@ class NewLauncherActivity : AppCompatActivity() {
 
     private fun applyProfileToUi(profile: WhiteLabelProfile) {
         binding.tvBrandName.text = profile.displayBrand
+        binding.tvLockBrandName.text = profile.displayBrand
         binding.tvHeroTitle.text = profile.bannerTitle
         binding.tvPrimaryTvButtonLabel.text = profile.primaryButtonLabel
 
-        // Cor primária White Label no botão gigante Assistir TV + contraste automático WCAG
-        if (WhiteLabelConfigParser.isSafeColorHex(profile.primaryColorHex)) {
-            try {
-                val bg = binding.pillPrimaryTvCta.background?.mutate()
-                if (bg is GradientDrawable) {
-                    bg.setColor(Color.parseColor(profile.primaryColorHex))
-                }
-                val fgColor = Color.parseColor(WhiteLabelConfigParser.pickContrastingForegroundHex(profile.primaryColorHex))
-                binding.tvPrimaryTvButtonLabel.setTextColor(fgColor)
-                binding.ivPrimaryTvPlayIcon.setColorFilter(fgColor)
-            } catch (_: Exception) {
-            }
-        }
+        // Aplica tema dinâmico Cinema 4K & anel luminoso na cor do revendedor (primaryColor/accentColor)
+        applyDynamicFocusTheme(profile)
 
         // Imagens White Label sempre carregadas via conexão DIRETA (fora da VPN!)
         if (profile.logoUrl.isNotBlank()) {
             imageLoader.load(profile.logoUrl, maxW = 144, maxH = 144) { bmp ->
-                if (bmp != null) binding.ivBrandLogo.setImageBitmap(bmp)
-                else binding.ivBrandLogo.setImageResource(R.drawable.ic_brand_logo)
+                if (bmp != null) {
+                    binding.ivBrandLogo.setImageBitmap(bmp)
+                    binding.ivLockBrandLogo.setImageBitmap(bmp)
+                } else {
+                    binding.ivBrandLogo.setImageResource(R.drawable.ic_brand_logo)
+                    binding.ivLockBrandLogo.setImageResource(R.drawable.ic_brand_logo)
+                }
             }
         } else {
             binding.ivBrandLogo.setImageResource(R.drawable.ic_brand_logo)
+            binding.ivLockBrandLogo.setImageResource(R.drawable.ic_brand_logo)
         }
 
         if (profile.bannerImageUrl.isNotBlank()) {
@@ -492,18 +496,71 @@ class NewLauncherActivity : AppCompatActivity() {
             imageLoader.load(profile.backgroundUrl, maxW = 1280, maxH = 720) { bmp ->
                 if (bmp != null) {
                     binding.ivCustomBackground.setImageBitmap(bmp)
-                    binding.ivCustomBackground.alpha = 0.55f
+                    binding.ivCustomBackground.alpha = 0.50f
                 } else {
                     binding.ivCustomBackground.setImageResource(R.drawable.bg_tv_cinema_default)
-                    binding.ivCustomBackground.alpha = 0.92f
+                    binding.ivCustomBackground.alpha = 0.88f
                 }
             }
         } else {
             binding.ivCustomBackground.setImageResource(R.drawable.bg_tv_cinema_default)
-            binding.ivCustomBackground.alpha = 0.92f
+            binding.ivCustomBackground.alpha = 0.88f
         }
 
         currentSnapshot?.let { applyConnectionStatusToUi(it) }
+    }
+
+    private fun applyDynamicFocusTheme(profile: WhiteLabelProfile) {
+        currentPrimaryArgb = CinemaFocusColors.resolvePrimaryArgb(profile.primaryColorHex)
+        currentFocusAccentArgb = CinemaFocusColors.resolveFocusAccentArgb(
+            primaryColorHex = profile.primaryColorHex,
+            accentColorHex = profile.accentColorHex
+        )
+
+        // Botão CTA primário pílula com brilho na cor do revendedor + contraste automático WCAG
+        binding.pillPrimaryTvCta.background = FocusHelper.buildPrimaryCtaPill(
+            context = this,
+            primaryArgb = currentPrimaryArgb,
+            accentArgb = currentFocusAccentArgb
+        )
+        val safePrimaryHex = if (WhiteLabelConfigParser.isSafeColorHex(profile.primaryColorHex)) {
+            profile.primaryColorHex
+        } else {
+            "#10B981"
+        }
+        try {
+            val fgColor = Color.parseColor(WhiteLabelConfigParser.pickContrastingForegroundHex(safePrimaryHex))
+            binding.tvPrimaryTvButtonLabel.setTextColor(fgColor)
+            binding.ivPrimaryTvPlayIcon.setColorFilter(fgColor)
+        } catch (_: Exception) {
+        }
+
+        // Anéis luminosos dinâmicos D-Pad nos cartões principais (20dp)
+        val bannerRadiusPx = resources.getDimension(R.dimen.banner_radius)
+        binding.cardHeroTv.foreground = FocusHelper.buildCinemaCardForeground(
+            context = this,
+            cornerRadiusPx = bannerRadiusPx,
+            accentArgb = currentFocusAccentArgb
+        )
+        binding.cardSideBanner.foreground = FocusHelper.buildCinemaCardForeground(
+            context = this,
+            cornerRadiusPx = bannerRadiusPx,
+            accentArgb = currentFocusAccentArgb
+        )
+
+        // Pílulas da barra utilitária inferior com borda Obsidian Glass e foco na cor do revendedor
+        val pillRadiusPx = FocusHelper.dpToPx(this, 999f).toFloat()
+        listOf(binding.btnDockSupport, binding.btnDockWifi, binding.btnDockSettings).forEach { dockBtn ->
+            dockBtn.background = FocusHelper.buildGlassSurfaceSelector(
+                context = this,
+                cornerRadiusPx = pillRadiusPx,
+                accentArgb = currentFocusAccentArgb,
+                baseFillArgb = CinemaFocusColors.GLASS_PILL_ARGB,
+                focusedFillArgb = CinemaFocusColors.GLASS_PILL_FOCUSED_ARGB,
+                unfocusedBorderArgb = CinemaFocusColors.GLASS_BORDER_12_ARGB,
+                focusStrokeDp = 2.5f
+            )
+        }
     }
 
     private fun applyCommercialV3ToUi(v3: CommercialV3Bundle) {
@@ -523,6 +580,7 @@ class NewLauncherActivity : AppCompatActivity() {
         }
         binding.tvDueDateBadge.text = label
         binding.tvDueDateBadge.visibility = View.VISIBLE
+        // Cor semântica no Top HUD: verde (OK), âmbar (DUE_SOON) e vermelho (OVERDUE)
         when (billing.dueTone.uppercase()) {
             "DUE_SOON" -> {
                 binding.tvDueDateBadge.setBackgroundResource(R.drawable.bg_header_pill_warn)
@@ -530,11 +588,11 @@ class NewLauncherActivity : AppCompatActivity() {
             }
             "OVERDUE" -> {
                 binding.tvDueDateBadge.setBackgroundResource(R.drawable.bg_header_pill_error)
-                binding.tvDueDateBadge.setTextColor(ContextCompat.getColor(this, R.color.red_primary))
+                binding.tvDueDateBadge.setTextColor(ContextCompat.getColor(this, R.color.red_bright))
             }
             else -> {
                 binding.tvDueDateBadge.setBackgroundResource(R.drawable.bg_due_pill_ok)
-                binding.tvDueDateBadge.setTextColor(ContextCompat.getColor(this, R.color.blue_accent))
+                binding.tvDueDateBadge.setTextColor(ContextCompat.getColor(this, R.color.emerald_bright))
             }
         }
     }
@@ -607,13 +665,13 @@ class NewLauncherActivity : AppCompatActivity() {
             binding.tvSidePhone.text = footerText
             binding.tvSidePhone.visibility = if (footerText.isBlank()) View.GONE else View.VISIBLE
 
-            // QR Code real (PIX EMV ou WhatsApp wa.me)
+            // QR Code real (PIX EMV ou WhatsApp wa.me) em alta nitidez dentro de moldura branca pura (>= 12dp)
             val qrPayload = slide.qrContent.trim()
             if (qrPayload.isNotBlank()) {
                 binding.boxSideQr.visibility = View.VISIBLE
                 if (qrPayload != lastQrPayload) {
                     lastQrPayload = qrPayload
-                    binding.ivSideQr.setImageBitmap(QrBitmapRenderer.render(qrPayload, 220))
+                    binding.ivSideQr.setImageBitmap(QrBitmapRenderer.render(qrPayload, 320))
                 }
             } else {
                 binding.boxSideQr.visibility = View.GONE
@@ -649,14 +707,14 @@ class NewLauncherActivity : AppCompatActivity() {
 
         binding.sideCarouselContent.animate().cancel()
         binding.sideCarouselContent.animate()
-            .alpha(0.15f)
-            .setDuration(110L)
+            .alpha(0f)
+            .setDuration(130L)
             .setInterpolator(carouselEaseOut)
             .withEndAction {
                 applySlideContent()
                 binding.sideCarouselContent.animate()
                     .alpha(1f)
-                    .setDuration(240L)
+                    .setDuration(250L)
                     .setInterpolator(carouselEaseOut)
                     .start()
             }
@@ -672,10 +730,10 @@ class NewLauncherActivity : AppCompatActivity() {
         }
         container.visibility = View.VISIBLE
         val density = resources.displayMetrics.density
-        val dotHeight = (6 * density).toInt().coerceAtLeast(4)
-        val dotInactiveW = (6 * density).toInt().coerceAtLeast(4)
-        val dotActiveW = (18 * density).toInt().coerceAtLeast(12)
-        val dotGap = (6 * density).toInt().coerceAtLeast(4)
+        val dotHeight = (5 * density).toInt().coerceAtLeast(4)
+        val dotInactiveW = (7 * density).toInt().coerceAtLeast(5)
+        val dotActiveW = (22 * density).toInt().coerceAtLeast(16)
+        val dotGap = (5 * density).toInt().coerceAtLeast(4)
 
         effectiveCarouselSlides.forEachIndexed { idx, _ ->
             val dot = View(this)
@@ -683,9 +741,11 @@ class NewLauncherActivity : AppCompatActivity() {
             val lp = LinearLayout.LayoutParams(if (isActive) dotActiveW else dotInactiveW, dotHeight)
             if (idx < effectiveCarouselSlides.lastIndex) lp.marginEnd = dotGap
             dot.layoutParams = lp
-            dot.setBackgroundResource(
-                if (isActive) R.drawable.bg_carousel_dot_active else R.drawable.bg_carousel_dot_inactive
-            )
+            if (isActive) {
+                dot.background = FocusHelper.buildCarouselActivePill(this, currentFocusAccentArgb)
+            } else {
+                dot.setBackgroundResource(R.drawable.bg_carousel_dot_inactive)
+            }
             container.addView(dot)
         }
     }
@@ -751,7 +811,17 @@ class NewLauncherActivity : AppCompatActivity() {
             binding.rootLauncher.visibility = View.INVISIBLE
             binding.lockOverlay.visibility = View.VISIBLE
 
-            binding.tvLockBrandPill.text = currentProfile.displayBrand.uppercase()
+            binding.tvLockBrandName.text = currentProfile.displayBrand
+            val dueInfo = currentCommercialV3.customerBilling
+            val dueBadgeText = dueInfo.resolvedDueLabel().ifBlank { getString(R.string.lock_due_badge_default) }
+            binding.tvLockBrandPill.text = dueBadgeText.uppercase()
+            if (dueInfo.dueTone.equals("OVERDUE", ignoreCase = true)) {
+                binding.tvLockBrandPill.setBackgroundResource(R.drawable.bg_header_pill_error)
+                binding.tvLockBrandPill.setTextColor(ContextCompat.getColor(this, R.color.red_bright))
+            } else {
+                binding.tvLockBrandPill.setBackgroundResource(R.drawable.bg_header_pill_warn)
+                binding.tvLockBrandPill.setTextColor(ContextCompat.getColor(this, R.color.amber_bright))
+            }
             binding.tvLockTitle.text = getString(R.string.lock_title_default)
             binding.tvLockMessage.text = lock.message.ifBlank { getString(R.string.lock_message_default) }
 
@@ -775,7 +845,7 @@ class NewLauncherActivity : AppCompatActivity() {
                 binding.boxLockQrSection.visibility = View.VISIBLE
                 if (qrPayload != lastLockQrPayload) {
                     lastLockQrPayload = qrPayload
-                    binding.ivLockQr.setImageBitmap(QrBitmapRenderer.render(qrPayload, 260))
+                    binding.ivLockQr.setImageBitmap(QrBitmapRenderer.render(qrPayload, 380))
                 }
                 if (brcode.isNotBlank()) {
                     val amountTxt = CommercialV3Parser.formatCurrencyBrl(
@@ -783,12 +853,12 @@ class NewLauncherActivity : AppCompatActivity() {
                     )
                     val keyTxt = lock.pixKey.ifBlank { currentCommercialV3.pixPayment.pixKey }
                     binding.tvLockQrCaption.text = buildString {
-                        append("Pague pelo PIX para liberar na hora")
+                        append(getString(R.string.lock_qr_pix_caption))
                         if (amountTxt.isNotBlank()) append("\n").append(amountTxt)
                         if (keyTxt.isNotBlank()) append(" · ").append(keyTxt)
                     }
                 } else {
-                    binding.tvLockQrCaption.text = "Aponte a câmera para falar no WhatsApp"
+                    binding.tvLockQrCaption.text = getString(R.string.lock_qr_whatsapp_caption)
                 }
             } else {
                 binding.boxLockQrSection.visibility = View.GONE
@@ -843,22 +913,41 @@ class NewLauncherActivity : AppCompatActivity() {
                 binding.statusPillHeader.setBackgroundResource(R.drawable.bg_header_pill_online)
                 binding.viewHeaderStatusDot.setBackgroundResource(R.drawable.ic_dot_green)
                 binding.tvHeaderStatusText.setTextColor(ContextCompat.getColor(this, R.color.emerald_bright))
+                // Ponto pulsante discreto via alpha suave APENAS quando conectado
+                startStatusDotPulse()
             }
             ClientStatusTone.ADJUSTING -> {
+                stopStatusDotPulse()
                 binding.statusPillHeader.setBackgroundResource(R.drawable.bg_header_pill_warn)
                 binding.viewHeaderStatusDot.setBackgroundResource(R.drawable.ic_dot_amber)
                 binding.tvHeaderStatusText.setTextColor(ContextCompat.getColor(this, R.color.amber_bright))
             }
             ClientStatusTone.UNAVAILABLE -> {
+                stopStatusDotPulse()
                 binding.statusPillHeader.setBackgroundResource(R.drawable.bg_header_pill_error)
                 binding.viewHeaderStatusDot.setBackgroundResource(R.drawable.ic_dot_red)
-                binding.tvHeaderStatusText.setTextColor(ContextCompat.getColor(this, R.color.red_primary))
+                binding.tvHeaderStatusText.setTextColor(ContextCompat.getColor(this, R.color.red_bright))
             }
         }
 
         if (snapshot.state == SmartConnectionState.VPN_PERMISSION_REQUIRED && isCurrentlyVisible) {
             requestVpnConsentIfNeeded()
         }
+    }
+
+    private fun startStatusDotPulse() {
+        if (!isCurrentlyVisible) return
+        if (statusDotPulseAnimator?.isRunning == true) return
+        stopStatusDotPulse()
+        statusDotPulseAnimator = FocusHelper.createConnectedDotPulseAnimator(binding.viewHeaderStatusDot).also {
+            it.start()
+        }
+    }
+
+    private fun stopStatusDotPulse() {
+        statusDotPulseAnimator?.cancel()
+        statusDotPulseAnimator = null
+        binding.viewHeaderStatusDot.alpha = 1f
     }
 
     private fun updateHeaderDateAndNetworkIcon() {
@@ -884,6 +973,8 @@ class NewLauncherActivity : AppCompatActivity() {
             frontShortcuts = currentCommercialV3.frontShortcuts
         )
         val gapPx = resources.getDimensionPixelSize(R.dimen.banner_gap)
+        val frontRadiusPx = resources.getDimension(R.dimen.front_card_radius)
+        val capsuleRadiusPx = resources.getDimension(R.dimen.front_capsule_radius)
         val inflater = LayoutInflater.from(this)
         val createdViews = ArrayList<View>(tiles.size)
 
@@ -894,15 +985,28 @@ class NewLauncherActivity : AppCompatActivity() {
             if (idx < tiles.lastIndex) lp.marginEnd = gapPx
             card.layoutParams = lp
 
+            val isCleanerCard = tile is FrontRowTile.CleanerTile
+            card.background = FocusHelper.buildGlassSurfaceSelector(
+                context = this,
+                cornerRadiusPx = frontRadiusPx,
+                accentArgb = currentFocusAccentArgb,
+                baseFillArgb = if (isCleanerCard) CinemaFocusColors.CLEANER_SURFACE_ARGB else CinemaFocusColors.GLASS_SURFACE_ARGB,
+                focusedFillArgb = if (isCleanerCard) CinemaFocusColors.CLEANER_FOCUSED_ARGB else CinemaFocusColors.GLASS_SURFACE_FOCUSED_ARGB,
+                unfocusedBorderArgb = if (isCleanerCard) CinemaFocusColors.GLASS_BORDER_14_ARGB else CinemaFocusColors.GLASS_BORDER_12_ARGB,
+                focusStrokeDp = 3f
+            )
+
+            val flCapsule = card.findViewById<FrameLayout>(R.id.flFrontIconCapsule)
             val ivIcon = card.findViewById<ImageView>(R.id.ivFrontAppIcon)
             val tvTitle = card.findViewById<TextView>(R.id.tvFrontAppTitle)
             val tvSub = card.findViewById<TextView>(R.id.tvFrontAppSubtitle)
 
             when (tile) {
                 is FrontRowTile.LicensedExtraTile -> {
+                    flCapsule.background = FocusHelper.buildIconCapsule(this, currentPrimaryArgb, capsuleRadiusPx)
                     ivIcon.setImageResource(R.drawable.ic_grid_apps)
                     tvTitle.text = tile.displayName
-                    tvSub.text = "Aplicativo autorizado"
+                    applyDockMicroBadge(tvSub, getString(R.string.front_authorized_app), MicroBadgeStyle.SAFE)
                     card.tag = tile.app.packageName
                     iconCache.loadIcon(tile.app.packageName) { bmp ->
                         if (card.tag == tile.app.packageName && bmp != null) ivIcon.setImageBitmap(bmp)
@@ -910,9 +1014,10 @@ class NewLauncherActivity : AppCompatActivity() {
                     card.setOnClickListener { launchTvApp(tile.app.packageName) }
                 }
                 is FrontRowTile.YouTubeTile -> {
+                    flCapsule.background = FocusHelper.buildIconCapsule(this, 0xFFEF4444.toInt(), capsuleRadiusPx)
                     ivIcon.setImageResource(R.drawable.ic_youtube)
                     tvTitle.text = getString(R.string.front_youtube_title)
-                    tvSub.text = getString(R.string.front_youtube_subtitle)
+                    applyDockMicroBadge(tvSub, getString(R.string.front_youtube_subtitle), MicroBadgeStyle.DIRECT)
                     card.setOnClickListener {
                         val pkg = tile.resolvedPackage
                         if (pkg != null) {
@@ -924,9 +1029,16 @@ class NewLauncherActivity : AppCompatActivity() {
                     }
                 }
                 is FrontRowTile.CommonAppTile -> {
+                    val catTint = resolveAppCategoryTintArgb(tile.app.packageName, "")
+                    flCapsule.background = FocusHelper.buildIconCapsule(this, catTint, capsuleRadiusPx)
                     ivIcon.setImageResource(R.drawable.ic_grid_apps)
                     tvTitle.text = tile.app.label
-                    tvSub.text = "Internet direta"
+                    val badgeLabel = if (ProtectedAppsPolicy.isProtected(tile.app.packageName)) {
+                        getString(R.string.front_outside_vpn)
+                    } else {
+                        getString(R.string.front_youtube_subtitle)
+                    }
+                    applyDockMicroBadge(tvSub, badgeLabel, MicroBadgeStyle.DIRECT)
                     card.tag = tile.app.packageName
                     iconCache.loadIcon(tile.app.packageName) { bmp ->
                         if (card.tag == tile.app.packageName && bmp != null) ivIcon.setImageBitmap(bmp)
@@ -940,9 +1052,16 @@ class NewLauncherActivity : AppCompatActivity() {
                 }
                 is FrontRowTile.CustomShortcutTile -> {
                     val pkg = tile.resolvedPackage
+                    val catTint = resolveAppCategoryTintArgb(pkg.orEmpty(), tile.shortcut.iconType)
+                    flCapsule.background = FocusHelper.buildIconCapsule(this, catTint, capsuleRadiusPx)
                     ivIcon.setImageResource(R.drawable.ic_shortcut_streaming)
                     tvTitle.text = tile.shortcut.label.ifBlank { tile.installedApp?.label ?: "Aplicativo" }
-                    tvSub.text = tile.shortcut.subtitle.ifBlank { "Internet direta" }
+                    val defaultStatusLabel = if (!pkg.isNullOrBlank() && ProtectedAppsPolicy.isProtected(pkg)) {
+                        getString(R.string.front_outside_vpn)
+                    } else {
+                        getString(R.string.front_youtube_subtitle)
+                    }
+                    applyDockMicroBadge(tvSub, tile.shortcut.subtitle.ifBlank { defaultStatusLabel }, MicroBadgeStyle.DIRECT)
                     if (!pkg.isNullOrBlank()) {
                         card.tag = pkg
                         iconCache.loadIcon(pkg) { bmp ->
@@ -970,7 +1089,7 @@ class NewLauncherActivity : AppCompatActivity() {
                     }
                 }
                 FrontRowTile.CleanerTile -> {
-                    card.setBackgroundResource(R.drawable.bg_cleaner_card_selector)
+                    flCapsule.background = FocusHelper.buildIconCapsule(this, 0xFF14B8A6.toInt(), capsuleRadiusPx)
                     ivIcon.setImageResource(R.drawable.ic_shield_clean)
                     tvTitle.text = getString(R.string.front_cleaner_title)
                     activeCleanerSubtitleView = tvSub
@@ -979,14 +1098,15 @@ class NewLauncherActivity : AppCompatActivity() {
                     card.setOnClickListener { showDeviceCleanerDialog() }
                 }
                 FrontRowTile.MoreAppsTile -> {
+                    flCapsule.background = FocusHelper.buildIconCapsule(this, 0xFF6366F1.toInt(), capsuleRadiusPx)
                     ivIcon.setImageResource(R.drawable.ic_grid_apps)
                     tvTitle.text = getString(R.string.front_more_apps_title)
-                    tvSub.text = getString(R.string.front_more_apps_subtitle)
+                    applyDockMicroBadge(tvSub, getString(R.string.front_more_apps_subtitle), MicroBadgeStyle.NEUTRAL)
                     card.setOnClickListener { showMoreAppsDialog() }
                 }
             }
 
-            FocusHelper.attachFocusScale(card, 1.028f, 12f)
+            FocusHelper.attachFocusScale(card, FocusHelper.DEFAULT_FOCUSED_SCALE, 14f)
             FocusHelper.attachPressFeedback(card)
             container.addView(card)
             createdViews.add(card)
@@ -995,25 +1115,65 @@ class NewLauncherActivity : AppCompatActivity() {
         wireFocusGraph(createdViews)
     }
 
+    private enum class MicroBadgeStyle {
+        DIRECT,
+        SAFE,
+        WARN,
+        NEUTRAL
+    }
+
+    private fun applyDockMicroBadge(badgeView: TextView, label: String, style: MicroBadgeStyle) {
+        badgeView.text = label
+        when (style) {
+            MicroBadgeStyle.DIRECT -> {
+                badgeView.setBackgroundResource(R.drawable.bg_micro_badge_direct)
+                badgeView.setTextColor(ContextCompat.getColor(this, R.color.blue_bright))
+            }
+            MicroBadgeStyle.SAFE -> {
+                badgeView.setBackgroundResource(R.drawable.bg_micro_badge_safe)
+                badgeView.setTextColor(ContextCompat.getColor(this, R.color.emerald_bright))
+            }
+            MicroBadgeStyle.WARN -> {
+                badgeView.setBackgroundResource(R.drawable.bg_micro_badge_warn)
+                badgeView.setTextColor(ContextCompat.getColor(this, R.color.amber_bright))
+            }
+            MicroBadgeStyle.NEUTRAL -> {
+                badgeView.setBackgroundResource(R.drawable.bg_micro_badge_neutral)
+                badgeView.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            }
+        }
+    }
+
+    private fun resolveAppCategoryTintArgb(packageName: String, iconType: String): Int {
+        val key = iconType.trim().uppercase()
+        val pkg = packageName.trim().lowercase()
+        return when {
+            key == "YOUTUBE" || pkg.contains("youtube") || pkg.contains("smarttube") -> 0xFFEF4444.toInt()
+            key == "NETFLIX" || pkg.contains("netflix") -> 0xFFE50914.toInt()
+            key == "PRIME" || key == "PRIME_VIDEO" || pkg.contains("amazonvideo") || pkg.contains("avod") -> 0xFF00A8E1.toInt()
+            key == "GLOBOPLAY" || pkg.contains("globo") -> 0xFFF97316.toInt()
+            key == "DISNEY" || key == "DISNEY_PLUS" || pkg.contains("disney") -> 0xFF3B82F6.toInt()
+            key == "SPOTIFY" || pkg.contains("spotify") -> 0xFF22C55E.toInt()
+            key == "MAX" || pkg.contains("hbo") || pkg.contains("wbd") -> 0xFF8B5CF6.toInt()
+            else -> 0xFF38BDF8.toInt()
+        }
+    }
+
     private fun applyCleanerBadgeText(subtitleView: TextView?, summary: CleanSummaryCache) {
         if (subtitleView == null) return
         when (summary.healthStatus) {
             CleanerHealthStatus.CLEAN -> {
-                subtitleView.text = getString(R.string.front_cleaner_subtitle_clean)
-                subtitleView.setTextColor(ContextCompat.getColor(this, R.color.emerald_bright))
+                applyDockMicroBadge(subtitleView, getString(R.string.front_cleaner_subtitle_clean), MicroBadgeStyle.SAFE)
             }
             CleanerHealthStatus.CRITICAL -> {
                 val n = summary.remainingRiskCount.coerceAtLeast(1)
-                subtitleView.text = if (n == 1) "1 alerta" else "$n alertas"
-                subtitleView.setTextColor(ContextCompat.getColor(this, R.color.amber_bright))
+                applyDockMicroBadge(subtitleView, if (n == 1) "1 alerta" else "$n alertas", MicroBadgeStyle.WARN)
             }
             CleanerHealthStatus.WARNING -> {
-                subtitleView.text = "Ver aviso"
-                subtitleView.setTextColor(ContextCompat.getColor(this, R.color.amber_bright))
+                applyDockMicroBadge(subtitleView, "Ver aviso", MicroBadgeStyle.WARN)
             }
             CleanerHealthStatus.NEVER_SCANNED -> {
-                subtitleView.text = getString(R.string.front_cleaner_subtitle_default)
-                subtitleView.setTextColor(ContextCompat.getColor(this, R.color.emerald_bright))
+                applyDockMicroBadge(subtitleView, getString(R.string.front_cleaner_subtitle_default), MicroBadgeStyle.SAFE)
             }
         }
     }

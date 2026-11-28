@@ -1,34 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Base Cinema 4K Obsidian profundo -->
     <item>
         <shape android:shape="rectangle">
             <gradient
                 android:angle="315"
-                android:centerColor="#0A1220"
-                android:endColor="#080C17"
-                android:startColor="#0C1F24"
+                android:centerColor="#070C18"
+                android:endColor="#04070F"
+                android:startColor="#0A1524"
                 android:type="linear" />
         </shape>
     </item>
+    <!-- Luz ambiente sutil no canto superior esquerdo -->
     <item>
         <shape android:shape="rectangle">
             <gradient
-                android:centerX="0.14"
-                android:centerY="0.14"
-                android:endColor="#000A0F1C"
+                android:centerX="0.12"
+                android:centerY="0.12"
+                android:endColor="#00050811"
                 android:gradientRadius="560dp"
-                android:startColor="#4810B981"
+                android:startColor="#3310B981"
                 android:type="radial" />
         </shape>
     </item>
+    <!-- Luz ambiente safira no canto inferior direito -->
     <item>
         <shape android:shape="rectangle">
             <gradient
                 android:centerX="0.88"
                 android:centerY="0.88"
-                android:endColor="#000A0F1C"
-                android:gradientRadius="480dp"
-                android:startColor="#241E3A5F"
+                android:endColor="#0004070F"
+                android:gradientRadius="520dp"
+                android:startColor="#291D4ED8"
                 android:type="radial" />
         </shape>
     </item>

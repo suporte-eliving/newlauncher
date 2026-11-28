@@ -5,9 +5,9 @@
             <corners android:radius="@dimen/banner_radius" />
             <gradient
                 android:angle="315"
-                android:centerColor="#0A2F2C"
-                android:endColor="#040B0E"
-                android:startColor="#0F4C3F"
+                android:centerColor="#0B1F27"
+                android:endColor="#060A13"
+                android:startColor="#0F3534"
                 android:type="linear" />
         </shape>
     </item>
@@ -15,11 +15,11 @@
         <shape android:shape="rectangle">
             <corners android:radius="@dimen/banner_radius" />
             <gradient
-                android:centerX="0.62"
-                android:centerY="0.28"
-                android:endColor="#00040B0E"
-                android:gradientRadius="320dp"
-                android:startColor="#6622D39A"
+                android:centerX="0.72"
+                android:centerY="0.24"
+                android:endColor="#00060A13"
+                android:gradientRadius="360dp"
+                android:startColor="#4822D39A"
                 android:type="radial" />
         </shape>
     </item>
@@ -28,9 +28,9 @@
             <corners android:radius="@dimen/banner_radius" />
             <gradient
                 android:angle="90"
-                android:centerColor="#45040A0D"
-                android:endColor="#10040A0D"
-                android:startColor="#E6030709"
+                android:centerColor="#40050811"
+                android:endColor="#0A050811"
+                android:startColor="#E604070F"
                 android:type="linear" />
         </shape>
     </item>

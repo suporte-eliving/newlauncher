@@ -3,29 +3,29 @@
     <item android:state_focused="true">
         <shape android:shape="rectangle">
             <corners android:radius="@dimen/front_card_radius" />
-            <solid android:color="#143A40" />
+            <solid android:color="#E612383D" />
             <stroke android:width="3dp" android:color="@color/emerald_bright" />
         </shape>
     </item>
     <item android:state_pressed="true">
         <shape android:shape="rectangle">
             <corners android:radius="@dimen/front_card_radius" />
-            <solid android:color="#19474E" />
+            <solid android:color="#EE164349" />
             <stroke android:width="3dp" android:color="@color/emerald_bright" />
         </shape>
     </item>
     <item android:state_hovered="true">
         <shape android:shape="rectangle">
             <corners android:radius="@dimen/front_card_radius" />
-            <solid android:color="#13363C" />
+            <solid android:color="#E0113237" />
             <stroke android:width="2dp" android:color="@color/emerald_primary" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="@dimen/front_card_radius" />
-            <solid android:color="#0F2931" />
-            <stroke android:width="1.5dp" android:color="#1E5C63" />
+            <solid android:color="#CC0D232A" />
+            <stroke android:width="1dp" android:color="@color/glass_border_14" />
         </shape>
     </item>
 </selector>

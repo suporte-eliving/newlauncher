@@ -11,17 +11,26 @@
     android:paddingStart="@dimen/front_card_padding_h"
     android:paddingEnd="@dimen/front_card_padding_h">
 
-    <ImageView
-        android:id="@+id/ivFrontAppIcon"
-        android:layout_width="@dimen/front_icon_size"
-        android:layout_height="@dimen/front_icon_size"
-        android:contentDescription="@null"
-        android:scaleType="fitCenter" />
+    <!-- Ícone em cápsula translúcida colorida por categoria -->
+    <FrameLayout
+        android:id="@+id/flFrontIconCapsule"
+        android:layout_width="@dimen/front_capsule_size"
+        android:layout_height="@dimen/front_capsule_size"
+        android:background="@drawable/bg_icon_capsule"
+        android:padding="9dp">
+
+        <ImageView
+            android:id="@+id/ivFrontAppIcon"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter" />
+    </FrameLayout>
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="18dp"
+        android:layout_marginStart="14dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -31,19 +40,29 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
+            android:includeFontPadding="false"
             android:maxLines="1"
             android:textColor="@color/text_primary"
             android:textSize="@dimen/front_title_size"
             android:textStyle="bold" />
 
+        <!-- Micro-etiqueta de status (Internet direta / Protegida / Fora da VPN) -->
         <TextView
             android:id="@+id/tvFrontAppSubtitle"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/bg_micro_badge_direct"
             android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:includeFontPadding="false"
             android:maxLines="1"
-            android:textColor="@color/text_secondary"
-            android:textSize="@dimen/front_subtitle_size" />
+            android:paddingStart="8dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="3dp"
+            android:textColor="@color/blue_bright"
+            android:textSize="@dimen/front_subtitle_size"
+            android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

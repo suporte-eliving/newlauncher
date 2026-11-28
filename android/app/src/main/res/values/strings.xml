@@ -14,19 +14,26 @@
 
     <string name="front_youtube_title">YouTube</string>
     <string name="front_youtube_subtitle">Internet direta</string>
+    <string name="front_outside_vpn">Fora da VPN</string>
+    <string name="front_authorized_app">App autorizado</string>
     <string name="front_cleaner_title">Limpar TV</string>
     <string name="front_cleaner_subtitle_default">Limpar agora</string>
     <string name="front_cleaner_subtitle_clean">Protegida</string>
     <string name="front_more_apps_title">Mais Apps</string>
-    <string name="front_more_apps_subtitle">Todos os aplicativos</string>
+    <string name="front_more_apps_subtitle">Fora da VPN</string>
 
     <string name="cleaner_modal_title">Limpar e Proteger TV</string>
     <string name="cleaner_action_start">Limpar TV Agora</string>
     <string name="cleaner_action_done">Concluir</string>
 
     <string name="direct_message_ok">Entendi</string>
+    <string name="lock_due_badge_default">AVISO DE VENCIMENTO</string>
     <string name="lock_title_default">Acesso temporariamente suspenso</string>
     <string name="lock_message_default">Regularize seu plano para liberar a TV imediatamente.</string>
+    <string name="lock_auto_unlock_title">Liberação automática após o pagamento</string>
+    <string name="lock_auto_unlock_body">Assim que o PIX for confirmado pelo seu banco, sua TV é desbloqueada automaticamente em poucos segundos.</string>
+    <string name="lock_qr_pix_caption">Pague pelo PIX para liberar na hora</string>
+    <string name="lock_qr_whatsapp_caption">Aponte a câmera para falar no WhatsApp</string>
     <string name="lock_verify_now">Já paguei — Verificar agora</string>
     <string name="lock_wifi_support">Wi-Fi / Suporte</string>
 

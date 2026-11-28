@@ -3,6 +3,8 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_dialog_panel"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:orientation="vertical"
     android:padding="@dimen/dialog_padding">
 
@@ -24,6 +26,22 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:background="@drawable/bg_pix_tag_pill"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.07"
+                android:paddingStart="11dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="11dp"
+                android:paddingBottom="4dp"
+                android:text="OTIMIZAÇÃO SEGURA"
+                android:textColor="@color/emerald_bright"
+                android:textSize="11sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvCleanerTitle"
@@ -60,8 +78,9 @@
                 android:id="@+id/tvCleanerStepLabel"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="7dp"
                 android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
                 android:textColor="@color/emerald_bright"
                 android:textSize="14sp"
@@ -81,6 +100,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="10dp"
+            android:fontFamily="sans-serif-medium"
             android:text="Protegidos:"
             android:textColor="@color/text_muted"
             android:textSize="13sp"
@@ -91,10 +111,11 @@
             android:layout_height="wrap_content"
             android:layout_marginEnd="8dp"
             android:background="@drawable/bg_safe_chip"
+            android:fontFamily="sans-serif-medium"
             android:paddingStart="12dp"
-            android:paddingTop="4dp"
+            android:paddingTop="5dp"
             android:paddingEnd="12dp"
-            android:paddingBottom="4dp"
+            android:paddingBottom="5dp"
             android:text="✓ TV"
             android:textColor="@color/emerald_bright"
             android:textSize="13sp"
@@ -105,10 +126,11 @@
             android:layout_height="wrap_content"
             android:layout_marginEnd="8dp"
             android:background="@drawable/bg_safe_chip"
+            android:fontFamily="sans-serif-medium"
             android:paddingStart="12dp"
-            android:paddingTop="4dp"
+            android:paddingTop="5dp"
             android:paddingEnd="12dp"
-            android:paddingBottom="4dp"
+            android:paddingBottom="5dp"
             android:text="✓ YouTube"
             android:textColor="@color/emerald_bright"
             android:textSize="13sp"
@@ -119,10 +141,11 @@
             android:layout_height="wrap_content"
             android:layout_marginEnd="8dp"
             android:background="@drawable/bg_safe_chip"
+            android:fontFamily="sans-serif-medium"
             android:paddingStart="12dp"
-            android:paddingTop="4dp"
+            android:paddingTop="5dp"
             android:paddingEnd="12dp"
-            android:paddingBottom="4dp"
+            android:paddingBottom="5dp"
             android:text="✓ Netflix"
             android:textColor="@color/emerald_bright"
             android:textSize="13sp"
@@ -132,17 +155,18 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_safe_chip"
+            android:fontFamily="sans-serif-medium"
             android:paddingStart="12dp"
-            android:paddingTop="4dp"
+            android:paddingTop="5dp"
             android:paddingEnd="12dp"
-            android:paddingBottom="4dp"
+            android:paddingBottom="5dp"
             android:text="✓ Sistema"
             android:textColor="@color/emerald_bright"
             android:textSize="13sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- 3 Cards de métricas finais -->
+    <!-- 3 Cards Obsidian Glass de métricas finais -->
     <LinearLayout
         android:id="@+id/cleanerMetricsRow"
         android:layout_width="match_parent"
@@ -167,6 +191,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-black"
+                android:fontFeatureSettings="tnum"
                 android:text="0"
                 android:textColor="@color/emerald_bright"
                 android:textSize="26sp"
@@ -176,7 +201,7 @@
                 android:id="@+id/tvMetricThreatsLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:text="Ameaças limpas"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
@@ -197,6 +222,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-black"
+                android:fontFeatureSettings="tnum"
                 android:text="0"
                 android:textColor="@color/text_primary"
                 android:textSize="26sp"
@@ -205,7 +231,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:text="Apps preservados"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
@@ -225,6 +251,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-black"
+                android:fontFeatureSettings="tnum"
                 android:text="Otimizada"
                 android:textColor="@color/blue_accent"
                 android:textSize="24sp"
@@ -233,7 +260,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:text="Memória liberada"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
@@ -257,7 +284,9 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="20dp"
+        android:layout_marginTop="22dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:gravity="end"
         android:orientation="horizontal">
 

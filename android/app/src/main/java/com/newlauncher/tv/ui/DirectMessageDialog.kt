@@ -59,13 +59,13 @@ class DirectMessageDialog(
         }
 
         if (qrPayload.isNotBlank()) {
-            binding.ivDirectMsgQr.setImageBitmap(QrBitmapRenderer.render(qrPayload, 260))
+            binding.ivDirectMsgQr.setImageBitmap(QrBitmapRenderer.render(qrPayload, 360))
             binding.tvDirectMsgQrCaption.text = qrCaption
             binding.boxDirectMsgQr.visibility = View.VISIBLE
         }
 
         binding.btnDirectMsgPrimary.text = primaryButtonText
-        FocusHelper.attachFocusScale(binding.btnDirectMsgPrimary, 1.03f, 10f)
+        FocusHelper.attachFocusScale(binding.btnDirectMsgPrimary, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachPressFeedback(binding.btnDirectMsgPrimary)
         binding.btnDirectMsgPrimary.setOnClickListener {
             dismiss()
@@ -74,7 +74,7 @@ class DirectMessageDialog(
         if (!secondaryButtonText.isNullOrBlank() && onSecondaryClick != null) {
             binding.btnDirectMsgSecondary.text = secondaryButtonText
             binding.btnDirectMsgSecondary.visibility = View.VISIBLE
-            FocusHelper.attachFocusScale(binding.btnDirectMsgSecondary, 1.03f, 8f)
+            FocusHelper.attachFocusScale(binding.btnDirectMsgSecondary, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
             FocusHelper.attachPressFeedback(binding.btnDirectMsgSecondary)
             binding.btnDirectMsgSecondary.setOnClickListener {
                 dismiss()

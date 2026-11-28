@@ -3,29 +3,29 @@
     <item android:state_focused="true">
         <shape android:shape="rectangle">
             <corners android:radius="@dimen/banner_radius" />
-            <solid android:color="#12FBBF24" />
-            <stroke android:width="3.5dp" android:color="@color/amber_bright" />
+            <solid android:color="#1434D399" />
+            <stroke android:width="3.5dp" android:color="@color/emerald_bright" />
         </shape>
     </item>
     <item android:state_pressed="true">
         <shape android:shape="rectangle">
             <corners android:radius="@dimen/banner_radius" />
-            <solid android:color="#1EFBBF24" />
-            <stroke android:width="3.5dp" android:color="@color/amber_bright" />
+            <solid android:color="#2234D399" />
+            <stroke android:width="3.5dp" android:color="@color/emerald_bright" />
         </shape>
     </item>
     <item android:state_hovered="true">
         <shape android:shape="rectangle">
             <corners android:radius="@dimen/banner_radius" />
-            <solid android:color="#0CFBBF24" />
-            <stroke android:width="2.5dp" android:color="@color/amber_primary" />
+            <solid android:color="#0E34D399" />
+            <stroke android:width="2dp" android:color="@color/emerald_primary" />
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
             <corners android:radius="@dimen/banner_radius" />
             <solid android:color="@android:color/transparent" />
-            <stroke android:width="1.5dp" android:color="@color/border_subtle" />
+            <stroke android:width="1dp" android:color="@color/glass_border_14" />
         </shape>
     </item>
 </selector>

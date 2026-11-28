@@ -1,9 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <gradient
-        android:angle="270"
-        android:centerColor="#45070C17"
-        android:endColor="#B8060A14"
-        android:startColor="#70070C17"
-        android:type="linear" />
-</shape>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Vinheta radial cinematográfica nas bordas -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.50"
+                android:centerY="0.44"
+                android:endColor="#C404070F"
+                android:gradientRadius="680dp"
+                android:startColor="#14050811"
+                android:type="radial" />
+        </shape>
+    </item>
+    <!-- Scrim gradiente inteligente vertical garantindo contraste AA/AAA sobre qualquer papel de parede -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:centerColor="#52050811"
+                android:centerY="0.46"
+                android:endColor="#E004070F"
+                android:startColor="#A8050811"
+                android:type="linear" />
+        </shape>
+    </item>
+</layer-list>

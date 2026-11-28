@@ -1,59 +1,74 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Base: Android TV 1080p @ 320dpi (960x540dp) e telas menores -->
-    <dimen name="safe_margin_h">44dp</dimen>
-    <dimen name="safe_margin_top">22dp</dimen>
-    <dimen name="safe_margin_bottom">20dp</dimen>
+    <dimen name="safe_margin_h">40dp</dimen>
+    <dimen name="safe_margin_top">18dp</dimen>
+    <dimen name="safe_margin_bottom">16dp</dimen>
 
-    <dimen name="header_height">52dp</dimen>
-    <dimen name="logo_size">36dp</dimen>
-    <dimen name="brand_text_size">24sp</dimen>
-    <dimen name="status_pill_height">32dp</dimen>
-    <dimen name="status_pill_padding_h">14dp</dimen>
-    <dimen name="status_pill_text_size">13sp</dimen>
-    <dimen name="status_dot_size">9dp</dimen>
+    <!-- Top HUD Premium -->
+    <dimen name="header_height">48dp</dimen>
+    <dimen name="logo_box_size">34dp</dimen>
+    <dimen name="logo_size">28dp</dimen>
+    <dimen name="brand_text_size">20sp</dimen>
+    <dimen name="status_pill_height">34dp</dimen>
+    <dimen name="status_pill_padding_h">13dp</dimen>
+    <dimen name="status_pill_text_size">12sp</dimen>
+    <dimen name="status_dot_size">8dp</dimen>
 
-    <dimen name="header_wifi_size">24dp</dimen>
-    <dimen name="clock_text_size">30sp</dimen>
-    <dimen name="date_text_size">13sp</dimen>
+    <dimen name="header_wifi_size">18dp</dimen>
+    <dimen name="clock_text_size">20sp</dimen>
+    <dimen name="date_text_size">10sp</dimen>
 
-    <dimen name="section_gap_top">16dp</dimen>
-    <dimen name="section_gap_mid">18dp</dimen>
-    <dimen name="section_gap_bottom">16dp</dimen>
+    <dimen name="section_gap_top">14dp</dimen>
+    <dimen name="section_gap_mid">16dp</dimen>
+    <dimen name="section_gap_bottom">12dp</dimen>
 
-    <dimen name="banner_gap">20dp</dimen>
-    <dimen name="banner_radius">18dp</dimen>
-    <dimen name="banner_padding">24dp</dimen>
+    <!-- Palco Principal 62/38 (20dp Obsidian Glass) -->
+    <dimen name="banner_gap">18dp</dimen>
+    <dimen name="banner_radius">20dp</dimen>
+    <dimen name="banner_padding">22dp</dimen>
     <dimen name="tv_title_size">34sp</dimen>
     <dimen name="tv_subtitle_size">15sp</dimen>
-    <dimen name="tv_cta_height">42dp</dimen>
-    <dimen name="tv_cta_padding_h">22dp</dimen>
-    <dimen name="tv_cta_text_size">16sp</dimen>
+    <dimen name="tv_cta_height">44dp</dimen>
+    <dimen name="tv_cta_padding_h">24dp</dimen>
+    <dimen name="tv_cta_text_size">15sp</dimen>
 
-    <dimen name="ad_tag_padding_h">12dp</dimen>
-    <dimen name="ad_tag_padding_v">5dp</dimen>
-    <dimen name="ad_tag_text_size">11sp</dimen>
-    <dimen name="ad_title_size">26sp</dimen>
+    <!-- Cartão Lateral Carrossel & PIX (zona de silêncio QR >= 12dp) -->
+    <dimen name="ad_tag_padding_h">11dp</dimen>
+    <dimen name="ad_tag_padding_v">4dp</dimen>
+    <dimen name="ad_tag_text_size">10sp</dimen>
+    <dimen name="ad_title_size">22sp</dimen>
     <dimen name="ad_subtitle_size">13sp</dimen>
-    <dimen name="ad_qr_box_size">64dp</dimen>
-    <dimen name="ad_qr_padding">5dp</dimen>
+    <dimen name="side_phone_text_size">14sp</dimen>
+    <dimen name="ad_qr_box_size">108dp</dimen>
+    <dimen name="ad_qr_padding">12dp</dimen>
 
-    <dimen name="front_row_height">82dp</dimen>
+    <!-- Glass App Dock (16dp) -->
+    <dimen name="front_row_height">86dp</dimen>
     <dimen name="front_card_radius">16dp</dimen>
-    <dimen name="front_card_padding_h">20dp</dimen>
-    <dimen name="front_icon_size">42dp</dimen>
-    <dimen name="front_title_size">19sp</dimen>
-    <dimen name="front_subtitle_size">12sp</dimen>
+    <dimen name="front_card_padding_h">16dp</dimen>
+    <dimen name="front_capsule_size">46dp</dimen>
+    <dimen name="front_capsule_radius">12dp</dimen>
+    <dimen name="front_icon_size">28dp</dimen>
+    <dimen name="front_title_size">17sp</dimen>
+    <dimen name="front_subtitle_size">11sp</dimen>
 
-    <dimen name="dock_height">38dp</dimen>
-    <dimen name="dock_gap">12dp</dimen>
-    <dimen name="dock_padding_h">16dp</dimen>
-    <dimen name="dock_icon_size">16dp</dimen>
-    <dimen name="dock_text_size">13sp</dimen>
+    <!-- Barra Utilitária Inferior -->
+    <dimen name="dock_height">36dp</dimen>
+    <dimen name="dock_gap">10dp</dimen>
+    <dimen name="dock_padding_h">15dp</dimen>
+    <dimen name="dock_icon_size">15dp</dimen>
+    <dimen name="dock_text_size">12sp</dimen>
+
+    <!-- Tela de Trava PIX & Diálogos Obsidian Glass -->
+    <dimen name="lock_qr_box_size">220dp</dimen>
+    <dimen name="lock_qr_padding">14dp</dimen>
+    <dimen name="direct_qr_box_size">212dp</dimen>
+    <dimen name="direct_qr_padding">14dp</dimen>
 
     <dimen name="dialog_width">680dp</dimen>
     <dimen name="dialog_padding">24dp</dimen>
-    <dimen name="dialog_title_size">21sp</dimen>
+    <dimen name="dialog_title_size">22sp</dimen>
     <dimen name="dialog_body_size">14sp</dimen>
-    <dimen name="dialog_btn_height">42dp</dimen>
+    <dimen name="dialog_btn_height">44dp</dimen>
 </resources>

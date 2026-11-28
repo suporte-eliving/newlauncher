@@ -1,9 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <gradient
-        android:angle="315"
-        android:centerColor="#FA0A1222"
-        android:endColor="#FA060A14"
-        android:startColor="#FA141B2D"
-        android:type="linear" />
-</shape>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:centerColor="#FA070C18"
+                android:endColor="#FC04070F"
+                android:startColor="#FA0F1629"
+                android:type="linear" />
+        </shape>
+    </item>
+    <!-- Halo âmbar sutil superior esquerdo -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.18"
+                android:centerY="0.16"
+                android:endColor="#00070C18"
+                android:gradientRadius="460dp"
+                android:startColor="#2BF59E0B"
+                android:type="radial" />
+        </shape>
+    </item>
+    <!-- Halo esmeralda sutil próximo à área do PIX -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.82"
+                android:centerY="0.54"
+                android:endColor="#0004070F"
+                android:gradientRadius="420dp"
+                android:startColor="#2410B981"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>

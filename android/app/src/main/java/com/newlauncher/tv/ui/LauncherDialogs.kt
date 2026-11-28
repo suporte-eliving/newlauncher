@@ -62,6 +62,10 @@ class UpdateAvailableDialog(
 
         binding.btnUpdateLater.setOnClickListener { dismiss() }
         binding.btnUpdateNow.setOnClickListener { startDownload() }
+        FocusHelper.attachFocusScale(binding.btnUpdateNow, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
+        FocusHelper.attachFocusScale(binding.btnUpdateLater, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
+        FocusHelper.attachPressFeedback(binding.btnUpdateNow)
+        FocusHelper.attachPressFeedback(binding.btnUpdateLater)
         setOnDismissListener { executor.shutdownNow() }
 
         binding.root.post {
@@ -158,7 +162,10 @@ class SupportDialog(
         }
 
         val qrPayload = PhoneAndQrHelper.resolveQrPayload(profile.supportContact, "${profile.displayBrand} Suporte")
-        binding.ivSupportQrCode.setImageBitmap(QrBitmapRenderer.render(qrPayload, 220))
+        binding.ivSupportQrCode.setImageBitmap(QrBitmapRenderer.render(qrPayload, 320))
+        FocusHelper.attachFocusScale(binding.btnCloseSupportModal, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
+        FocusHelper.attachFocusScale(binding.btnTechDiagnosticsHold, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
+        FocusHelper.attachPressFeedback(binding.btnCloseSupportModal)
 
         binding.btnTechDiagnosticsHold.setOnKeyListener { _, keyCode, event ->
             val isOk = keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
@@ -271,6 +278,17 @@ class TechDiagnosticsDialog(
         binding.btnTechSettings.setOnClickListener { SystemSettingsNavigator.openSystemSettings(context) }
         binding.btnTechChangeLauncher.setOnClickListener { SystemSettingsNavigator.openHomeLauncherSettings(context) }
         binding.btnTechClose.setOnClickListener { dismiss() }
+        listOf(
+            binding.btnTechCheckDirect,
+            binding.btnTechSyncConfig,
+            binding.btnTechActivateDevice,
+            binding.btnTechSettings,
+            binding.btnTechChangeLauncher,
+            binding.btnTechClose
+        ).forEach { btn ->
+            FocusHelper.attachFocusScale(btn, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
+            FocusHelper.attachPressFeedback(btn)
+        }
 
         binding.root.post {
             FocusHelper.animateDialogEnter(binding.root)
@@ -340,6 +358,8 @@ class MoreAppsDialog(
         window?.setLayout(targetWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
 
         binding.btnCloseMoreApps.setOnClickListener { dismiss() }
+        FocusHelper.attachFocusScale(binding.btnCloseMoreApps, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
+        FocusHelper.attachPressFeedback(binding.btnCloseMoreApps)
         binding.root.post { FocusHelper.animateDialogEnter(binding.root) }
         if (apps.isEmpty()) {
             binding.rvMoreApps.visibility = View.GONE
@@ -371,7 +391,8 @@ class MoreAppsDialog(
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
             val v = LayoutInflater.from(parent.context).inflate(R.layout.item_more_app, parent, false)
-            FocusHelper.attachFocusScale(v, focusedScale = 1.04f, focusedElevationPx = 8f)
+            FocusHelper.attachFocusScale(v, focusedScale = FocusHelper.DEFAULT_FOCUSED_SCALE, focusedElevationPx = 10f)
+            FocusHelper.attachPressFeedback(v)
             return Holder(v)
         }
 

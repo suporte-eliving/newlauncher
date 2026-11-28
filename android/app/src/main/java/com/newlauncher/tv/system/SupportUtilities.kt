@@ -321,15 +321,16 @@ object SystemSettingsNavigator {
 }
 
 object QrBitmapRenderer {
-    fun render(text: String, pixelSize: Int = 240): Bitmap {
+    fun render(text: String, pixelSize: Int = 320): Bitmap {
         val matrix = MiniQrEncoder.encode(text)
         val modules = matrix.size
-        val qz = 3
+        // Zona de silêncio ISO/IEC 18004 de 4 módulos em branco puro para leitura instantânea a 3 metros
+        val qz = 4
         val total = modules + qz * 2
-        val scale = (pixelSize / total).coerceAtLeast(3)
+        val scale = (pixelSize / total).coerceAtLeast(4)
         val size = total * scale
         val pixels = IntArray(size * size) { Color.WHITE }
-        val dark = 0xFF090E1A.toInt()
+        val dark = Color.BLACK
         for (r in 0 until modules) {
             for (c in 0 until modules) {
                 if (!matrix[r][c]) continue

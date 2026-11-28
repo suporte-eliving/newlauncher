@@ -30,6 +30,10 @@ import {
   getPlatformMonetizationSettings,
 } from '../commercial/monetization.js';
 import {
+  buildSafeAutoTenantSlug,
+  validateCustomTenantSlug,
+} from '../../shared/slug.js';
+import {
   getTenantPlanSummary,
   TRIAL_DURATION_HOURS,
   TRIAL_MAX_CLIENTS,
@@ -77,14 +81,10 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
       throw new BadRequestError('A senha deve ter pelo menos 8 caracteres.');
     }
 
-    const baseSlug =
-      name
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '')
-        .slice(0, 48) || 'revenda';
+    const requestedSlug = optionalString(ctx.body, 'slug');
+    const baseSlug = requestedSlug
+      ? validateCustomTenantSlug(requestedSlug)
+      : buildSafeAutoTenantSlug(name);
 
     const created = await runWithRlsContext({ role: 'super_admin', tenantId: null }, async () => {
       const existingEmail = await app.db.queryOne<{ id: string }>(
@@ -97,10 +97,16 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
 
       let slug = baseSlug;
       const existingSlug = await app.db.queryOne<{ id: string }>(
-        'SELECT id FROM tenants WHERE slug = ?',
+        'SELECT id FROM tenants WHERE LOWER(slug) = LOWER(?)',
         [slug],
       );
       if (existingSlug) {
+        if (requestedSlug) {
+          throw new ConflictError(
+            `O endereço '/${slug}' já está em uso. Escolha outro slug exclusivo para sua revenda.`,
+            'SLUG_ALREADY_IN_USE',
+          );
+        }
         slug = `${baseSlug}-${crypto.randomBytes(2).toString('hex')}`;
       }
 
@@ -648,11 +654,17 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
   router.get('/api/v1/auth/me', async (ctx) => {
     const user = await authenticateUser(app, ctx);
     let resellerProfile: Record<string, unknown> | null = null;
+    let tenantSlug: string | null = null;
     if (user.tenantId) {
       resellerProfile = await app.db.queryOne(
         'SELECT brand_name, support_whatsapp, support_email, credit_balance, unit_price_cents, default_offline_grace_hours FROM reseller_profiles WHERE tenant_id = ?',
         [user.tenantId],
       );
+      const tRow = await app.db.queryOne<{ slug: string }>(
+        'SELECT slug FROM tenants WHERE id = ?',
+        [user.tenantId],
+      );
+      tenantSlug = tRow?.slug ?? null;
     }
 
     const permissions =
@@ -693,11 +705,14 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
               'partner:alerts',
             ];
 
+    const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
     sendJson(ctx.res, 200, {
       id: user.id,
       email: user.email,
       role: user.role,
       tenant_id: user.tenantId,
+      tenant_slug: tenantSlug,
+      public_page_url: tenantSlug ? `${basePublicUrl}/${encodeURIComponent(tenantSlug)}` : null,
       mfa_enabled: user.mfaEnabled,
       permissions,
       reseller_profile: resellerProfile,

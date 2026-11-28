@@ -41,6 +41,7 @@ import type {
   PartnerAiQuotaStatus,
   PartnerOverview,
   PartnerQuotaSummary,
+  PartnerSlugInfo,
   PixConfig,
   PixKeyType,
   PixNotificationTestPayload,
@@ -49,12 +50,14 @@ import type {
   PixPaymentsResponse,
   PlanSummary,
   ProtectedApplicationItem,
+  PublicResellerPortal,
   QuotaLedgerEntry,
   RegisterPartnerPayload,
   RegisterPartnerResponseData,
   ResellerItem,
   ResellerUpgradeOrder,
   SecurityEventItem,
+  SlugAvailabilityResponse,
   UpdateJobItem,
   UpdateMonetizationSettingsPayload,
   UpdateResellerPayload,
@@ -1443,6 +1446,8 @@ class NewLauncherApiClient {
 
     return {
       tenant_id: String(raw.tenant_id ?? ''),
+      tenant_slug: typeof raw.tenant_slug === 'string' ? raw.tenant_slug : null,
+      public_page_url: typeof raw.public_page_url === 'string' ? raw.public_page_url : null,
       brand_name: typeof raw.brand_name === 'string' ? raw.brand_name : undefined,
       credit_balance: asNum(raw.credit_balance, 0),
       unit_price_cents: asNum(raw.unit_price_cents, 0),
@@ -2313,6 +2318,48 @@ class NewLauncherApiClient {
           ? normalizePartnerAiQuota(raw.ai_quota ?? quotasObj.ai)
           : undefined,
     };
+  }
+
+  // ===================== PORTAL PÚBLICO `nossacidade.site/:slug` =====================
+  public async getPublicResellerPortal(slug: string): Promise<PublicResellerPortal> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>(
+        `/api/v1/public/resellers/${encodeURIComponent(slug.trim().toLowerCase())}`,
+        { skipAuth: true },
+      ),
+    );
+    const theme = normalizeThemeConfig(raw.theme);
+    return {
+      ...(raw as unknown as PublicResellerPortal),
+      slug: String(raw.slug ?? slug),
+      public_url: String(raw.public_url ?? ''),
+      brand_name: String(raw.brand_name ?? raw.display_brand ?? 'NewLauncher'),
+      display_brand: String(raw.display_brand ?? raw.brand_name ?? 'NewLauncher'),
+      primary_button_label: String(raw.primary_button_label ?? 'Assistir TV'),
+      download_apk_url: String(raw.download_apk_url ?? '/downloads/newlauncher-tv-v3.0.1-release.apk'),
+      logo_url: resolveSignedUrl(raw.logo_url),
+      banner_image_url: resolveSignedUrl(raw.banner_image_url),
+      background_url: resolveSignedUrl(raw.background_url),
+      theme,
+    };
+  }
+
+  public checkSlugAvailability(slug: string): Promise<SlugAvailabilityResponse> {
+    return this.request<SlugAvailabilityResponse>(
+      `/api/v1/public/slug-availability/${encodeURIComponent(slug.trim().toLowerCase())}`,
+      { skipAuth: true },
+    );
+  }
+
+  public getPartnerSlug(): Promise<PartnerSlugInfo> {
+    return this.request<PartnerSlugInfo>('/api/v1/partner/slug');
+  }
+
+  public updatePartnerSlug(slug: string): Promise<PartnerSlugInfo> {
+    return this.request<PartnerSlugInfo>('/api/v1/partner/slug', {
+      method: 'PATCH',
+      body: { slug },
+    });
   }
 }
 

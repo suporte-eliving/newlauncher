@@ -24,9 +24,23 @@ export const LoginPage: React.FC = () => {
 
   // Campos de Auto-Cadastro Trial 2h
   const [regName, setRegName] = useState('');
+  const [regSlug, setRegSlug] = useState('');
+  const [regSlugTouched, setRegSlugTouched] = useState(false);
   const [regEmail, setRegEmail] = useState('');
   const [regWhatsapp, setRegWhatsapp] = useState('');
   const [regPassword, setRegPassword] = useState('');
+
+  const contextSlug = searchParams.get('slug')?.trim().toLowerCase() || '';
+
+  const formatSlugPreview = (raw: string) =>
+    raw
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/-{2,}/g, '-')
+      .replace(/^-+/, '')
+      .slice(0, 48);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -95,9 +109,11 @@ export const LoginPage: React.FC = () => {
 
     setSubmitting(true);
     try {
+      const cleanedSlug = regSlug.trim().replace(/-+$/, '');
       const response = await registerPartner({
         name: regName.trim(),
         brand_name: regName.trim(),
+        slug: cleanedSlug.length >= 3 ? cleanedSlug : undefined,
         email: regEmail.trim(),
         password: regPassword,
         whatsapp: regWhatsapp.trim() || undefined,
@@ -191,6 +207,9 @@ export const LoginPage: React.FC = () => {
                 <ShieldCheck size={12} aria-hidden="true" /> Master: MFA TOTP
               </StatusBadge>
               <StatusBadge tone="success">Partner: Isolamento por Tenant</StatusBadge>
+              {contextSlug ? (
+                <StatusBadge tone="primary">Portal: nossacidade.site/{contextSlug}</StatusBadge>
+              ) : null}
             </div>
 
             <form
@@ -318,8 +337,39 @@ export const LoginPage: React.FC = () => {
                   className="nl-input"
                   placeholder="Ex.: Minha TV Brasil"
                   value={regName}
-                  onChange={(e) => setRegName(e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setRegName(nextVal);
+                    if (!regSlugTouched) {
+                      setRegSlug(formatSlugPreview(nextVal));
+                    }
+                  }}
                 />
+              </div>
+
+              <div className="nl-field">
+                <label htmlFor="reg-slug" className="nl-label">
+                  Seu endereço exclusivo (opcional)
+                </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 12.5, color: 'var(--nl-text-muted)', whiteSpace: 'nowrap' }}>
+                    nossacidade.site/
+                  </span>
+                  <input
+                    id="reg-slug"
+                    type="text"
+                    className="nl-input nl-mono"
+                    placeholder="minha-tv-brasil"
+                    value={regSlug}
+                    onChange={(e) => {
+                      setRegSlugTouched(true);
+                      setRegSlug(formatSlugPreview(e.target.value));
+                    }}
+                  />
+                </div>
+                <span className="nl-helper">
+                  Cada revendedor recebe uma página própria para atendimento, download do APK e PIX.
+                </span>
               </div>
 
               <div className="nl-field">

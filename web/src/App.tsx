@@ -47,10 +47,17 @@ import { ProtectedRoute } from './routes/ProtectedRoute';
 
 const LandingPage = React.lazy(() => import('./pages/landing/LandingPage'));
 const NotFoundPage = React.lazy(() => import('./pages/landing/NotFoundPage'));
+const ResellerPublicPage = React.lazy(() => import('./pages/ResellerPublicPage'));
 
 const LandingRoute: React.FC = () => (
   <Suspense fallback={null}>
     <LandingPage />
+  </Suspense>
+);
+
+const ResellerPublicRoute: React.FC = () => (
+  <Suspense fallback={null}>
+    <ResellerPublicPage />
   </Suspense>
 );
 
@@ -118,6 +125,7 @@ export const AppRoutes: React.FC = () => (
       <Route path="support" element={<PartnerSupportPage />} />
     </Route>
 
+    <Route path="/:slug" element={<ResellerPublicRoute />} />
     <Route path="*" element={<NotFoundRoute />} />
   </Routes>
 );

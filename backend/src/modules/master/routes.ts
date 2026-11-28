@@ -11,6 +11,10 @@ import {
   sendJson,
   type MiniRouter,
 } from '../../shared/http.js';
+import {
+  buildSafeAutoTenantSlug,
+  validateCustomTenantSlug,
+} from '../../shared/slug.js';
 import { requireMaster } from '../auth/guard.js';
 import { getMasterAiMetrics } from '../ai/service.js';
 import { getCleanSummaryMapForDevices } from '../cleaner/service.js';
@@ -95,15 +99,10 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
     const brandName = optionalString(ctx.body, 'brand_name') ?? name;
     const ownerEmail = requireString(ctx.body, 'owner_email', 'owner_email').toLowerCase();
     const ownerPassword = requireString(ctx.body, 'owner_password', 'owner_password');
-    const slug = (
-      optionalString(ctx.body, 'slug') ??
-      name
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '')
-    );
+    const explicitSlug = optionalString(ctx.body, 'slug');
+    const slug = explicitSlug
+      ? validateCustomTenantSlug(explicitSlug)
+      : buildSafeAutoTenantSlug(name);
 
     if (ownerPassword.length < 8) {
       throw new BadRequestError('A senha inicial do revendedor deve ter pelo menos 8 caracteres.');

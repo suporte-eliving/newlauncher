@@ -17,6 +17,7 @@ import { registerLicensingRoutes } from './modules/licensing/routes.js';
 import { registerMasterRoutes } from './modules/master/routes.js';
 import { registerMetricRoutes } from './modules/metrics/routes.js';
 import { registerPartnerRoutes } from './modules/partner/routes.js';
+import { registerPublicPortalRoutes } from './modules/public-portal/routes.js';
 import { registerVpnRoutes } from './modules/vpn/routes.js';
 import { registerWhiteLabelRoutes } from './modules/whitelabel/routes.js';
 import type { AppContext } from './shared/context.js';
@@ -99,6 +100,7 @@ export async function createNewLauncherApp(
   registerMetricRoutes(router, appCtx);
   registerMasterRoutes(router, appCtx);
   registerPartnerRoutes(router, appCtx);
+  registerPublicPortalRoutes(router, appCtx);
 
   const server = http.createServer(async (req, res) => {
     setSecurityHeaders(req, res, config.corsOrigins);

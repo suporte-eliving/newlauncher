@@ -274,6 +274,14 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
     const partner = await requirePartner(app, ctx);
     await reconcileStaleDevicesOffline(app.db, undefined, partner.tenantId);
 
+    const tenantRow = await app.db.queryOne<{ slug: string }>(
+      'SELECT slug FROM tenants WHERE id = ?',
+      [partner.tenantId],
+    );
+    const tenantSlug = tenantRow?.slug ?? '';
+    const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+    const publicPageUrl = tenantSlug ? `${basePublicUrl}/${encodeURIComponent(tenantSlug)}` : null;
+
     const profile = await app.db.queryOne<{
       brand_name: string;
       credit_balance: number;
@@ -357,6 +365,8 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
 
     sendJson(ctx.res, 200, {
       tenant_id: partner.tenantId,
+      tenant_slug: tenantSlug,
+      public_page_url: publicPageUrl,
       brand_name: profile?.brand_name ?? '',
       credit_balance: asNumber(profile?.credit_balance, 0),
       unit_price_cents: asNumber(profile?.unit_price_cents, 1500),

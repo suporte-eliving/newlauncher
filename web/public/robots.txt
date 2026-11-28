@@ -4,4 +4,4 @@ Disallow: /master
 Disallow: /partner
 Disallow: /api/
 
-Sitemap: https://newlauncher.d9v63q.easypanel.host/sitemap.xml
+Sitemap: https://nossacidade.site/sitemap.xml

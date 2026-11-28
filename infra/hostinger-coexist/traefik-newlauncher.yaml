@@ -1,6 +1,8 @@
 # ==============================================================================
-# NewLauncher v2.1.1 — Rota Traefik Separada (EasyPanel Hot-Reload)
+# NewLauncher v4.0 — Rota Traefik Separada (EasyPanel Hot-Reload)
 # Destino na VPS: /etc/easypanel/traefik/config/newlauncher.yaml
+# Aceita `nossacidade.site` (+ `www.nossacidade.site`) para vitrines `/slug` e
+# preserva `newlauncher.d9v63q.easypanel.host` em coexistência sem downtime.
 # NUNCA edita main.yaml nem tvguard-vpn.yaml!
 # ==============================================================================
 
@@ -9,6 +11,11 @@ http:
     newlauncher-redirect-https:
       redirectScheme:
         scheme: https
+        permanent: true
+    newlauncher-www-to-apex:
+      redirectRegex:
+        regex: "^https://www\\.nossacidade\\.site/(.*)"
+        replacement: "https://nossacidade.site/${1}"
         permanent: true
     newlauncher-sec-headers:
       headers:
@@ -25,15 +32,26 @@ http:
 
   routers:
     newlauncher-http:
-      rule: "Host(`newlauncher.d9v63q.easypanel.host`)"
+      rule: "Host(`nossacidade.site`) || Host(`www.nossacidade.site`) || Host(`newlauncher.d9v63q.easypanel.host`)"
       entryPoints:
         - http
       middlewares:
         - newlauncher-redirect-https
       service: newlauncher-web
 
+    newlauncher-www-redirect:
+      rule: "Host(`www.nossacidade.site`)"
+      priority: 400
+      entryPoints:
+        - https
+      tls:
+        certResolver: letsencrypt
+      middlewares:
+        - newlauncher-www-to-apex
+      service: newlauncher-web
+
     newlauncher-metrics-block:
-      rule: "Host(`newlauncher.d9v63q.easypanel.host`) && (Path(`/api/v1/infra/metrics`) || Path(`/metrics`))"
+      rule: "(Host(`nossacidade.site`) || Host(`newlauncher.d9v63q.easypanel.host`)) && (Path(`/api/v1/infra/metrics`) || Path(`/metrics`))"
       priority: 300
       entryPoints:
         - https
@@ -44,7 +62,7 @@ http:
       service: newlauncher-backend
 
     newlauncher-api-https:
-      rule: "Host(`newlauncher.d9v63q.easypanel.host`) && PathPrefix(`/api/`)"
+      rule: "(Host(`nossacidade.site`) || Host(`newlauncher.d9v63q.easypanel.host`)) && PathPrefix(`/api/`)"
       priority: 200
       entryPoints:
         - https
@@ -55,7 +73,7 @@ http:
       service: newlauncher-backend
 
     newlauncher-web-https:
-      rule: "Host(`newlauncher.d9v63q.easypanel.host`)"
+      rule: "Host(`nossacidade.site`) || Host(`newlauncher.d9v63q.easypanel.host`)"
       priority: 100
       entryPoints:
         - https

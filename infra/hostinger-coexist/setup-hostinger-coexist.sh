@@ -10,7 +10,8 @@ set -euo pipefail
 NL_ROOT="/opt/newlauncher"
 COEXIST_DIR="${NL_ROOT}/infra/hostinger-coexist"
 ENV_FILE="/etc/newlauncher/newlauncher.env"
-PUBLIC_HOST="${NL_PUBLIC_HOST:-newlauncher.d9v63q.easypanel.host}"
+PUBLIC_HOST="${NL_PUBLIC_HOST:-nossacidade.site}"
+VPN_ENDPOINT_HOST="${NL_VPN_ENDPOINT_HOST:-vpn.nossacidade.site}"
 WG1_PORT="51821"
 
 echo "=== [1/8] Criando diretorios isolados com permissoes corretas ==="
@@ -155,7 +156,7 @@ docker exec -i newlauncher-postgres psql -U newlauncher -d newlauncher <<EOF
 UPDATE vpn_servers
 SET name = 'Hostinger KVM4 — Primária (wg1)',
     provider = 'Hostinger KVM4',
-    endpoint_host = '${PUBLIC_HOST}',
+    endpoint_host = '${VPN_ENDPOINT_HOST}',
     wg_port = ${WG1_PORT},
     public_key = '${WG1_PUB}',
     subnet_cidr = '10.90.1.0/24',

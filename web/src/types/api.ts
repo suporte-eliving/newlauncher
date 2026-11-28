@@ -5,6 +5,8 @@ export interface AuthUser {
   email: string;
   role: UserRole;
   tenant_id: string | null;
+  tenant_slug?: string | null;
+  public_page_url?: string | null;
   mfa_enabled?: boolean;
   status?: string;
   permissions?: string[];
@@ -38,6 +40,7 @@ export interface LoginResponseData {
 export interface RegisterPartnerPayload {
   name: string;
   brand_name?: string;
+  slug?: string;
   email: string;
   password: string;
   whatsapp?: string;
@@ -145,6 +148,8 @@ export interface UpdateResellerPayload {
 
 export interface PartnerOverview {
   tenant_id: string;
+  tenant_slug?: string | null;
+  public_page_url?: string | null;
   brand_name?: string;
   credit_balance: number;
   unit_price_cents?: number;
@@ -1191,4 +1196,47 @@ export interface BulkCustomersResponse {
   created_count: number;
   customers: CustomerItem[];
   ai_quota?: PartnerAiQuotaStatus;
+}
+
+export interface PublicResellerPortal {
+  slug: string;
+  public_url: string;
+  brand_name: string;
+  display_brand: string;
+  primary_button_label: string;
+  banner_title?: string | null;
+  banner_subtitle?: string | null;
+  support_whatsapp?: string | null;
+  whatsapp_url?: string | null;
+  download_apk_url: string;
+  logo_url?: string | null;
+  banner_image_url?: string | null;
+  background_url?: string | null;
+  show_pix_on_tv?: boolean;
+  show_due_date_on_tv?: boolean;
+  theme?: LauncherThemeConfig;
+  carousel_slides?: CarouselSlide[];
+  front_shortcuts?: FrontShortcutItem[];
+  pix?: {
+    enabled: boolean;
+    merchant_name: string;
+    default_amount_brl: number;
+    brcode_payload?: string | null;
+  };
+}
+
+export interface PartnerSlugInfo {
+  slug: string;
+  previous_slug?: string;
+  changed?: boolean;
+  public_url: string;
+  webhook_url?: string;
+}
+
+export interface SlugAvailabilityResponse {
+  slug: string;
+  normalized: string;
+  available: boolean;
+  reason?: string | null;
+  message: string;
 }

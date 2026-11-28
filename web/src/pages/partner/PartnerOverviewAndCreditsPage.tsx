@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Coins, Palette, Plus, QrCode, RefreshCw, Tv, Users } from 'lucide-react';
 import { apiClient, ApiClientError } from '../../api/client';
+import { PartnerSlugCard } from '../../components/PartnerSlugCard';
 import {
   BandwidthSavingsPanel,
   EmptyState,
@@ -70,6 +71,8 @@ export const PartnerOverviewPage: React.FC = () => {
 
       {overview ? (
         <>
+          <PartnerSlugCard initialSlug={overview.tenant_slug} brandName={overview.brand_name} />
+
           {overview.plan_summary &&
           (overview.plan_summary.billing_mode === 'FIXED_PLAN' ||
             overview.plan_summary.billing_mode === 'TRIAL' ||

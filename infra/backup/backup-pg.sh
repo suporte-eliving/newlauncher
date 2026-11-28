@@ -35,7 +35,7 @@ TIMESTAMP="$(date -u '+%Y%m%dT%H%M%SZ')"
 DAY_OF_WEEK="$(date -u '+%u')" # 7 = Domingo
 DAY_OF_MONTH="$(date -u '+%d')" # 01 = Dia 1
 
-log()  { printf '[%s] [BACKUP] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"; }
+log()  { printf '[%s] [BACKUP] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*" >&2; }
 err()  { printf '[%s] [ERRO] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*" >&2; exit 1; }
 
 usage() {

@@ -8,6 +8,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.content.ContextCompat
+import com.newlauncher.tv.NewLauncherDeviceAdminReceiver
 import com.newlauncher.tv.R
 import com.newlauncher.tv.databinding.DialogDeviceCleanerBinding
 import com.newlauncher.tv.system.NewLauncherAppRuntime
@@ -15,12 +16,12 @@ import com.newlauncher.tv.ui.FocusHelper
 import java.util.Locale
 
 /**
- * Modal interativo do "Limpar TV" — seguro, simples para idosos e 100% navegável por D-Pad.
+ * Modal interativo do "Limpar TV Turbo" — seguro, acolhedor para idosos e 100% navegável por D-Pad.
  *
- * - Exibe constantemente os selos de proteção (`✓ TV · ✓ YouTube · ✓ Netflix · ✓ Sistema`).
- * - Em Device Owner: remove ameaças silenciosamente e oculta droppers sem tocar em `/system`.
- * - Em Modo Convencional: otimiza memória/processos/cache e guia o usuário em fila sequencial
- *   usando o diálogo oficial do Android (`Intent.ACTION_DELETE`).
+ * - Exibe constantemente proteção da TV, apps escolhidos e sistema.
+ * - Em Device Owner: remove ameaças silenciosamente com confirmação real e aplica Escudo Blindado.
+ * - Em Modo Convencional (zero root / zero ADB): encerra processos ociosos de terceiros para
+ *   acelerar a TV Box, limpa lixo temporário e guia o usuário em fila sequencial (`ACTION_DELETE`).
  */
 class DeviceCleanerDialog(
     context: Context,
@@ -74,6 +75,15 @@ class DeviceCleanerDialog(
 
     private fun renderIdleState() {
         val last = runtime.cleanerEngine.summaryFlow.value
+        val policy = runtime.cleanerEngine.getCurrentPolicy()
+        val isFactoryLean = !policy.keepStandardStreamingApps
+        val isDeviceOwner = NewLauncherDeviceAdminReceiver.isDeviceOwner(context)
+        val shieldStatus = if (policy.realtimePackageShield) {
+            "Escudo em Tempo Real ativo"
+        } else {
+            "Escudo em Tempo Real desativado"
+        }
+
         binding.cleanRadarView.setState(
             when (last.healthStatus) {
                 CleanerHealthStatus.CLEAN -> CleanRadarView.State.CLEAN_OK
@@ -85,17 +95,25 @@ class DeviceCleanerDialog(
         binding.tvCleanerTitle.text = context.getString(R.string.cleaner_modal_title)
         binding.tvCleanerSubtitle.text = when (last.healthStatus) {
             CleanerHealthStatus.CLEAN ->
-                "Sua TV está limpa e protegida. Você pode executar uma nova verificação quando quiser."
+                "Sua TV está rápida, limpa e protegida. Você pode acelerar a memória e verificar novamente quando quiser."
             CleanerHealthStatus.CRITICAL ->
-                "Foram encontrados ${last.remainingRiskCount} app(s) suspeito(s) na última verificação."
+                "Encontramos ${last.remainingRiskCount} app(s) suspeito(s) na última verificação. Sua TV e seus apps escolhidos ficam 100% protegidos."
             CleanerHealthStatus.WARNING ->
                 "O sistema está otimizado, mas existem avisos de aplicativos de fábrica."
             CleanerHealthStatus.NEVER_SCANNED ->
-                "Remove apps indesejados e libera memória sem tocar na sua TV, YouTube ou Netflix."
+                if (isFactoryLean) {
+                    "Modo Fábrica Enxuto ativo: acelera a TV Box, libera memória e mantém apenas sua TV, os apps escolhidos e o sistema."
+                } else {
+                    "Acelera a TV Box, libera memória e remove apps suspeitos sem tocar na sua TV nem nos seus apps escolhidos."
+                }
         }
 
         binding.pbCleanerProgress.progress = 0
-        binding.tvCleanerStepLabel.text = "Pronto para verificar sua TV Box com segurança"
+        binding.tvCleanerStepLabel.text = if (isDeviceOwner) {
+            "Modo Gerenciado blindado · $shieldStatus"
+        } else {
+            "$shieldStatus · Pronto para acelerar e proteger sua TV"
+        }
         binding.cleanerMetricsRow.visibility = View.GONE
         binding.tvCleanerNoticeBox.visibility = View.GONE
 
@@ -112,12 +130,12 @@ class DeviceCleanerDialog(
         initialGuidedPackages = emptyList()
 
         binding.cleanRadarView.setState(CleanRadarView.State.SCANNING)
-        binding.tvCleanerTitle.text = "Limpando sua TV…"
-        binding.tvCleanerSubtitle.text = "Aguarde alguns segundos. Seus aplicativos autorizados estão protegidos."
+        binding.tvCleanerTitle.text = "Acelerando e limpando sua TV…"
+        binding.tvCleanerSubtitle.text = "Aguarde alguns segundos. Sua TV e seus aplicativos escolhidos estão 100% protegidos."
         binding.cleanerMetricsRow.visibility = View.GONE
         binding.tvCleanerNoticeBox.visibility = View.GONE
         binding.pbCleanerProgress.progress = 8
-        binding.tvCleanerStepLabel.text = "Iniciando verificação segura…"
+        binding.tvCleanerStepLabel.text = "Iniciando aceleração e varredura segura…"
 
         binding.btnCleanerPrimary.isEnabled = false
         binding.btnCleanerSecondary.isEnabled = false
@@ -146,6 +164,7 @@ class DeviceCleanerDialog(
         binding.pbCleanerProgress.progress = 100
         binding.cleanerMetricsRow.visibility = View.VISIBLE
 
+        val policy = runtime.cleanerEngine.getCurrentPolicy()
         val totalFreedMb = DeviceCleanerPolicy.computeEffectiveFreedMemoryMb(
             freedCacheMb = report.freedCacheMb,
             ramBeforeMb = report.ramBeforeMb,
@@ -153,13 +172,34 @@ class DeviceCleanerDialog(
             ramSpoofed = report.isRamSpoofed
         )
 
+        val shieldText = if (policy.realtimePackageShield) {
+            "Escudo em Tempo Real ativo"
+        } else {
+            "Escudo em Tempo Real desativado"
+        }
+        val autoBoostText = if (policy.autoBoostRamOnTvLaunch) {
+            "Auto-Boost de RAM ativo"
+        } else {
+            "Auto-Boost sob demanda"
+        }
+        val processesSummary = if (report.backgroundProcessesKilled > 0) {
+            "${report.backgroundProcessesKilled} processo(s) em segundo plano encerrado(s) para acelerar a TV Box"
+        } else {
+            "Processos em segundo plano já estavam leves"
+        }
+        val memorySummary = if (totalFreedMb >= 1.0) {
+            String.format(Locale("pt", "BR"), "%.0f MB de memória liberados", totalFreedMb)
+        } else {
+            "Memória RAM otimizada"
+        }
+
         binding.tvMetricThreatsValue.text = if (report.pendingGuidedUninstalls.isNotEmpty()) {
             "${report.pendingGuidedUninstalls.size}"
         } else {
             "${report.threatsRemoved}"
         }
         binding.tvMetricThreatsLabel.text = if (report.pendingGuidedUninstalls.isNotEmpty()) {
-            "App(s) de risco"
+            "App(s) suspeito(s)"
         } else {
             "Ameaças limpas"
         }
@@ -181,10 +221,10 @@ class DeviceCleanerDialog(
             currentGuidedIndex = 0
 
             binding.cleanRadarView.setState(CleanRadarView.State.NEEDS_ACTION)
-            binding.tvCleanerTitle.text = "Encontramos ${guidedQueue.size} app(s) de risco"
+            binding.tvCleanerTitle.text = "Encontramos ${guidedQueue.size} app(s) suspeito(s)"
             binding.tvCleanerSubtitle.text =
-                "Confirme a remoção segura pelo botão abaixo. Sua TV, YouTube, Netflix e sistema continuam intocados."
-            binding.tvCleanerStepLabel.text = "Toque em Remover e clique OK na confirmação da tela"
+                "Aperte OK na tela para apagar cada app suspeito — sua TV e seus apps escolhidos ficam 100% protegidos."
+            binding.tvCleanerStepLabel.text = "$processesSummary · $memorySummary"
 
             val previewNames = guidedQueue.take(4).joinToString(" · ") { it.label }
             val extraSuffix = if (guidedQueue.size > 4) " e mais ${guidedQueue.size - 4}" else ""
@@ -193,11 +233,13 @@ class DeviceCleanerDialog(
             } else {
                 ""
             }
-            binding.tvCleanerNoticeBox.text = "Apps identificados: $previewNames$extraSuffix$dropperWarning"
+            binding.tvCleanerNoticeBox.text =
+                "Resumo Turbo: $processesSummary ($memorySummary). ${report.safeAppsPreserved} app(s) escolhido(s) e do sistema protegido(s). $shieldText.\n\n" +
+                    "Apps identificados para apagar: $previewNames$extraSuffix$dropperWarning"
             binding.tvCleanerNoticeBox.setTextColor(ContextCompat.getColor(context, R.color.amber_bright))
             binding.tvCleanerNoticeBox.visibility = View.VISIBLE
 
-            binding.btnCleanerPrimary.text = "Remover ${guidedQueue.size} App(s) de Risco"
+            binding.btnCleanerPrimary.text = "Remover ${guidedQueue.size} App(s) Suspeito(s)"
             binding.btnCleanerPrimary.visibility = View.VISIBLE
             binding.btnCleanerPrimary.isEnabled = true
             binding.btnCleanerSecondary.text = context.getString(R.string.cleaner_action_done)
@@ -209,29 +251,35 @@ class DeviceCleanerDialog(
                 if (hasUnremovableDroppers) CleanRadarView.State.NEEDS_ACTION else CleanRadarView.State.CLEAN_OK
             )
             binding.tvCleanerTitle.text = if (hasUnremovableDroppers) {
-                "TV otimizada com aviso de fábrica"
+                "TV acelerada com aviso de fábrica"
             } else {
-                "Sua TV está limpa e protegida!"
+                "Sua TV está rápida, limpa e protegida!"
             }
             binding.tvCleanerSubtitle.text = if (report.isDeviceOwner && report.threatsRemoved > 0) {
-                "${report.threatsRemoved} ameaça(s) removida(s) automaticamente e memória liberada com segurança."
+                "${report.threatsRemoved} ameaça(s) removida(s) automaticamente e $processesSummary. Seus apps escolhidos foram preservados."
             } else {
-                "Memória otimizada e nenhum aplicativo suspeito de usuário encontrado."
+                "$processesSummary ($memorySummary). ${report.safeAppsPreserved} app(s) protegido(s) e nenhum app suspeito de usuário encontrado."
             }
-            binding.tvCleanerStepLabel.text = "Verificação concluída com sucesso"
+            binding.tvCleanerStepLabel.text = "$shieldText · $autoBoostText"
 
             if (hasUnremovableDroppers) {
                 binding.tvCleanerNoticeBox.text =
-                    "Atenção: detectamos ${report.systemDropperPackages.size} pacote(s) suspeito(s) gravado(s) no firmware de fábrica da TV Box. Sem o Modo Gerenciado ativado pelo técnico, o Android impede a remoção pelo controle, mas o alerta foi enviado ao suporte."
+                    "Aceleração concluída ($memorySummary) · $shieldText.\n\n" +
+                        "Atenção: detectamos ${report.systemDropperPackages.size} pacote(s) suspeito(s) gravado(s) no firmware de fábrica da TV Box. Sem o Modo Gerenciado ativado pelo técnico, o Android impede a remoção pelo controle, mas o alerta foi enviado ao suporte."
                 binding.tvCleanerNoticeBox.setTextColor(ContextCompat.getColor(context, R.color.amber_bright))
                 binding.tvCleanerNoticeBox.visibility = View.VISIBLE
             } else if (report.neutralizedFirmwareDroppers.isNotEmpty()) {
                 binding.tvCleanerNoticeBox.text =
-                    "✓ Proteção confirmada: ${report.neutralizedFirmwareDroppers.size} pacote(s) suspeito(s) de fábrica já estão bloqueados com segurança e não podem rodar."
+                    "Proteção confirmada: ${report.neutralizedFirmwareDroppers.size} pacote(s) suspeito(s) de fábrica bloqueado(s) com segurança. " +
+                        "$processesSummary ($memorySummary) · ${report.safeAppsPreserved} app(s) protegido(s) · $shieldText."
                 binding.tvCleanerNoticeBox.setTextColor(ContextCompat.getColor(context, R.color.emerald_bright))
                 binding.tvCleanerNoticeBox.visibility = View.VISIBLE
             } else {
-                binding.tvCleanerNoticeBox.visibility = View.GONE
+                val modeSuffix = if (report.isDeviceOwner) " · Modo Gerenciado blindado ativo." else "."
+                binding.tvCleanerNoticeBox.text =
+                    "Resumo Turbo: $processesSummary ($memorySummary) · ${report.safeAppsPreserved} app(s) escolhido(s) e do sistema protegido(s) · $shieldText$modeSuffix"
+                binding.tvCleanerNoticeBox.setTextColor(ContextCompat.getColor(context, R.color.emerald_bright))
+                binding.tvCleanerNoticeBox.visibility = View.VISIBLE
             }
 
             binding.btnCleanerPrimary.visibility = View.GONE
@@ -248,7 +296,7 @@ class DeviceCleanerDialog(
         }
         currentGuidedIndex++
         binding.tvCleanerStepLabel.text =
-            "Removendo $currentGuidedIndex de $totalGuidedInSession: ${next.label}…"
+            "Aperte OK na tela ($currentGuidedIndex de $totalGuidedInSession): ${next.label}"
         onLaunchGuidedUninstall(next.packageName)
     }
 

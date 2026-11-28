@@ -23,11 +23,14 @@ import com.newlauncher.smartvpn.player.SocketHttpNetworkProbe
 import com.newlauncher.smartvpn.policy.ProtectedAppsPolicy
 import com.newlauncher.tv.BuildConfig
 import com.newlauncher.tv.NewLauncherActivity
+import com.newlauncher.tv.NewLauncherDeviceAdminReceiver
 import com.newlauncher.tv.cleaner.CleanSummaryCache
+import com.newlauncher.tv.cleaner.DetectedThreat
 import com.newlauncher.tv.cleaner.DeviceCleanerEngine
 import com.newlauncher.tv.core.AvailableUpdate
 import com.newlauncher.tv.core.CommercialV3Bundle
 import com.newlauncher.tv.core.CommercialV3Parser
+import com.newlauncher.tv.core.CommonAppsResolver
 import com.newlauncher.tv.core.DirectSupportMessage
 import com.newlauncher.tv.core.LauncherLockState
 import com.newlauncher.tv.core.PredefinedRemoteCommand
@@ -82,17 +85,47 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         context = appContext,
         store = store,
         apiClient = apiClient,
-        authorizedTvPackagesProvider = {
-            buildSet {
-                val prof = _profileFlow.value
-                if (prof.tvAppPackage.isNotBlank()) add(prof.tvAppPackage.trim())
-                prof.licensedExtraApps.forEach { if (it.packageName.isNotBlank()) add(it.packageName.trim()) }
-                engine.snapshotFlow.value.vpnAllowedPackages.forEach { if (it.isNotBlank()) add(it.trim()) }
-            }
-        }
+        authorizedTvPackagesProvider = { collectAuthorizedAndChosenPackages() },
+        activeTvPackageProvider = { engine.snapshotFlow.value.activeTvPackage }
     )
 
     val cleanSummaryFlow: StateFlow<CleanSummaryCache> = cleanerEngine.summaryFlow
+
+    private val _pendingRealtimeThreatFlow = MutableStateFlow<DetectedThreat?>(null)
+    val pendingRealtimeThreatFlow: StateFlow<DetectedThreat?> = _pendingRealtimeThreatFlow.asStateFlow()
+
+    fun clearPendingRealtimeThreat(packageName: String? = null) {
+        val current = _pendingRealtimeThreatFlow.value ?: return
+        if (packageName.isNullOrBlank() || current.packageName == packageName.trim()) {
+            _pendingRealtimeThreatFlow.value = null
+        }
+    }
+
+    private fun collectAuthorizedAndChosenPackages(): Set<String> {
+        return buildSet {
+            val prof = _profileFlow.value
+            if (prof.tvAppPackage.isNotBlank()) add(prof.tvAppPackage.trim())
+            prof.licensedExtraApps.forEach { if (it.packageName.isNotBlank()) add(it.packageName.trim()) }
+            prof.commonApps.forEach { if (it.isNotBlank()) add(it.trim()) }
+            _commercialV3Flow.value.frontShortcuts.forEach { sc ->
+                if (!sc.enabled) return@forEach
+                if (sc.packageName.isNotBlank()) {
+                    add(sc.packageName.trim())
+                } else {
+                    val iconKey = sc.iconType.trim().uppercase()
+                    if (iconKey == "YOUTUBE") {
+                        addAll(CommonAppsResolver.YOUTUBE_CANDIDATES)
+                    } else {
+                        CommonAppsResolver.resolveShortcutPackage(sc, emptySet())?.let { add(it) }
+                    }
+                }
+            }
+            engine.snapshotFlow.value.vpnAllowedPackages.forEach { if (it.isNotBlank()) add(it.trim()) }
+            cleanerEngine.getCurrentPolicy().allowedFrontShortcutPackages.forEach {
+                if (it.isNotBlank()) add(it.trim())
+            }
+        }
+    }
 
     @Volatile
     var uiCommandCallbacks: UiCommandCallbacks? = null
@@ -104,6 +137,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         fun onLauncherLockChanged(lockState: LauncherLockState)
         fun onRebootLauncherRequested()
         fun onClearCachesRequested()
+        fun onRealtimeThreatDetected(threat: DetectedThreat, removedSilently: Boolean) {}
     }
 
     private val sessionCoordinator = object : VpnSessionCoordinator {
@@ -165,6 +199,27 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         }
     }
 
+    private val packageShieldReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            val pkg = intent.data?.schemeSpecificPart?.trim().orEmpty()
+            if (pkg.isEmpty() || pkg == appContext.packageName) return
+            when (action) {
+                Intent.ACTION_PACKAGE_ADDED -> {
+                    val isReplacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+                    if (isReplacing) return
+                    if (!cleanerEngine.getCurrentPolicy().realtimePackageShield) return
+                    ioExecutor.execute {
+                        runCatching { cleanerEngine.inspectNewlyInstalledPackage(pkg) }
+                    }
+                }
+                Intent.ACTION_PACKAGE_REMOVED, Intent.ACTION_PACKAGE_FULLY_REMOVED -> {
+                    clearPendingRealtimeThreat(pkg)
+                }
+            }
+        }
+    }
+
     val remoteCommandExecutor = RemoteCommandExecutor(
         expectedDeviceId = { store.getDeviceId() },
         hmacSecretProvider = { store.getCommandHmacSecret() },
@@ -177,10 +232,50 @@ class NewLauncherAppRuntime private constructor(context: Context) {
     )
 
     init {
+        cleanerEngine.realtimeThreatListener = { threat, removedSilently ->
+            if (removedSilently) {
+                clearPendingRealtimeThreat(threat.packageName)
+            } else {
+                _pendingRealtimeThreatFlow.value = threat
+            }
+            uiCommandCallbacks?.onRealtimeThreatDetected(threat, removedSilently)
+        }
         refreshDeviceCapabilities()
         restoreCachedBundleOffline()
         registerScreenStateReceiver()
+        registerPackageShieldReceiver()
         startSmartRouteWatchdog()
+        runStartupTurboMaintenanceAsync()
+    }
+
+    private fun runStartupTurboMaintenanceAsync() {
+        ioExecutor.execute {
+            if (NewLauncherDeviceAdminReceiver.isDeviceOwner(appContext)) {
+                runCatching { cleanerEngine.applyDeviceOwnerShield() }
+            }
+            if (cleanerEngine.getCurrentPolicy().autoBoostRamOnBoot) {
+                runCatching { cleanerEngine.quickBoostRamForTv(activeTvPackage = null) }
+            }
+        }
+    }
+
+    private fun registerPackageShieldReceiver() {
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_FULLY_REMOVED)
+                addDataScheme("package")
+            }
+            ContextCompat.registerReceiver(
+                appContext,
+                packageShieldReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        } catch (_: Throwable) {
+            // Ambiente de teste JVM sem contexto Android real
+        }
     }
 
     private fun registerScreenStateReceiver() {
@@ -202,14 +297,18 @@ class NewLauncherAppRuntime private constructor(context: Context) {
 
     /**
      * Chamado quando o usuário abre um app comercial de TV.
-     * Prioriza conexão direta; caso a 1ª sonda suspeite de falha de rota (`ROUTE_FAILURE_SUSPECTED`),
-     * agenda automaticamente a 2ª sonda de confirmação após 1.800ms para ativação seletiva em ~4s.
+     * - Executa Auto-Boost silencioso de RAM (< 150ms, em background) quando habilitado;
+     * - Prioriza conexão direta; caso a 1ª sonda suspeite de falha de rota (`ROUTE_FAILURE_SUSPECTED`),
+     *   agenda automaticamente a 2ª sonda de confirmação após 1.800ms para ativação seletiva em ~4s.
      */
     fun onTvAppLaunched(packageName: String) {
         isScreenOn = true
         startSmartRouteWatchdog()
         cancelPendingHysteresisConfirm()
         ioExecutor.execute {
+            if (cleanerEngine.getCurrentPolicy().autoBoostRamOnTvLaunch) {
+                runCatching { cleanerEngine.quickBoostRamForTv(activeTvPackage = packageName) }
+            }
             val initialState = engine.onTvAppOpened(packageName)
             if (initialState == SmartConnectionState.ROUTE_FAILURE_SUSPECTED) {
                 scheduleHysteresisConfirmation(packageName)

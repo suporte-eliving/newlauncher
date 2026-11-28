@@ -36,6 +36,7 @@ import com.newlauncher.smartvpn.policy.ProtectedAppsPolicy
 import com.newlauncher.smartvpn.tunnel.NewLauncherVpnService
 import com.newlauncher.tv.cleaner.CleanSummaryCache
 import com.newlauncher.tv.cleaner.CleanerHealthStatus
+import com.newlauncher.tv.cleaner.DetectedThreat
 import com.newlauncher.tv.cleaner.DeviceCleanerDialog
 import com.newlauncher.tv.core.AvailableUpdate
 import com.newlauncher.tv.core.BackAction
@@ -109,6 +110,8 @@ class NewLauncherActivity : AppCompatActivity() {
     private var installedApps: List<LaunchableApp> = emptyList()
     private var activeDialog: Dialog? = null
     private var activeCleanerSubtitleView: TextView? = null
+    private var pendingRealtimeUninstallPackage: String? = null
+    private var lastPromptedRealtimeThreatPackage: String? = null
     private var lastQrPayload: String? = null
     private var receiversRegistered = false
     private var networkCallbackRegistered = false
@@ -144,8 +147,12 @@ class NewLauncherActivity : AppCompatActivity() {
             val pkg = intent.data?.schemeSpecificPart
             if (!pkg.isNullOrBlank()) {
                 when (action) {
-                    Intent.ACTION_PACKAGE_REMOVED, Intent.ACTION_PACKAGE_FULLY_REMOVED ->
+                    Intent.ACTION_PACKAGE_REMOVED, Intent.ACTION_PACKAGE_FULLY_REMOVED -> {
                         runtime.engine.onPackageRemoved(pkg)
+                        if (lastPromptedRealtimeThreatPackage == pkg) {
+                            lastPromptedRealtimeThreatPackage = null
+                        }
+                    }
                     Intent.ACTION_PACKAGE_REPLACED ->
                         runtime.engine.onPackageReplaced(pkg)
                 }
@@ -255,6 +262,21 @@ class NewLauncherActivity : AppCompatActivity() {
                     imageLoader.clearDiskAndMemoryCache()
                 }
             }
+
+            override fun onRealtimeThreatDetected(threat: DetectedThreat, removedSilently: Boolean) {
+                runOnUiThread {
+                    if (removedSilently) {
+                        Toast.makeText(
+                            this@NewLauncherActivity,
+                            "Escudo NewLauncher bloqueou e removeu o app suspeito: ${threat.label}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        reloadAppsAndFrontRow()
+                    } else if (isCurrentlyVisible && !currentCommercialV3.launcherLock.locked) {
+                        showRealtimeThreatAlertDialog(threat)
+                    }
+                }
+            }
         }
         updateHeaderDateAndNetworkIcon()
         reloadAppsAndFrontRow()
@@ -269,6 +291,17 @@ class NewLauncherActivity : AppCompatActivity() {
         // Ao voltar para o Launcher, sinaliza ponto seguro para encerrar eventual VPN seletiva ociosa
         runtime.ioExecutor.execute {
             runtime.engine.onSafeTransitionPointReached()
+        }
+        val pendingThreat = runtime.pendingRealtimeThreatFlow.value
+        if (pendingThreat != null &&
+            !currentCommercialV3.launcherLock.locked &&
+            pendingThreat.packageName != lastPromptedRealtimeThreatPackage
+        ) {
+            if (runtime.appsRepo.isPackageInstalled(pendingThreat.packageName)) {
+                showRealtimeThreatAlertDialog(pendingThreat)
+            } else {
+                runtime.clearPendingRealtimeThreat(pendingThreat.packageName)
+            }
         }
     }
 
@@ -330,6 +363,19 @@ class NewLauncherActivity : AppCompatActivity() {
             }
         } else if (requestCode == REQ_GUIDED_UNINSTALL) {
             (activeDialog as? DeviceCleanerDialog)?.onGuidedUninstallStepFinished()
+            reloadAppsAndFrontRow()
+        } else if (requestCode == REQ_REALTIME_UNINSTALL) {
+            val targetPkg = pendingRealtimeUninstallPackage
+            pendingRealtimeUninstallPackage = null
+            if (!targetPkg.isNullOrBlank()) {
+                runtime.clearPendingRealtimeThreat(targetPkg)
+                runtime.ioExecutor.execute {
+                    runtime.cleanerEngine.finalizeAfterGuidedUninstall(
+                        initialRemovedCandidatePackages = listOf(targetPkg),
+                        triggeredBy = "USER_CLICK"
+                    )
+                }
+            }
             reloadAppsAndFrontRow()
         }
     }
@@ -1323,6 +1369,39 @@ class NewLauncherActivity : AppCompatActivity() {
         )
     }
 
+    private fun showRealtimeThreatAlertDialog(threat: DetectedThreat) {
+        if (isFinishing || isDestroyed) return
+        if (!runtime.appsRepo.isPackageInstalled(threat.packageName)) {
+            runtime.clearPendingRealtimeThreat(threat.packageName)
+            return
+        }
+        lastPromptedRealtimeThreatPackage = threat.packageName
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Alerta de Segurança — App Suspeito")
+            .setMessage(
+                "O Escudo em Tempo Real detectou um novo aplicativo suspeito instalado nesta TV Box:\n\n" +
+                    "${threat.label} (${threat.packageName})\n" +
+                    "Motivo: ${threat.reason}\n\n" +
+                    "O processo já foi encerrado para proteger sua TV Box. Aperte OK em \"Remover agora\" para apagar este app com segurança."
+            )
+            .setPositiveButton("Remover agora") { _, _ ->
+                pendingRealtimeUninstallPackage = threat.packageName
+                try {
+                    val uninstallIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:${threat.packageName}"))
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(uninstallIntent, REQ_REALTIME_UNINSTALL)
+                } catch (_: Exception) {
+                    pendingRealtimeUninstallPackage = null
+                    Toast.makeText(this, "Não foi possível abrir o desinstalador do sistema.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Depois") { _, _ ->
+                runtime.clearPendingRealtimeThreat(threat.packageName)
+            }
+            .create()
+        showDialog(dialog)
+    }
+
     private fun showDeviceCleanerDialog() {
         showDialog(
             DeviceCleanerDialog(
@@ -1432,6 +1511,7 @@ class NewLauncherActivity : AppCompatActivity() {
     companion object {
         private const val REQ_VPN_CONSENT = 9041
         private const val REQ_GUIDED_UNINSTALL = 9042
+        private const val REQ_REALTIME_UNINSTALL = 9043
         private const val HEARTBEAT_INTERVAL_MS = 60_000L
 
         @Volatile

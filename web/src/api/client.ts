@@ -214,6 +214,18 @@ export function normalizeThemeConfig(input: unknown): LauncherThemeConfig {
     show_pix_on_tv: typeof raw.show_pix_on_tv === 'boolean' ? raw.show_pix_on_tv : undefined,
     show_due_date_on_tv:
       typeof raw.show_due_date_on_tv === 'boolean' ? raw.show_due_date_on_tv : undefined,
+    cleaner_keep_standard_streaming:
+      typeof raw.cleaner_keep_standard_streaming === 'boolean'
+        ? raw.cleaner_keep_standard_streaming
+        : undefined,
+    cleaner_auto_boost_on_tv_launch:
+      typeof raw.cleaner_auto_boost_on_tv_launch === 'boolean'
+        ? raw.cleaner_auto_boost_on_tv_launch
+        : undefined,
+    cleaner_auto_boost_on_boot:
+      typeof raw.cleaner_auto_boost_on_boot === 'boolean'
+        ? raw.cleaner_auto_boost_on_boot
+        : undefined,
   };
 }
 
@@ -264,6 +276,18 @@ export function normalizeProfile(rawInput: unknown): LauncherProfile {
       typeof raw.show_due_date_on_tv === 'boolean'
         ? raw.show_due_date_on_tv
         : theme.show_due_date_on_tv,
+    cleaner_keep_standard_streaming:
+      typeof raw.cleaner_keep_standard_streaming === 'boolean'
+        ? raw.cleaner_keep_standard_streaming
+        : theme.cleaner_keep_standard_streaming,
+    cleaner_auto_boost_on_tv_launch:
+      typeof raw.cleaner_auto_boost_on_tv_launch === 'boolean'
+        ? raw.cleaner_auto_boost_on_tv_launch
+        : theme.cleaner_auto_boost_on_tv_launch,
+    cleaner_auto_boost_on_boot:
+      typeof raw.cleaner_auto_boost_on_boot === 'boolean'
+        ? raw.cleaner_auto_boost_on_boot
+        : theme.cleaner_auto_boost_on_boot,
     logo_url: resolveSignedUrl(raw.logo_url ?? raw.logo_signed_url),
     banner_image_url: resolveSignedUrl(raw.banner_image_url ?? raw.banner_signed_url),
     background_url: resolveSignedUrl(raw.background_url ?? raw.background_signed_url),

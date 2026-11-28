@@ -25,7 +25,8 @@ data class InstalledPackageInfo(
     val requestedPermissions: Set<String> = emptySet(),
     val isCurrentLauncher: Boolean = false,
     val isActiveIme: Boolean = false,
-    val isEnabled: Boolean = true
+    val isEnabled: Boolean = true,
+    val hasLauncherActivity: Boolean = true
 )
 
 data class DetectedThreat(
@@ -95,13 +96,25 @@ data class CleanerPolicyConfig(
     val safeClientWhitelistPackages: Set<String> = DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES,
     val knownRiskPackages: Set<String> = DEFAULT_KNOWN_RISK_PACKAGES,
     val knownRiskPrefixes: Set<String> = DEFAULT_KNOWN_RISK_PREFIXES,
-    val highRiskPermissions: Set<String> = DEFAULT_HIGH_RISK_PERMISSIONS
+    val highRiskPermissions: Set<String> = DEFAULT_HIGH_RISK_PERMISSIONS,
+    val keepStandardStreamingApps: Boolean = true,
+    val autoBoostRamOnTvLaunch: Boolean = true,
+    val autoBoostRamOnBoot: Boolean = true,
+    val detectHiddenIconlessApps: Boolean = true,
+    val realtimePackageShield: Boolean = true,
+    val allowedFrontShortcutPackages: Set<String> = emptySet()
 ) {
     fun toJsonString(): String {
         return JSONObject()
             .put("policy_version", policyVersion)
             .put("strict_safe_only_default", strictSafeOnlyDefault)
             .put("always_preserve_authorized_tv_app", alwaysPreserveAuthorizedTvApp)
+            .put("keep_standard_streaming_apps", keepStandardStreamingApps)
+            .put("auto_boost_ram_on_tv_launch", autoBoostRamOnTvLaunch)
+            .put("auto_boost_ram_on_boot", autoBoostRamOnBoot)
+            .put("detect_hidden_iconless_apps", detectHiddenIconlessApps)
+            .put("realtime_package_shield", realtimePackageShield)
+            .put("allowed_front_shortcut_packages", JSONArray(allowedFrontShortcutPackages.sorted()))
             .put("safe_whitelist_packages", JSONArray(safeClientWhitelistPackages.sorted()))
             .put("known_risk_packages", JSONArray(knownRiskPackages.sorted()))
             .put("known_risk_prefixes", JSONArray(knownRiskPrefixes.sorted()))
@@ -110,7 +123,7 @@ data class CleanerPolicyConfig(
     }
 
     companion object {
-        const val DEFAULT_POLICY_VERSION = "2.1.0"
+        const val DEFAULT_POLICY_VERSION = "4.1.0"
 
         /**
          * Whitelist absoluta anti-brick do firmware Android/TV Box + plataforma (19 pacotes).
@@ -140,7 +153,7 @@ data class CleanerPolicyConfig(
 
         /**
          * Whitelist padrão de aplicativos legítimos do cliente (20 pacotes).
-         * Nunca podem ser removidos pelo limpador.
+         * Preservados automaticamente quando `keepStandardStreamingApps = true`.
          */
         val DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES: Set<String> = setOf(
             "com.global.unitviptv",
@@ -166,15 +179,21 @@ data class CleanerPolicyConfig(
         )
 
         /**
-         * Pacotes conhecidos de malware, adware e droppers de TV Box (23 pacotes).
+         * Pacotes conhecidos de malware, adware, BadBox, Triada, Vo1d, proxy SDKs e droppers de TV Box (43 pacotes).
          */
         val DEFAULT_KNOWN_RISK_PACKAGES: Set<String> = setOf(
             "com.adups.fota",
+            "com.adups.fota.sysoper",
             "com.shzhtxcz.txbox",
             "com.shzhtxcz.txcz.test",
             "com.uv.droid.uota",
             "com.uv.droid.uotaback",
+            "com.redstone.ota",
+            "com.fw.upgrade",
+            "com.rockchip.update",
+            "com.softwinner.update",
             "com.estrongs.android.pop",
+            "com.es.file.explorer",
             "com.cleanmaster.mguard",
             "com.cleanmaster.security",
             "com.qihoo.security",
@@ -191,11 +210,25 @@ data class CleanerPolicyConfig(
             "com.baidu.appsearch",
             "com.kodi.adware.box",
             "com.mxq.adservice",
-            "com.box.hiddenminer"
+            "com.box.hiddenminer",
+            "com.honeygain.make.money",
+            "com.earnapp.android",
+            "com.peer2profit.app",
+            "com.packetstream.app",
+            "com.iproyal.pawns",
+            "com.repocket.app",
+            "com.traffmonetizer.app",
+            "com.badbox.proxy",
+            "com.vo1d.service",
+            "com.xunlei.downloadprovider",
+            "com.appshare.market",
+            "com.droid.box.booster",
+            "com.super.cleaner.tv",
+            "com.ram.booster.pro"
         )
 
         /**
-         * Prefixos de pacotes maliciosos / adware conhecidos (10 prefixos).
+         * Prefixos de pacotes maliciosos / adware / proxy SDKs conhecidos (22 prefixos).
          */
         val DEFAULT_KNOWN_RISK_PREFIXES: Set<String> = setOf(
             "com.shzhtxcz.",
@@ -207,7 +240,19 @@ data class CleanerPolicyConfig(
             "com.dianxinos.",
             "com.apusapps.",
             "com.mobogenie.",
-            "com.cleanmaster."
+            "com.cleanmaster.",
+            "com.redstone.",
+            "com.honeygain.",
+            "com.earnapp.",
+            "com.peer2profit.",
+            "com.packetstream.",
+            "com.iproyal.",
+            "com.repocket.",
+            "com.traffmonetizer.",
+            "com.xunlei.",
+            "com.appshare.",
+            "com.badbox.",
+            "com.vo1d."
         )
 
         /**
@@ -242,17 +287,21 @@ data class CleanerPolicyConfig(
                 return found
             }
 
+            val keepStandardStreaming = obj.optBoolean("keep_standard_streaming_apps", true)
+
             return CleanerPolicyConfig(
                 policyVersion = obj.optString("policy_version", DEFAULT_POLICY_VERSION)
                     .trim().ifEmpty { DEFAULT_POLICY_VERSION },
                 strictSafeOnlyDefault = obj.optBoolean("strict_safe_only_default", true),
                 alwaysPreserveAuthorizedTvApp = obj.optBoolean("always_preserve_authorized_tv_app", true),
-                // Sempre faz união com a whitelist segura padrão para evitar que config remota esvazie a proteção
+                // Quando keep_standard_streaming_apps = true, faz união com a whitelist segura padrão
+                // para evitar que config remota esvazie a proteção; quando false (Modo Fábrica Enxuto),
+                // não injeta Netflix/Spotify automaticamente.
                 safeClientWhitelistPackages = readSet(
                     "safe_whitelist_packages",
                     "safe_client_whitelist_packages",
-                    defaults = DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES,
-                    unionWithDefaults = true
+                    defaults = if (keepStandardStreaming) DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES else emptySet(),
+                    unionWithDefaults = keepStandardStreaming
                 ),
                 knownRiskPackages = readSet(
                     "known_risk_packages",
@@ -269,6 +318,16 @@ data class CleanerPolicyConfig(
                     "high_risk_permissions",
                     defaults = DEFAULT_HIGH_RISK_PERMISSIONS,
                     unionWithDefaults = true
+                ),
+                keepStandardStreamingApps = keepStandardStreaming,
+                autoBoostRamOnTvLaunch = obj.optBoolean("auto_boost_ram_on_tv_launch", true),
+                autoBoostRamOnBoot = obj.optBoolean("auto_boost_ram_on_boot", true),
+                detectHiddenIconlessApps = obj.optBoolean("detect_hidden_iconless_apps", true),
+                realtimePackageShield = obj.optBoolean("realtime_package_shield", true),
+                allowedFrontShortcutPackages = readSet(
+                    "allowed_front_shortcut_packages",
+                    defaults = emptySet(),
+                    unionWithDefaults = false
                 )
             )
         }
@@ -285,10 +344,13 @@ data class CleanerPolicyConfig(
 }
 
 /**
- * Motor puro de classificação e proteção anti-brick do Limpar TV.
+ * Motor puro de classificação e proteção anti-brick do Limpar TV Turbo v4.1.
  * 100% determinístico e testável via JUnit sem dependências de Android.
  */
 object DeviceCleanerPolicy {
+
+    const val HIDDEN_ICONLESS_REASON =
+        "App oculto sem ícone na tela (comportamento típico de adware/vírus em segundo plano)"
 
     fun matchesKnownRisk(packageName: String, policy: CleanerPolicyConfig = CleanerPolicyConfig()): Boolean {
         val pkg = packageName.trim()
@@ -299,8 +361,12 @@ object DeviceCleanerPolicy {
     }
 
     /**
-     * Verifica se um pacote pertence à whitelist inviolável (anti-brick, TV autorizada,
-     * streaming legítimo, launcher atual, teclado ativo ou app de sistema legítimo).
+     * Verifica se um pacote pertence à whitelist inviolável:
+     * - Em Modo Fábrica Enxuto (`keepStandardStreamingApps = false`): preserva exclusivamente
+     *   anti-brick, launcher atual, teclado ativo, TV autorizada, `allowedFrontShortcutPackages`
+     *   e apps de sistema legítimos (não droppers).
+     * - Em Modo Padrão (`keepStandardStreamingApps = true`): preserva também streamings oficiais
+     *   (`DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES` e `safeClientWhitelistPackages`).
      */
     fun isProtectedPackage(
         packageName: String,
@@ -315,12 +381,41 @@ object DeviceCleanerPolicy {
         if (CleanerPolicyConfig.FIRMWARE_PROTECTED_ANTI_BRICK_PACKAGES.contains(pkg)) return true
         if (isCurrentLauncher || isActiveIme) return true
         if (policy.alwaysPreserveAuthorizedTvApp && authorizedTvPackages.any { it.trim() == pkg }) return true
-        if (CleanerPolicyConfig.DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES.contains(pkg)) return true
-        if (policy.safeClientWhitelistPackages.contains(pkg)) return true
+        if (policy.allowedFrontShortcutPackages.any { it.trim() == pkg }) return true
+
+        if (policy.keepStandardStreamingApps) {
+            if (CleanerPolicyConfig.DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES.contains(pkg)) return true
+            if (policy.safeClientWhitelistPackages.any { it.trim() == pkg }) return true
+        }
 
         // Apps de sistema legítimos que NÃO sejam droppers conhecidos são intocáveis
         if (isSystemApp && !matchesKnownRisk(pkg, policy)) return true
         return false
+    }
+
+    /**
+     * Decide se o processo em segundo plano de um pacote pode ser encerrado (`killBackgroundProcesses`)
+     * para liberar RAM sem risco de brick nem interrupção do app de TV atual.
+     *
+     * Nunca encerra: núcleo Android anti-brick, próprio NewLauncher, launcher atual, teclado ativo,
+     * app de TV ativo no momento, apps desabilitados ou serviços legítimos do sistema.
+     * Encerra: todos os apps de terceiros de usuário ociosos (inclusive streamings em background)
+     * e qualquer pacote de risco conhecido.
+     */
+    fun isBackgroundProcessKillable(
+        info: InstalledPackageInfo,
+        activeTvPackage: String? = null,
+        selfPackageName: String = "com.newlauncher.tv",
+        policy: CleanerPolicyConfig = CleanerPolicyConfig()
+    ): Boolean {
+        val pkg = info.packageName.trim()
+        if (pkg.isEmpty() || !info.isEnabled) return false
+        if (pkg == selfPackageName.trim()) return false
+        if (CleanerPolicyConfig.FIRMWARE_PROTECTED_ANTI_BRICK_PACKAGES.contains(pkg)) return false
+        if (info.isCurrentLauncher || info.isActiveIme) return false
+        if (!activeTvPackage.isNullOrBlank() && pkg == activeTvPackage.trim()) return false
+        if (info.isSystemApp && !matchesKnownRisk(pkg, policy)) return false
+        return true
     }
 
     /**
@@ -368,14 +463,20 @@ object DeviceCleanerPolicy {
         val pkg = info.packageName.trim()
         if (pkg.isEmpty()) return null
 
-        // Precedência absoluta: whitelist anti-brick + TV autorizada + streaming seguro + launcher/teclado
+        // Precedência absoluta: whitelist anti-brick + launcher/teclado + TV autorizada + atalhos escolhidos
+        // (+ streamings padrão quando keepStandardStreamingApps = true)
         val unconditionallySafe =
             CleanerPolicyConfig.FIRMWARE_PROTECTED_ANTI_BRICK_PACKAGES.contains(pkg) ||
                 info.isCurrentLauncher ||
                 info.isActiveIme ||
                 (policy.alwaysPreserveAuthorizedTvApp && authorizedTvPackages.any { it.trim() == pkg }) ||
-                CleanerPolicyConfig.DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES.contains(pkg) ||
-                policy.safeClientWhitelistPackages.contains(pkg)
+                policy.allowedFrontShortcutPackages.any { it.trim() == pkg } ||
+                (
+                    policy.keepStandardStreamingApps && (
+                        CleanerPolicyConfig.DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES.contains(pkg) ||
+                            policy.safeClientWhitelistPackages.any { it.trim() == pkg }
+                        )
+                    )
 
         if (unconditionallySafe) return null
 
@@ -409,6 +510,26 @@ object DeviceCleanerPolicy {
 
         // Apps de sistema legítimos (não droppers) são sempre preservados
         if (info.isSystemApp) return null
+
+        // Heurística de Vírus Oculto (sem ícone no launcher)
+        if (!info.hasLauncherActivity && policy.detectHiddenIconlessApps) {
+            val requestsBoot = info.requestedPermissions.any {
+                it.equals("android.permission.RECEIVE_BOOT_COMPLETED", ignoreCase = true) ||
+                    it.endsWith(".BOOT_COMPLETED", ignoreCase = true)
+            }
+            val bootBonus = if (requestsBoot) 5 else 0
+            val permBonus = dangerousPerms.size * 3
+            val hiddenScore = (85 + bootBonus + permBonus).coerceAtMost(99)
+            return DetectedThreat(
+                packageName = pkg,
+                label = info.label.ifBlank { pkg },
+                category = ThreatCategory.UNTRUSTED_THIRD_PARTY,
+                riskScore = hiddenScore,
+                dangerousPermissions = dangerousPerms,
+                isSystemApp = false,
+                reason = HIDDEN_ICONLESS_REASON
+            )
+        }
 
         // Aplicativo terceiro de usuário fora da whitelist
         if (!policy.strictSafeOnlyDefault && dangerousPerms.isEmpty()) {

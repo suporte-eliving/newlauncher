@@ -718,11 +718,12 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     const authorizedDeviceTvPackages: string[] = [];
     if (deviceRow?.tv_app_package) authorizedDeviceTvPackages.push(deviceRow.tv_app_package);
     if (vpnPolicyRow?.package_name) authorizedDeviceTvPackages.push(vpnPolicyRow.package_name);
+    if (typeof launcherProfile?.tv_app_package === 'string' && launcherProfile.tv_app_package.trim()) {
+      authorizedDeviceTvPackages.push(launcherProfile.tv_app_package.trim());
+    }
     for (const r of assignedAppRows) {
       if (r.package_name) authorizedDeviceTvPackages.push(r.package_name);
     }
-
-    const cleanerPolicy = buildDeviceCleanerPolicyPayload(app.policy, authorizedDeviceTvPackages);
 
     // [v3.0] Carrega cliente, tenant PIX config e perfil White Label para montar
     // customer_billing, pix_payment, carousel_slides, front_shortcuts, launcher_lock e direct_message
@@ -831,6 +832,49 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     };
 
     const frontShortcuts = resolveFrontShortcutsForDevice(themeObj.front_shortcuts);
+
+    // [v4.1 Limpar TV Turbo] Coleta preferências do revendedor + pacotes escolhidos na tela inicial (front_shortcuts + common_apps)
+    const allowedFrontShortcutPackages: string[] = [];
+    for (const shortcut of frontShortcuts) {
+      const pkg = shortcut.package_name.trim();
+      if (
+        pkg &&
+        !pkg.toLowerCase().startsWith('internal://') &&
+        !pkg.toLowerCase().startsWith('internal:')
+      ) {
+        allowedFrontShortcutPackages.push(pkg);
+      }
+    }
+    if (Array.isArray(launcherProfile?.common_apps)) {
+      for (const rawPkg of launcherProfile.common_apps) {
+        if (typeof rawPkg === 'string') {
+          const pkg = rawPkg.trim();
+          if (
+            pkg &&
+            !pkg.toLowerCase().startsWith('internal://') &&
+            !pkg.toLowerCase().startsWith('internal:')
+          ) {
+            allowedFrontShortcutPackages.push(pkg);
+          }
+        }
+      }
+    }
+
+    const cleanerPolicy = buildDeviceCleanerPolicyPayload(app.policy, authorizedDeviceTvPackages, {
+      keep_standard_streaming_apps:
+        themeObj.cleaner_keep_standard_streaming !== undefined
+          ? asBool(themeObj.cleaner_keep_standard_streaming)
+          : undefined,
+      auto_boost_ram_on_tv_launch:
+        themeObj.cleaner_auto_boost_on_tv_launch !== undefined
+          ? asBool(themeObj.cleaner_auto_boost_on_tv_launch)
+          : undefined,
+      auto_boost_ram_on_boot:
+        themeObj.cleaner_auto_boost_on_boot !== undefined
+          ? asBool(themeObj.cleaner_auto_boost_on_boot)
+          : undefined,
+      allowed_front_shortcut_packages: allowedFrontShortcutPackages,
+    });
 
     const launcherLock = {
       locked: asBool(deviceRow?.launcher_locked),

@@ -13,6 +13,7 @@ import {
   Trash2,
   Tv,
   Upload,
+  Zap,
 } from 'lucide-react';
 import {
   apiClient,
@@ -157,6 +158,11 @@ export const PartnerWhiteLabelPage: React.FC = () => {
   const [announcement, setAnnouncement] = useState('');
   const [showCommonApps, setShowCommonApps] = useState(true);
 
+  // Limpar TV Turbo v4.1 (Zero-Root & Anti-Vírus)
+  const [cleanerKeepStandardStreaming, setCleanerKeepStandardStreaming] = useState(true);
+  const [cleanerAutoBoostOnTvLaunch, setCleanerAutoBoostOnTvLaunch] = useState(true);
+  const [cleanerAutoBoostOnBoot, setCleanerAutoBoostOnBoot] = useState(true);
+
   // Apps da Frente clicáveis + Carrossel de 1 a 5 slides (já semi-preenchido com 3 slides!)
   const [frontShortcuts, setFrontShortcuts] = useState<FrontShortcutItem[]>(() => [
     ...DEFAULT_FRONT_SHORTCUTS,
@@ -208,6 +214,21 @@ export const PartnerWhiteLabelPage: React.FC = () => {
       p.show_pix_on_tv !== undefined ? p.show_pix_on_tv : theme.show_pix_on_tv !== false;
     setShowPixOnTv(pixOn);
     setShowCommonApps(p.show_common_apps_section !== false);
+    setCleanerKeepStandardStreaming(
+      p.cleaner_keep_standard_streaming !== undefined
+        ? p.cleaner_keep_standard_streaming
+        : theme.cleaner_keep_standard_streaming !== false,
+    );
+    setCleanerAutoBoostOnTvLaunch(
+      p.cleaner_auto_boost_on_tv_launch !== undefined
+        ? p.cleaner_auto_boost_on_tv_launch
+        : theme.cleaner_auto_boost_on_tv_launch !== false,
+    );
+    setCleanerAutoBoostOnBoot(
+      p.cleaner_auto_boost_on_boot !== undefined
+        ? p.cleaner_auto_boost_on_boot
+        : theme.cleaner_auto_boost_on_boot !== false,
+    );
     setPrimaryColor(theme.primaryColor || theme.primary || '#0C5CAB');
     setAccentColor(theme.accentColor || theme.accent || '#10b981');
     setBackgroundColor(theme.backgroundColor || theme.background || '#09090b');
@@ -423,6 +444,9 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     support_whatsapp: supportWhatsapp,
     show_pix_on_tv: showPixOnTv,
     show_due_date_on_tv: showDueDateOnTv,
+    cleaner_keep_standard_streaming: cleanerKeepStandardStreaming,
+    cleaner_auto_boost_on_tv_launch: cleanerAutoBoostOnTvLaunch,
+    cleaner_auto_boost_on_boot: cleanerAutoBoostOnBoot,
   };
 
   const layoutPayload: LauncherLayoutConfig = {
@@ -448,6 +472,9 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     support_whatsapp: supportWhatsapp,
     show_pix_on_tv: showPixOnTv,
     show_due_date_on_tv: showDueDateOnTv,
+    cleaner_keep_standard_streaming: cleanerKeepStandardStreaming,
+    cleaner_auto_boost_on_tv_launch: cleanerAutoBoostOnTvLaunch,
+    cleaner_auto_boost_on_boot: cleanerAutoBoostOnBoot,
     banner_title: bannerTitle,
     banner_subtitle: bannerSubtitle,
     support_contact: supportWhatsapp,
@@ -512,6 +539,9 @@ export const PartnerWhiteLabelPage: React.FC = () => {
       support_whatsapp: supportWhatsapp,
       show_pix_on_tv: showPixOnTv,
       show_due_date_on_tv: showDueDateOnTv,
+      cleaner_keep_standard_streaming: cleanerKeepStandardStreaming,
+      cleaner_auto_boost_on_tv_launch: cleanerAutoBoostOnTvLaunch,
+      cleaner_auto_boost_on_boot: cleanerAutoBoostOnBoot,
     };
 
     try {
@@ -905,12 +935,198 @@ export const PartnerWhiteLabelPage: React.FC = () => {
             </div>
           </section>
 
-          {/* 3. Carrossel do Banner Lateral (1 a 5 slides) */}
+          {/* 3. Limpar TV Turbo & Velocidade da TV Box (Sem Root / Sem ADB) */}
+          <section
+            data-testid="cleaner-turbo-section"
+            style={{
+              borderTop: '1px solid var(--nl-border)',
+              paddingTop: 14,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div className="nl-between">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Zap size={16} aria-hidden="true" style={{ color: 'var(--nl-success)', flexShrink: 0 }} />
+                <h3 style={{ margin: 0, fontSize: 15 }}>
+                  3. Limpar TV Turbo &amp; Velocidade da TV Box (Sem Root / Sem ADB)
+                </h3>
+              </div>
+              <StatusBadge tone="success">100% Gratuito</StatusBadge>
+            </div>
+            <p className="nl-helper" style={{ margin: 0 }}>
+              Define o que o botão Limpar TV preserva na TV Box do cliente (sempre respeitando o seu app de TV principal e os atalhos marcados acima) e ativa aceleração automática de RAM.
+            </p>
+
+            <fieldset
+              style={{
+                border: 'none',
+                margin: 0,
+                padding: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <legend className="nl-label" style={{ marginBottom: 4 }}>
+                Modo de limpeza de aplicativos
+              </legend>
+
+              <label
+                htmlFor="wl-cleaner-mode-safe"
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  cursor: 'pointer',
+                  border: cleanerKeepStandardStreaming
+                    ? '1px solid var(--nl-primary-ring)'
+                    : '1px solid var(--nl-border)',
+                  background: cleanerKeepStandardStreaming
+                    ? 'var(--nl-primary-soft)'
+                    : 'rgba(255, 255, 255, 0.02)',
+                }}
+              >
+                <input
+                  id="wl-cleaner-mode-safe"
+                  name="cleaner_mode"
+                  type="radio"
+                  checked={cleanerKeepStandardStreaming}
+                  onChange={() => setCleanerKeepStandardStreaming(true)}
+                  style={{ marginTop: 3, flexShrink: 0 }}
+                />
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
+                    Modo Padrão Seguro
+                  </strong>
+                  <span className="nl-helper">
+                    Mantém sua TV + apps escolhidos na frente + YouTube, Netflix e streamings oficiais, removendo vírus e apps suspeitos.
+                  </span>
+                </span>
+              </label>
+
+              <label
+                htmlFor="wl-cleaner-mode-lean"
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  cursor: 'pointer',
+                  border: !cleanerKeepStandardStreaming
+                    ? '1px solid var(--nl-primary-ring)'
+                    : '1px solid var(--nl-border)',
+                  background: !cleanerKeepStandardStreaming
+                    ? 'var(--nl-primary-soft)'
+                    : 'rgba(255, 255, 255, 0.02)',
+                }}
+              >
+                <input
+                  id="wl-cleaner-mode-lean"
+                  name="cleaner_mode"
+                  type="radio"
+                  checked={!cleanerKeepStandardStreaming}
+                  onChange={() => setCleanerKeepStandardStreaming(false)}
+                  style={{ marginTop: 3, flexShrink: 0 }}
+                />
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
+                    Modo Fábrica Enxuto (Somente Apps Escolhidos)
+                  </strong>
+                  <span className="nl-helper">
+                    Remove tudo o que não for sistema Android, seu app de TV principal ou os atalhos que você marcou acima.
+                  </span>
+                </span>
+              </label>
+            </fieldset>
+
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                padding: '10px 12px',
+                borderRadius: 10,
+                border: '1px solid var(--nl-border)',
+                background: 'rgba(255, 255, 255, 0.02)',
+              }}
+            >
+              <label
+                htmlFor="wl-cleaner-boost-tv"
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  id="wl-cleaner-boost-tv"
+                  type="checkbox"
+                  checked={cleanerAutoBoostOnTvLaunch}
+                  onChange={(e) => setCleanerAutoBoostOnTvLaunch(e.target.checked)}
+                  style={{ marginTop: 3, flexShrink: 0 }}
+                />
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
+                    Acelerar RAM automaticamente antes de abrir a TV
+                  </strong>
+                  <span className="nl-helper">
+                    Encerra processos ociosos em segundo plano em &lt; 150ms sem exigir nenhum clique do cliente.
+                  </span>
+                </span>
+              </label>
+
+              <label
+                htmlFor="wl-cleaner-boost-boot"
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                  cursor: 'pointer',
+                  borderTop: '1px solid var(--nl-border)',
+                  paddingTop: 8,
+                }}
+              >
+                <input
+                  id="wl-cleaner-boost-boot"
+                  type="checkbox"
+                  checked={cleanerAutoBoostOnBoot}
+                  onChange={(e) => setCleanerAutoBoostOnBoot(e.target.checked)}
+                  style={{ marginTop: 3, flexShrink: 0 }}
+                />
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
+                    Otimizar TV Box automaticamente ao ligar
+                  </strong>
+                  <span className="nl-helper">
+                    Libera memória e encerra tarefas secundárias silenciosamente assim que a TV Box inicia.
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            <div
+              className="nl-banner nl-banner-info"
+              style={{ margin: 0, padding: '9px 12px', fontSize: 12.5 }}
+            >
+              <ShieldCheck size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>
+                Ajustes do Limpar TV são 100% gratuitos (não consomem cota de imagem nem crédito de alteração).
+              </span>
+            </div>
+          </section>
+
+          {/* 4. Carrossel do Banner Lateral (1 a 5 slides) */}
           <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 14 }}>
             <div className="nl-between" style={{ marginBottom: 10 }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: 15 }}>
-                  3. Carrossel Lateral da TV ({carouselSlides.length}/5 slides)
+                  4. Carrossel Lateral da TV ({carouselSlides.length}/5 slides)
                 </h3>
                 <p className="nl-helper" style={{ margin: '2px 0 0' }}>
                   Alterna automaticamente na TV entre atendimento WhatsApp, pagamento PIX e seus avisos.
@@ -1041,9 +1257,9 @@ export const PartnerWhiteLabelPage: React.FC = () => {
             </div>
           </section>
 
-          {/* 4. Uploads, Cores e Layout */}
+          {/* 5. Uploads, Cores e Layout */}
           <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <h3 style={{ margin: 0, fontSize: 15 }}>4. Imagens, Cores e Layout (Opcional)</h3>
+            <h3 style={{ margin: 0, fontSize: 15 }}>5. Imagens, Cores e Layout (Opcional)</h3>
 
             <div className="nl-grid-3">
               <div className="nl-field">

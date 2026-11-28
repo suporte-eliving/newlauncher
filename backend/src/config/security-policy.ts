@@ -5,8 +5,45 @@ export interface OnDeviceCleanerPolicy {
   policy_version: string;
   strict_safe_only_default: boolean;
   always_preserve_authorized_tv_app: boolean;
+  keep_standard_streaming_apps: boolean;
+  auto_boost_ram_on_tv_launch: boolean;
+  auto_boost_ram_on_boot: boolean;
+  detect_hidden_iconless_apps: boolean;
+  realtime_package_shield: boolean;
+  allowed_front_shortcut_packages: string[];
   safe_client_whitelist_packages: string[];
   known_malware_and_risk_packages: string[];
+  known_risk_prefixes: string[];
+  high_risk_permissions: string[];
+}
+
+export interface DeviceCleanerPolicyOptions {
+  keep_standard_streaming_apps?: boolean;
+  auto_boost_ram_on_tv_launch?: boolean;
+  auto_boost_ram_on_boot?: boolean;
+  detect_hidden_iconless_apps?: boolean;
+  realtime_package_shield?: boolean;
+  allowed_front_shortcut_packages?: string[];
+  keepStandardStreamingApps?: boolean;
+  autoBoostRamOnTvLaunch?: boolean;
+  autoBoostRamOnBoot?: boolean;
+  detectHiddenIconlessApps?: boolean;
+  realtimePackageShield?: boolean;
+  allowedFrontShortcutPackages?: string[];
+}
+
+export interface DeviceCleanerPolicyPayload {
+  policy_version: string;
+  strict_safe_only_default: boolean;
+  always_preserve_authorized_tv_app: boolean;
+  keep_standard_streaming_apps: boolean;
+  auto_boost_ram_on_tv_launch: boolean;
+  auto_boost_ram_on_boot: boolean;
+  detect_hidden_iconless_apps: boolean;
+  realtime_package_shield: boolean;
+  allowed_front_shortcut_packages: string[];
+  safe_whitelist_packages: string[];
+  known_risk_packages: string[];
   known_risk_prefixes: string[];
   high_risk_permissions: string[];
 }
@@ -77,9 +114,15 @@ export const FIRMWARE_PROTECTED_ANTI_BRICK_PACKAGES: readonly string[] = [
 export const ON_DEVICE_CLEANER_POLICY: OnDeviceCleanerPolicy & {
   firmware_protected_anti_brick_packages: string[];
 } = {
-  policy_version: '2.2.0',
+  policy_version: '4.1.0',
   strict_safe_only_default: true,
   always_preserve_authorized_tv_app: true,
+  keep_standard_streaming_apps: true,
+  auto_boost_ram_on_tv_launch: true,
+  auto_boost_ram_on_boot: true,
+  detect_hidden_iconless_apps: true,
+  realtime_package_shield: true,
+  allowed_front_shortcut_packages: [],
   safe_client_whitelist_packages: [
     'com.global.unitviptv',
     'com.google.android.youtube.tv',
@@ -104,6 +147,7 @@ export const ON_DEVICE_CLEANER_POLICY: OnDeviceCleanerPolicy & {
   ],
   known_malware_and_risk_packages: [
     'com.adups.fota',
+    'com.adups.fota.sysoper',
     'com.shzhtxcz.txbox',
     'com.shzhtxcz.txcz.test',
     'com.uv.droid.uota',
@@ -126,6 +170,25 @@ export const ON_DEVICE_CLEANER_POLICY: OnDeviceCleanerPolicy & {
     'com.kodi.adware.box',
     'com.mxq.adservice',
     'com.box.hiddenminer',
+    'com.redstone.ota',
+    'com.fw.upgrade',
+    'com.rockchip.update',
+    'com.softwinner.update',
+    'com.honeygain.make.money',
+    'com.earnapp.android',
+    'com.peer2profit.app',
+    'com.packetstream.app',
+    'com.iproyal.pawns',
+    'com.repocket.app',
+    'com.traffmonetizer.app',
+    'com.badbox.proxy',
+    'com.vo1d.service',
+    'com.es.file.explorer',
+    'com.xunlei.downloadprovider',
+    'com.appshare.market',
+    'com.droid.box.booster',
+    'com.super.cleaner.tv',
+    'com.ram.booster.pro',
   ],
   known_risk_prefixes: [
     'com.shzhtxcz.',
@@ -138,6 +201,18 @@ export const ON_DEVICE_CLEANER_POLICY: OnDeviceCleanerPolicy & {
     'com.apusapps.',
     'com.mobogenie.',
     'com.cleanmaster.',
+    'com.redstone.',
+    'com.honeygain.',
+    'com.earnapp.',
+    'com.peer2profit.',
+    'com.packetstream.',
+    'com.iproyal.',
+    'com.repocket.',
+    'com.traffmonetizer.',
+    'com.xunlei.',
+    'com.appshare.',
+    'com.badbox.',
+    'com.vo1d.',
   ],
   high_risk_permissions: [
     'android.permission.SYSTEM_ALERT_WINDOW',
@@ -240,12 +315,37 @@ const FALLBACK_POLICY: SecurityPolicyDocument = {
     policy_version: ON_DEVICE_CLEANER_POLICY.policy_version,
     strict_safe_only_default: ON_DEVICE_CLEANER_POLICY.strict_safe_only_default,
     always_preserve_authorized_tv_app: ON_DEVICE_CLEANER_POLICY.always_preserve_authorized_tv_app,
+    keep_standard_streaming_apps: ON_DEVICE_CLEANER_POLICY.keep_standard_streaming_apps,
+    auto_boost_ram_on_tv_launch: ON_DEVICE_CLEANER_POLICY.auto_boost_ram_on_tv_launch,
+    auto_boost_ram_on_boot: ON_DEVICE_CLEANER_POLICY.auto_boost_ram_on_boot,
+    detect_hidden_iconless_apps: ON_DEVICE_CLEANER_POLICY.detect_hidden_iconless_apps,
+    realtime_package_shield: ON_DEVICE_CLEANER_POLICY.realtime_package_shield,
+    allowed_front_shortcut_packages: [...ON_DEVICE_CLEANER_POLICY.allowed_front_shortcut_packages],
     safe_client_whitelist_packages: [...ON_DEVICE_CLEANER_POLICY.safe_client_whitelist_packages],
     known_malware_and_risk_packages: [...ON_DEVICE_CLEANER_POLICY.known_malware_and_risk_packages],
     known_risk_prefixes: [...ON_DEVICE_CLEANER_POLICY.known_risk_prefixes],
     high_risk_permissions: [...ON_DEVICE_CLEANER_POLICY.high_risk_permissions],
   },
 };
+
+const PLATFORM_SELF_PROTECTED_PACKAGES = [
+  'com.newlauncher.tv',
+  'com.tvguard.launcher',
+  'com.tvguard.vpn',
+] as const;
+
+function sanitizeExternalPackageList(packages: Iterable<string>): string[] {
+  const unique = new Set<string>();
+  for (const rawPkg of packages) {
+    if (typeof rawPkg !== 'string') continue;
+    const clean = rawPkg.trim();
+    if (!clean) continue;
+    const low = clean.toLowerCase();
+    if (low.startsWith('internal://') || low.startsWith('internal:')) continue;
+    unique.add(clean);
+  }
+  return Array.from(unique);
+}
 
 export function loadSecurityPolicy(contractsDir: string): SecurityPolicyDocument {
   const filePath = path.join(contractsDir, 'security-policy.json');
@@ -255,7 +355,12 @@ export function loadSecurityPolicy(contractsDir: string): SecurityPolicyDocument
       return {
         ...FALLBACK_POLICY,
         ...parsed,
-        on_device_cleaner_policy: parsed.on_device_cleaner_policy ?? FALLBACK_POLICY.on_device_cleaner_policy,
+        on_device_cleaner_policy: parsed.on_device_cleaner_policy
+          ? {
+              ...FALLBACK_POLICY.on_device_cleaner_policy!,
+              ...parsed.on_device_cleaner_policy,
+            }
+          : FALLBACK_POLICY.on_device_cleaner_policy,
       };
     }
   } catch {
@@ -267,27 +372,65 @@ export function loadSecurityPolicy(contractsDir: string): SecurityPolicyDocument
 export function buildDeviceCleanerPolicyPayload(
   policy: SecurityPolicyDocument,
   authorizedDeviceTvPackages: string[] = [],
-): {
-  policy_version: string;
-  strict_safe_only_default: boolean;
-  always_preserve_authorized_tv_app: boolean;
-  safe_whitelist_packages: string[];
-  known_risk_packages: string[];
-  known_risk_prefixes: string[];
-  high_risk_permissions: string[];
-} {
+  options: DeviceCleanerPolicyOptions = {},
+): DeviceCleanerPolicyPayload {
   const base = policy.on_device_cleaner_policy ?? ON_DEVICE_CLEANER_POLICY;
   const antiBrick =
     policy.firmware_protected_anti_brick_packages?.length > 0
       ? policy.firmware_protected_anti_brick_packages
       : ON_DEVICE_CLEANER_POLICY.firmware_protected_anti_brick_packages;
 
+  const keepStandardStreamingApps =
+    options.keep_standard_streaming_apps ??
+    options.keepStandardStreamingApps ??
+    base.keep_standard_streaming_apps ??
+    true;
+  const autoBoostRamOnTvLaunch =
+    options.auto_boost_ram_on_tv_launch ??
+    options.autoBoostRamOnTvLaunch ??
+    base.auto_boost_ram_on_tv_launch ??
+    true;
+  const autoBoostRamOnBoot =
+    options.auto_boost_ram_on_boot ??
+    options.autoBoostRamOnBoot ??
+    base.auto_boost_ram_on_boot ??
+    true;
+  const detectHiddenIconlessApps =
+    options.detect_hidden_iconless_apps ??
+    options.detectHiddenIconlessApps ??
+    base.detect_hidden_iconless_apps ??
+    true;
+  const realtimePackageShield =
+    options.realtime_package_shield ??
+    options.realtimePackageShield ??
+    base.realtime_package_shield ??
+    true;
+
+  const allowedFrontShortcutPackages = sanitizeExternalPackageList([
+    ...(base.allowed_front_shortcut_packages ?? []),
+    ...(options.allowed_front_shortcut_packages ?? []),
+    ...(options.allowedFrontShortcutPackages ?? []),
+  ]);
+
+  const sanitizedAuthorizedTvPackages = sanitizeExternalPackageList(authorizedDeviceTvPackages);
+
   const whitelistSet = new Set<string>();
-  for (const pkg of [
-    ...base.safe_client_whitelist_packages,
-    ...authorizedDeviceTvPackages,
-    ...antiBrick,
-  ]) {
+  const whitelistSources = keepStandardStreamingApps
+    ? [
+        ...base.safe_client_whitelist_packages,
+        ...sanitizedAuthorizedTvPackages,
+        ...allowedFrontShortcutPackages,
+        ...antiBrick,
+        ...PLATFORM_SELF_PROTECTED_PACKAGES,
+      ]
+    : [
+        ...antiBrick,
+        ...PLATFORM_SELF_PROTECTED_PACKAGES,
+        ...sanitizedAuthorizedTvPackages,
+        ...allowedFrontShortcutPackages,
+      ];
+
+  for (const pkg of whitelistSources) {
     const clean = pkg.trim();
     if (clean) whitelistSet.add(clean);
   }
@@ -296,10 +439,16 @@ export function buildDeviceCleanerPolicyPayload(
     policy_version: base.policy_version,
     strict_safe_only_default: base.strict_safe_only_default,
     always_preserve_authorized_tv_app: base.always_preserve_authorized_tv_app,
+    keep_standard_streaming_apps: keepStandardStreamingApps,
+    auto_boost_ram_on_tv_launch: autoBoostRamOnTvLaunch,
+    auto_boost_ram_on_boot: autoBoostRamOnBoot,
+    detect_hidden_iconless_apps: detectHiddenIconlessApps,
+    realtime_package_shield: realtimePackageShield,
+    allowed_front_shortcut_packages: allowedFrontShortcutPackages,
     safe_whitelist_packages: Array.from(whitelistSet),
-    known_risk_packages: [...base.known_malware_and_risk_packages],
-    known_risk_prefixes: [...base.known_risk_prefixes],
-    high_risk_permissions: [...base.high_risk_permissions],
+    known_risk_packages: Array.from(new Set(base.known_malware_and_risk_packages)),
+    known_risk_prefixes: Array.from(new Set(base.known_risk_prefixes)),
+    high_risk_permissions: Array.from(new Set(base.high_risk_permissions)),
   };
 }
 

@@ -3,15 +3,19 @@ package com.newlauncher.tv.cleaner
 import android.app.ActivityManager
 import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.newlauncher.tv.NewLauncherDeviceAdminReceiver
 import com.newlauncher.tv.system.BackendApiClient
 import com.newlauncher.tv.system.DeviceCredentialsStore
@@ -19,6 +23,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class CleanExecutionReport(
     val mode: String,
@@ -65,23 +73,28 @@ data class CleanExecutionReport(
 }
 
 /**
- * Motor Android do Limpar TV (On-Device Safe Cleaner).
+ * Motor Android do Limpar TV Turbo v4.1 (Zero-Root & Zero-ADB + Modo Gerenciado blindado).
  *
  * REGRAS INEGOCIÁVEIS:
  * - JAMAIS ativa ou depende da Smart VPN.
- * - Verifica [DeviceCleanerPolicy.assertRemovable] antes de qualquer desinstalação, ocultação ou kill.
+ * - Verifica [DeviceCleanerPolicy.assertRemovable] antes de qualquer desinstalação ou ocultação
+ *   e [DeviceCleanerPolicy.isBackgroundProcessKillable] antes de encerrar processos em segundo plano.
  * - Reporta `POST /api/v1/device/clean-report` exclusivamente via rota física direta (`DirectNetworkHttpClient`).
  */
 class DeviceCleanerEngine(
     context: Context,
     private val store: DeviceCredentialsStore,
     private val apiClient: BackendApiClient,
-    private val authorizedTvPackagesProvider: () -> Set<String>
+    private val authorizedTvPackagesProvider: () -> Set<String>,
+    private val activeTvPackageProvider: () -> String? = { null }
 ) {
     private val appContext = context.applicationContext
 
     @Volatile
     private var activePolicy: CleanerPolicyConfig = store.loadCleanerPolicyOffline()
+
+    @Volatile
+    var realtimeThreatListener: ((threat: DetectedThreat, removedSilently: Boolean) -> Unit)? = null
 
     private val _summaryFlow = MutableStateFlow(store.loadCleanSummaryOffline())
     val summaryFlow: StateFlow<CleanSummaryCache> = _summaryFlow.asStateFlow()
@@ -94,10 +107,190 @@ class DeviceCleanerEngine(
 
     fun getCurrentPolicy(): CleanerPolicyConfig = activePolicy
 
+    fun applyDeviceOwnerShield(): Boolean {
+        return NewLauncherDeviceAdminReceiver.applyDeviceOwnerShield(appContext)
+    }
+
     fun scanDevice(): CleanScanSummary {
         val packages = collectInstalledPackages()
         val authorizedTv = authorizedTvPackagesProvider()
         return DeviceCleanerPolicy.scanInstalledPackages(packages, authorizedTv, activePolicy)
+    }
+
+    /**
+     * Auto-Boost silencioso de RAM (< 150ms, zero cliques, zero root):
+     * encerra processos ociosos em segundo plano de aplicativos de terceiros e remove
+     * arquivos temporários expirados antes de abrir a TV ou no início da TV Box.
+     *
+     * Nunca encerra núcleo anti-brick, próprio launcher, teclado ativo ou `activeTvPackage`.
+     */
+    fun quickBoostRamForTv(activeTvPackage: String? = null): Int {
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 0
+        val pm = appContext.packageManager
+        val policy = activePolicy
+        val selfPkg = appContext.packageName
+        val homePkg = resolveCurrentHomePackage(pm)
+        val imePkg = resolveActiveImePackage()
+        val protectedTv = activeTvPackage?.trim()?.ifEmpty { null }
+        val bootProtectedAuthorized = if (protectedTv == null) authorizedTvPackagesProvider() else emptySet()
+
+        val apps: List<ApplicationInfo> = try {
+            @Suppress("DEPRECATION")
+            pm.getInstalledApplications(0)
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        var killed = 0
+        for (appInfo in apps) {
+            val pkg = appInfo.packageName?.trim().orEmpty()
+            if (pkg.isEmpty() || !appInfo.enabled) continue
+            if (protectedTv == null && bootProtectedAuthorized.contains(pkg)) continue
+            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val lightweightInfo = InstalledPackageInfo(
+                packageName = pkg,
+                label = pkg,
+                isSystemApp = isSystem,
+                isCurrentLauncher = pkg == homePkg || pkg == selfPkg,
+                isActiveIme = imePkg != null && pkg == imePkg,
+                isEnabled = true
+            )
+            if (!DeviceCleanerPolicy.isBackgroundProcessKillable(
+                    info = lightweightInfo,
+                    activeTvPackage = protectedTv,
+                    selfPackageName = selfPkg,
+                    policy = policy
+                )
+            ) {
+                continue
+            }
+            if (runCatching { am.killBackgroundProcesses(pkg) }.isSuccess) {
+                killed++
+            }
+        }
+
+        runCatching { clearExpiredTemporaryCachesMb() }
+        return killed
+    }
+
+    /**
+     * Escudo em Tempo Real (`ACTION_PACKAGE_ADDED`) sem root:
+     * inspeciona imediatamente qualquer novo app instalado.
+     * - Se suspeito, mata o processo na hora;
+     * - Em Device Owner: aplica escudo, limpa dados (API 28+) e desinstala silenciosamente;
+     * - Em Modo Convencional: atualiza resumo, reporta alerta ao backend e aciona callback de UI
+     *   para remoção em 1 clique via `ACTION_DELETE`.
+     */
+    fun inspectNewlyInstalledPackage(packageName: String): DetectedThreat? {
+        val pkg = packageName.trim()
+        if (pkg.isEmpty() || pkg == appContext.packageName) return null
+        val policy = activePolicy
+        if (!policy.realtimePackageShield) return null
+
+        val info = collectSingleInstalledPackage(pkg) ?: return null
+        val authorizedTv = authorizedTvPackagesProvider()
+        val threat = DeviceCleanerPolicy.classifyPackage(info, authorizedTv, policy) ?: return null
+
+        try {
+            DeviceCleanerPolicy.assertRemovable(
+                packageName = pkg,
+                authorizedTvPackages = authorizedTv,
+                isSystemApp = info.isSystemApp,
+                isCurrentLauncher = info.isCurrentLauncher,
+                isActiveIme = info.isActiveIme,
+                policy = policy
+            )
+        } catch (sec: SecurityException) {
+            Log.w(TAG, "Escudo em Tempo Real preservou pacote protegido: ${sec.message}")
+            return null
+        }
+
+        val ramSpoofed = isRamSpoofed()
+        val ramBeforeMb = if (ramSpoofed) 0 else readAvailableRamMb()
+        val startMs = SystemClock.elapsedRealtime()
+
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        var killed = 0
+        if (am != null && runCatching { am.killBackgroundProcesses(pkg) }.isSuccess) {
+            killed = 1
+        }
+
+        val isDeviceOwner = NewLauncherDeviceAdminReceiver.isDeviceOwner(appContext)
+        var removedSilently = false
+        val hiddenDroppers = mutableListOf<String>()
+
+        if (isDeviceOwner) {
+            applyDeviceOwnerShield()
+            if (info.isSystemApp) {
+                if (hideSystemDropperAsDeviceOwner(pkg)) {
+                    hiddenDroppers.add(pkg)
+                    removedSilently = true
+                }
+            } else {
+                clearThreatAppDataAsDeviceOwner(pkg)
+                removedSilently = uninstallSilentlyAsDeviceOwner(pkg)
+            }
+        }
+
+        val ramAfterMb = if (ramSpoofed) 0 else readAvailableRamMb()
+        val durationMs = (SystemClock.elapsedRealtime() - startMs).toInt().coerceAtLeast(1)
+        val remainingRisks = if (removedSilently || info.isSystemApp) emptyList() else listOf(pkg)
+        val activeDroppers = if (info.isSystemApp && !removedSilently) listOf(pkg) else emptyList()
+        val healthStatus = DeviceCleanerPolicy.deriveHealthStatus(
+            remainingRiskCount = remainingRisks.size,
+            droppersCount = activeDroppers.size,
+            isDeviceOwner = isDeviceOwner
+        )
+
+        val report = CleanExecutionReport(
+            mode = if (isDeviceOwner && removedSilently) "DEVICE_OWNER_SILENT" else "GUIDED_USER_UNINSTALL",
+            triggeredBy = "USER_CLICK",
+            isDeviceOwner = isDeviceOwner,
+            totalAppsScanned = 1,
+            safeAppsPreserved = 0,
+            threatsDetected = 1,
+            threatsRemoved = if (removedSilently) 1 else 0,
+            systemDroppersDetected = activeDroppers.size,
+            backgroundProcessesKilled = killed,
+            freedCacheMb = 0.0,
+            ramBeforeMb = ramBeforeMb,
+            ramAfterMb = ramAfterMb,
+            removedPackages = if (removedSilently) listOf(pkg) else emptyList(),
+            remainingRiskPackages = remainingRisks,
+            systemDropperPackages = activeDroppers,
+            preservedSafePackages = emptyList(),
+            pendingGuidedUninstalls = if (removedSilently || info.isSystemApp) emptyList() else listOf(threat),
+            hiddenSystemDroppers = hiddenDroppers,
+            neutralizedFirmwareDroppers = hiddenDroppers,
+            isRamSpoofed = ramSpoofed,
+            durationMs = durationMs,
+            healthStatus = healthStatus
+        )
+
+        val prev = _summaryFlow.value
+        val updatedRemaining = if (removedSilently) {
+            prev.remainingRiskCount
+        } else {
+            (prev.remainingRiskCount + remainingRisks.size).coerceAtLeast(1)
+        }
+        val updatedDroppers = if (activeDroppers.isNotEmpty()) {
+            (prev.droppersCount + activeDroppers.size).coerceAtLeast(1)
+        } else {
+            prev.droppersCount
+        }
+        val updatedSummary = CleanSummaryCache(
+            healthStatus = DeviceCleanerPolicy.deriveHealthStatus(updatedRemaining, updatedDroppers, isDeviceOwner),
+            remainingRiskCount = updatedRemaining,
+            droppersCount = updatedDroppers,
+            lastCleanEpochMs = System.currentTimeMillis(),
+            freedMb = prev.freedMb
+        )
+        store.saveCleanSummaryOffline(updatedSummary)
+        _summaryFlow.value = updatedSummary
+
+        runCatching { apiClient.reportDeviceClean(report) }
+        realtimeThreatListener?.invoke(threat, removedSilently)
+        return threat
     }
 
     /**
@@ -117,19 +310,26 @@ class DeviceCleanerEngine(
         val ramBeforeMb = if (ramSpoofed) 0 else readAvailableRamMb()
         val isDeviceOwner = NewLauncherDeviceAdminReceiver.isDeviceOwner(appContext)
         val authorizedTv = authorizedTvPackagesProvider()
+        val activeTvPkg = activeTvPackageProvider()
         val policy = activePolicy
 
-        onStageProgress?.invoke(1, 20, "Analisando aplicativos instalados…")
+        onStageProgress?.invoke(1, 20, "Analisando aplicativos e vírus ocultos…")
         val packages = collectInstalledPackages()
         val pkgByName = packages.associateBy { it.packageName }
         if (visualStepDelayMs > 0L) runCatching { Thread.sleep(visualStepDelayMs) }
 
-        onStageProgress?.invoke(2, 50, "Verificando ameaças e preservando sua TV…")
+        onStageProgress?.invoke(2, 50, "Verificando ameaças e protegendo seus apps…")
         val scan = DeviceCleanerPolicy.scanInstalledPackages(packages, authorizedTv, policy)
         if (visualStepDelayMs > 0L) runCatching { Thread.sleep(visualStepDelayMs) }
 
-        onStageProgress?.invoke(3, 78, "Liberando memória e limpando arquivos temporários…")
-        val killedCount = killUntrustedBackgroundProcesses(scan.removableUserThreats, pkgByName, authorizedTv, policy)
+        onStageProgress?.invoke(3, 78, "Acelerando RAM e limpando lixo temporário…")
+        val killedCount = killAllThirdPartyBackgroundProcesses(
+            packages = packages,
+            activeTvPackage = activeTvPkg,
+            authorizedTv = authorizedTv,
+            triggeredBy = triggeredBy,
+            policy = policy
+        )
         val freedCacheMb = clearOwnTemporaryCachesMb()
 
         val removedPackages = ArrayList<String>()
@@ -137,6 +337,8 @@ class DeviceCleanerEngine(
         val pendingGuided = ArrayList<DetectedThreat>()
 
         if (isDeviceOwner) {
+            applyDeviceOwnerShield()
+
             for (threat in scan.removableUserThreats) {
                 val info = pkgByName[threat.packageName]
                 try {
@@ -148,6 +350,7 @@ class DeviceCleanerEngine(
                         isActiveIme = info?.isActiveIme ?: false,
                         policy = policy
                     )
+                    clearThreatAppDataAsDeviceOwner(threat.packageName)
                     if (uninstallSilentlyAsDeviceOwner(threat.packageName)) {
                         removedPackages.add(threat.packageName)
                     } else {
@@ -197,7 +400,7 @@ class DeviceCleanerEngine(
         }
 
         if (visualStepDelayMs > 0L) runCatching { Thread.sleep(visualStepDelayMs) }
-        onStageProgress?.invoke(4, 100, "Finalizando verificação de segurança…")
+        onStageProgress?.invoke(4, 100, "Finalizando aceleração e verificação…")
 
         val ramAfterMb = if (ramSpoofed) 0 else readAvailableRamMb()
         val durationMs = (SystemClock.elapsedRealtime() - startMs).toInt().coerceAtLeast(1)
@@ -330,6 +533,7 @@ class DeviceCleanerEngine(
         val pm = appContext.packageManager
         val defaultHomePkg = resolveCurrentHomePackage(pm)
         val activeImePkg = resolveActiveImePackage()
+        val launcherIconPackages = resolvePackagesWithLauncherIcons(pm)
 
         val installed: List<PackageInfo> = try {
             @Suppress("DEPRECATION")
@@ -345,41 +549,119 @@ class DeviceCleanerEngine(
 
         val result = ArrayList<InstalledPackageInfo>(installed.size)
         for (pi in installed) {
-            val pkg = pi.packageName ?: continue
-            val appInfo = pi.applicationInfo
-            val flags = appInfo?.flags ?: 0
-            val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0
-            val isUpdatedSystem = (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
-            val label = try {
-                appInfo?.let { pm.getApplicationLabel(it)?.toString()?.trim() }.orEmpty().ifBlank { pkg }
-            } catch (_: Exception) {
-                pkg
-            }
-            val perms = pi.requestedPermissions?.filterNotNull()?.toSet().orEmpty()
-            val enabledSetting = try {
-                pm.getApplicationEnabledSetting(pkg)
-            } catch (_: Exception) {
-                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
-            }
-            val disabledBySetting = enabledSetting == PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
-                enabledSetting == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
-                enabledSetting == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
-            val isEnabled = (appInfo?.enabled ?: true) && !disabledBySetting
-
-            result.add(
-                InstalledPackageInfo(
-                    packageName = pkg,
-                    label = label,
-                    isSystemApp = isSystem,
-                    isUpdatedSystemApp = isUpdatedSystem,
-                    requestedPermissions = perms,
-                    isCurrentLauncher = pkg == defaultHomePkg || pkg == appContext.packageName,
-                    isActiveIme = activeImePkg != null && pkg == activeImePkg,
-                    isEnabled = isEnabled
-                )
-            )
+            val info = buildInstalledPackageInfo(pm, pi, defaultHomePkg, activeImePkg, launcherIconPackages)
+            if (info != null) result.add(info)
         }
         return result
+    }
+
+    private fun collectSingleInstalledPackage(packageName: String): InstalledPackageInfo? {
+        val pm = appContext.packageManager
+        val pi: PackageInfo = try {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
+        } catch (_: Exception) {
+            try {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, 0)
+            } catch (_: Exception) {
+                return null
+            }
+        }
+        return buildInstalledPackageInfo(
+            pm = pm,
+            pi = pi,
+            defaultHomePkg = resolveCurrentHomePackage(pm),
+            activeImePkg = resolveActiveImePackage(),
+            launcherIconPackages = null
+        )
+    }
+
+    private fun buildInstalledPackageInfo(
+        pm: PackageManager,
+        pi: PackageInfo,
+        defaultHomePkg: String?,
+        activeImePkg: String?,
+        launcherIconPackages: Set<String>?
+    ): InstalledPackageInfo? {
+        val pkg = pi.packageName ?: return null
+        val appInfo = pi.applicationInfo
+        val flags = appInfo?.flags ?: 0
+        val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0
+        val isUpdatedSystem = (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+        val label = try {
+            appInfo?.let { pm.getApplicationLabel(it)?.toString()?.trim() }.orEmpty().ifBlank { pkg }
+        } catch (_: Exception) {
+            pkg
+        }
+        val perms = pi.requestedPermissions?.filterNotNull()?.toSet().orEmpty()
+        val enabledSetting = try {
+            pm.getApplicationEnabledSetting(pkg)
+        } catch (_: Exception) {
+            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+        }
+        val disabledBySetting = enabledSetting == PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
+            enabledSetting == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
+            enabledSetting == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
+        val isEnabled = (appInfo?.enabled ?: true) && !disabledBySetting
+        val hasLauncher = if (isSystem) {
+            launcherIconPackages?.contains(pkg) ?: true
+        } else {
+            hasAnyLauncherActivity(pm, pkg, launcherIconPackages)
+        }
+
+        return InstalledPackageInfo(
+            packageName = pkg,
+            label = label,
+            isSystemApp = isSystem,
+            isUpdatedSystemApp = isUpdatedSystem,
+            requestedPermissions = perms,
+            isCurrentLauncher = pkg == defaultHomePkg || pkg == appContext.packageName,
+            isActiveIme = activeImePkg != null && pkg == activeImePkg,
+            isEnabled = isEnabled,
+            hasLauncherActivity = hasLauncher
+        )
+    }
+
+    private fun resolvePackagesWithLauncherIcons(pm: PackageManager): Set<String>? {
+        val result = HashSet<String>()
+        var anySucceeded = false
+        val intents = listOf(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+        )
+        for (intent in intents) {
+            try {
+                @Suppress("DEPRECATION")
+                val resolved = pm.queryIntentActivities(intent, 0)
+                anySucceeded = true
+                for (ri in resolved) {
+                    val pkg = ri.activityInfo?.packageName?.trim()
+                    if (!pkg.isNullOrEmpty()) result.add(pkg)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return if (anySucceeded && result.isNotEmpty()) result else null
+    }
+
+    private fun hasAnyLauncherActivity(
+        pm: PackageManager,
+        pkg: String,
+        precomputed: Set<String>?
+    ): Boolean {
+        if (precomputed != null && precomputed.contains(pkg)) return true
+        val standard = runCatching { pm.getLaunchIntentForPackage(pkg) != null }.getOrNull()
+        if (standard == true) return true
+        val leanback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            runCatching { pm.getLeanbackLaunchIntentForPackage(pkg) != null }.getOrNull()
+        } else {
+            false
+        }
+        if (leanback == true) return true
+        // Se todas as consultas falharam (ex.: erro de IPC), assume true para evitar falso positivo
+        if (standard == null && leanback == null && precomputed == null) return true
+        return false
     }
 
     private fun resolveCurrentHomePackage(pm: PackageManager): String? {
@@ -401,28 +683,31 @@ class DeviceCleanerEngine(
         }
     }
 
-    private fun killUntrustedBackgroundProcesses(
-        threats: List<DetectedThreat>,
-        pkgByName: Map<String, InstalledPackageInfo>,
+    private fun killAllThirdPartyBackgroundProcesses(
+        packages: List<InstalledPackageInfo>,
+        activeTvPackage: String?,
         authorizedTv: Set<String>,
+        triggeredBy: String,
         policy: CleanerPolicyConfig
     ): Int {
         val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 0
+        val selfPkg = appContext.packageName
+        val isRemoteClean = triggeredBy == "REMOTE_COMMAND"
         var killed = 0
-        for (threat in threats) {
-            val info = pkgByName[threat.packageName]
-            try {
-                DeviceCleanerPolicy.assertRemovable(
-                    packageName = threat.packageName,
-                    authorizedTvPackages = authorizedTv,
-                    isSystemApp = info?.isSystemApp ?: threat.isSystemApp,
-                    isCurrentLauncher = info?.isCurrentLauncher ?: false,
-                    isActiveIme = info?.isActiveIme ?: false,
+        for (info in packages) {
+            val pkg = info.packageName.trim()
+            if (isRemoteClean && authorizedTv.contains(pkg)) continue
+            if (!DeviceCleanerPolicy.isBackgroundProcessKillable(
+                    info = info,
+                    activeTvPackage = activeTvPackage,
+                    selfPackageName = selfPkg,
                     policy = policy
                 )
-                am.killBackgroundProcesses(threat.packageName)
+            ) {
+                continue
+            }
+            if (runCatching { am.killBackgroundProcesses(pkg) }.isSuccess) {
                 killed++
-            } catch (_: Exception) {
             }
         }
         return killed
@@ -439,6 +724,47 @@ class DeviceCleanerEngine(
             if (dir.exists()) {
                 bytesFreed += deleteChildrenReturningBytes(dir)
             }
+        }
+
+        // Remove APKs antigos ou temporários baixados pelo próprio NewLauncher na raiz do cacheDir
+        bytesFreed += deleteMatchingFilesReturningBytes(appContext.cacheDir) { file ->
+            val lower = file.name.lowercase()
+            lower.endsWith(".apk") || lower.endsWith(".part") || lower.endsWith(".tmp")
+        }
+
+        // Limpa arquivos temporários não críticos de codeCacheDir (preservando bytecode ativo .dex/.oat/.odex/.vdex/.art)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            runCatching {
+                val codeCache = appContext.codeCacheDir
+                if (codeCache != null && codeCache.exists()) {
+                    bytesFreed += deleteNonCriticalCodeCacheReturningBytes(codeCache)
+                }
+            }
+        }
+
+        return bytesFreed.toDouble() / (1024.0 * 1024.0)
+    }
+
+    private fun clearExpiredTemporaryCachesMb(maxAgeMs: Long = EXPIRED_CACHE_MAX_AGE_MS): Double {
+        val cutoffMs = System.currentTimeMillis() - maxAgeMs
+        var bytesFreed = 0L
+        val dirs = listOfNotNull(
+            File(appContext.cacheDir, "updates"),
+            appContext.externalCacheDir
+        )
+        for (dir in dirs) {
+            if (dir.exists()) {
+                bytesFreed += deleteExpiredChildrenReturningBytes(dir, cutoffMs)
+            }
+        }
+        val wlImagesDir = File(appContext.cacheDir, "wl_images")
+        if (wlImagesDir.exists()) {
+            bytesFreed += deleteExpiredChildrenReturningBytes(wlImagesDir, System.currentTimeMillis() - (maxAgeMs * 3L))
+        }
+        bytesFreed += deleteMatchingFilesReturningBytes(appContext.cacheDir) { file ->
+            val lower = file.name.lowercase()
+            val isTemp = lower.endsWith(".apk") || lower.endsWith(".part") || lower.endsWith(".tmp")
+            isTemp && file.lastModified() in 1L..cutoffMs
         }
         return bytesFreed.toDouble() / (1024.0 * 1024.0)
     }
@@ -460,11 +786,129 @@ class DeviceCleanerEngine(
         return freed
     }
 
+    private fun deleteExpiredChildrenReturningBytes(dir: File, cutoffEpochMs: Long): Long {
+        var freed = 0L
+        val children = dir.listFiles() ?: return 0L
+        for (child in children) {
+            if (child.isDirectory) {
+                freed += deleteExpiredChildrenReturningBytes(child, cutoffEpochMs)
+                if (child.listFiles().isNullOrEmpty()) {
+                    runCatching { child.delete() }
+                }
+            } else if (child.lastModified() in 1L..cutoffEpochMs) {
+                val len = child.length()
+                if (runCatching { child.delete() }.getOrDefault(false)) {
+                    freed += len
+                }
+            }
+        }
+        return freed
+    }
+
+    private fun deleteMatchingFilesReturningBytes(dir: File?, predicate: (File) -> Boolean): Long {
+        if (dir == null || !dir.exists()) return 0L
+        var freed = 0L
+        val children = dir.listFiles() ?: return 0L
+        for (child in children) {
+            if (child.isFile && predicate(child)) {
+                val len = child.length()
+                if (runCatching { child.delete() }.getOrDefault(false)) {
+                    freed += len
+                }
+            }
+        }
+        return freed
+    }
+
+    private fun deleteNonCriticalCodeCacheReturningBytes(dir: File): Long {
+        var freed = 0L
+        val children = dir.listFiles() ?: return 0L
+        for (child in children) {
+            val lower = child.name.lowercase()
+            if (lower.endsWith(".dex") || lower.endsWith(".oat") || lower.endsWith(".odex") ||
+                lower.endsWith(".vdex") || lower.endsWith(".art")
+            ) {
+                continue
+            }
+            if (child.isDirectory) {
+                freed += deleteNonCriticalCodeCacheReturningBytes(child)
+                if (child.listFiles().isNullOrEmpty()) {
+                    runCatching { child.delete() }
+                }
+            } else {
+                val len = child.length()
+                if (runCatching { child.delete() }.getOrDefault(false)) {
+                    freed += len
+                }
+            }
+        }
+        return freed
+    }
+
+    private fun clearThreatAppDataAsDeviceOwner(packageName: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+        return try {
+            val dpm = appContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                ?: return false
+            if (!dpm.isDeviceOwnerApp(appContext.packageName)) return false
+            val admin = NewLauncherDeviceAdminReceiver.getComponentName(appContext)
+            val latch = CountDownLatch(1)
+            val cleared = AtomicBoolean(false)
+            dpm.clearApplicationUserData(
+                admin,
+                packageName,
+                { runnable -> runnable.run() },
+                DevicePolicyManager.OnClearApplicationUserDataListener { _, succeeded ->
+                    cleared.set(succeeded)
+                    latch.countDown()
+                }
+            )
+            latch.await(2_000L, TimeUnit.MILLISECONDS)
+            cleared.get()
+        } catch (e: Exception) {
+            Log.w(TAG, "Não foi possível limpar dados de $packageName antes da remoção: ${e.message}")
+            false
+        }
+    }
+
+    private fun isPackageStillInstalled(packageName: String): Boolean {
+        return try {
+            @Suppress("DEPRECATION")
+            appContext.packageManager.getPackageInfo(packageName, 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        } catch (_: Exception) {
+            true
+        }
+    }
+
     private fun uninstallSilentlyAsDeviceOwner(packageName: String): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return false
+        val action = "com.newlauncher.tv.ACTION_UNINSTALL_RESULT.${System.nanoTime()}"
+        val latch = CountDownLatch(1)
+        val statusHolder = AtomicInteger(Int.MIN_VALUE)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val status = intent?.getIntExtra(
+                    PackageInstaller.EXTRA_STATUS,
+                    PackageInstaller.STATUS_FAILURE
+                ) ?: PackageInstaller.STATUS_FAILURE
+                statusHolder.set(status)
+                latch.countDown()
+            }
+        }
+        var registered = false
         return try {
-            val intent = Intent("com.newlauncher.tv.ACTION_UNINSTALL_RESULT")
-                .setPackage(appContext.packageName)
+            ContextCompat.registerReceiver(
+                appContext,
+                receiver,
+                IntentFilter(action),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            registered = true
+
+            val intent = Intent(action).setPackage(appContext.packageName)
             val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
             } else {
@@ -477,10 +921,21 @@ class DeviceCleanerEngine(
                 flags
             )
             appContext.packageManager.packageInstaller.uninstall(packageName, pending.intentSender)
-            true
+
+            val received = latch.await(UNINSTALL_CONFIRM_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            if (received && statusHolder.get() == PackageInstaller.STATUS_SUCCESS) {
+                true
+            } else {
+                // Fallback seguro: só confirma sucesso se o pacote realmente não existir mais no sistema
+                !isPackageStillInstalled(packageName)
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Falha na desinstalação silenciosa de $packageName: ${e.message}")
-            false
+            !isPackageStillInstalled(packageName)
+        } finally {
+            if (registered) {
+                runCatching { appContext.unregisterReceiver(receiver) }
+            }
         }
     }
 
@@ -524,5 +979,7 @@ class DeviceCleanerEngine(
 
     companion object {
         private const val TAG = "DeviceCleanerEngine"
+        private const val UNINSTALL_CONFIRM_TIMEOUT_MS = 4_000L
+        private const val EXPIRED_CACHE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
     }
 }

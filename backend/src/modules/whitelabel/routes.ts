@@ -40,6 +40,15 @@ function normalizeThemeObject(raw: unknown): Record<string, unknown> {
     ...(primary !== undefined ? { primary, primaryColor: primary } : {}),
     ...(background !== undefined ? { background, backgroundColor: background } : {}),
     ...(accent !== undefined ? { accent, accentColor: accent } : {}),
+    ...(obj.cleaner_keep_standard_streaming !== undefined
+      ? { cleaner_keep_standard_streaming: asBool(obj.cleaner_keep_standard_streaming) }
+      : {}),
+    ...(obj.cleaner_auto_boost_on_tv_launch !== undefined
+      ? { cleaner_auto_boost_on_tv_launch: asBool(obj.cleaner_auto_boost_on_tv_launch) }
+      : {}),
+    ...(obj.cleaner_auto_boost_on_boot !== undefined
+      ? { cleaner_auto_boost_on_boot: asBool(obj.cleaner_auto_boost_on_boot) }
+      : {}),
   };
 }
 
@@ -73,6 +82,18 @@ function mergeCommercialFieldsIntoTheme(
   }
   if (body.show_due_date_on_tv !== undefined) {
     merged.show_due_date_on_tv = optionalBoolean(body, 'show_due_date_on_tv') ?? true;
+  }
+  if (body.cleaner_keep_standard_streaming !== undefined) {
+    merged.cleaner_keep_standard_streaming =
+      optionalBoolean(body, 'cleaner_keep_standard_streaming') ?? true;
+  }
+  if (body.cleaner_auto_boost_on_tv_launch !== undefined) {
+    merged.cleaner_auto_boost_on_tv_launch =
+      optionalBoolean(body, 'cleaner_auto_boost_on_tv_launch') ?? true;
+  }
+  if (body.cleaner_auto_boost_on_boot !== undefined) {
+    merged.cleaner_auto_boost_on_boot =
+      optionalBoolean(body, 'cleaner_auto_boost_on_boot') ?? true;
   }
   return merged;
 }
@@ -122,6 +143,18 @@ async function formatProfileRowWithSignedAssets(
     show_pix_on_tv: theme.show_pix_on_tv !== undefined ? asBool(theme.show_pix_on_tv) : true,
     show_due_date_on_tv:
       theme.show_due_date_on_tv !== undefined ? asBool(theme.show_due_date_on_tv) : true,
+    cleaner_keep_standard_streaming:
+      theme.cleaner_keep_standard_streaming !== undefined
+        ? asBool(theme.cleaner_keep_standard_streaming)
+        : true,
+    cleaner_auto_boost_on_tv_launch:
+      theme.cleaner_auto_boost_on_tv_launch !== undefined
+        ? asBool(theme.cleaner_auto_boost_on_tv_launch)
+        : true,
+    cleaner_auto_boost_on_boot:
+      theme.cleaner_auto_boost_on_boot !== undefined
+        ? asBool(theme.cleaner_auto_boost_on_boot)
+        : true,
     logo_url: await signAsset(row.logo_asset_id),
     banner_image_url: await signAsset(row.banner_image_asset_id),
     background_url: await signAsset(row.background_asset_id),
@@ -397,7 +430,10 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
       ctx.body.front_shortcuts !== undefined ||
       ctx.body.support_whatsapp !== undefined ||
       ctx.body.show_pix_on_tv !== undefined ||
-      ctx.body.show_due_date_on_tv !== undefined;
+      ctx.body.show_due_date_on_tv !== undefined ||
+      ctx.body.cleaner_keep_standard_streaming !== undefined ||
+      ctx.body.cleaner_auto_boost_on_tv_launch !== undefined ||
+      ctx.body.cleaner_auto_boost_on_boot !== undefined;
 
     const baseThemeForPatch =
       ctx.body.theme !== undefined || ctx.body.theme_json !== undefined
@@ -924,4 +960,5 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
 
   router.post('/api/v1/partner/white-label', upsertWhiteLabelHandler);
   router.put('/api/v1/partner/white-label', upsertWhiteLabelHandler);
+  router.patch('/api/v1/partner/white-label', upsertWhiteLabelHandler);
 }

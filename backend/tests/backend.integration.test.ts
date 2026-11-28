@@ -1338,7 +1338,7 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
   });
 
   it('11) [v2.1 Clean On-Device] cleaner_policy em /device/config, RUN_DEVICE_CLEAN HMAC, clean-report com alertas/resolução e clean-history multi-tenant 404', async () => {
-    assert.equal(ON_DEVICE_CLEANER_POLICY.policy_version, '2.2.0');
+    assert.equal(ON_DEVICE_CLEANER_POLICY.policy_version, '4.1.0');
     assert.ok(ON_DEVICE_CLEANER_POLICY.known_malware_and_risk_packages.includes('com.shzhtxcz.txbox'));
 
     // 11a) GET /api/v1/device/config entrega cleaner_policy sem alterar política Smart VPN
@@ -1356,7 +1356,7 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     }>(baseUrl, 'GET', '/api/v1/device/config', { token: alphaDeviceToken });
     assert.equal(cfgRes.status, 200);
     const cp = cfgRes.json.data!.cleaner_policy;
-    assert.equal(cp.policy_version, '2.2.0');
+    assert.equal(cp.policy_version, '4.1.0');
     assert.equal(cp.strict_safe_only_default, true);
     assert.equal(cp.always_preserve_authorized_tv_app, true);
     assert.ok(cp.safe_whitelist_packages.includes('com.alphatv.ultraplayer'), 'App TV autorizado do dispositivo deve estar na safe_whitelist_packages');

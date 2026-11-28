@@ -438,6 +438,10 @@ export interface LauncherThemeConfig {
   support_whatsapp?: string;
   show_pix_on_tv?: boolean;
   show_due_date_on_tv?: boolean;
+  // Extensões v4.1 — Limpar TV Turbo (Zero-Root & Anti-Vírus)
+  cleaner_keep_standard_streaming?: boolean;
+  cleaner_auto_boost_on_tv_launch?: boolean;
+  cleaner_auto_boost_on_boot?: boolean;
 }
 
 export interface LauncherLayoutConfig {
@@ -472,6 +476,9 @@ export interface LauncherProfile {
   support_whatsapp?: string | null;
   show_pix_on_tv?: boolean;
   show_due_date_on_tv?: boolean;
+  cleaner_keep_standard_streaming?: boolean;
+  cleaner_auto_boost_on_tv_launch?: boolean;
+  cleaner_auto_boost_on_boot?: boolean;
   banner_title?: string | null;
   banner_subtitle?: string | null;
   banner_image_asset_id?: string | null;

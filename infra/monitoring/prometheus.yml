@@ -1,0 +1,67 @@
+# ==============================================================================
+# NewLauncher v2.0 — Configuração Prometheus (Stack Central + Multi-VPS BR)
+# ==============================================================================
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+  external_labels:
+    platform: newlauncher-v2
+    environment: production
+    region: br-saopaulo
+
+rule_files:
+  - /etc/prometheus/alert-rules.yml
+
+scrape_configs:
+  # 1. Auto-monitoramento do Prometheus
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
+
+  # 2. Backend API NewLauncher (rede interna newlauncher-monitoring com Bearer Token)
+  #    O arquivo /etc/prometheus/secrets/scrape_token é montado via docker-compose.yml
+  #    contendo o mesmo valor de PROMETHEUS_SCRAPE_TOKEN do backend.
+  - job_name: newlauncher-backend
+    metrics_path: /api/v1/infra/metrics
+    scrape_interval: 15s
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/scrape_token
+    static_configs:
+      - targets: ["newlauncher-backend:3333"]
+        labels:
+          service: backend-api
+          tier: control-plane
+
+  # 3. PostgreSQL 16 (via postgres-exporter na rede privada)
+  - job_name: newlauncher-postgres
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+        labels:
+          service: postgres-16
+          tier: database
+
+  # 4. VPS WireGuard Brasil — São Paulo (alvos coletados via rede de gerência privada)
+  #    Obs.: Em produção, mantenha a porta 9108 acessível APENAS via túnel de gerência
+  #    ou allowlist privada — nunca pública na internet!
+  - job_name: newlauncher-wg-vps
+    metrics_path: /metrics
+    scrape_interval: 30s
+    static_configs:
+      - targets:
+          - "10.99.0.11:9108"
+        labels:
+          server_id: "vps-sp-01"
+          city: "Sao Paulo"
+          region: "br-sp"
+          role: "primary"
+      - targets:
+          - "10.99.0.12:9108"
+        labels:
+          server_id: "vps-sp-02"
+          city: "Sao Paulo"
+          region: "br-sp"
+          role: "failover"

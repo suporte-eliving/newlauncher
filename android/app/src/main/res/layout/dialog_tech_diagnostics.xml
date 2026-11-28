@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="@dimen/dialog_width"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_dialog_panel">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="@dimen/dialog_padding">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Diagnóstico Técnico — NewLauncher TV"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/dialog_title_size"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_dialog_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="SMART CONNECTION ENGINE &amp; DISPOSITIVO"
+                android:textColor="@color/emerald_bright"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvTechFullReport"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:lineSpacingExtra="4dp"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnTechCheckDirect"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/dialog_btn_height"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_dialog_button_selector"
+                android:focusable="true"
+                android:text="Testar Conexão Direta"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnTechSyncConfig"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/dialog_btn_height"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_dialog_button_selector"
+                android:focusable="true"
+                android:text="Sincronizar Perfil"
+                android:textAllCaps="false"
+                android:textColor="@color/emerald_bright"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnTechActivateDevice"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/dialog_btn_height"
+                android:layout_weight="1"
+                android:background="@drawable/bg_dialog_button_selector"
+                android:focusable="true"
+                android:text="Ativar / Revincular TV"
+                android:textAllCaps="false"
+                android:textColor="@color/blue_accent"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnTechSettings"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/dialog_btn_height"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_dialog_button_selector"
+                android:focusable="true"
+                android:text="Configurações Android"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnTechChangeLauncher"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/dialog_btn_height"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_dialog_button_selector"
+                android:focusable="true"
+                android:text="Alterar Launcher"
+                android:textAllCaps="false"
+                android:textColor="@color/amber_bright"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnTechClose"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/dialog_btn_height"
+                android:background="@drawable/bg_dialog_button_primary_selector"
+                android:focusable="true"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:text="@string/close"
+                android:textAllCaps="false"
+                android:textColor="@color/text_on_emerald"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

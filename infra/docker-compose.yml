@@ -1,0 +1,348 @@
+# ==============================================================================
+# NewLauncher v2.0 — Orquestração de Produção (Stack Central)
+# Arquitetura Separada (Seção 9):
+#   - Este stack hospeda Banco PostgreSQL 16 (privado), Backend API, Painel Web,
+#     Nginx TLS, Armazenamento Privado de APKs/Banners e Monitoramento Prometheus.
+#   - As VPS WireGuard (Brasil — São Paulo) ficam em servidores DEDICADOS e
+#     INDEPENDENTES (ver ./wireguard-vps/), garantindo que APKs, banners, painel
+#     e banco NUNCA trafeguem pela banda das VPS VPN.
+# ==============================================================================
+
+name: newlauncher-prod
+
+x-logging-default: &logging-default
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-security-defaults: &security-defaults
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. Banco de Dados PostgreSQL 16 (100% privado na rede interna, sem porta host)
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgres:16.6-alpine
+    container_name: newlauncher-postgres
+    <<: *security-defaults
+    logging: *logging-default
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-newlauncher}
+      POSTGRES_USER: ${POSTGRES_USER:-newlauncher_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD em .env.production}
+      PGDATA: /var/lib/postgresql/data/pgdata
+      TZ: America/Sao_Paulo
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "effective_cache_size=768MB"
+      - "-c"
+      - "work_mem=8MB"
+      - "-c"
+      - "max_connections=120"
+      - "-c"
+      - "wal_level=replica"
+      - "-c"
+      - "log_min_duration_statement=500"
+      - "-c"
+      - "log_connections=on"
+      - "-c"
+      - "log_disconnections=on"
+      - "-c"
+      - "ssl=off"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - pg_backups:/backups
+      - ../backend/migrations:/docker-entrypoint-initdb.d:ro
+    networks:
+      - newlauncher-internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1024M
+        reservations:
+          memory: 256M
+
+  # ----------------------------------------------------------------------------
+  # 2. Armazenamento Privado S3-Compatível (MinIO — profile opcional s3-storage)
+  #    Usado para APKs comerciais e banners White Label. NUNCA exposto ao público:
+  #    entregue somente via URLs temporárias assinadas em /api/v1/files/:token.
+  # ----------------------------------------------------------------------------
+  minio:
+    image: minio/minio:RELEASE.2025-02-28T09-55-16Z
+    container_name: newlauncher-minio
+    profiles: ["s3-storage"]
+    <<: *security-defaults
+    logging: *logging-default
+    command: server /data --address ":9000" --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-newlauncher_storage}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Defina MINIO_ROOT_PASSWORD em .env.production}
+      MINIO_BROWSER: "off"
+      TZ: America/Sao_Paulo
+    volumes:
+      - minio_data:/data
+    networks:
+      - newlauncher-internal
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  # ----------------------------------------------------------------------------
+  # 3. Backend API NewLauncher v2.0 (Node 26, sem exposição direta ao host)
+  #    Variáveis 100% alinhadas com backend/src/config/env.ts.
+  # ----------------------------------------------------------------------------
+  newlauncher-backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    image: newlauncher/backend:${APP_VERSION:-2.0.0}
+    container_name: newlauncher-backend
+    <<: *security-defaults
+    logging: *logging-default
+    read_only: true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=128M,mode=1777
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3333
+      HOST: 0.0.0.0
+      TZ: America/Sao_Paulo
+      NODE_OPTIONS: "--max-old-space-size=768"
+      DATABASE_URL: postgres://${POSTGRES_USER:-newlauncher_app}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-newlauncher}
+      PUBLIC_API_BASE_URL: https://${PUBLIC_DOMAIN:-api.newlauncher.example.com}
+      FILES_PUBLIC_BASE_URL: https://${FILES_DOMAIN:-files.newlauncher.example.com}
+      JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET em .env.production}
+      PASSWORD_PEPPER: ${PASSWORD_PEPPER:?Defina PASSWORD_PEPPER em .env.production}
+      POLICY_HMAC_SECRET: ${POLICY_HMAC_SECRET:?Defina POLICY_HMAC_SECRET em .env.production}
+      COMMAND_HMAC_SECRET: ${COMMAND_HMAC_SECRET:?Defina COMMAND_HMAC_SECRET em .env.production}
+      FILE_URL_SECRET: ${FILE_URL_SECRET:?Defina FILE_URL_SECRET em .env.production}
+      FILE_TOKEN_TTL_SECONDS: ${FILE_TOKEN_TTL_SECONDS:-900}
+      MFA_ISSUER: ${MFA_ISSUER:-NewLauncher Master}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://app.newlauncher.example.com,https://master.newlauncher.example.com}
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      STORAGE_DIR: /var/lib/newlauncher/storage
+      STORAGE_LOCAL_PATH: /var/lib/newlauncher/storage
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+      S3_BUCKET_APKS: ${S3_BUCKET_APKS:-newlauncher-apks-private}
+      S3_BUCKET_ASSETS: ${S3_BUCKET_ASSETS:-newlauncher-assets-private}
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-}
+      WG_AGENT_HMAC_PEPPER: ${WG_AGENT_HMAC_PEPPER:?Defina WG_AGENT_HMAC_PEPPER em .env.production}
+      PROMETHEUS_SCRAPE_TOKEN: ${PROMETHEUS_SCRAPE_TOKEN:?Defina PROMETHEUS_SCRAPE_TOKEN em .env.production}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      SEED_ENABLED: "false"
+      SEED_DEMO_RESELLERS: "false"
+      TRUST_PROXY_HOPS: "1"
+    volumes:
+      - private_storage:/var/lib/newlauncher/storage
+    networks:
+      - newlauncher-internal
+      - newlauncher-edge
+      - newlauncher-monitoring
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3333/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 25s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1024M
+        reservations:
+          memory: 256M
+
+  # ----------------------------------------------------------------------------
+  # 4. Painel Web Estático (Master + Partner White Label — atrás do Nginx TLS)
+  #    Servido por web/Dockerfile via Nginx na porta interna 80 (rede edge).
+  # ----------------------------------------------------------------------------
+  newlauncher-web:
+    build:
+      context: ../web
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: https://${PUBLIC_DOMAIN:-app.newlauncher.example.com}
+    image: newlauncher/web:${APP_VERSION:-2.0.0}
+    container_name: newlauncher-web
+    <<: *security-defaults
+    logging: *logging-default
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - CHOWN
+      - SETGID
+      - SETUID
+    tmpfs:
+      - /tmp:size=32M
+      - /var/cache/nginx:size=32M
+      - /var/run:size=8M
+    networks:
+      - newlauncher-edge
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/ >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+
+  # ----------------------------------------------------------------------------
+  # 5. Gateway Nginx TLS (Único ponto público: 80 -> 443, HSTS, Rate Limiting,
+  #    Separação Admin /master e Entrega Direta de APKs/Banners FORA da VPN)
+  # ----------------------------------------------------------------------------
+  nginx:
+    image: nginx:1.27.3-alpine
+    container_name: newlauncher-nginx
+    <<: *security-defaults
+    logging: *logging-default
+    depends_on:
+      newlauncher-backend:
+        condition: service_healthy
+      newlauncher-web:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/newlauncher.conf:/etc/nginx/nginx.conf:ro
+      - ${TLS_CERTS_DIR:-./certs}:/etc/nginx/certs:ro
+      - private_storage:/var/lib/newlauncher/storage:ro
+      - nginx_logs:/var/log/nginx
+    networks:
+      - newlauncher-edge
+      - newlauncher-monitoring
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/nginx-health >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
+
+  # ----------------------------------------------------------------------------
+  # 6. Exporter PostgreSQL para Prometheus (rede interna/monitoramento apenas)
+  # ----------------------------------------------------------------------------
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    container_name: newlauncher-pg-exporter
+    <<: *security-defaults
+    logging: *logging-default
+    cap_drop:
+      - ALL
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATA_SOURCE_URI: postgres:5432/${POSTGRES_DB:-newlauncher}?sslmode=disable
+      DATA_SOURCE_USER: ${POSTGRES_USER:-newlauncher_app}
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD}
+    networks:
+      - newlauncher-internal
+      - newlauncher-monitoring
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+
+  # ----------------------------------------------------------------------------
+  # 7. Monitoramento Prometheus (acesso restrito somente em loopback 127.0.0.1)
+  # ----------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: newlauncher-prometheus
+    <<: *security-defaults
+    logging: *logging-default
+    user: "65534:65534"
+    cap_drop:
+      - ALL
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=30d"
+      - "--storage.tsdb.retention.size=5GB"
+      - "--web.enable-lifecycle"
+      - "--web.console.libraries=/usr/share/prometheus/console_libraries"
+      - "--web.console.templates=/usr/share/prometheus/consoles"
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
+      - ${PROMETHEUS_SCRAPE_TOKEN_FILE:-./monitoring/scrape_token}:/etc/prometheus/secrets/scrape_token:ro
+      - prometheus_data:/prometheus
+    networks:
+      - newlauncher-monitoring
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/healthy >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
+networks:
+  newlauncher-edge:
+    driver: bridge
+  newlauncher-internal:
+    driver: bridge
+    internal: true
+  newlauncher-monitoring:
+    driver: bridge
+    internal: true
+
+volumes:
+  pg_data:
+    driver: local
+  pg_backups:
+    driver: local
+  private_storage:
+    driver: local
+  minio_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  nginx_logs:
+    driver: local

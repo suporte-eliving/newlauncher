@@ -1,0 +1,71 @@
+# === Segredos, Credenciais e Chaves Privadas (NUNCA versionar) ===
+.env
+.env.*
+!.env.example
+!.env.production.example
+keystore/
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+*.crt
+*secret*.json
+*credentials*.json
+
+# === Dependências e Caches ===
+node_modules/
+.npm-cache/
+.pnpm-store/
+.yarn/
+.cache/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# === Builds e Artefatos Binários ===
+dist/
+build/
+.vite/
+coverage/
+*.tsbuildinfo
+*.apk
+*.apk.idsig
+*.idsig
+*.aab
+*.exe
+releases/*.apk
+releases/*.exe
+installer/dist/
+installer/build/
+installer/*.spec
+
+# === Android / Gradle / Kotlin ===
+android/.gradle/
+android/.kotlin/
+android/.idea/
+android/local.properties
+android/*/build/
+android/captures/
+*.hprof
+
+# === Bancos Locais, Uploads e Logs ===
+logs/
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+backend/storage/
+backend/uploads/
+
+# === Sistema Operacional e Editores ===
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.tmp

@@ -1,0 +1,674 @@
+import { asBool, asNumber, nowIso, parseJsonSafe } from '../../db/types.js';
+import { recordAuditLog } from '../../shared/audit.js';
+import type { AppContext } from '../../shared/context.js';
+import { hashPassword, randomId, toEpochMsSafe, toIsoStringSafe } from '../../shared/crypto.js';
+import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors.js';
+import {
+  optionalBoolean,
+  optionalNumber,
+  optionalString,
+  requireString,
+  sendJson,
+  type MiniRouter,
+} from '../../shared/http.js';
+import { requireMaster } from '../auth/guard.js';
+import { getCleanSummaryMapForDevices } from '../cleaner/service.js';
+import {
+  computeTrialAndExpiryMetrics,
+  deleteDeviceSafely,
+  reconcileStaleDevicesOffline,
+  TRIAL_DURATION_HOURS,
+  TRIAL_MAX_CLIENTS,
+  TRIAL_PLAN_NAME,
+  type BillingMode,
+} from '../commercial/service.js';
+
+export function registerMasterRoutes(router: MiniRouter, app: AppContext): void {
+  // GET /api/v1/master/resellers & alias /api/v1/master/tenants
+  const listResellersHandler = async (ctx: Parameters<Parameters<MiniRouter['get']>[1]>[0]) => {
+    await requireMaster(app, ctx);
+    const rows = await app.db.query<Record<string, unknown>>(`
+      SELECT
+        t.id, t.id AS tenant_id, t.slug, t.name, t.status, t.plan_type,
+        t.billing_mode, t.plan_name, t.plan_price_brl, t.max_clients, t.plan_expires_at,
+        t.created_at, t.updated_at,
+        rp.id AS profile_id, rp.brand_name, rp.support_whatsapp, rp.support_email,
+        rp.credit_balance, rp.unit_price_cents, rp.default_offline_grace_hours,
+        (SELECT u.email FROM users u WHERE u.tenant_id = t.id AND u.role = 'reseller_owner' ORDER BY u.created_at ASC LIMIT 1) AS owner_email,
+        (SELECT COUNT(*) FROM devices d WHERE d.tenant_id = t.id) AS devices_count,
+        (SELECT COUNT(*) FROM customers c WHERE c.tenant_id = t.id AND c.status = 'ACTIVE') AS active_clients_count,
+        (SELECT COUNT(*) FROM customers c WHERE c.tenant_id = t.id) AS customers_count,
+        (SELECT COUNT(*) FROM licenses l WHERE l.tenant_id = t.id AND l.status = 'ACTIVE') AS active_licenses_count,
+        (SELECT COUNT(*) FROM licenses l WHERE l.tenant_id = t.id AND l.status = 'ACTIVE') AS licenses_count
+      FROM tenants t
+      LEFT JOIN reseller_profiles rp ON rp.tenant_id = t.id
+      ORDER BY t.created_at DESC
+    `);
+
+    sendJson(
+      ctx.res,
+      200,
+      rows.map((r) => {
+        const rawMode = String(r.billing_mode ?? 'FIXED_PLAN').toUpperCase();
+        const mode: BillingMode =
+          rawMode === 'TRIAL' ? 'TRIAL' : rawMode === 'CREDITS' ? 'CREDITS' : 'FIXED_PLAN';
+        const timing = computeTrialAndExpiryMetrics(mode, r.plan_expires_at);
+        return {
+          ...r,
+          billing_mode: mode,
+          ...timing,
+        };
+      }),
+      { total: rows.length },
+    );
+  };
+
+  router.get('/api/v1/master/resellers', listResellersHandler);
+  router.get('/api/v1/master/tenants', listResellersHandler);
+
+  // POST /api/v1/master/resellers & alias /api/v1/master/tenants
+  const createResellerHandler = async (ctx: Parameters<Parameters<MiniRouter['post']>[1]>[0]) => {
+    const master = await requireMaster(app, ctx);
+    const name = requireString(ctx.body, 'name', 'nome do revendedor');
+    const brandName = optionalString(ctx.body, 'brand_name') ?? name;
+    const ownerEmail = requireString(ctx.body, 'owner_email', 'owner_email').toLowerCase();
+    const ownerPassword = requireString(ctx.body, 'owner_password', 'owner_password');
+    const slug = (
+      optionalString(ctx.body, 'slug') ??
+      name
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+    );
+
+    if (ownerPassword.length < 8) {
+      throw new BadRequestError('A senha inicial do revendedor deve ter pelo menos 8 caracteres.');
+    }
+
+    const existingEmail = await app.db.queryOne<{ id: string }>(
+      'SELECT id FROM users WHERE email = ?',
+      [ownerEmail],
+    );
+    if (existingEmail) {
+      throw new ConflictError('Já existe uma conta cadastrada com este e-mail.');
+    }
+
+    const existingSlug = await app.db.queryOne<{ id: string }>(
+      'SELECT id FROM tenants WHERE slug = ?',
+      [slug],
+    );
+    if (existingSlug) {
+      throw new ConflictError(`O identificador slug '${slug}' já está em uso.`);
+    }
+
+    const startAsTrial = optionalBoolean(ctx.body, 'start_as_trial') === true;
+    const billingModeRaw = (
+      optionalString(ctx.body, 'billing_mode') ?? (startAsTrial ? 'TRIAL' : 'FIXED_PLAN')
+    ).toUpperCase();
+    if (!['TRIAL', 'FIXED_PLAN', 'CREDITS'].includes(billingModeRaw)) {
+      throw new BadRequestError('billing_mode inválido. Use TRIAL, FIXED_PLAN ou CREDITS.');
+    }
+    const isTrial = billingModeRaw === 'TRIAL';
+    const trialHours = Math.max(
+      0.5,
+      optionalNumber(ctx.body, 'trial_hours') ?? TRIAL_DURATION_HOURS,
+    );
+    const planName =
+      optionalString(ctx.body, 'plan_name') ??
+      (isTrial ? TRIAL_PLAN_NAME : 'Plano Fixo 100 Clientes');
+    const planPriceBrl = optionalNumber(ctx.body, 'plan_price_brl') ?? (isTrial ? 0 : 100);
+    const maxClients = Math.max(
+      1,
+      Math.floor(optionalNumber(ctx.body, 'max_clients') ?? (isTrial ? TRIAL_MAX_CLIENTS : 100)),
+    );
+    const planExpiresRaw = optionalString(ctx.body, 'plan_expires_at');
+    const planExpiresAt = planExpiresRaw
+      ? toIsoStringSafe(planExpiresRaw)
+      : isTrial
+        ? new Date(Date.now() + trialHours * 3600_000).toISOString()
+        : new Date(Date.now() + 30 * 24 * 3600_000).toISOString();
+
+    const unitPriceCents = optionalNumber(ctx.body, 'unit_price_cents') ?? 1500;
+    const initialCredits = Math.max(0, Math.floor(optionalNumber(ctx.body, 'initial_credits') ?? 0));
+    const defaultGrace = optionalNumber(ctx.body, 'default_offline_grace_hours') ?? 72;
+    const planType = optionalString(ctx.body, 'plan_type') ?? (isTrial ? 'TRIAL' : 'PRO');
+    const supportWhatsapp = optionalString(ctx.body, 'support_whatsapp');
+    const supportEmail = optionalString(ctx.body, 'support_email') ?? ownerEmail;
+    const justification =
+      optionalString(ctx.body, 'justification') ??
+      String(ctx.headers['x-audit-justification'] ?? 'Onboarding de novo revendedor');
+
+    const tenantId = randomId();
+    const profileId = randomId();
+    const ownerUserId = randomId();
+    const now = nowIso();
+
+    await app.db.transaction(async (tx) => {
+      await tx.execute(
+        `INSERT INTO tenants (
+          id, slug, name, status, plan_type,
+          billing_mode, plan_name, plan_price_brl, max_clients, plan_expires_at, pix_config_json,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, '{}', ?, ?)`,
+        [
+          tenantId,
+          slug,
+          name,
+          planType,
+          billingModeRaw,
+          planName,
+          planPriceBrl,
+          maxClients,
+          planExpiresAt,
+          now,
+          now,
+        ],
+      );
+
+      await tx.execute(
+        `INSERT INTO reseller_profiles (
+          id, tenant_id, brand_name, support_whatsapp, support_email,
+          credit_balance, unit_price_cents, default_offline_grace_hours, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          profileId,
+          tenantId,
+          brandName,
+          supportWhatsapp,
+          supportEmail,
+          initialCredits,
+          unitPriceCents,
+          defaultGrace,
+          now,
+          now,
+        ],
+      );
+
+      await tx.execute(
+        `INSERT INTO users (
+          id, tenant_id, email, password_hash, role, mfa_secret, mfa_enabled,
+          failed_attempts, locked_until, status, token_state_json, created_at
+        ) VALUES (?, ?, ?, ?, 'reseller_owner', NULL, ?, 0, NULL, 'ACTIVE', '{"active_jtis":[],"revoked_jtis":[]}', ?)`,
+        [ownerUserId, tenantId, ownerEmail, hashPassword(ownerPassword, app.config.passwordPepper), false, now],
+      );
+
+      if (initialCredits > 0) {
+        await tx.execute(
+          `INSERT INTO credit_transactions (
+            id, tenant_id, actor_user_id, idempotency_key, type, amount,
+            balance_before, balance_after, reference_type, reference_id, notes, created_at
+          ) VALUES (?, ?, ?, ?, 'GRANT', ?, 0, ?, 'onboarding', ?, 'Créditos iniciais de cadastro', ?)`,
+          [randomId(), tenantId, master.id, `onboard:${tenantId}`, initialCredits, initialCredits, tenantId, now],
+        );
+      }
+
+      await tx.execute(
+        `INSERT INTO launcher_profiles (
+          id, tenant_id, scope, target_id, name, version, parent_profile_id,
+          display_brand, primary_button_label, tv_app_package, show_common_apps_section,
+          common_apps_json, theme_json, layout_json, banner_title, banner_subtitle,
+          support_contact, is_active, created_at, updated_at
+        ) VALUES (?, ?, 'TENANT_DEFAULT', NULL, 'Perfil Padrão', 1, NULL, ?, 'Assistir TV', NULL, ?, '["com.google.android.youtube.tv","com.netflix.ninja"]', '{"primary":"#0C5CAB","primaryColor":"#0C5CAB","background":"#09090b","backgroundColor":"#09090b","accent":"#10b981","accentColor":"#10b981"}', '{"heroRatio":"16:9","mode":"hero-cards"}', ?, 'Suporte oficial disponível', ?, ?, ?, ?)`,
+        [randomId(), tenantId, brandName, true, `Bem-vindo à ${brandName}`, supportWhatsapp ?? supportEmail, true, now, now],
+      );
+    });
+
+    await recordAuditLog(app.db, {
+      actorUserId: master.id,
+      actorRole: master.role,
+      targetTenantId: tenantId,
+      action: 'CREATE_RESELLER',
+      entityType: 'tenant',
+      entityId: tenantId,
+      justification,
+      ipAddress: ctx.ip,
+      after: {
+        tenant_id: tenantId,
+        slug,
+        name,
+        owner_email: ownerEmail,
+        billing_mode: billingModeRaw,
+        plan_name: planName,
+        plan_price_brl: planPriceBrl,
+        max_clients: maxClients,
+        initial_credits: initialCredits,
+      },
+    });
+
+    const createdTiming = computeTrialAndExpiryMetrics(
+      billingModeRaw as BillingMode,
+      planExpiresAt,
+    );
+    sendJson(ctx.res, 201, {
+      id: tenantId,
+      tenant_id: tenantId,
+      slug,
+      name,
+      brand_name: brandName,
+      status: 'ACTIVE',
+      plan_type: planType,
+      billing_mode: billingModeRaw,
+      plan_name: planName,
+      plan_price_brl: planPriceBrl,
+      max_clients: maxClients,
+      ...createdTiming,
+      credit_balance: initialCredits,
+      unit_price_cents: unitPriceCents,
+      owner_user: { id: ownerUserId, email: ownerEmail, role: 'reseller_owner' },
+      created_at: now,
+    });
+  };
+
+  router.post('/api/v1/master/resellers', createResellerHandler);
+  router.post('/api/v1/master/tenants', createResellerHandler);
+
+  // PATCH /api/v1/master/resellers/:id & alias /api/v1/master/tenants/:id
+  const updateResellerHandler = async (ctx: Parameters<Parameters<MiniRouter['patch']>[1]>[0]) => {
+    const master = await requireMaster(app, ctx);
+    const tenantId = ctx.params.id!;
+    const existing = await app.db.queryOne<Record<string, unknown>>(
+      'SELECT * FROM tenants WHERE id = ?',
+      [tenantId],
+    );
+    if (!existing) throw new NotFoundError('Revendedor não encontrado.');
+
+    const now = nowIso();
+    const status = optionalString(ctx.body, 'status');
+    const name = optionalString(ctx.body, 'name');
+    let planType = optionalString(ctx.body, 'plan_type');
+    let billingMode = optionalString(ctx.body, 'billing_mode')?.toUpperCase() ?? null;
+    let planName = optionalString(ctx.body, 'plan_name');
+    let planPriceBrl = optionalNumber(ctx.body, 'plan_price_brl');
+    let maxClients = optionalNumber(ctx.body, 'max_clients');
+    const planExpiresRaw = optionalString(ctx.body, 'plan_expires_at');
+    let planExpiresAt = planExpiresRaw ? toIsoStringSafe(planExpiresRaw) : null;
+
+    const activateFixedPlan = optionalBoolean(ctx.body, 'activate_fixed_plan') === true;
+    const extendTrialHours = optionalNumber(ctx.body, 'extend_trial_hours');
+
+    if (activateFixedPlan) {
+      billingMode = 'FIXED_PLAN';
+      planType = planType ?? 'PRO';
+      planName = planName ?? 'Plano Fixo 100 Clientes';
+      planPriceBrl = planPriceBrl ?? 100;
+      maxClients = maxClients ?? 100;
+      planExpiresAt =
+        planExpiresAt ?? new Date(Date.now() + 30 * 24 * 3600_000).toISOString();
+    } else if (extendTrialHours !== null) {
+      if (!Number.isFinite(extendTrialHours) || extendTrialHours <= 0) {
+        throw new BadRequestError('extend_trial_hours deve ser um número positivo.');
+      }
+      const currentExpMs = existing.plan_expires_at
+        ? toEpochMsSafe(existing.plan_expires_at, 0)
+        : 0;
+      const baseMs = Math.max(Date.now(), currentExpMs);
+      billingMode = 'TRIAL';
+      planType = planType ?? 'TRIAL';
+      planName = planName ?? TRIAL_PLAN_NAME;
+      planPriceBrl = planPriceBrl ?? 0;
+      maxClients = maxClients ?? TRIAL_MAX_CLIENTS;
+      planExpiresAt = new Date(baseMs + extendTrialHours * 3600_000).toISOString();
+    }
+
+    const brandName = optionalString(ctx.body, 'brand_name');
+    const unitPriceCents = optionalNumber(ctx.body, 'unit_price_cents');
+    const defaultGrace = optionalNumber(ctx.body, 'default_offline_grace_hours');
+    const supportWhatsapp = optionalString(ctx.body, 'support_whatsapp');
+    const supportEmail = optionalString(ctx.body, 'support_email');
+
+    if (status && !['PENDING', 'ACTIVE', 'SUSPENDED', 'ARCHIVED'].includes(status)) {
+      throw new BadRequestError('status inválido. Use PENDING, ACTIVE, SUSPENDED ou ARCHIVED.');
+    }
+    if (billingMode && !['TRIAL', 'FIXED_PLAN', 'CREDITS'].includes(billingMode)) {
+      throw new BadRequestError('billing_mode inválido. Use TRIAL, FIXED_PLAN ou CREDITS.');
+    }
+
+    await app.db.transaction(async (tx) => {
+      if (
+        status ||
+        name ||
+        planType ||
+        billingMode ||
+        planName ||
+        planPriceBrl !== null ||
+        maxClients !== null ||
+        planExpiresAt !== null
+      ) {
+        await tx.execute(
+          `UPDATE tenants
+           SET status = COALESCE(?, status),
+               name = COALESCE(?, name),
+               plan_type = COALESCE(?, plan_type),
+               billing_mode = COALESCE(?, billing_mode),
+               plan_name = COALESCE(?, plan_name),
+               plan_price_brl = COALESCE(?, plan_price_brl),
+               max_clients = COALESCE(?, max_clients),
+               plan_expires_at = COALESCE(?, plan_expires_at),
+               updated_at = ?
+           WHERE id = ?`,
+          [
+            status,
+            name,
+            planType,
+            billingMode,
+            planName,
+            planPriceBrl,
+            maxClients !== null ? Math.max(1, Math.floor(maxClients)) : null,
+            planExpiresAt,
+            now,
+            tenantId,
+          ],
+        );
+      }
+
+      if (
+        brandName !== null ||
+        unitPriceCents !== null ||
+        defaultGrace !== null ||
+        supportWhatsapp !== null ||
+        supportEmail !== null
+      ) {
+        await tx.execute(
+          `UPDATE reseller_profiles
+           SET brand_name = COALESCE(?, brand_name),
+               unit_price_cents = COALESCE(?, unit_price_cents),
+               default_offline_grace_hours = COALESCE(?, default_offline_grace_hours),
+               support_whatsapp = COALESCE(?, support_whatsapp),
+               support_email = COALESCE(?, support_email),
+               updated_at = ?
+           WHERE tenant_id = ?`,
+          [brandName, unitPriceCents, defaultGrace, supportWhatsapp, supportEmail, now, tenantId],
+        );
+      }
+    });
+
+    const updated = await app.db.queryOne<Record<string, unknown>>(
+      `SELECT t.*, rp.brand_name, rp.credit_balance, rp.unit_price_cents, rp.default_offline_grace_hours
+       FROM tenants t LEFT JOIN reseller_profiles rp ON rp.tenant_id = t.id WHERE t.id = ?`,
+      [tenantId],
+    );
+
+    await recordAuditLog(app.db, {
+      actorUserId: master.id,
+      actorRole: master.role,
+      targetTenantId: tenantId,
+      action: activateFixedPlan
+        ? 'ACTIVATE_FIXED_PLAN'
+        : extendTrialHours !== null
+          ? 'EXTEND_TRIAL_PLAN'
+          : 'UPDATE_RESELLER',
+      entityType: 'tenant',
+      entityId: tenantId,
+      justification:
+        optionalString(ctx.body, 'justification') ??
+        String(ctx.headers['x-audit-justification'] ?? 'Atualização administrativa de revendedor'),
+      ipAddress: ctx.ip,
+      before: existing,
+      after: updated,
+    });
+
+    if (updated) {
+      const rawUpdatedMode = String(updated.billing_mode ?? 'FIXED_PLAN').toUpperCase();
+      const updatedMode: BillingMode =
+        rawUpdatedMode === 'TRIAL'
+          ? 'TRIAL'
+          : rawUpdatedMode === 'CREDITS'
+            ? 'CREDITS'
+            : 'FIXED_PLAN';
+      sendJson(ctx.res, 200, {
+        ...updated,
+        billing_mode: updatedMode,
+        ...computeTrialAndExpiryMetrics(updatedMode, updated.plan_expires_at),
+      });
+      return;
+    }
+
+    sendJson(ctx.res, 200, updated);
+  };
+
+  router.patch('/api/v1/master/resellers/:id', updateResellerHandler);
+  router.patch('/api/v1/master/tenants/:id', updateResellerHandler);
+
+  // GET /api/v1/master/devices (visão global + filtros + dados para Galeria Visual de Aparelhos)
+  router.get('/api/v1/master/devices', async (ctx) => {
+    const master = await requireMaster(app, ctx);
+    await reconcileStaleDevicesOffline(app.db);
+    const tenantFilter = ctx.query.get('tenant_id');
+    const statusFilter = ctx.query.get('online_status');
+    const vpnFilter = ctx.query.get('vpn_status');
+    const modelFilter = ctx.query.get('model');
+
+    const clauses: string[] = [];
+    const params: string[] = [];
+    if (tenantFilter) {
+      clauses.push('d.tenant_id = ?');
+      params.push(tenantFilter);
+    }
+    if (statusFilter) {
+      clauses.push('d.online_status = ?');
+      params.push(statusFilter);
+    }
+    if (vpnFilter) {
+      clauses.push('d.vpn_status = ?');
+      params.push(vpnFilter);
+    }
+    if (modelFilter) {
+      clauses.push('LOWER(d.model) LIKE ?');
+      params.push(`%${modelFilter.toLowerCase()}%`);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+
+    const rows = await app.db.query<Record<string, unknown>>(
+      `SELECT
+        d.*,
+        t.name AS reseller_name,
+        t.name AS tenant_name,
+        c.name AS customer_name,
+        (SELECT l.status FROM licenses l WHERE l.device_id = d.id ORDER BY l.created_at DESC LIMIT 1) AS license_status,
+        (SELECT l.plan_type FROM licenses l WHERE l.device_id = d.id ORDER BY l.created_at DESC LIMIT 1) AS license_plan,
+        (SELECT COUNT(*) FROM alerts a WHERE a.device_id = d.id AND a.status = 'OPEN') AS open_alerts_count,
+        (SELECT COUNT(*) FROM alerts a WHERE a.device_id = d.id AND a.status = 'OPEN') AS alerts_count
+      FROM devices d
+      LEFT JOIN tenants t ON t.id = d.tenant_id
+      LEFT JOIN customers c ON c.id = d.customer_id
+      ${where}
+      ORDER BY d.updated_at DESC
+      LIMIT 300`,
+      params,
+    );
+
+    if (tenantFilter) {
+      await recordAuditLog(app.db, {
+        actorUserId: master.id,
+        actorRole: master.role,
+        targetTenantId: tenantFilter,
+        action: 'MASTER_VIEW_TENANT_DEVICES',
+        entityType: 'device',
+        justification: String(ctx.headers['x-audit-justification'] ?? 'Consulta global de dispositivos no Painel Master'),
+        ipAddress: ctx.ip,
+      });
+    }
+
+    const cleanMap = await getCleanSummaryMapForDevices(
+      app.db,
+      rows.map((r) => String(r.id)),
+    );
+
+    sendJson(
+      ctx.res,
+      200,
+      rows.map((r) => {
+        const clean = cleanMap.get(String(r.id));
+        return {
+          ...r,
+          direct_ok: asBool(r.direct_ok),
+          launcher_locked: asBool(r.launcher_locked),
+          locked_at: r.locked_at ? toIsoStringSafe(r.locked_at) : null,
+          clean_health_status: clean?.clean_health_status ?? 'UNKNOWN',
+          last_clean_at: clean?.last_clean_at ?? null,
+          remaining_risk_count: clean?.remaining_risk_count ?? 0,
+        };
+      }),
+      { total: rows.length },
+    );
+  });
+
+  // [v3.1] DELETE /api/v1/master/devices/:id (remoção segura global sem erro de FK + auditoria)
+  router.delete('/api/v1/master/devices/:id', async (ctx) => {
+    const master = await requireMaster(app, ctx);
+    const id = ctx.params.id!;
+    const existing = await app.db.queryOne<Record<string, unknown>>(
+      'SELECT * FROM devices WHERE id = ?',
+      [id],
+    );
+    if (!existing) {
+      throw new NotFoundError('Dispositivo não encontrado.');
+    }
+
+    const deleted = await deleteDeviceSafely(app.db, {
+      deviceId: id,
+      tenantId: String(existing.tenant_id),
+      actorUserId: master.id,
+      actorRole: master.role,
+      ipAddress: ctx.ip,
+      justification:
+        optionalString(ctx.body, 'justification') ??
+        String(
+          ctx.headers['x-audit-justification'] ??
+            'Remoção administrativa de TV Box pelo Painel Master',
+        ),
+      deviceSnapshot: existing,
+    });
+
+    sendJson(ctx.res, 200, deleted);
+  });
+
+  // GET /api/v1/master/customers
+  router.get('/api/v1/master/customers', async (ctx) => {
+    await requireMaster(app, ctx);
+    const rows = await app.db.query<Record<string, unknown>>(
+      `SELECT c.*, t.name AS reseller_name
+       FROM customers c LEFT JOIN tenants t ON t.id = c.tenant_id
+       ORDER BY c.created_at DESC LIMIT 300`,
+    );
+    // [A-02] Omite ciphertexts sensíveis (tv_password_enc, protected_doc_enc) da listagem global
+    const sanitized = rows.map((r) => {
+      const {
+        tv_password_enc: tvPassEnc,
+        protected_doc_enc: docEnc,
+        ...safeRow
+      } = r;
+      return {
+        ...safeRow,
+        show_due_date_on_tv: asBool(r.show_due_date_on_tv),
+        auto_lock_on_overdue: asBool(r.auto_lock_on_overdue),
+        next_due_date: r.next_due_date ? toIsoStringSafe(r.next_due_date) : null,
+        has_protected_data: Boolean(tvPassEnc || docEnc),
+      };
+    });
+    sendJson(ctx.res, 200, sanitized, { total: sanitized.length });
+  });
+
+  // GET /api/v1/master/licenses
+  router.get('/api/v1/master/licenses', async (ctx) => {
+    await requireMaster(app, ctx);
+    const rows = await app.db.query<Record<string, unknown>>(
+      `SELECT l.*, t.name AS reseller_name, d.alias AS device_alias, c.name AS customer_name
+       FROM licenses l
+       LEFT JOIN tenants t ON t.id = l.tenant_id
+       LEFT JOIN devices d ON d.id = l.device_id
+       LEFT JOIN customers c ON c.id = l.customer_id
+       ORDER BY l.created_at DESC LIMIT 300`,
+    );
+    sendJson(ctx.res, 200, rows, { total: rows.length });
+  });
+
+  // GET /api/v1/master/credits/transactions
+  router.get('/api/v1/master/credits/transactions', async (ctx) => {
+    await requireMaster(app, ctx);
+    const rows = await app.db.query<Record<string, unknown>>(
+      `SELECT ct.*, t.name AS reseller_name
+       FROM credit_transactions ct
+       LEFT JOIN tenants t ON t.id = ct.tenant_id
+       ORDER BY ct.created_at DESC LIMIT 300`,
+    );
+    sendJson(ctx.res, 200, rows, { total: rows.length });
+  });
+
+  // GET /api/v1/master/profiles
+  router.get('/api/v1/master/profiles', async (ctx) => {
+    await requireMaster(app, ctx);
+    const rows = await app.db.query<Record<string, unknown>>(
+      `SELECT lp.*, t.name AS reseller_name
+       FROM launcher_profiles lp
+       LEFT JOIN tenants t ON t.id = lp.tenant_id
+       WHERE lp.is_active = ?
+       ORDER BY lp.updated_at DESC LIMIT 200`,
+      [true],
+    );
+    sendJson(
+      ctx.res,
+      200,
+      rows.map((r) => ({
+        ...r,
+        is_active: asBool(r.is_active),
+        theme: parseJsonSafe(r.theme_json, {}),
+        layout: parseJsonSafe(r.layout_json, {}),
+      })),
+      { total: rows.length },
+    );
+  });
+
+  // GET /api/v1/master/installation-jobs
+  router.get('/api/v1/master/installation-jobs', async (ctx) => {
+    await requireMaster(app, ctx);
+    const rows = await app.db.query<Record<string, unknown>>(
+      `SELECT ij.*, t.name AS reseller_name
+       FROM installation_jobs ij LEFT JOIN tenants t ON t.id = ij.tenant_id
+       ORDER BY ij.started_at DESC LIMIT 200`,
+    );
+    sendJson(ctx.res, 200, rows, { total: rows.length });
+  });
+
+  // GET /api/v1/master/update-jobs
+  router.get('/api/v1/master/update-jobs', async (ctx) => {
+    await requireMaster(app, ctx);
+    const rows = await app.db.query<Record<string, unknown>>(
+      `SELECT uj.*, t.name AS reseller_name, a.package_name
+       FROM update_jobs uj
+       LEFT JOIN tenants t ON t.id = uj.tenant_id
+       LEFT JOIN applications a ON a.id = uj.application_id
+       ORDER BY uj.created_at DESC LIMIT 200`,
+    );
+    sendJson(ctx.res, 200, rows, { total: rows.length });
+  });
+
+  // GET /api/v1/master/audit-logs
+  router.get('/api/v1/master/audit-logs', async (ctx) => {
+    await requireMaster(app, ctx);
+    const limit = Math.min(500, Math.max(1, asNumber(ctx.query.get('limit'), 200)));
+    const rows = await app.db.query<Record<string, unknown>>(
+      'SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ?',
+      [limit],
+    );
+    sendJson(ctx.res, 200, rows, { total: rows.length });
+  });
+
+  // GET /api/v1/master/security-events
+  router.get('/api/v1/master/security-events', async (ctx) => {
+    await requireMaster(app, ctx);
+    const limit = Math.min(500, Math.max(1, asNumber(ctx.query.get('limit'), 200)));
+    const rows = await app.db.query<Record<string, unknown>>(
+      'SELECT * FROM security_events ORDER BY created_at DESC LIMIT ?',
+      [limit],
+    );
+    sendJson(
+      ctx.res,
+      200,
+      rows.map((r) => ({ ...r, details: parseJsonSafe(r.details_json, {}) })),
+      { total: rows.length },
+    );
+  });
+}

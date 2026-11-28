@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "newlauncher-installer"
+version = "3.0.1"
+description = "NewLauncher Installer (Windows via Wi-Fi & ADB) e módulo NewLauncher Clean"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+newlauncher-installer = "newlauncher_installer.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="560dp"
+    android:height="360dp"
+    android:viewportWidth="560"
+    android:viewportHeight="360">
+    <!-- Feixes cinematograficos sutis de arena/cinema esmeralda -->
+    <path
+        android:fillColor="#1834D399"
+        android:pathData="M30,0 L125,0 L270,360 L110,360 Z" />
+    <path
+        android:fillColor="#1410B981"
+        android:pathData="M340,0 L460,0 L355,360 L250,360 Z" />
+    <!-- Tela widescreen minimalista ao fundo direito -->
+    <path
+        android:fillColor="#2410B981"
+        android:pathData="M295,62 L520,34 L520,256 L295,232 Z" />
+    <path
+        android:fillColor="#3A040B0E"
+        android:pathData="M302,69 L513,43 L513,247 L302,226 Z" />
+    <path
+        android:fillColor="#2634D399"
+        android:pathData="M302,69 L513,43 L445,240 L302,226 Z" />
+</vector>

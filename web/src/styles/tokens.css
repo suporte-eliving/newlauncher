@@ -1,0 +1,61 @@
+/* NewLauncher v2.0 — Design System Dark Cloud-Platform (WCAG 2.2 AA) */
+:root {
+  /* Cores base */
+  --nl-bg: #09090b;
+  --nl-bg-elevated: #111114;
+  --nl-surface: rgba(24, 24, 27, 0.78);
+  --nl-surface-solid: #18181b;
+  --nl-surface-hover: rgba(39, 39, 42, 0.85);
+  --nl-border: rgba(255, 255, 255, 0.09);
+  --nl-border-strong: rgba(255, 255, 255, 0.16);
+
+  /* Paleta semântica oficial */
+  --nl-primary: #0c5cab;
+  --nl-primary-hover: #146ec7;
+  --nl-secondary: #0a4a8a;
+  --nl-primary-soft: rgba(12, 92, 171, 0.22);
+  --nl-primary-ring: #3b82f6;
+
+  --nl-success: #10b981;
+  --nl-success-soft: rgba(16, 185, 129, 0.16);
+  --nl-warning: #f59e0b;
+  --nl-warning-soft: rgba(245, 158, 11, 0.16);
+  --nl-danger: #ef4444;
+  --nl-danger-soft: rgba(239, 68, 68, 0.16);
+  --nl-info: #38bdf8;
+  --nl-info-soft: rgba(56, 189, 248, 0.16);
+
+  /* Tipografia com contraste WCAG AA+ */
+  --nl-text: #fafafa;
+  --nl-text-muted: #a1a1aa;
+  --nl-text-subtle: #8b8b96;
+
+  --nl-font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --nl-font-mono: 'IBM Plex Mono', 'IBM Plex Sans', ui-monospace, SFMono-Regular, monospace;
+
+  /* Escala tipográfica 12 / 14 / 16 / 20 / 24 / 32 */
+  --nl-text-xs: 0.75rem;
+  --nl-text-sm: 0.875rem;
+  --nl-text-md: 1rem;
+  --nl-text-lg: 1.25rem;
+  --nl-text-xl: 1.5rem;
+  --nl-text-2xl: 2rem;
+
+  /* Espaçamento base 8pt */
+  --nl-space-1: 4px;
+  --nl-space-2: 8px;
+  --nl-space-3: 12px;
+  --nl-space-4: 16px;
+  --nl-space-5: 20px;
+  --nl-space-6: 24px;
+  --nl-space-8: 32px;
+
+  /* Raios e sombras */
+  --nl-radius-sm: 6px;
+  --nl-radius-md: 10px;
+  --nl-radius-lg: 14px;
+  --nl-radius-pill: 9999px;
+
+  --nl-shadow-card: 0 8px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --nl-shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.72);
+}

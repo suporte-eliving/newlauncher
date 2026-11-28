@@ -1,0 +1,899 @@
+export type UserRole = 'super_admin' | 'reseller_owner' | 'reseller_tech';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  role: UserRole;
+  tenant_id: string | null;
+  mfa_enabled?: boolean;
+  status?: string;
+  permissions?: string[];
+  brand_name?: string;
+}
+
+export interface ApiSuccessEnvelope<T> {
+  success: true;
+  data: T;
+  meta?: Record<string, unknown>;
+}
+
+export interface ApiErrorEnvelope {
+  success: false;
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+  };
+}
+
+export interface LoginResponseData {
+  access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
+  user?: AuthUser;
+  mfa_required?: boolean;
+  temp_token?: string;
+}
+
+export interface RegisterPartnerPayload {
+  name: string;
+  brand_name?: string;
+  email: string;
+  password: string;
+  whatsapp?: string;
+}
+
+export interface RegisterPartnerResponseData extends LoginResponseData {
+  tenant?: {
+    id: string;
+    slug: string;
+    name: string;
+    billing_mode: BillingMode;
+    plan_name: string;
+    plan_price_brl: number;
+    max_clients: number;
+    plan_expires_at?: string | null;
+  };
+  plan_summary?: PlanSummary;
+}
+
+export interface MfaSetupResponse {
+  secret: string;
+  otpauth_uri: string;
+  otpauth_url?: string;
+}
+
+export interface MasterOverview {
+  devices_total: number;
+  devices_online: number;
+  devices_playing: number;
+  devices_offline: number;
+  devices_pending: number;
+  devices_blocked: number;
+  direct_connections_count: number;
+  vpn_active_count: number;
+  measured_vpn_rx_bytes: number;
+  measured_vpn_tx_bytes: number;
+  measured_vpn_total_bytes: number;
+  estimated_saved_bytes: number;
+  is_estimate_saved: boolean;
+  estimated_saved_label?: string;
+  vpn_capacity_total_devices: number;
+  vpn_capacity_used_devices: number;
+  vpn_capacity_available_devices: number;
+  resellers_total: number;
+  resellers_active: number;
+  licenses_active: number;
+  revenue_cents: number;
+  updates_pending: number;
+  installation_failures: number;
+  alerts_open: number;
+  alerts_critical: number;
+}
+
+export type BillingMode = 'TRIAL' | 'FIXED_PLAN' | 'CREDITS';
+
+export interface PlanSummary {
+  billing_mode: BillingMode;
+  plan_name: string;
+  plan_price_brl: number;
+  max_clients: number;
+  active_clients_count: number;
+  remaining_slots: number;
+  plan_expires_at?: string | null;
+  is_trial?: boolean;
+  trial_expired?: boolean;
+  plan_expired?: boolean;
+  remaining_seconds?: number | null;
+}
+
+export interface CreateResellerPayload {
+  name: string;
+  slug: string;
+  brand_name?: string;
+  owner_email: string;
+  owner_password: string;
+  unit_price_cents?: number;
+  initial_credits?: number;
+  billing_mode?: BillingMode;
+  start_as_trial?: boolean;
+  trial_hours?: number;
+  plan_name?: string;
+  plan_price_brl?: number;
+  max_clients?: number;
+  plan_expires_at?: string | null;
+  support_whatsapp?: string;
+  support_email?: string;
+  justification?: string;
+}
+
+export interface UpdateResellerPayload {
+  name?: string;
+  status?: 'PENDING' | 'ACTIVE' | 'SUSPENDED' | 'ARCHIVED';
+  unit_price_cents?: number;
+  brand_name?: string;
+  default_offline_grace_hours?: number;
+  billing_mode?: BillingMode;
+  plan_name?: string;
+  plan_price_brl?: number;
+  max_clients?: number;
+  plan_expires_at?: string | null;
+  activate_fixed_plan?: boolean;
+  extend_trial_hours?: number;
+  justification?: string;
+}
+
+export interface PartnerOverview {
+  tenant_id: string;
+  brand_name?: string;
+  credit_balance: number;
+  unit_price_cents?: number;
+  customers_total: number;
+  devices_total: number;
+  devices_online: number;
+  devices_playing: number;
+  devices_offline: number;
+  devices_pending: number;
+  devices_blocked: number;
+  direct_connections_count: number;
+  vpn_active_count: number;
+  licenses_active: number;
+  licenses_suspended: number;
+  measured_vpn_bytes: number;
+  estimated_saved_bytes: number;
+  is_estimate_saved: boolean;
+  updates_pending: number;
+  installation_failures: number;
+  alerts_open: number;
+  plan_summary?: PlanSummary;
+}
+
+export interface ResellerItem {
+  id: string;
+  tenant_id?: string;
+  slug: string;
+  name: string;
+  status: 'PENDING' | 'ACTIVE' | 'SUSPENDED' | 'ARCHIVED';
+  plan_type?: string;
+  billing_mode?: BillingMode;
+  plan_name?: string;
+  plan_price_brl?: number;
+  max_clients?: number;
+  plan_expires_at?: string | null;
+  is_trial?: boolean;
+  trial_expired?: boolean;
+  remaining_seconds?: number | null;
+  brand_name?: string;
+  support_whatsapp?: string;
+  support_email?: string;
+  credit_balance: number;
+  unit_price_cents: number;
+  default_offline_grace_hours?: number;
+  devices_count?: number;
+  customers_count?: number;
+  licenses_count?: number;
+  active_licenses_count?: number;
+  owner_email?: string;
+  created_at?: string;
+}
+
+export interface CustomerDeviceSummary {
+  id: string;
+  alias?: string | null;
+  model: string;
+  online_status: DeviceOnlineStatus;
+  launcher_locked?: boolean;
+  lock_message?: string | null;
+}
+
+export type CustomerDueStatus = 'OK' | 'DUE_SOON' | 'OVERDUE';
+
+export interface CustomerItem {
+  id: string;
+  tenant_id: string;
+  reseller_name?: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  notes?: string;
+  status: string;
+  devices_count?: number;
+  billing_due_day?: number | null;
+  next_due_date?: string | null;
+  monthly_price_brl?: number;
+  pix_cent_code?: number | null;
+  effective_pix_amount_brl?: number;
+  show_due_date_on_tv?: boolean;
+  due_status?: CustomerDueStatus;
+  days_until_due?: number | null;
+  tv_username?: string | null;
+  tv_password?: string | null;
+  protected_doc?: string | null;
+  has_protected_data?: boolean;
+  auto_lock_on_overdue?: boolean;
+  devices?: CustomerDeviceSummary[];
+  created_at?: string;
+}
+
+export type PixKeyType = 'PHONE' | 'CPF' | 'CNPJ' | 'EMAIL' | 'RANDOM';
+
+export interface PixConfig {
+  enabled: boolean;
+  pix_key: string;
+  pix_key_type: PixKeyType;
+  merchant_name: string;
+  merchant_city: string;
+  default_amount_brl: number;
+  show_pix_on_tv: boolean;
+  support_whatsapp: string;
+  use_unique_cents?: boolean;
+  webhook_token?: string;
+  webhook_url?: string;
+  webhook_url_with_token?: string;
+  sample_brcode?: string;
+  auto_unlock_on_payment: boolean;
+}
+
+export interface PixNotificationTestPayload {
+  notification_text: string;
+  bank_name?: string;
+  dry_run?: boolean;
+}
+
+export interface PixNotificationTestResponse {
+  parsed: {
+    isIncomingPix: boolean;
+    ignoredReason?: string | null;
+    amountBrl?: number | null;
+    payerName?: string | null;
+    bankName?: string | null;
+  };
+  matched: boolean;
+  match_strategy: string;
+  matched_customer: { id: string; name: string } | null;
+  dry_run: boolean;
+  applied: boolean;
+  next_due_date?: string | null;
+  unlocked_devices_count?: number;
+}
+
+export interface PixPaymentItem {
+  id: string;
+  tenant_id: string;
+  customer_id?: string | null;
+  customer_name?: string | null;
+  device_id?: string | null;
+  txid: string;
+  amount_brl: number;
+  pix_key: string;
+  brcode_payload?: string | null;
+  status: 'PENDING' | 'PAID' | 'CANCELLED';
+  source: 'DIRECT_KEY' | 'WEBHOOK' | 'MANUAL_CONFIRM';
+  payer_name?: string | null;
+  paid_at?: string | null;
+  created_at: string;
+}
+
+export interface PixPaymentsResponse {
+  summary: {
+    paid_count: number;
+    paid_total_brl: number;
+    pending_count: number;
+  };
+  payments: PixPaymentItem[];
+}
+
+export type CarouselSlideType = 'BANNER' | 'WHATSAPP' | 'PIX';
+
+export interface CarouselSlide {
+  id: string;
+  type: CarouselSlideType;
+  badge: string;
+  title: string;
+  subtitle: string;
+  image_url?: string | null;
+  qr_content?: string | null;
+  duration_sec: number;
+  enabled: boolean;
+}
+
+export type FrontShortcutIconType =
+  | 'youtube'
+  | 'netflix'
+  | 'prime'
+  | 'globoplay'
+  | 'disney'
+  | 'clean'
+  | 'cleaner'
+  | 'CLEANER'
+  | 'apps'
+  | 'more_apps'
+  | 'MORE_APPS'
+  | 'tv'
+  | 'TV'
+  | (string & {});
+
+export interface FrontShortcutItem {
+  id: string;
+  label: string;
+  subtitle: string;
+  package_name: string;
+  icon_type: FrontShortcutIconType;
+  enabled: boolean;
+}
+
+export interface DirectMessagePayload {
+  id?: string;
+  title: string;
+  body: string;
+  show_qr?: boolean;
+  qr_mode?: 'WHATSAPP' | 'PIX' | 'NONE';
+  sent_at?: string;
+}
+
+export type DeviceOnlineStatus = 'ONLINE' | 'PLAYING' | 'OFFLINE' | 'PENDING' | 'BLOCKED';
+export type DeviceVpnStatus = 'OFF' | 'CONNECTING' | 'ACTIVE' | 'FAILED' | 'RESTRICTED' | 'UNSUPPORTED';
+
+export type CleanExecutionMode =
+  | 'DEVICE_OWNER_SILENT'
+  | 'GUIDED_USER_UNINSTALL'
+  | 'CACHE_AND_PROCESS_ONLY';
+
+export type CleanTriggerSource = 'USER_CLICK' | 'REMOTE_COMMAND';
+
+export type CleanHealthStatus = 'UNKNOWN' | 'CLEAN' | 'ATTENTION' | 'FIRMWARE_RISK';
+
+export interface CleanReportRecord {
+  report_id: string;
+  event_type: string;
+  device_id: string;
+  tenant_id: string;
+  mode: CleanExecutionMode;
+  triggered_by: CleanTriggerSource;
+  health_status: Exclude<CleanHealthStatus, 'UNKNOWN'>;
+  total_apps_scanned: number;
+  safe_apps_preserved: number;
+  threats_detected: number;
+  threats_removed: number;
+  system_droppers_detected: number;
+  background_processes_killed: number;
+  freed_cache_mb: number;
+  ram_before_mb: number;
+  ram_after_mb: number;
+  duration_ms: number;
+  removed_packages: string[];
+  remaining_risk_packages: string[];
+  system_dropper_packages: string[];
+  preserved_safe_packages: string[];
+  recorded_at: string;
+}
+
+export interface DeviceCleanHistoryResponse {
+  device_id: string;
+  health_status: CleanHealthStatus;
+  last_clean_at: string | null;
+  total_cleans: number;
+  total_threats_removed: number;
+  total_freed_mb: number;
+  latest_report: CleanReportRecord | null;
+  history: CleanReportRecord[];
+}
+
+export interface LauncherThemeConfig {
+  primaryColor?: string;
+  accentColor?: string;
+  surfaceColor?: string;
+  backgroundColor?: string;
+  textColor?: string;
+  iconStyle?: 'rounded' | 'sharp' | 'glass';
+  // Aliases canônicos do seed/backend
+  primary?: string;
+  accent?: string;
+  background?: string;
+  surface?: string;
+  text?: string;
+  // Extensões v3.0
+  carousel_slides?: CarouselSlide[];
+  front_shortcuts?: FrontShortcutItem[];
+  support_whatsapp?: string;
+  show_pix_on_tv?: boolean;
+  show_due_date_on_tv?: boolean;
+}
+
+export interface LauncherLayoutConfig {
+  mode?: 'hero-cards' | 'grid' | 'compact';
+  heroRatio?: string;
+  showClock?: boolean;
+  showNetworkBadge?: boolean;
+  announcement?: string;
+}
+
+export interface LauncherProfile {
+  id: string;
+  tenant_id: string;
+  reseller_name?: string;
+  scope: 'TENANT_DEFAULT' | 'GROUP' | 'DEVICE';
+  target_id?: string | null;
+  name: string;
+  version: number;
+  parent_profile_id?: string | null;
+  display_brand: string;
+  primary_button_label: string;
+  tv_app_package?: string | null;
+  show_common_apps_section: boolean;
+  common_apps?: string[];
+  common_apps_json?: string | string[];
+  theme?: LauncherThemeConfig;
+  theme_json?: string | LauncherThemeConfig;
+  layout?: LauncherLayoutConfig;
+  layout_json?: string | LauncherLayoutConfig;
+  carousel_slides?: CarouselSlide[];
+  front_shortcuts?: FrontShortcutItem[];
+  support_whatsapp?: string | null;
+  show_pix_on_tv?: boolean;
+  show_due_date_on_tv?: boolean;
+  banner_title?: string | null;
+  banner_subtitle?: string | null;
+  banner_image_asset_id?: string | null;
+  banner_image_url?: string | null;
+  logo_asset_id?: string | null;
+  logo_url?: string | null;
+  background_asset_id?: string | null;
+  background_url?: string | null;
+  support_contact?: string | null;
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface DeviceItem {
+  id: string;
+  tenant_id: string;
+  tenant_name?: string;
+  reseller_name?: string;
+  customer_id?: string | null;
+  customer_name?: string | null;
+  alias?: string | null;
+  model: string;
+  manufacturer?: string;
+  android_version?: string;
+  api_level?: number;
+  firmware_build?: string;
+  abi?: string;
+  ram_mb?: number;
+  storage_total_mb?: number;
+  storage_free_mb?: number;
+  resolution?: string;
+  local_ip?: string;
+  current_launcher?: string;
+  launcher_version?: string;
+  tv_app_package?: string | null;
+  tv_app_version?: string | null;
+  online_status: DeviceOnlineStatus;
+  vpn_status: DeviceVpnStatus;
+  direct_ok?: boolean;
+  license_id?: string | null;
+  license_status?: string;
+  license_plan?: string;
+  alerts_count?: number;
+  open_alerts_count?: number;
+  clean_health_status?: CleanHealthStatus;
+  last_clean_at?: string | null;
+  remaining_risk_count?: number;
+  launcher_locked?: boolean;
+  lock_message?: string | null;
+  locked_at?: string | null;
+  direct_message_json?: string | DirectMessagePayload | null;
+  last_seen_at?: string | null;
+  created_at?: string;
+  launcher_profile?: Partial<LauncherProfile> | null;
+  visual_preview?: {
+    display_brand?: string;
+    primary_button_label?: string;
+    banner_title?: string | null;
+    banner_subtitle?: string | null;
+    logo_url?: string | null;
+    banner_image_url?: string | null;
+    background_url?: string | null;
+    theme?: LauncherThemeConfig;
+    layout?: LauncherLayoutConfig;
+  } | null;
+}
+
+export interface LicenseEntitlement {
+  id: string;
+  license_id: string;
+  application_id: string;
+  package_name?: string;
+  application_name?: string;
+  app_name?: string;
+  is_primary_tv: boolean;
+  vpn_authorized: boolean;
+  status: string;
+}
+
+export interface LicenseItem {
+  id: string;
+  tenant_id: string;
+  reseller_name?: string;
+  device_id?: string | null;
+  device_alias?: string | null;
+  customer_id?: string | null;
+  customer_name?: string | null;
+  plan_type: 'MONTHLY' | 'ANNUAL' | 'LIFETIME' | 'TRIAL';
+  status: 'ACTIVE' | 'SUSPENDED' | 'EXPIRED' | 'REVOKED';
+  starts_at?: string;
+  expires_at?: string | null;
+  offline_grace_hours: number;
+  credits_charged?: number;
+  entitlements?: LicenseEntitlement[];
+  created_at?: string;
+}
+
+export interface CreditTransaction {
+  id: string;
+  tenant_id: string;
+  actor_user_id?: string;
+  idempotency_key: string;
+  type: 'PURCHASE' | 'GRANT' | 'CONSUME_LICENSE' | 'CONSUME_EXTRA_APP' | 'REFUND' | 'ADJUST';
+  amount: number;
+  balance_before: number;
+  balance_after: number;
+  reference_type?: string;
+  reference_id?: string;
+  notes?: string;
+  created_at: string;
+}
+
+export interface ApplicationVersion {
+  id: string;
+  application_id: string;
+  version_code: number;
+  version_name: string;
+  cert_sha256?: string;
+  file_sha256?: string;
+  size_bytes?: number;
+  min_sdk?: number;
+  supported_abis?: string[];
+  supported_abis_json?: string | string[];
+  permissions?: string[];
+  permissions_json?: string | string[];
+  channel: 'TEST' | 'PRODUCTION';
+  rollout_percent: number;
+  risk_report?: Record<string, unknown>;
+  risk_report_json?: string | Record<string, unknown>;
+  status: string;
+  download_url?: string;
+  signed_download_url?: string;
+  created_at?: string;
+}
+
+export interface ApplicationItem {
+  id: string;
+  tenant_id?: string | null;
+  name: string;
+  package_name: string;
+  category: 'COMMERCIAL_TV' | 'LAUNCHER' | 'UTILITY';
+  is_commercial: boolean;
+  requires_extra_license: boolean;
+  default_vpn_eligible: boolean;
+  status: string;
+  versions?: ApplicationVersion[];
+  created_at?: string;
+}
+
+export interface ProtectedApplicationItem {
+  id: string;
+  package_name: string;
+  display_name: string;
+  category: string;
+  reason: string;
+  immutable: boolean;
+  created_at?: string;
+}
+
+export interface VpnServerItem {
+  id: string;
+  name: string;
+  provider: string;
+  region: string;
+  city: string;
+  endpoint_host: string;
+  wg_port: number;
+  public_key: string;
+  subnet_cidr?: string;
+  nominal_capacity_devices: number;
+  measured_capacity_mbps: number;
+  monthly_traffic_limit_gb: number;
+  operational_limit_percent: number;
+  active_devices_count: number;
+  current_bandwidth_mbps: number;
+  monthly_traffic_used_gb: number;
+  latency_ms?: number | null;
+  health_status: 'HEALTHY' | 'DEGRADED' | 'OVERLOADED' | 'OFFLINE';
+  priority: number;
+  enabled: boolean;
+  last_check_at?: string | null;
+}
+
+export interface InstallationJobItem {
+  id: string;
+  tenant_id: string;
+  reseller_name?: string;
+  customer_id?: string | null;
+  device_id?: string | null;
+  target_ip?: string | null;
+  clean_mode: 'NONE' | 'FAST' | 'DEEP' | 'FACTORY_RESET';
+  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'RESUMED';
+  progress_percent: number;
+  current_step?: string | null;
+  started_at?: string;
+  finished_at?: string | null;
+}
+
+export interface UpdateJobItem {
+  id: string;
+  tenant_id: string;
+  reseller_name?: string;
+  device_id: string;
+  device_alias?: string | null;
+  application_id: string;
+  app_name?: string | null;
+  package_name?: string | null;
+  target_version_id: string;
+  version_name?: string | null;
+  channel: 'TEST' | 'PRODUCTION';
+  status: 'PENDING' | 'DOWNLOADING' | 'VERIFIED' | 'INSTALLED' | 'FAILED' | 'DEFERRED';
+  error_message?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AlertItem {
+  id: string;
+  tenant_id?: string | null;
+  device_id?: string | null;
+  vpn_server_id?: string | null;
+  severity: 'INFO' | 'WARNING' | 'CRITICAL';
+  category: string;
+  fingerprint?: string;
+  title: string;
+  message: string;
+  occurrence_count: number;
+  status: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
+  first_seen_at?: string;
+  last_seen_at?: string;
+}
+
+export interface AuditLogItem {
+  id: string;
+  actor_user_id: string;
+  actor_role: string;
+  target_tenant_id?: string | null;
+  action: string;
+  entity_type: string;
+  entity_id?: string | null;
+  justification?: string | null;
+  ip_address?: string | null;
+  before_json?: string | Record<string, unknown> | null;
+  after_json?: string | Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface SecurityEventItem {
+  id: string;
+  tenant_id?: string | null;
+  actor_user_id?: string | null;
+  device_id?: string | null;
+  event_type: string;
+  severity: 'INFO' | 'WARNING' | 'CRITICAL';
+  ip_address?: string | null;
+  details?: Record<string, unknown> | null;
+  details_json?: string | Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface BandwidthMetricsResponse {
+  measured_vpn_rx_bytes: number;
+  measured_vpn_tx_bytes: number;
+  measured_vpn_total_bytes: number;
+  estimated_saved_bytes: number;
+  is_estimate_saved: boolean;
+  estimation_disclaimer?: string;
+  direct_sessions_count: number;
+  vpn_sessions_count: number;
+  by_server: Array<{
+    vpn_server_id: string;
+    server_name?: string;
+    city?: string;
+    health_status?: string;
+    measured_vpn_rx_bytes: number;
+    measured_vpn_tx_bytes: number;
+    vpn_sessions_count?: number;
+    estimated_saved_bytes: number;
+    is_estimate_saved: boolean;
+  }>;
+  by_reseller: Array<{
+    tenant_id: string;
+    reseller_name?: string;
+    measured_vpn_rx_bytes: number;
+    measured_vpn_tx_bytes: number;
+    direct_sessions_count?: number;
+    vpn_sessions_count?: number;
+    estimated_saved_bytes: number;
+    is_estimate_saved: boolean;
+  }>;
+  by_device?: Array<{
+    device_id: string;
+    tenant_id: string;
+    alias?: string | null;
+    measured_vpn_rx_bytes: number;
+    measured_vpn_tx_bytes: number;
+    direct_sessions_count?: number;
+    vpn_sessions_count?: number;
+    estimated_saved_bytes: number;
+    is_estimate_saved: boolean;
+  }>;
+}
+
+export interface EnrollmentTokenResponse {
+  enrollment_token: string;
+  short_code?: string;
+  download_apk_url?: string;
+  expires_at: string;
+  customer_id?: string;
+}
+
+export interface BrandingAssetResponse {
+  id: string;
+  kind: 'LOGO' | 'BANNER' | 'BACKGROUND' | 'ICON';
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  sha256: string;
+  signed_url?: string;
+  signed_url_expires_at?: string;
+  url?: string;
+}
+
+export interface RemoteCommandDefinition {
+  type:
+    | 'SYNC_CONFIG'
+    | 'APPLY_THEME'
+    | 'RELOAD_VPN_POLICY'
+    | 'DISCONNECT_VPN'
+    | 'RUN_NETWORK_DIAGNOSTIC'
+    | 'CHECK_DIRECT_ROUTE'
+    | 'CHECK_APP_UPDATES'
+    | 'OPEN_TV_APP'
+    | 'REFRESH_LICENSE'
+    | 'REBOOT_LAUNCHER'
+    | 'SHOW_SUPPORT_MESSAGE'
+    | 'CLEAR_LAUNCHER_CACHE'
+    | 'REVOKE_AND_LOCK'
+    | 'RUN_DEVICE_CLEAN'
+    | 'LOCK_LAUNCHER'
+    | 'UNLOCK_LAUNCHER';
+  label: string;
+  description: string;
+  danger?: boolean;
+  highlight?: 'clean' | 'unlock';
+  requiresMessage?: boolean;
+}
+
+/**
+ * 100% sincronizado com `contracts/security-policy.json` (v2.2.0 — 16 comandos oficiais).
+ */
+export const REMOTE_COMMANDS_16: readonly RemoteCommandDefinition[] = [
+  {
+    type: 'SYNC_CONFIG',
+    label: 'Sincronizar Configuração',
+    description: 'Força o aparelho a baixar política VPN assinada, perfil White Label e licença atualizados.',
+  },
+  {
+    type: 'APPLY_THEME',
+    label: 'Aplicar Visual White Label',
+    description: 'Atualiza imediatamente marca, cores, carrossel e apps da frente no NewLauncher TV.',
+  },
+  {
+    type: 'RELOAD_VPN_POLICY',
+    label: 'Recarregar Política VPN Seletiva',
+    description: 'Revalida os 8 guardiões e sincroniza a política assinada e lista de servidores VPS BR.',
+  },
+  {
+    type: 'DISCONNECT_VPN',
+    label: 'Desconectar VPN Agora',
+    description: 'Encerra imediatamente o túnel WireGuard seletivo e retorna o aparelho para rota direta.',
+  },
+  {
+    type: 'RUN_NETWORK_DIAGNOSTIC',
+    label: 'Executar Diagnóstico de Rede',
+    description: 'Roda checagem leve de DNS, internet direta e latência do endpoint de TV (LGPD sanitizado).',
+  },
+  {
+    type: 'CHECK_DIRECT_ROUTE',
+    label: 'Testar Rota Direta',
+    description: 'Verifica se o app de TV já consegue operar em internet direta sem necessidade de VPN.',
+  },
+  {
+    type: 'CHECK_APP_UPDATES',
+    label: 'Verificar Atualizações de Apps',
+    description: 'Consulta versões novas do NewLauncher TV e do app comercial (download direto fora da VPN).',
+  },
+  {
+    type: 'OPEN_TV_APP',
+    label: 'Abrir Aplicativo de TV',
+    description: 'Abre remotamente o aplicativo comercial principal vinculado ao aparelho.',
+  },
+  {
+    type: 'REFRESH_LICENSE',
+    label: 'Revalidar Licença',
+    description: 'Força revalidação imediata da licença e vencimento do cliente no servidor.',
+  },
+  {
+    type: 'REBOOT_LAUNCHER',
+    label: 'Reiniciar Launcher',
+    description: 'Reinicia apenas a interface do NewLauncher TV mantendo sistema Android intacto.',
+  },
+  {
+    type: 'SHOW_SUPPORT_MESSAGE',
+    label: 'Exibir Mensagem na TV',
+    description: 'Mostra aviso elegante em tela cheia com texto grande e QR Code opcional na TV do cliente.',
+    requiresMessage: true,
+  },
+  {
+    type: 'CLEAR_LAUNCHER_CACHE',
+    label: 'Limpar Cache do Launcher',
+    description: 'Limpa caches temporários do NewLauncher preservando contas, apps comuns e firmware.',
+  },
+  {
+    type: 'REVOKE_AND_LOCK',
+    label: 'Revogar Acesso e Bloquear',
+    description: 'Suspende acesso comercial e revoga VPN do aparelho sem apagar dados pessoais do Android.',
+    danger: true,
+  },
+  {
+    type: 'RUN_DEVICE_CLEAN',
+    label: 'Limpar TV e Remover Vírus',
+    description:
+      'Executa varredura e limpeza segura on-device preservando TV, YouTube, Netflix e sistema, e envia relatório ao painel.',
+    highlight: 'clean',
+  },
+  {
+    type: 'LOCK_LAUNCHER',
+    label: 'Travar Tela da TV Box',
+    description:
+      'Bloqueia a tela inicial da TV com aviso de pagamento, QR Code PIX e WhatsApp (mantém acesso ao Wi-Fi anti-brick).',
+    danger: true,
+  },
+  {
+    type: 'UNLOCK_LAUNCHER',
+    label: 'Destravar Tela da TV Box',
+    description: 'Remove imediatamente o bloqueio da launcher e libera a TV do cliente.',
+    highlight: 'unlock',
+  },
+] as const;
+
+/** Aliases retrocompatíveis apontando para a lista oficial completa (16 comandos em v3.0). */
+export const REMOTE_COMMANDS_14 = REMOTE_COMMANDS_16;
+export const REMOTE_COMMANDS_13 = REMOTE_COMMANDS_16;

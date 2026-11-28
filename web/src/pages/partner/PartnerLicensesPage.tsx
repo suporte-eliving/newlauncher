@@ -1,0 +1,409 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { PauseCircle, PlayCircle, Plus, RefreshCw, ShieldPlus } from 'lucide-react';
+import { apiClient, ApiClientError } from '../../api/client';
+import {
+  EmptyState,
+  ErrorBanner,
+  LoadingBlock,
+  Modal,
+  PageHeader,
+  ProtectedAppsRuleBanner,
+  StatusBadge,
+  getHealthTone,
+} from '../../components/ui';
+import { validatePackageForVpn } from '../../security/protectedApps';
+import type { ApplicationItem, CustomerItem, DeviceItem, LicenseItem } from '../../types/api';
+import { formatDateTime, generateIdempotencyKey } from '../../utils/format';
+
+export const PartnerLicensesPage: React.FC = () => {
+  const [licenses, setLicenses] = useState<LicenseItem[]>([]);
+  const [devices, setDevices] = useState<DeviceItem[]>([]);
+  const [customers, setCustomers] = useState<CustomerItem[]>([]);
+  const [apps, setApps] = useState<ApplicationItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  // Criar licença
+  const [createOpen, setCreateOpen] = useState(false);
+  const [deviceId, setDeviceId] = useState('');
+  const [customerId, setCustomerId] = useState('');
+  const [planType, setPlanType] = useState<'MONTHLY' | 'ANNUAL' | 'LIFETIME' | 'TRIAL'>('MONTHLY');
+  const [graceHours, setGraceHours] = useState('72');
+  const [saving, setSaving] = useState(false);
+
+  // Entitlements
+  const [entitlementLicense, setEntitlementLicense] = useState<LicenseItem | null>(null);
+  const [entAppId, setEntAppId] = useState('');
+  const [entPackageName, setEntPackageName] = useState('');
+  const [entIsPrimary, setEntIsPrimary] = useState(false);
+  const [entVpnAuthorized, setEntVpnAuthorized] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [lics, devs, custs, appList] = await Promise.all([
+        apiClient.getPartnerLicenses(),
+        apiClient.getPartnerDevices().catch(() => []),
+        apiClient.getPartnerCustomers().catch(() => []),
+        apiClient.getPartnerApplications().catch(() => []),
+      ]);
+      setLicenses(lics);
+      setDevices(devs);
+      setCustomers(custs);
+      setApps(appList);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao listar licenças.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const vpnCheck = entVpnAuthorized && entPackageName.trim()
+    ? validatePackageForVpn(entPackageName)
+    : null;
+
+  const handleCreateLicense = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!deviceId) {
+      setError('Selecione um aparelho obrigatório para vincular à nova licença.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await apiClient.createPartnerLicense({
+        device_id: deviceId,
+        customer_id: customerId || undefined,
+        plan_type: planType,
+        offline_grace_hours: Number(graceHours) || 72,
+        idempotency_key: generateIdempotencyKey('license'),
+      });
+      setCreateOpen(false);
+      setDeviceId('');
+      setFeedback('Licença emitida com consumo atômico de crédito.');
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao criar licença.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSuspend = async (license: LicenseItem) => {
+    setError(null);
+    try {
+      await apiClient.suspendPartnerLicense(license.id, 'Suspensão solicitada pelo revendedor');
+      setFeedback('Licença suspensa (nenhum dado pessoal do Android é apagado).');
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao suspender licença.');
+    }
+  };
+
+  const handleReactivate = async (license: LicenseItem) => {
+    setError(null);
+    try {
+      await apiClient.reactivatePartnerLicense(license.id);
+      setFeedback('Licença reativada com sucesso.');
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao reativar licença.');
+    }
+  };
+
+  const handleAddEntitlement = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!entitlementLicense) return;
+
+    if (!entAppId) {
+      setError('Selecione um aplicativo cadastrado do catálogo (application_id obrigatório).');
+      return;
+    }
+
+    if (entVpnAuthorized) {
+      const check = validatePackageForVpn(entPackageName);
+      if (!check.allowed) {
+        setError(check.reason || 'Pacote protegido não pode receber autorização de VPN.');
+        return;
+      }
+    }
+
+    setSaving(true);
+    setError(null);
+    try {
+      await apiClient.addPartnerLicenseEntitlement(entitlementLicense.id, {
+        application_id: entAppId,
+        package_name: entPackageName.trim() || undefined,
+        is_primary_tv: entIsPrimary,
+        vpn_authorized: entVpnAuthorized,
+        idempotency_key: generateIdempotencyKey('entitlement'),
+      });
+      setEntitlementLicense(null);
+      setEntAppId('');
+      setEntPackageName('');
+      setEntVpnAuthorized(false);
+      setFeedback('Entitlement registrado com sucesso.');
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao vincular entitlement.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Licenças & Entitlements"
+        subtitle="1 licença base por aparelho + 1 app de TV principal. Apps adicionais exigem entitlement específico."
+        actions={
+          <>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
+              <RefreshCw size={15} aria-hidden="true" /> Atualizar
+            </button>
+            <button type="button" className="nl-btn nl-btn-primary" onClick={() => setCreateOpen(true)}>
+              <Plus size={16} aria-hidden="true" /> Nova Licença
+            </button>
+          </>
+        }
+      />
+
+      <ProtectedAppsRuleBanner />
+
+      {feedback ? <div className="nl-banner nl-banner-success" role="status">{feedback}</div> : null}
+      {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
+      {loading && licenses.length === 0 ? <LoadingBlock /> : null}
+
+      {!loading && licenses.length === 0 ? (
+        <EmptyState
+          title="Nenhuma licença cadastrada"
+          description="Crie uma licença vinculada a um cliente ou aparelho. Lembre-se: YouTube, Netflix e apps comuns não consomem licença!"
+          action={
+            <button type="button" className="nl-btn nl-btn-primary" onClick={() => setCreateOpen(true)}>
+              <Plus size={16} aria-hidden="true" /> Emitir Primeira Licença
+            </button>
+          }
+        />
+      ) : null}
+
+      {licenses.length > 0 ? (
+        <div className="nl-card" style={{ padding: 0 }}>
+          <div className="nl-table-wrap">
+            <table className="nl-table">
+              <thead>
+                <tr>
+                  <th>Licença / Aparelho</th>
+                  <th>Plano</th>
+                  <th>Status</th>
+                  <th>Tolerância Offline</th>
+                  <th>Validade</th>
+                  <th>Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {licenses.map((lic) => {
+                  const matchedDev = devices.find((d) => d.id === lic.device_id);
+                  const matchedCust = customers.find((c) => c.id === lic.customer_id);
+                  const deviceLabel =
+                    lic.device_alias || matchedDev?.alias || matchedDev?.model || lic.device_id || 'Não vinculada';
+                  const customerLabel = lic.customer_name || matchedCust?.name || lic.id;
+                  return (
+                    <tr key={lic.id}>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{deviceLabel}</div>
+                        <div className="nl-helper">{customerLabel}</div>
+                      </td>
+                      <td><StatusBadge tone="primary">{lic.plan_type}</StatusBadge></td>
+                      <td><StatusBadge tone={getHealthTone(lic.status)}>{lic.status}</StatusBadge></td>
+                      <td>{lic.offline_grace_hours}h</td>
+                      <td>{lic.expires_at ? formatDateTime(lic.expires_at) : 'Vitalícia'}</td>
+                      <td>
+                        <div className="nl-row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-secondary"
+                            onClick={() => {
+                              setEntitlementLicense(lic);
+                              setError(null);
+                            }}
+                          >
+                            <ShieldPlus size={14} aria-hidden="true" /> Entitlements
+                          </button>
+                          {lic.status === 'ACTIVE' ? (
+                            <button
+                              type="button"
+                              className="nl-btn nl-btn-sm nl-btn-warning"
+                              onClick={() => void handleSuspend(lic)}
+                            >
+                              <PauseCircle size={14} aria-hidden="true" /> Suspender
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="nl-btn nl-btn-sm nl-btn-success"
+                              onClick={() => void handleReactivate(lic)}
+                            >
+                              <PlayCircle size={14} aria-hidden="true" /> Reativar
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      <Modal
+        open={createOpen}
+        title="Emitir Nova Licença"
+        subtitle="Consome crédito de forma atômica conforme o plano. Suspensões futuras não apagam dados pessoais do Android."
+        onClose={() => setCreateOpen(false)}
+      >
+        <form onSubmit={handleCreateLicense} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="nl-grid-2">
+            <div className="nl-field">
+              <label htmlFor="lic-dev" className="nl-label">Aparelho (obrigatório)</label>
+              <select
+                id="lic-dev"
+                required
+                className="nl-select"
+                value={deviceId}
+                onChange={(e) => setDeviceId(e.target.value)}
+                aria-invalid={!deviceId}
+              >
+                <option value="">Selecione um aparelho provisionado...</option>
+                {devices.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.alias || d.model} ({d.id})
+                  </option>
+                ))}
+              </select>
+              {devices.length === 0 ? (
+                <span className="nl-error-text">
+                  Nenhum aparelho encontrado. Provisione um dispositivo antes de emitir a licença.
+                </span>
+              ) : null}
+            </div>
+            <div className="nl-field">
+              <label htmlFor="lic-cust" className="nl-label">Cliente (opcional)</label>
+              <select id="lic-cust" className="nl-select" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+                <option value="">Usar cliente do aparelho...</option>
+                {customers.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="nl-field">
+              <label htmlFor="lic-plan" className="nl-label">Plano</label>
+              <select id="lic-plan" className="nl-select" value={planType} onChange={(e) => setPlanType(e.target.value as LicenseItem['plan_type'])}>
+                <option value="MONTHLY">MONTHLY (Mensal)</option>
+                <option value="ANNUAL">ANNUAL (Anual)</option>
+                <option value="LIFETIME">LIFETIME (Vitalícia)</option>
+                <option value="TRIAL">TRIAL (Avaliação)</option>
+              </select>
+            </div>
+            <div className="nl-field">
+              <label htmlFor="lic-grace" className="nl-label">Período Offline (horas)</label>
+              <input id="lic-grace" type="number" min={1} max={720} required className="nl-input" value={graceHours} onChange={(e) => setGraceHours(e.target.value)} />
+            </div>
+          </div>
+          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => setCreateOpen(false)}>Cancelar</button>
+            <button type="submit" className="nl-btn nl-btn-primary" disabled={saving || !deviceId}>
+              {saving ? 'Emitindo...' : 'Emitir Licença'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(entitlementLicense)}
+        title="Gerenciar Entitlement de Aplicativo"
+        subtitle="A VPN seletiva só pode ser autorizada para apps comerciais cadastrados fora da lista protegida."
+        onClose={() => setEntitlementLicense(null)}
+      >
+        <form onSubmit={handleAddEntitlement} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <ProtectedAppsRuleBanner />
+
+          <div className="nl-field">
+            <label htmlFor="ent-app" className="nl-label">Aplicativo cadastrado (obrigatório)</label>
+            <select
+              id="ent-app"
+              required
+              className="nl-select"
+              value={entAppId}
+              onChange={(e) => {
+                setEntAppId(e.target.value);
+                const found = apps.find((a) => a.id === e.target.value);
+                if (found) setEntPackageName(found.package_name);
+              }}
+              aria-invalid={!entAppId}
+            >
+              <option value="">Selecione um aplicativo do catálogo...</option>
+              {apps.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} ({a.package_name})
+                </option>
+              ))}
+            </select>
+            {apps.length === 0 ? (
+              <span className="nl-helper">
+                Cadastre primeiro seu aplicativo comercial na aba Aplicativos & Atualizações.
+              </span>
+            ) : null}
+          </div>
+
+          <div className="nl-field">
+            <label htmlFor="ent-pkg" className="nl-label">Nome do Pacote Android</label>
+            <input
+              id="ent-pkg"
+              required
+              className="nl-input nl-mono"
+              placeholder="Ex.: com.minhatv.player"
+              value={entPackageName}
+              onChange={(e) => setEntPackageName(e.target.value)}
+              aria-invalid={Boolean(vpnCheck && !vpnCheck.allowed)}
+            />
+          </div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input type="checkbox" checked={entIsPrimary} onChange={(e) => setEntIsPrimary(e.target.checked)} />
+            Aplicativo comercial principal da licença
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input type="checkbox" checked={entVpnAuthorized} onChange={(e) => setEntVpnAuthorized(e.target.checked)} />
+            Autorizar Smart VPN seletiva sob demanda (desligado por padrão)
+          </label>
+
+          {vpnCheck && !vpnCheck.allowed ? (
+            <div className="nl-banner nl-banner-danger" role="alert">
+              {vpnCheck.reason}
+            </div>
+          ) : null}
+
+          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => setEntitlementLicense(null)}>Cancelar</button>
+            <button
+              type="submit"
+              className="nl-btn nl-btn-primary"
+              disabled={saving || !entAppId || Boolean(vpnCheck && !vpnCheck.allowed)}
+            >
+              {saving ? 'Salvando...' : 'Salvar Entitlement'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </>
+  );
+};

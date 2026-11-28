@@ -1,0 +1,784 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  KeyRound,
+  LayoutGrid,
+  List,
+  RefreshCw,
+  Repeat,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  Trash2,
+} from 'lucide-react';
+import { apiClient, ApiClientError } from '../../api/client';
+import { DeviceCleanHistoryModal } from '../../components/DeviceCleanHistoryModal';
+import { DeviceGalleryCard } from '../../components/DeviceGalleryCard';
+import { EnrollmentActivationModal } from '../../components/EnrollmentActivationModal';
+import {
+  EmptyState,
+  ErrorBanner,
+  LoadingBlock,
+  Modal,
+  PageHeader,
+  StatusBadge,
+  getCleanHealthBadge,
+  getOnlineStatusBadge,
+  getVpnStatusBadge,
+} from '../../components/ui';
+import { validatePackageForVpn } from '../../security/protectedApps';
+import {
+  REMOTE_COMMANDS_16,
+  type ApplicationItem,
+  type CustomerItem,
+  type DeviceItem,
+  type EnrollmentTokenResponse,
+  type LauncherProfile,
+} from '../../types/api';
+import { formatRelativeSeen } from '../../utils/format';
+
+export const PartnerDevicesPage: React.FC = () => {
+  const [devices, setDevices] = useState<DeviceItem[]>([]);
+  const [customers, setCustomers] = useState<CustomerItem[]>([]);
+  const [profiles, setProfiles] = useState<LauncherProfile[]>([]);
+  const [apps, setApps] = useState<ApplicationItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'gallery' | 'table'>('gallery');
+
+  // Filtros obrigatórios: cliente, status, modelo, versão, licença, VPN, saúde limpeza
+  const [search, setSearch] = useState('');
+  const [customerFilter, setCustomerFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [modelFilter, setModelFilter] = useState('');
+  const [versionFilter, setVersionFilter] = useState('');
+  const [licenseFilter, setLicenseFilter] = useState('');
+  const [vpnFilter, setVpnFilter] = useState('');
+  const [cleanFilter, setCleanFilter] = useState('');
+
+  // Ação rápida Limpar TV + Modal Histórico de Limpeza + Modal Vincular TV v3.0.1
+  const [quickCleanDeviceId, setQuickCleanDeviceId] = useState<string | null>(null);
+  const [quickCleanNotice, setQuickCleanNotice] = useState<string | null>(null);
+  const [cleanHistoryDevice, setCleanHistoryDevice] = useState<DeviceItem | null>(null);
+  const [enrollModalOpen, setEnrollModalOpen] = useState(false);
+  const [enrollCustomerId, setEnrollCustomerId] = useState('');
+  const [enrollTokenInfo, setEnrollTokenInfo] = useState<EnrollmentTokenResponse | null>(null);
+  const [enrollGenerating, setEnrollGenerating] = useState(false);
+  const [enrollError, setEnrollError] = useState<string | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<DeviceItem | null>(null);
+  const [removingDevice, setRemovingDevice] = useState(false);
+
+  // Modal do dispositivo (14 comandos remotos + Substituir App de TV)
+  const [selectedDevice, setSelectedDevice] = useState<DeviceItem | null>(null);
+  const [cmdBusy, setCmdBusy] = useState<string | null>(null);
+  const [cmdFeedback, setCmdFeedback] = useState<string | null>(null);
+  const [cmdError, setCmdError] = useState<string | null>(null);
+
+  const [replaceAppId, setReplaceAppId] = useState('');
+  const [replaceVersionId, setReplaceVersionId] = useState('');
+  const [replaceVpnAuthorized, setReplaceVpnAuthorized] = useState(false);
+  const [confirmVpnInvalidation, setConfirmVpnInvalidation] = useState(false);
+  const [supportCmdMessage, setSupportCmdMessage] = useState('');
+  const [replacing, setReplacing] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [devs, custs, profs, appList] = await Promise.all([
+        apiClient.getPartnerDevices(),
+        apiClient.getPartnerCustomers().catch(() => []),
+        apiClient.getPartnerProfiles().catch(() => []),
+        apiClient.getPartnerApplications().catch(() => []),
+      ]);
+      setDevices(devs);
+      setCustomers(custs);
+      setProfiles(profs);
+      setApps(appList);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao listar aparelhos.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const defaultTenantProfile = useMemo(
+    () => profiles.find((p) => p.scope === 'TENANT_DEFAULT' && p.is_active) ?? profiles[0] ?? null,
+    [profiles],
+  );
+
+  const models = useMemo(() => Array.from(new Set(devices.map((d) => d.model).filter(Boolean))).sort(), [devices]);
+  const versions = useMemo(
+    () => Array.from(new Set(devices.map((d) => d.launcher_version).filter(Boolean) as string[])).sort(),
+    [devices],
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return devices.filter((d) => {
+      if (customerFilter && d.customer_id !== customerFilter) return false;
+      if (statusFilter && d.online_status !== statusFilter) return false;
+      if (modelFilter && d.model !== modelFilter) return false;
+      if (versionFilter && d.launcher_version !== versionFilter) return false;
+      if (licenseFilter && (d.license_status || 'NONE') !== licenseFilter) return false;
+      if (vpnFilter && d.vpn_status !== vpnFilter) return false;
+      if (cleanFilter && (d.clean_health_status || 'UNKNOWN') !== cleanFilter) return false;
+      if (q) {
+        const hay = `${d.alias || ''} ${d.model} ${d.customer_name || ''} ${d.tv_app_package || ''} ${d.local_ip || ''} ${d.id}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [devices, search, customerFilter, statusFilter, modelFilter, versionFilter, licenseFilter, vpnFilter, cleanFilter]);
+
+  const commercialApps = useMemo(
+    () => apps.filter((a) => a.category === 'COMMERCIAL_TV' || a.is_commercial),
+    [apps],
+  );
+
+  const selectedReplaceApp = useMemo(
+    () => apps.find((a) => a.id === replaceAppId) ?? null,
+    [apps, replaceAppId],
+  );
+
+  const replacePkgValidation = selectedReplaceApp
+    ? validatePackageForVpn(selectedReplaceApp.package_name)
+    : null;
+
+  const handleQuickClean = async (device: DeviceItem) => {
+    setQuickCleanDeviceId(device.id);
+    setQuickCleanNotice(null);
+    setError(null);
+    try {
+      const res = await apiClient.sendPartnerDeviceCommand(device.id, {
+        command_type: 'RUN_DEVICE_CLEAN',
+        payload: { triggered_from: 'partner_quick_action' },
+      });
+      setQuickCleanNotice(
+        `Limpeza remota (RUN_DEVICE_CLEAN) enviada para "${device.alias || device.model}" (Nonce: ${res.nonce || res.id}). TV, YouTube e Netflix permanecem protegidos.`,
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? err.message : 'Falha ao disparar limpeza remota da TV.',
+      );
+    } finally {
+      setQuickCleanDeviceId(null);
+    }
+  };
+
+  const handleSendCommand = async (commandType: string) => {
+    if (!selectedDevice) return;
+    setCmdBusy(commandType);
+    setCmdError(null);
+    setCmdFeedback(null);
+    try {
+      const payload =
+        commandType === 'SHOW_SUPPORT_MESSAGE'
+          ? {
+              message:
+                supportCmdMessage.trim() ||
+                'Nosso suporte técnico está disponível para ajudar você.',
+            }
+          : {};
+      const res = await apiClient.sendPartnerDeviceCommand(selectedDevice.id, {
+        command_type: commandType,
+        payload,
+      });
+      setCmdFeedback(
+        `Comando "${commandType}" assinado e enfileirado (Nonce anti-replay: ${res.nonce || res.id}).`,
+      );
+    } catch (err) {
+      setCmdError(err instanceof ApiClientError ? err.message : 'Falha ao enviar comando remoto.');
+    } finally {
+      setCmdBusy(null);
+    }
+  };
+
+  const handleReplaceTvApp = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedDevice || !replaceAppId || !confirmVpnInvalidation) return;
+    if (replaceVpnAuthorized && replacePkgValidation && !replacePkgValidation.allowed) {
+      setCmdError(replacePkgValidation.reason || 'Pacote bloqueado pela política de segurança.');
+      return;
+    }
+
+    setReplacing(true);
+    setCmdError(null);
+    setCmdFeedback(null);
+    try {
+      await apiClient.replacePartnerDeviceTvApp(selectedDevice.id, {
+        application_id: replaceAppId,
+        application_version_id: replaceVersionId || undefined,
+        package_name: selectedReplaceApp?.package_name,
+        vpn_authorized: replaceVpnAuthorized,
+        confirm_vpn_invalidation: true,
+      });
+      setCmdFeedback(
+        'App de TV substituído com segurança! Política e sessão VPN anteriores foram invalidadas e encerradas.',
+      );
+      setConfirmVpnInvalidation(false);
+      setReplaceVpnAuthorized(false);
+      await load();
+    } catch (err) {
+      setCmdError(err instanceof ApiClientError ? err.message : 'Erro ao substituir App de TV.');
+    } finally {
+      setReplacing(false);
+    }
+  };
+
+  const openEnrollModal = () => {
+    setEnrollError(null);
+    setEnrollTokenInfo(null);
+    if (!enrollCustomerId && customers.length > 0) {
+      setEnrollCustomerId(customers[0].id);
+    }
+    setEnrollModalOpen(true);
+  };
+
+  const handleGenerateEnrollCode = async () => {
+    if (!enrollCustomerId) return;
+    setEnrollGenerating(true);
+    setEnrollError(null);
+    try {
+      const res = await apiClient.createEnrollmentToken({
+        customer_id: enrollCustomerId,
+        plan_type: 'MONTHLY',
+      });
+      setEnrollTokenInfo(res);
+    } catch (err) {
+      setEnrollError(
+        err instanceof ApiClientError ? err.message : 'Erro ao gerar código de ativação da TV.',
+      );
+    } finally {
+      setEnrollGenerating(false);
+    }
+  };
+
+  const handleConfirmRemoveDevice = async () => {
+    if (!removeTarget) return;
+    setRemovingDevice(true);
+    setError(null);
+    setQuickCleanNotice(null);
+    try {
+      await apiClient.deletePartnerDevice(removeTarget.id);
+      setQuickCleanNotice(
+        `TV Box "${removeTarget.alias || removeTarget.model}" removida e revogada! Você já pode vincular uma nova TV Box para o cliente.`,
+      );
+      setRemoveTarget(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao remover TV Box.');
+    } finally {
+      setRemovingDevice(false);
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Galeria Visual de Aparelhos (16:9)"
+        subtitle="Cartões cinematográficos 16:9 + saúde de limpeza on-device + 16 comandos remotos assinados + substituição segura do app de TV."
+        actions={
+          <>
+            <button
+              type="button"
+              className="nl-btn nl-btn-sm nl-btn-primary"
+              onClick={openEnrollModal}
+            >
+              <KeyRound size={15} aria-hidden="true" /> Vincular Nova TV
+            </button>
+            <button
+              type="button"
+              className={`nl-btn nl-btn-sm ${viewMode === 'gallery' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+              onClick={() => setViewMode('gallery')}
+            >
+              <LayoutGrid size={15} aria-hidden="true" /> Galeria 16:9
+            </button>
+            <button
+              type="button"
+              className={`nl-btn nl-btn-sm ${viewMode === 'table' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+              onClick={() => setViewMode('table')}
+            >
+              <List size={15} aria-hidden="true" /> Tabela
+            </button>
+            <button type="button" className="nl-btn nl-btn-sm nl-btn-secondary" onClick={() => void load()}>
+              <RefreshCw size={15} aria-hidden="true" /> Atualizar
+            </button>
+          </>
+        }
+      />
+
+      <section className="nl-card" aria-label="Filtros da galeria de aparelhos">
+        <div className="nl-filter-bar">
+          <div className="nl-field" style={{ flex: '1 1 200px' }}>
+            <label htmlFor="p-dev-search" className="nl-label">Buscar</label>
+            <input
+              id="p-dev-search"
+              className="nl-input"
+              placeholder="Alias, modelo, IP, pacote..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <div className="nl-field" style={{ minWidth: 150 }}>
+            <label htmlFor="p-dev-customer" className="nl-label">Cliente</label>
+            <select id="p-dev-customer" className="nl-select" value={customerFilter} onChange={(e) => setCustomerFilter(e.target.value)}>
+              <option value="">Todos</option>
+              {customers.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </div>
+          <div className="nl-field" style={{ minWidth: 145 }}>
+            <label htmlFor="p-dev-status" className="nl-label">Status</label>
+            <select id="p-dev-status" className="nl-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              <option value="">Todos</option>
+              <option value="ONLINE">Online</option>
+              <option value="PLAYING">Reproduzindo vídeo</option>
+              <option value="OFFLINE">Offline</option>
+              <option value="PENDING">Pendente</option>
+              <option value="BLOCKED">Bloqueado</option>
+            </select>
+          </div>
+          <div className="nl-field" style={{ minWidth: 135 }}>
+            <label htmlFor="p-dev-model" className="nl-label">Modelo</label>
+            <select id="p-dev-model" className="nl-select" value={modelFilter} onChange={(e) => setModelFilter(e.target.value)}>
+              <option value="">Todos</option>
+              {models.map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+          </div>
+          <div className="nl-field" style={{ minWidth: 120 }}>
+            <label htmlFor="p-dev-ver" className="nl-label">Versão</label>
+            <select id="p-dev-ver" className="nl-select" value={versionFilter} onChange={(e) => setVersionFilter(e.target.value)}>
+              <option value="">Todas</option>
+              {versions.map((v) => (
+                <option key={v} value={v}>v{v}</option>
+              ))}
+            </select>
+          </div>
+          <div className="nl-field" style={{ minWidth: 135 }}>
+            <label htmlFor="p-dev-lic" className="nl-label">Licença</label>
+            <select id="p-dev-lic" className="nl-select" value={licenseFilter} onChange={(e) => setLicenseFilter(e.target.value)}>
+              <option value="">Todas</option>
+              <option value="ACTIVE">Ativa</option>
+              <option value="SUSPENDED">Suspensa</option>
+              <option value="EXPIRED">Expirada</option>
+              <option value="NONE">Sem licença</option>
+            </select>
+          </div>
+          <div className="nl-field" style={{ minWidth: 135 }}>
+            <label htmlFor="p-dev-vpn" className="nl-label">VPN</label>
+            <select id="p-dev-vpn" className="nl-select" value={vpnFilter} onChange={(e) => setVpnFilter(e.target.value)}>
+              <option value="">Todas</option>
+              <option value="OFF">Direta / Off</option>
+              <option value="ACTIVE">VPN Ativa</option>
+              <option value="CONNECTING">Conectando</option>
+              <option value="FAILED">Falhou</option>
+              <option value="RESTRICTED">Restrita</option>
+              <option value="UNSUPPORTED">Sem suporte</option>
+            </select>
+          </div>
+          <div className="nl-field" style={{ minWidth: 150 }}>
+            <label htmlFor="p-dev-clean" className="nl-label">Saúde Limpeza</label>
+            <select id="p-dev-clean" className="nl-select" value={cleanFilter} onChange={(e) => setCleanFilter(e.target.value)}>
+              <option value="">Todas</option>
+              <option value="CLEAN">TV Limpa</option>
+              <option value="ATTENTION">Apps de risco</option>
+              <option value="FIRMWARE_RISK">Risco de Firmware</option>
+              <option value="UNKNOWN">Sem varredura</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      {quickCleanNotice ? (
+        <div className="nl-banner nl-banner-success" role="status" aria-live="polite">
+          <Sparkles size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+          <span>{quickCleanNotice}</span>
+        </div>
+      ) : null}
+      {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
+      {loading && devices.length === 0 ? <LoadingBlock /> : null}
+
+      {!loading && filtered.length === 0 ? (
+        <EmptyState
+          title="Nenhum aparelho encontrado"
+          description={
+            devices.length === 0
+              ? 'Clique em "Vincular Nova TV" para gerar um código curto de 8 dígitos (sem PC, direto na TV Box) ou use o NewLauncher Installer Windows.'
+              : 'Nenhum aparelho corresponde aos filtros selecionados.'
+          }
+          action={
+            devices.length === 0 ? (
+              <button type="button" className="nl-btn nl-btn-primary" onClick={openEnrollModal}>
+                <KeyRound size={15} aria-hidden="true" /> Vincular Nova TV
+              </button>
+            ) : undefined
+          }
+        />
+      ) : null}
+
+      <EnrollmentActivationModal
+        open={enrollModalOpen}
+        onClose={() => setEnrollModalOpen(false)}
+        tokenInfo={enrollTokenInfo}
+        customerName={customers.find((c) => c.id === enrollCustomerId)?.name ?? null}
+        customers={customers}
+        selectedCustomerId={enrollCustomerId}
+        onSelectCustomerId={setEnrollCustomerId}
+        onGenerate={() => void handleGenerateEnrollCode()}
+        generating={enrollGenerating}
+        error={enrollError}
+      />
+
+      {filtered.length > 0 && viewMode === 'gallery' ? (
+        <div className="nl-gallery-grid">
+          {filtered.map((device) => (
+            <DeviceGalleryCard
+              key={device.id}
+              device={device}
+              fallbackProfile={defaultTenantProfile}
+              cleaning={quickCleanDeviceId === device.id}
+              onQuickClean={(d) => void handleQuickClean(d)}
+              onOpenCleanHistory={(d) => setCleanHistoryDevice(d)}
+              onManage={(d) => {
+                setSelectedDevice(d);
+                setCmdFeedback(null);
+                setCmdError(null);
+                setConfirmVpnInvalidation(false);
+              }}
+              onRemove={(d) => setRemoveTarget(d)}
+            />
+          ))}
+        </div>
+      ) : null}
+
+      {filtered.length > 0 && viewMode === 'table' ? (
+        <div className="nl-card" style={{ padding: 0 }}>
+          <div className="nl-table-wrap">
+            <table className="nl-table">
+              <thead>
+                <tr>
+                  <th>Aparelho</th>
+                  <th>Cliente</th>
+                  <th>Status</th>
+                  <th>Saúde Limpeza</th>
+                  <th>VPN / Direta</th>
+                  <th>Licença</th>
+                  <th>Última Comunicação</th>
+                  <th>Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((d) => {
+                  const st = getOnlineStatusBadge(d.online_status);
+                  const vp = getVpnStatusBadge(d.vpn_status, d.direct_ok);
+                  const cl = getCleanHealthBadge(d.clean_health_status, d.remaining_risk_count ?? 0);
+                  return (
+                    <tr key={d.id}>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{d.alias || d.model}</div>
+                        <div className="nl-helper">{d.model} • v{d.launcher_version || '—'}</div>
+                      </td>
+                      <td>{d.customer_name || '—'}</td>
+                      <td><StatusBadge tone={st.tone}>{st.label}</StatusBadge></td>
+                      <td>
+                        <StatusBadge tone={cl.tone}>
+                          <ShieldCheck size={11} aria-hidden="true" /> {cl.label}
+                        </StatusBadge>
+                      </td>
+                      <td><StatusBadge tone={vp.tone}>{vp.label}</StatusBadge></td>
+                      <td><StatusBadge tone={d.license_status === 'ACTIVE' ? 'success' : 'warning'}>{d.license_status || '—'}</StatusBadge></td>
+                      <td>{formatRelativeSeen(d.last_seen_at)}</td>
+                      <td>
+                        <div className="nl-row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-clean"
+                            disabled={quickCleanDeviceId === d.id}
+                            onClick={() => void handleQuickClean(d)}
+                          >
+                            <Sparkles size={13} aria-hidden="true" /> Limpar TV
+                          </button>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-secondary"
+                            onClick={() => setCleanHistoryDevice(d)}
+                          >
+                            <ShieldCheck size={13} aria-hidden="true" /> Histórico
+                          </button>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-secondary"
+                            onClick={() => {
+                              setSelectedDevice(d);
+                              setCmdFeedback(null);
+                              setCmdError(null);
+                            }}
+                          >
+                            <Terminal size={13} aria-hidden="true" /> Gerenciar
+                          </button>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-danger"
+                            onClick={() => setRemoveTarget(d)}
+                          >
+                            <Trash2 size={13} aria-hidden="true" /> Remover TV
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      <Modal
+        open={Boolean(selectedDevice)}
+        size="lg"
+        title={`Gerenciar Aparelho — ${selectedDevice?.alias || selectedDevice?.model || ''}`}
+        subtitle={`ID: ${selectedDevice?.id || ''} • App TV atual: ${selectedDevice?.tv_app_package || 'Não atribuído'}`}
+        onClose={() => setSelectedDevice(null)}
+      >
+        {selectedDevice ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            {cmdFeedback ? <div className="nl-banner nl-banner-success" role="status">{cmdFeedback}</div> : null}
+            {cmdError ? <div className="nl-banner nl-banner-danger" role="alert">{cmdError}</div> : null}
+
+            {/* 16 Comandos Remotos */}
+            <section>
+              <div className="nl-between" style={{ marginBottom: 8 }}>
+                <h3 style={{ margin: 0, fontSize: 15 }}>
+                  16 Comandos Remotos Assinados (Anti-Replay + Expiração)
+                </h3>
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-sm nl-btn-secondary"
+                  onClick={() => setCleanHistoryDevice(selectedDevice)}
+                >
+                  <ShieldCheck size={14} aria-hidden="true" /> Ver Histórico de Limpeza
+                </button>
+              </div>
+              <div className="nl-grid-2">
+                {REMOTE_COMMANDS_16.map((cmd) => (
+                  <div
+                    key={cmd.type}
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      border:
+                        cmd.highlight === 'clean'
+                          ? '1px solid rgba(16, 185, 129, 0.45)'
+                          : '1px solid var(--nl-border)',
+                      background:
+                        cmd.highlight === 'clean'
+                          ? 'linear-gradient(135deg, rgba(6, 182, 212, 0.1), rgba(16, 185, 129, 0.1))'
+                          : 'rgba(255,255,255,0.025)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>{cmd.label}</div>
+                      <div className="nl-helper">{cmd.description}</div>
+                      {cmd.requiresMessage ? (
+                        <input
+                          aria-label="Texto da mensagem de suporte para a TV"
+                          className="nl-input"
+                          style={{ marginTop: 8, minHeight: 36 }}
+                          placeholder="Mensagem opcional exibida na TV..."
+                          value={supportCmdMessage}
+                          onChange={(e) => setSupportCmdMessage(e.target.value)}
+                        />
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      className={`nl-btn nl-btn-sm ${
+                        cmd.danger
+                          ? 'nl-btn-danger'
+                          : cmd.highlight === 'clean'
+                            ? 'nl-btn-clean'
+                            : 'nl-btn-secondary'
+                      }`}
+                      disabled={cmdBusy === cmd.type}
+                      onClick={() => void handleSendCommand(cmd.type)}
+                    >
+                      {cmd.highlight === 'clean' ? (
+                        <Sparkles size={13} aria-hidden="true" />
+                      ) : (
+                        <Send size={13} aria-hidden="true" />
+                      )}
+                      {cmdBusy === cmd.type ? 'Assinando...' : `Executar ${cmd.type}`}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Substituir App de TV */}
+            <section
+              style={{
+                borderTop: '1px solid var(--nl-border)',
+                paddingTop: 16,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: 15 }}>Substituir App de TV Comercial</h3>
+              <div className="nl-banner nl-banner-warning" role="alert">
+                <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>
+                  <strong>ATENÇÃO — Invalidação Obrigatória da VPN Anterior:</strong> Ao substituir o
+                  aplicativo de TV, o sistema <strong>invalida imediatamente a política VPN anterior</strong>,
+                  encerra qualquer sessão WireGuard ativa no aparelho e exige validação de certificado SHA-256
+                  do novo APK antes de permitir qualquer túnel futuro.
+                </div>
+              </div>
+
+              <form onSubmit={handleReplaceTvApp} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="nl-grid-2">
+                  <div className="nl-field">
+                    <label htmlFor="rep-app" className="nl-label">Novo App de TV Comercial</label>
+                    <select
+                      id="rep-app"
+                      required
+                      className="nl-select"
+                      value={replaceAppId}
+                      onChange={(e) => {
+                        setReplaceAppId(e.target.value);
+                        setReplaceVersionId('');
+                      }}
+                    >
+                      <option value="">Selecione um aplicativo comercial...</option>
+                      {commercialApps.map((app) => (
+                        <option key={app.id} value={app.id}>
+                          {app.name} ({app.package_name})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="nl-field">
+                    <label htmlFor="rep-ver" className="nl-label">Versão APK (opcional)</label>
+                    <select
+                      id="rep-ver"
+                      className="nl-select"
+                      value={replaceVersionId}
+                      onChange={(e) => setReplaceVersionId(e.target.value)}
+                      disabled={!selectedReplaceApp?.versions?.length}
+                    >
+                      <option value="">Mais recente publicada</option>
+                      {selectedReplaceApp?.versions?.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          v{v.version_name} (code {v.version_code} • {v.channel})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={replaceVpnAuthorized}
+                    onChange={(e) => setReplaceVpnAuthorized(e.target.checked)}
+                    style={{ marginTop: 4 }}
+                  />
+                  <span>
+                    Autorizar nova política de Smart VPN seletiva para o novo app (desligado por padrão — bloqueado para apps protegidos).
+                  </span>
+                </label>
+
+                {replaceVpnAuthorized && replacePkgValidation && !replacePkgValidation.allowed ? (
+                  <div className="nl-banner nl-banner-danger" role="alert">
+                    {replacePkgValidation.reason}
+                  </div>
+                ) : null}
+
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={confirmVpnInvalidation}
+                    onChange={(e) => setConfirmVpnInvalidation(e.target.checked)}
+                    style={{ marginTop: 4 }}
+                  />
+                  <span>
+                    Estou ciente de que a substituição <strong>invalida a VPN anterior</strong> e
+                    revoga a política do app substituído.
+                  </span>
+                </label>
+
+                <button
+                  type="submit"
+                  className="nl-btn nl-btn-warning"
+                  disabled={
+                    replacing ||
+                    !replaceAppId ||
+                    !confirmVpnInvalidation ||
+                    Boolean(replaceVpnAuthorized && replacePkgValidation && !replacePkgValidation.allowed)
+                  }
+                >
+                  <Repeat size={15} aria-hidden="true" />
+                  {replacing ? 'Substituindo App...' : 'Confirmar Substituição Segura do App de TV'}
+                </button>
+              </form>
+            </section>
+          </div>
+        ) : null}
+      </Modal>
+
+      <DeviceCleanHistoryModal
+        device={cleanHistoryDevice}
+        scope="partner"
+        onClose={() => setCleanHistoryDevice(null)}
+        onTriggerClean={handleQuickClean}
+        cleaningNow={Boolean(cleanHistoryDevice && quickCleanDeviceId === cleanHistoryDevice.id)}
+      />
+
+      <Modal
+        open={Boolean(removeTarget)}
+        title={`Remover TV Box — ${removeTarget?.alias || removeTarget?.model || ''}`}
+        subtitle="Revoga o aparelho antigo do painel para liberar a troca por uma nova TV Box."
+        onClose={() => setRemoveTarget(null)}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="nl-banner nl-banner-warning">
+            Confirme a remoção de <strong>{removeTarget?.alias || removeTarget?.model}</strong>. O aparelho antigo perderá o vínculo com seu painel e você poderá ativar uma nova TV Box para o cliente normalmente.
+          </div>
+          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className="nl-btn nl-btn-secondary"
+              onClick={() => setRemoveTarget(null)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="nl-btn nl-btn-danger"
+              disabled={removingDevice}
+              onClick={() => void handleConfirmRemoveDevice()}
+            >
+              <Trash2 size={15} aria-hidden="true" />
+              {removingDevice ? 'Removendo...' : 'Confirmar Remoção da TV'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </>
+  );
+};

@@ -1,0 +1,500 @@
+package com.newlauncher.tv.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+
+data class CustomerBillingInfo(
+    val showDueDateOnTv: Boolean = false,
+    val billingDueDay: Int = 0,
+    val nextDueDateIso: String = "",
+    val monthlyPriceBrl: Double = 0.0,
+    val dueLabel: String = "",
+    val dueTone: String = "OK"
+) {
+    fun resolvedDueLabel(): String {
+        if (dueLabel.isNotBlank()) return dueLabel.trim()
+        if (billingDueDay in 1..31) return "Vencimento: Dia $billingDueDay"
+        return ""
+    }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("show_due_date_on_tv", showDueDateOnTv)
+        .put("billing_due_day", billingDueDay)
+        .put("next_due_date", nextDueDateIso)
+        .put("monthly_price_brl", monthlyPriceBrl)
+        .put("due_label", dueLabel)
+        .put("due_tone", dueTone)
+}
+
+data class PixPaymentConfig(
+    val enabled: Boolean = false,
+    val showPixOnTv: Boolean = false,
+    val pixKey: String = "",
+    val merchantName: String = "",
+    val amountBrl: Double = 0.0,
+    val brcodePayload: String = ""
+) {
+    fun hasScannablePix(): Boolean = enabled && brcodePayload.trim().startsWith("000201")
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("show_pix_on_tv", showPixOnTv)
+        .put("pix_key", pixKey)
+        .put("merchant_name", merchantName)
+        .put("amount_brl", amountBrl)
+        .put("brcode_payload", brcodePayload)
+}
+
+enum class CarouselSlideType {
+    BANNER,
+    WHATSAPP,
+    PIX;
+
+    companion object {
+        fun fromWire(raw: String?): CarouselSlideType {
+            return when (raw?.trim()?.uppercase()) {
+                "PIX" -> PIX
+                "WHATSAPP", "SUPPORT" -> WHATSAPP
+                else -> BANNER
+            }
+        }
+    }
+}
+
+data class CarouselSlide(
+    val id: String,
+    val type: CarouselSlideType,
+    val badge: String,
+    val title: String,
+    val subtitle: String,
+    val imageUrl: String = "",
+    val qrContent: String = "",
+    val durationSec: Int = 8,
+    val enabled: Boolean = true
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("type", type.name)
+        .put("badge", badge)
+        .put("title", title)
+        .put("subtitle", subtitle)
+        .put("image_url", imageUrl)
+        .put("qr_content", qrContent)
+        .put("duration_sec", durationSec)
+        .put("enabled", enabled)
+}
+
+data class FrontShortcutItem(
+    val id: String,
+    val label: String,
+    val subtitle: String = "",
+    val packageName: String = "",
+    val iconType: String = "APP",
+    val enabled: Boolean = true
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("label", label)
+        .put("subtitle", subtitle)
+        .put("package_name", packageName)
+        .put("icon_type", iconType)
+        .put("enabled", enabled)
+}
+
+data class LauncherLockState(
+    val locked: Boolean = false,
+    val message: String = "",
+    val supportWhatsapp: String = "",
+    val pixBrcode: String = "",
+    val pixKey: String = "",
+    val amountBrl: Double = 0.0
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("locked", locked)
+        .put("message", message)
+        .put("support_whatsapp", supportWhatsapp)
+        .put("pix_brcode", pixBrcode)
+        .put("pix_key", pixKey)
+        .put("amount_brl", amountBrl)
+}
+
+data class DirectSupportMessage(
+    val id: String = "",
+    val title: String = "",
+    val body: String = "",
+    val showQr: Boolean = false,
+    val qrMode: String = "WHATSAPP",
+    val qrContent: String = "",
+    val sentAtIso: String = ""
+) {
+    fun isValid(): Boolean = id.isNotBlank() && body.isNotBlank()
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("title", title)
+        .put("body", body)
+        .put("show_qr", showQr)
+        .put("qr_mode", qrMode)
+        .put("qr_content", qrContent)
+        .put("sent_at", sentAtIso)
+}
+
+data class DeviceSigningKeys(
+    val policyHmacSecret: String = "",
+    val commandHmacSecret: String = ""
+) {
+    fun hasAny(): Boolean = policyHmacSecret.isNotBlank() || commandHmacSecret.isNotBlank()
+}
+
+data class CommercialV3Bundle(
+    val customerBilling: CustomerBillingInfo = CustomerBillingInfo(),
+    val pixPayment: PixPaymentConfig = PixPaymentConfig(),
+    val carouselSlides: List<CarouselSlide> = emptyList(),
+    val frontShortcuts: List<FrontShortcutItem> = emptyList(),
+    val launcherLock: LauncherLockState = LauncherLockState(),
+    val directMessage: DirectSupportMessage? = null
+) {
+    fun toJsonString(): String {
+        val slidesArr = JSONArray()
+        carouselSlides.forEach { slidesArr.put(it.toJson()) }
+        val shortcutsArr = JSONArray()
+        frontShortcuts.forEach { shortcutsArr.put(it.toJson()) }
+
+        val obj = JSONObject()
+            .put("customer_billing", customerBilling.toJson())
+            .put("pix_payment", pixPayment.toJson())
+            .put("carousel_slides", slidesArr)
+            .put("front_shortcuts", shortcutsArr)
+            .put("launcher_lock", launcherLock.toJson())
+        if (directMessage != null && directMessage.isValid()) {
+            obj.put("direct_message", directMessage.toJson())
+        }
+        return obj.toString()
+    }
+}
+
+object CommercialV3Parser {
+
+    fun formatCurrencyBrl(amount: Double): String {
+        if (amount <= 0.0 || amount.isNaN() || amount.isInfinite()) return ""
+        return String.format(Locale("pt", "BR"), "R$ %.2f", amount)
+    }
+
+    fun fromCacheJson(rawJson: String?, fallback: CommercialV3Bundle = CommercialV3Bundle()): CommercialV3Bundle {
+        if (rawJson.isNullOrBlank()) return fallback
+        return try {
+            parseFromConfigData(JSONObject(rawJson), profileObj = null, serverBaseUrl = "", fallback = fallback)
+        } catch (_: Exception) {
+            fallback
+        }
+    }
+
+    fun parseFromConfigData(
+        data: JSONObject,
+        profileObj: JSONObject?,
+        serverBaseUrl: String,
+        fallback: CommercialV3Bundle = CommercialV3Bundle()
+    ): CommercialV3Bundle {
+        fun cleanStr(obj: JSONObject, key: String, def: String = ""): String {
+            if (!obj.has(key) || obj.isNull(key)) return def
+            val v = obj.optString(key, "").trim()
+            return if (v.isEmpty() || v.equals("null", ignoreCase = true)) def else v
+        }
+
+        val billingObj = data.optJSONObject("customer_billing")
+        val billing = if (billingObj != null) {
+            CustomerBillingInfo(
+                showDueDateOnTv = billingObj.optBoolean("show_due_date_on_tv", false),
+                billingDueDay = billingObj.optInt("billing_due_day", 0).coerceIn(0, 31),
+                nextDueDateIso = cleanStr(billingObj, "next_due_date"),
+                monthlyPriceBrl = billingObj.optDouble("monthly_price_brl", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0,
+                dueLabel = cleanStr(billingObj, "due_label"),
+                dueTone = cleanStr(billingObj, "due_tone", "OK").uppercase()
+            )
+        } else {
+            fallback.customerBilling
+        }
+
+        val pixObj = data.optJSONObject("pix_payment")
+        val pix = if (pixObj != null) {
+            PixPaymentConfig(
+                enabled = pixObj.optBoolean("enabled", false),
+                showPixOnTv = pixObj.optBoolean("show_pix_on_tv", false),
+                pixKey = cleanStr(pixObj, "pix_key"),
+                merchantName = cleanStr(pixObj, "merchant_name"),
+                amountBrl = pixObj.optDouble("amount_brl", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0,
+                brcodePayload = cleanStr(pixObj, "brcode_payload")
+            )
+        } else {
+            fallback.pixPayment
+        }
+
+        val themeObj = profileObj?.optJSONObject("theme")
+        val slidesArr = data.optJSONArray("carousel_slides")
+            ?: profileObj?.optJSONArray("carousel_slides")
+            ?: themeObj?.optJSONArray("carousel_slides")
+
+        val slides = if (slidesArr != null) {
+            buildList {
+                for (i in 0 until slidesArr.length()) {
+                    val item = slidesArr.optJSONObject(i) ?: continue
+                    val type = CarouselSlideType.fromWire(cleanStr(item, "type", "BANNER"))
+                    val rawImg = cleanStr(item, "image_url")
+                    val resolvedImg = if (serverBaseUrl.isBlank()) {
+                        rawImg
+                    } else {
+                        WhiteLabelConfigParser.resolveAssetUrl(rawImg, serverBaseUrl)
+                    }
+                    var qrContent = cleanStr(item, "qr_content")
+                    if (type == CarouselSlideType.PIX && qrContent.isBlank() && pix.brcodePayload.isNotBlank()) {
+                        qrContent = pix.brcodePayload
+                    }
+                    val defaultBadge = when (type) {
+                        CarouselSlideType.PIX -> "PAGAMENTO PIX"
+                        CarouselSlideType.WHATSAPP -> "ATENDIMENTO"
+                        CarouselSlideType.BANNER -> "DESTAQUE"
+                    }
+                    add(
+                        CarouselSlide(
+                            id = cleanStr(item, "id", "slide-${i + 1}"),
+                            type = type,
+                            badge = cleanStr(item, "badge", defaultBadge),
+                            title = cleanStr(item, "title"),
+                            subtitle = cleanStr(item, "subtitle"),
+                            imageUrl = resolvedImg,
+                            qrContent = qrContent,
+                            durationSec = item.optInt("duration_sec", 8).coerceIn(3, 60),
+                            enabled = item.optBoolean("enabled", true)
+                        )
+                    )
+                    if (size >= 5) break
+                }
+            }
+        } else {
+            fallback.carouselSlides
+        }
+
+        val shortcutsArr = data.optJSONArray("front_shortcuts")
+            ?: profileObj?.optJSONArray("front_shortcuts")
+            ?: themeObj?.optJSONArray("front_shortcuts")
+
+        val shortcuts = if (shortcutsArr != null) {
+            buildList {
+                for (i in 0 until shortcutsArr.length()) {
+                    val item = shortcutsArr.optJSONObject(i) ?: continue
+                    val label = cleanStr(item, "label")
+                    val pkg = cleanStr(item, "package_name")
+                    val iconType = cleanStr(item, "icon_type", "APP").uppercase()
+                    if (label.isEmpty() && pkg.isEmpty() && iconType == "APP") continue
+                    add(
+                        FrontShortcutItem(
+                            id = cleanStr(item, "id", "sc-${i + 1}"),
+                            label = label.ifEmpty { pkg },
+                            subtitle = cleanStr(item, "subtitle"),
+                            packageName = pkg,
+                            iconType = iconType,
+                            enabled = item.optBoolean("enabled", true)
+                        )
+                    )
+                    if (size >= 6) break
+                }
+            }
+        } else {
+            fallback.frontShortcuts
+        }
+
+        val lockObj = data.optJSONObject("launcher_lock")
+        val lock = if (lockObj != null) {
+            LauncherLockState(
+                locked = lockObj.optBoolean("locked", false),
+                message = cleanStr(lockObj, "message"),
+                supportWhatsapp = cleanStr(lockObj, "support_whatsapp"),
+                pixBrcode = cleanStr(lockObj, "pix_brcode").ifBlank { pix.brcodePayload },
+                pixKey = cleanStr(lockObj, "pix_key").ifBlank { pix.pixKey },
+                amountBrl = lockObj.optDouble("amount_brl", 0.0).takeIf { !it.isNaN() && it > 0.0 } ?: pix.amountBrl
+            )
+        } else {
+            fallback.launcherLock
+        }
+
+        val msgObj = data.optJSONObject("direct_message")
+        val directMsg = if (msgObj != null) {
+            val parsed = DirectSupportMessage(
+                id = cleanStr(msgObj, "id"),
+                title = cleanStr(msgObj, "title", "Aviso do Atendimento"),
+                body = cleanStr(msgObj, "body").ifBlank { cleanStr(msgObj, "message") },
+                showQr = msgObj.optBoolean("show_qr", false),
+                qrMode = cleanStr(msgObj, "qr_mode", "WHATSAPP").uppercase(),
+                qrContent = cleanStr(msgObj, "qr_content"),
+                sentAtIso = cleanStr(msgObj, "sent_at")
+            )
+            if (parsed.isValid()) parsed else null
+        } else if (data.has("direct_message") && data.isNull("direct_message")) {
+            null
+        } else {
+            fallback.directMessage
+        }
+
+        return CommercialV3Bundle(
+            customerBilling = billing,
+            pixPayment = pix,
+            carouselSlides = slides,
+            frontShortcuts = shortcuts,
+            launcherLock = lock,
+            directMessage = directMsg
+        )
+    }
+
+    /**
+     * Resolve a lista final de slides ativos do carrossel lateral direito.
+     * - Quando o revendedor não configurou slides, retorna 1 slide estático de Atendimento (+ slide PIX se ativo).
+     * - Garante que slides WHATSAPP usem link `https://wa.me/...` (nunca e-mail feio).
+     */
+    fun buildEffectiveCarouselSlides(
+        v3: CommercialV3Bundle,
+        profile: WhiteLabelProfile
+    ): List<CarouselSlide> {
+        val enabled = v3.carouselSlides.filter { it.enabled }.map { slide ->
+            when (slide.type) {
+                CarouselSlideType.WHATSAPP -> {
+                    val safeQr = sanitizeWhatsappQr(slide.qrContent, profile.supportContact, profile.displayBrand)
+                    slide.copy(
+                        badge = slide.badge.ifBlank { "ATENDIMENTO" },
+                        title = slide.title.ifBlank { "CENTRAL DO CLIENTE" },
+                        subtitle = slide.subtitle.ifBlank { "Dúvidas, renovação ou suporte rápido pelo WhatsApp." },
+                        qrContent = safeQr
+                    )
+                }
+                CarouselSlideType.PIX -> {
+                    val brcode = slide.qrContent.ifBlank { v3.pixPayment.brcodePayload }
+                    val amountLabel = formatCurrencyBrl(v3.pixPayment.amountBrl)
+                    val defaultSub = buildString {
+                        if (amountLabel.isNotBlank()) append("Valor: ").append(amountLabel).append(" · ")
+                        append("Aponte a câmera do app do seu banco.")
+                    }
+                    slide.copy(
+                        badge = slide.badge.ifBlank { "PAGAMENTO PIX" },
+                        title = slide.title.ifBlank { "RENOVE PELO PIX" },
+                        subtitle = slide.subtitle.ifBlank { defaultSub },
+                        qrContent = brcode
+                    )
+                }
+                CarouselSlideType.BANNER -> slide.copy(
+                    badge = slide.badge.ifBlank { "OFERTA ESPECIAL" },
+                    title = slide.title.ifBlank { profile.displayBrand }
+                )
+            }
+        }
+
+        if (enabled.isNotEmpty()) return enabled
+
+        // Fallback offline/padrão limpo
+        val fallbackList = mutableListOf(
+            CarouselSlide(
+                id = "default-support",
+                type = CarouselSlideType.WHATSAPP,
+                badge = "ATENDIMENTO",
+                title = "CENTRAL DO CLIENTE",
+                subtitle = "Dúvidas, renovação ou suporte rápido pelo WhatsApp.",
+                qrContent = sanitizeWhatsappQr("", profile.supportContact, profile.displayBrand),
+                durationSec = 8,
+                enabled = true
+            )
+        )
+
+        if (v3.pixPayment.enabled && v3.pixPayment.showPixOnTv && v3.pixPayment.brcodePayload.isNotBlank()) {
+            val amountLabel = formatCurrencyBrl(v3.pixPayment.amountBrl)
+            fallbackList.add(
+                CarouselSlide(
+                    id = "default-pix",
+                    type = CarouselSlideType.PIX,
+                    badge = "PAGAMENTO PIX",
+                    title = "RENOVE PELO PIX",
+                    subtitle = if (amountLabel.isNotBlank()) {
+                        "Valor $amountLabel · Escaneie com o app do seu banco."
+                    } else {
+                        "Escaneie o QR Code com o aplicativo do seu banco."
+                    },
+                    qrContent = v3.pixPayment.brcodePayload,
+                    durationSec = 8,
+                    enabled = true
+                )
+            )
+        }
+
+        return fallbackList
+    }
+
+    fun sanitizeWhatsappQr(rawQr: String, supportContact: String, fallbackBrand: String): String {
+        val cleaned = rawQr.trim()
+        if (cleaned.startsWith("https://wa.me/", ignoreCase = true) ||
+            cleaned.startsWith("https://api.whatsapp.com/", ignoreCase = true) ||
+            cleaned.startsWith("https://", ignoreCase = true)
+        ) {
+            return cleaned
+        }
+        // Nunca renderiza e-mail feio como QR de WhatsApp se houver telefone configurado
+        val candidate = if (cleaned.contains("@")) supportContact else cleaned.ifBlank { supportContact }
+        val digits = PhoneAndQrHelper.extractDigits(candidate)
+        return when {
+            digits.length in 10..11 -> "https://wa.me/55$digits"
+            digits.startsWith("55") && digits.length in 12..13 -> "https://wa.me/$digits"
+            else -> PhoneAndQrHelper.resolveQrPayload(
+                supportContact.takeUnless { it.contains("@") },
+                fallbackBrand.ifBlank { "NewLauncher TV" }
+            )
+        }
+    }
+
+    fun shouldShowDirectMessage(msg: DirectSupportMessage?, lastSeenMessageId: String): Boolean {
+        if (msg == null || !msg.isValid()) return false
+        return msg.id != lastSeenMessageId.trim()
+    }
+
+    /**
+     * Extrai as chaves HMAC derivadas por dispositivo enviadas pelo backend em `POST /api/v1/device/enroll`.
+     */
+    fun parseSigningKeys(data: JSONObject?): DeviceSigningKeys {
+        if (data == null) return DeviceSigningKeys()
+        val keysObj = data.optJSONObject("signing_keys") ?: return DeviceSigningKeys()
+        val policySecret = keysObj.optString("policy_hmac_secret", "").trim()
+            .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+        val commandSecret = keysObj.optString("command_hmac_secret", "").trim()
+            .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+        return DeviceSigningKeys(
+            policyHmacSecret = policySecret,
+            commandHmacSecret = commandSecret
+        )
+    }
+
+    /**
+     * Normaliza o código curto de 8 caracteres (ex.: `"a7k4 9m2p"` ou `"a7k49m2p"` -> `"A7K4-9M2P"`),
+     * preservando tokens completos de provisionamento quando o usuário colar o token longo.
+     */
+    fun normalizeActivationCode(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return ""
+        val alnumOnly = trimmed.replace("-", "").replace(" ", "")
+        val isShortCode = alnumOnly.length == 8 && alnumOnly.all { it.isLetterOrDigit() }
+        return if (isShortCode) {
+            val upper = alnumOnly.uppercase(Locale.US)
+            "${upper.substring(0, 4)}-${upper.substring(4)}"
+        } else {
+            trimmed
+        }
+    }
+
+    /**
+     * Normaliza a URL do servidor informada pelo usuário/técnico com fallback para a URL oficial de produção.
+     */
+    fun normalizeServerUrl(raw: String?, defaultUrl: String): String {
+        val trimmed = raw?.trim().orEmpty().removeSuffix("/")
+        if (trimmed.isEmpty()) return defaultUrl.trim().removeSuffix("/")
+        return when {
+            trimmed.startsWith("https://", ignoreCase = true) ||
+                trimmed.startsWith("http://", ignoreCase = true) -> trimmed
+            else -> "https://$trimmed"
+        }
+    }
+}

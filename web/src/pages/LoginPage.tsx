@@ -1,0 +1,398 @@
+import React, { useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, KeyRound, Lock, Mail, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
+import { ApiClientError } from '../api/client';
+import { getHomePathForRole, useAuth } from '../auth/AuthContext';
+import { StatusBadge } from '../components/ui';
+
+export const LoginPage: React.FC = () => {
+  const { login, registerPartner } = useAuth();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  const initialTab =
+    searchParams.get('tab') === 'register' || searchParams.get('mode') === 'register'
+      ? 'register'
+      : 'login';
+  const [mode, setMode] = useState<'login' | 'register'>(initialTab);
+
+  // Campos de Login
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [mfaStepRequired, setMfaStepRequired] = useState(false);
+
+  // Campos de Auto-Cadastro Trial 2h
+  const [regName, setRegName] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regWhatsapp, setRegWhatsapp] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const switchMode = (next: 'login' | 'register') => {
+    setMode(next);
+    setErrorMessage(null);
+  };
+
+  const handleLoginSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setErrorMessage(null);
+
+    if (!email.trim() || !password) {
+      setErrorMessage('Informe e-mail e senha para autenticar.');
+      return;
+    }
+
+    if (mfaStepRequired && !/^\d{6}$/.test(totpCode.trim())) {
+      setErrorMessage('Informe o código MFA TOTP de 6 dígitos do seu aplicativo autenticador.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const response = await login(email, password, totpCode || undefined);
+
+      if (response.mfa_required) {
+        setMfaStepRequired(true);
+        setErrorMessage(null);
+        return;
+      }
+
+      if (response.user) {
+        navigate(getHomePathForRole(response.user.role), { replace: true });
+      }
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        if (err.code === 'MFA_REQUIRED' || err.code === 'TOTP_REQUIRED') {
+          setMfaStepRequired(true);
+          setErrorMessage('Autenticação MFA TOTP obrigatória para esta conta Master.');
+        } else {
+          setErrorMessage(err.message);
+        }
+      } else {
+        setErrorMessage('Erro inesperado ao realizar login.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRegisterSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setErrorMessage(null);
+
+    if (!regName.trim() || !regEmail.trim() || !regPassword) {
+      setErrorMessage('Preencha o nome da sua revenda, seu e-mail e sua senha.');
+      return;
+    }
+
+    if (regPassword.length < 8) {
+      setErrorMessage('Crie uma senha com pelo menos 8 caracteres.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const response = await registerPartner({
+        name: regName.trim(),
+        brand_name: regName.trim(),
+        email: regEmail.trim(),
+        password: regPassword,
+        whatsapp: regWhatsapp.trim() || undefined,
+      });
+
+      const targetPath = response.user ? getHomePathForRole(response.user.role) : '/partner';
+      navigate(targetPath, { replace: true });
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        setErrorMessage(err.message);
+      } else {
+        setErrorMessage('Erro inesperado ao criar sua conta de teste grátis.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="nl-login-page">
+      <main className="nl-card nl-login-card">
+        <div style={{ marginBottom: 14 }}>
+          <Link
+            to="/"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 13,
+              color: 'var(--nl-text-muted)',
+              textDecoration: 'none',
+            }}
+          >
+            <ArrowLeft size={14} aria-hidden="true" /> Conhecer a plataforma
+          </Link>
+        </div>
+
+        <div className="nl-row" style={{ marginBottom: 16 }}>
+          <div className="nl-brand-mark" aria-hidden="true">
+            NL
+          </div>
+          <div>
+            <h1 style={{ margin: 0, fontSize: 22 }}>NewLauncher</h1>
+            <p className="nl-page-subtitle" style={{ marginTop: 2 }}>
+              Acesso unificado Master & Revendedores (Multi-Tenant)
+            </p>
+          </div>
+        </div>
+
+        {/* Abas limpas: Entrar | Testar Grátis (2h) */}
+        <div
+          role="tablist"
+          aria-label="Modo de acesso"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 6,
+            padding: 4,
+            borderRadius: 10,
+            background: 'rgba(255, 255, 255, 0.04)',
+            border: '1px solid var(--nl-border)',
+            marginBottom: 16,
+          }}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'login'}
+            className={`nl-btn nl-btn-sm ${mode === 'login' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+            style={{ width: '100%' }}
+            onClick={() => switchMode('login')}
+          >
+            <Mail size={14} aria-hidden="true" /> Entrar
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'register'}
+            className={`nl-btn nl-btn-sm ${mode === 'register' ? 'nl-btn-success' : 'nl-btn-secondary'}`}
+            style={{ width: '100%' }}
+            onClick={() => switchMode('register')}
+          >
+            <Sparkles size={14} aria-hidden="true" /> Testar Grátis (2h)
+          </button>
+        </div>
+
+        {mode === 'login' ? (
+          <>
+            <div className="nl-row" style={{ marginBottom: 16 }}>
+              <StatusBadge tone="primary">
+                <ShieldCheck size={12} aria-hidden="true" /> Master: MFA TOTP
+              </StatusBadge>
+              <StatusBadge tone="success">Partner: Isolamento por Tenant</StatusBadge>
+            </div>
+
+            <form
+              onSubmit={handleLoginSubmit}
+              noValidate
+              style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+            >
+              <div className="nl-field">
+                <label htmlFor="login-email" className="nl-label">
+                  E-mail corporativo
+                </label>
+                <div style={{ position: 'relative' }}>
+                  <input
+                    id="login-email"
+                    type="email"
+                    autoComplete="username"
+                    required
+                    className="nl-input"
+                    placeholder="admin@suaempresa.com.br"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    aria-invalid={Boolean(errorMessage && !email.trim())}
+                    aria-describedby="login-email-help"
+                  />
+                </div>
+                <span id="login-email-help" className="nl-helper">
+                  Redirecionamento automático para <code>/master</code> ou <code>/partner</code> conforme perfil.
+                </span>
+              </div>
+
+              <div className="nl-field">
+                <label htmlFor="login-password" className="nl-label">
+                  Senha
+                </label>
+                <input
+                  id="login-password"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  className="nl-input"
+                  placeholder="••••••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  aria-invalid={Boolean(errorMessage && !password)}
+                />
+              </div>
+
+              <div className="nl-field">
+                <label htmlFor="login-totp" className="nl-label">
+                  Código MFA TOTP {mfaStepRequired ? '(Obrigatório)' : '(Opcional — Master)'}
+                </label>
+                <input
+                  id="login-totp"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  className="nl-input nl-mono"
+                  placeholder="000000"
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  aria-required={mfaStepRequired}
+                  aria-describedby="login-totp-help"
+                />
+                <span id="login-totp-help" className="nl-helper">
+                  {mfaStepRequired
+                    ? 'Sua conta exige autenticação em duas etapas. Digite os 6 dígitos do autenticador.'
+                    : 'Se sua conta Master já estiver com MFA ativo, informe os 6 dígitos agora ou após validar a senha.'}
+                </span>
+              </div>
+
+              {errorMessage ? (
+                <div className="nl-banner nl-banner-danger" role="alert" aria-live="assertive">
+                  <Lock size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                  <span>{errorMessage}</span>
+                </div>
+              ) : null}
+
+              <button
+                type="submit"
+                className="nl-btn nl-btn-primary"
+                disabled={submitting}
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                {submitting ? (
+                  'Autenticando...'
+                ) : mfaStepRequired ? (
+                  <>
+                    <KeyRound size={16} aria-hidden="true" /> Validar Código MFA e Entrar
+                  </>
+                ) : (
+                  <>
+                    <Mail size={16} aria-hidden="true" /> Entrar na Plataforma
+                  </>
+                )}
+              </button>
+            </form>
+
+            <p className="nl-helper" style={{ marginTop: 16, textAlign: 'center' }}>
+              Proteção contra força bruta ativa (bloqueio temporário após 5 tentativas inválidas) e rotação automática de tokens.
+            </p>
+          </>
+        ) : (
+          <>
+            <div className="nl-banner nl-banner-success" style={{ marginBottom: 14 }}>
+              <Sparkles size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>
+                <strong>Teste grátis por 2 horas · até 5 clientes · comece agora sem cartão</strong>
+              </span>
+            </div>
+
+            <form
+              onSubmit={handleRegisterSubmit}
+              noValidate
+              style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+            >
+              <div className="nl-field">
+                <label htmlFor="reg-brand" className="nl-label">
+                  Nome da sua marca / revenda
+                </label>
+                <input
+                  id="reg-brand"
+                  type="text"
+                  required
+                  className="nl-input"
+                  placeholder="Ex.: Minha TV Brasil"
+                  value={regName}
+                  onChange={(e) => setRegName(e.target.value)}
+                />
+              </div>
+
+              <div className="nl-field">
+                <label htmlFor="reg-email" className="nl-label">
+                  Seu e-mail
+                </label>
+                <input
+                  id="reg-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  className="nl-input"
+                  placeholder="voce@suarevenda.com.br"
+                  value={regEmail}
+                  onChange={(e) => setRegEmail(e.target.value)}
+                />
+              </div>
+
+              <div className="nl-field">
+                <label htmlFor="reg-whatsapp" className="nl-label">
+                  WhatsApp (opcional)
+                </label>
+                <input
+                  id="reg-whatsapp"
+                  type="tel"
+                  className="nl-input"
+                  placeholder="(11) 99999-0000"
+                  value={regWhatsapp}
+                  onChange={(e) => setRegWhatsapp(e.target.value)}
+                />
+              </div>
+
+              <div className="nl-field">
+                <label htmlFor="reg-password" className="nl-label">
+                  Crie sua senha (mín. 8 caracteres)
+                </label>
+                <input
+                  id="reg-password"
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  className="nl-input"
+                  placeholder="Mínimo 8 caracteres"
+                  value={regPassword}
+                  onChange={(e) => setRegPassword(e.target.value)}
+                />
+              </div>
+
+              {errorMessage ? (
+                <div className="nl-banner nl-banner-danger" role="alert" aria-live="assertive">
+                  <Lock size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                  <span>{errorMessage}</span>
+                </div>
+              ) : null}
+
+              <button
+                type="submit"
+                className="nl-btn nl-btn-success"
+                disabled={submitting}
+                style={{ width: '100%', marginTop: 4 }}
+              >
+                <UserPlus size={16} aria-hidden="true" />
+                {submitting ? 'Criando seu painel...' : 'Começar Teste Grátis de 2 Horas'}
+              </button>
+            </form>
+
+            <p className="nl-helper" style={{ marginTop: 14, textAlign: 'center' }}>
+              Depois do teste, ative o <strong>Plano Fixo (R$ 100/mês · até 100 clientes)</strong> com o administrador.
+            </p>
+          </>
+        )}
+      </main>
+    </div>
+  );
+};

@@ -1,0 +1,1237 @@
+/* ============================================================================
+ * NewLauncher — Site Comercial de Última Geração (Design Engineering 2026)
+ * Escopo 100% isolado via prefixo `.nl-site-*` (zero impacto em /master e /partner).
+ * Regras aplicadas:
+ * - Zero `transition: all` (somente transform, opacity, border-color, background-color, color)
+ * - Zero `#000000`, zero roxo/lilás AI-slop, 1 único acento calibrado (#10b981)
+ * - Tipografia autoral: Outfit (Display) + Plus Jakarta Sans (Body) + JetBrains Mono (Dados)
+ * - min-height: 100dvh, Liquid Glass, Spotlight borders, hover gate @media(hover:hover)
+ * - Acessibilidade WCAG AA + prefers-reduced-motion + Mobile-first (393x852) sem overflow
+ * ============================================================================ */
+
+:root {
+  --nls-bg: #09090b;
+  --nls-surface: #0e1116;
+  --nls-surface-2: #141922;
+  --nls-glass: rgba(14, 17, 22, 0.76);
+  --nls-border: rgba(255, 255, 255, 0.085);
+  --nls-border-strong: rgba(255, 255, 255, 0.16);
+  --nls-text: #f4f5f7;
+  --nls-text-muted: #9ca3af;
+  --nls-text-subtle: #6b7280;
+  --nls-accent: #10b981;
+  --nls-accent-hover: #059669;
+  --nls-accent-soft: rgba(16, 185, 129, 0.12);
+  --nls-accent-border: rgba(16, 185, 129, 0.34);
+  --nls-danger: #ef4444;
+  --nls-danger-soft: rgba(239, 68, 68, 0.12);
+  --nls-warning: #f59e0b;
+  --nls-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --nls-font-display: 'Outfit', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --nls-font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --nls-font-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+.nl-site-root {
+  position: relative;
+  min-height: 100dvh;
+  background-color: var(--nls-bg);
+  color: var(--nls-text);
+  font-family: var(--nls-font-body);
+  line-height: 1.6;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Textura micro-grain fixa e leve (zero custo de repaint em scroll) */
+.nl-site-grain {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  opacity: 0.032;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.65) 0.5px, transparent 0.5px);
+  background-size: 3px 3px;
+}
+
+/* Skip to content acessível para teclado */
+.nl-site-skip {
+  position: fixed;
+  top: -100px;
+  left: 16px;
+  z-index: 90;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: var(--nls-accent);
+  color: #04130d;
+  font-weight: 700;
+  font-size: 0.875rem;
+  text-decoration: none;
+  transition: transform 180ms var(--nls-ease-out);
+}
+
+.nl-site-skip:focus {
+  top: 16px;
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.nl-site-container {
+  width: 100%;
+  max-width: 1280px;
+  margin-inline: auto;
+  padding-inline: clamp(16px, 4vw, 32px);
+}
+
+.nl-site-mono {
+  font-family: var(--nls-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+ * NAVBAR STICKY LIQUID GLASS
+ * ============================================================================ */
+.nl-site-nav {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: rgba(9, 9, 11, 0.8);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--nls-border);
+}
+
+.nl-site-scroll-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--nls-accent);
+  transform-origin: left center;
+  pointer-events: none;
+}
+
+.nl-site-nav-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 68px;
+}
+
+.nl-site-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--nls-text);
+  text-decoration: none;
+  font-family: var(--nls-font-display);
+  font-weight: 700;
+  font-size: 1.15rem;
+  letter-spacing: -0.025em;
+  flex-shrink: 0;
+}
+
+.nl-site-brand-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(155deg, #12171f 0%, #090c10 100%);
+  border: 1px solid var(--nls-accent-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  display: grid;
+  place-items: center;
+}
+
+.nl-site-nav-links {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.nl-site-nav-link {
+  color: var(--nls-text-muted);
+  text-decoration: none;
+  font-size: 0.9rem;
+  font-weight: 500;
+  transition: color 160ms var(--nls-ease-out);
+}
+
+.nl-site-nav-link.nl-site-nav-link-active {
+  color: var(--nls-text);
+  position: relative;
+}
+
+.nl-site-nav-link.nl-site-nav-link-active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -8px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--nls-accent);
+}
+
+.nl-site-nav-link:focus-visible {
+  outline: 2px solid var(--nls-accent);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+
+.nl-site-nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.nl-site-mobile-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--nls-border);
+  background: var(--nls-surface);
+  color: var(--nls-text);
+  cursor: pointer;
+  transition: transform 140ms var(--nls-ease-out), border-color 160ms ease;
+}
+
+.nl-site-mobile-toggle:active {
+  transform: scale(0.96);
+}
+
+/* ============================================================================
+ * BOTÕES COM RESPOSTA TÁTIL (Emil Kowalski: scale(0.97) em :active)
+ * ============================================================================ */
+.nl-site-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 12px;
+  font-family: var(--nls-font-body);
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  transition:
+    transform 150ms var(--nls-ease-out),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease;
+}
+
+.nl-site-btn:active {
+  transform: scale(0.97);
+}
+
+.nl-site-btn:focus-visible {
+  outline: 2px solid var(--nls-accent);
+  outline-offset: 3px;
+}
+
+.nl-site-btn-primary {
+  background-color: var(--nls-accent);
+  color: #04130d;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.nl-site-btn-secondary {
+  background-color: rgba(255, 255, 255, 0.04);
+  color: var(--nls-text);
+  border-color: var(--nls-border-strong);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.nl-site-btn-ghost {
+  background-color: transparent;
+  color: var(--nls-text-muted);
+  padding-inline: 12px;
+}
+
+.nl-site-btn-lg {
+  min-height: 50px;
+  padding: 0 26px;
+  font-size: 0.97rem;
+  border-radius: 14px;
+}
+
+.nl-site-btn:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+/* ============================================================================
+ * HERO ASSIMÉTRICO 50/50 + FUNDO EDITORIAL CINEMATOGRÁFICO
+ * ============================================================================ */
+.nl-site-hero {
+  position: relative;
+  min-height: calc(100dvh - 68px);
+  display: flex;
+  align-items: center;
+  padding-block: clamp(40px, 6vw, 84px);
+  border-bottom: 1px solid var(--nls-border);
+  overflow: hidden;
+}
+
+.nl-site-hero-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(105deg, rgba(9, 9, 11, 0.94) 18%, rgba(9, 9, 11, 0.78) 54%, rgba(9, 9, 11, 0.88) 100%),
+    linear-gradient(180deg, rgba(9, 9, 11, 0.2) 0%, rgba(9, 9, 11, 0.98) 96%),
+    url('/site/hero-ambiente.webp');
+  background-size: cover;
+  background-position: center right;
+}
+
+.nl-site-hero-grid {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.18fr);
+  gap: clamp(28px, 4vw, 56px);
+  align-items: center;
+}
+
+.nl-site-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--nls-accent-soft);
+  border: 1px solid var(--nls-accent-border);
+  color: #6ee7b7;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin-bottom: 20px;
+}
+
+.nl-site-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--nls-accent);
+  animation: nlsPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes nlsPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.86);
+  }
+}
+
+.nl-site-h1 {
+  font-family: var(--nls-font-display);
+  font-size: clamp(2.15rem, 4.3vw, 3.65rem);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  color: var(--nls-text);
+  margin: 0 0 18px;
+  text-wrap: balance;
+}
+
+.nl-site-h1-accent {
+  color: #34d399;
+}
+
+.nl-site-lead {
+  font-size: clamp(1rem, 1.35vw, 1.14rem);
+  color: var(--nls-text-muted);
+  max-width: 56ch;
+  margin: 0 0 28px;
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+
+.nl-site-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 28px;
+}
+
+.nl-site-metrics-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  padding-top: 22px;
+  border-top: 1px solid var(--nls-border);
+}
+
+.nl-site-metric-val {
+  font-family: var(--nls-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.12rem;
+  font-weight: 700;
+  color: var(--nls-text);
+  line-height: 1.2;
+}
+
+.nl-site-metric-lbl {
+  font-size: 0.77rem;
+  color: var(--nls-text-muted);
+  margin-top: 3px;
+}
+
+/* ============================================================================
+ * SIMULADOR INTERATIVO REAL DA TV BOX 16:9
+ * ============================================================================ */
+.nl-site-sim-shell {
+  border-radius: 22px;
+  background: var(--nls-glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--nls-border-strong);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 28px 64px -24px rgba(0, 0, 0, 0.78);
+  padding: 16px;
+}
+
+.nl-site-sim-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.nl-site-sim-brand-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(9, 9, 11, 0.75);
+  border: 1px solid var(--nls-border);
+  border-radius: 10px;
+  padding: 4px 10px;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.nl-site-sim-brand-input {
+  background: transparent;
+  border: none;
+  color: var(--nls-text);
+  font-family: var(--nls-font-mono);
+  font-size: 0.82rem;
+  font-weight: 600;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 0;
+}
+
+.nl-site-sim-brand-input:focus {
+  outline: none;
+}
+
+.nl-site-sim-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nl-site-sim-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--nls-border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--nls-text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    transform 140ms var(--nls-ease-out),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
+}
+
+.nl-site-sim-tab:active {
+  transform: scale(0.97);
+}
+
+.nl-site-sim-tab[aria-selected='true'] {
+  background: var(--nls-accent-soft);
+  border-color: var(--nls-accent-border);
+  color: #6ee7b7;
+}
+
+.nl-site-tv-bezel {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  background-color: #090b0f;
+  background-image:
+    linear-gradient(125deg, rgba(9, 11, 15, 0.84) 0%, rgba(9, 11, 15, 0.65) 55%, rgba(9, 11, 15, 0.86) 100%),
+    url('/tv-defaults/bg_tv_cinema_default.webp');
+  background-size: cover;
+  background-position: center;
+  padding: clamp(12px, 2vw, 18px);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.nl-site-tv-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nl-site-tv-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(14, 17, 22, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--nls-text);
+}
+
+.nl-site-tv-main-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+}
+
+.nl-site-tv-hero-card {
+  border-radius: 12px;
+  border: 1.5px solid rgba(16, 185, 129, 0.65);
+  background-image:
+    linear-gradient(125deg, rgba(9, 11, 15, 0.9) 12%, rgba(9, 11, 15, 0.48) 65%, rgba(9, 11, 15, 0.84) 100%),
+    url('/tv-defaults/banner_tv_hero_default.webp');
+  background-size: cover;
+  background-position: center;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.nl-site-tv-side-card {
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background-image:
+    linear-gradient(145deg, rgba(12, 15, 20, 0.9) 15%, rgba(12, 15, 20, 0.68) 60%, rgba(12, 15, 20, 0.92) 100%),
+    url('/tv-defaults/banner_promo_default.webp');
+  background-size: cover;
+  background-position: center;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.nl-site-tv-bottom {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.nl-site-tv-shortcut {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(14, 17, 22, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--nls-text);
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 140ms var(--nls-ease-out), border-color 160ms ease;
+}
+
+.nl-site-tv-shortcut:active {
+  transform: scale(0.97);
+}
+
+.nl-site-tv-shortcut-clean {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.nl-site-sim-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 0.78rem;
+  color: var(--nls-text-muted);
+}
+
+/* Grids internos responsivos do Simulador TV (Smart VPN & Trava PIX) */
+.nl-site-tv-vpn-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 10px;
+  flex: 1;
+  align-items: stretch;
+}
+
+.nl-site-tv-lock-body {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1;
+}
+
+/* ============================================================================
+ * FAIXA DE COMPATIBILIDADE & CONFIANÇA TÉCNICA
+ * ============================================================================ */
+.nl-site-trust-bar {
+  padding-block: 18px;
+  border-bottom: 1px solid var(--nls-border);
+  background: rgba(14, 17, 22, 0.55);
+}
+
+.nl-site-trust-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.nl-site-trust-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--nls-text-muted);
+}
+
+.nl-site-trust-item strong {
+  color: var(--nls-text);
+  font-weight: 600;
+}
+
+/* Spotlight Border nos cards Bento (ativo somente em pointer fine) */
+.nl-site-bento-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: radial-gradient(
+    420px circle at var(--spot-x, 50%) var(--spot-y, 0%),
+    rgba(16, 185, 129, 0.34),
+    transparent 55%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms var(--nls-ease-out);
+}
+
+/* ============================================================================
+ * TOUR INTERATIVO DO PAINEL PARTNER (#painel)
+ * ============================================================================ */
+.nl-site-tour-shell {
+  border-radius: 24px;
+  background: var(--nls-surface);
+  border: 1px solid var(--nls-border-strong);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 24px 60px -28px rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+}
+
+.nl-site-tour-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--nls-border);
+  background: rgba(9, 9, 11, 0.72);
+}
+
+.nl-site-tour-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.nl-site-tour-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.nl-site-tour-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nl-site-tour-body {
+  padding: clamp(18px, 3vw, 28px);
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
+  gap: 22px;
+  align-items: start;
+}
+
+.nl-site-tour-mockup {
+  border-radius: 16px;
+  background: #0a0c10;
+  border: 1px solid var(--nls-border);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nl-site-tour-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  flex-wrap: wrap;
+}
+
+/* Página 404 elegante */
+.nl-site-notfound {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--nls-bg);
+  color: var(--nls-text);
+  font-family: var(--nls-font-body);
+}
+
+/* ============================================================================
+ * SEÇÕES EDITORIAIS & BENTO GRID ASSIMÉTRICO 2.0
+ * ============================================================================ */
+.nl-site-section {
+  scroll-margin-top: 84px;
+  padding-block: clamp(56px, 7vw, 108px);
+  border-bottom: 1px solid var(--nls-border);
+}
+
+.nl-site-section-head {
+  max-width: 720px;
+  margin-bottom: clamp(28px, 4vw, 48px);
+}
+
+.nl-site-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--nls-font-mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #34d399;
+  margin-bottom: 10px;
+}
+
+.nl-site-h2 {
+  font-family: var(--nls-font-display);
+  font-size: clamp(1.65rem, 3.1vw, 2.55rem);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  color: var(--nls-text);
+  margin: 0 0 12px;
+  text-wrap: balance;
+}
+
+.nl-site-sub {
+  font-size: clamp(0.96rem, 1.25vw, 1.06rem);
+  color: var(--nls-text-muted);
+  max-width: 64ch;
+  margin: 0;
+  text-wrap: pretty;
+}
+
+/* Comparativo Antes vs Depois (Assimétrico 2 colunas) */
+.nl-site-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.nl-site-surface {
+  position: relative;
+  border-radius: 20px;
+  background: var(--nls-surface);
+  border: 1px solid var(--nls-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  padding: clamp(20px, 3vw, 30px);
+  transition: border-color 200ms var(--nls-ease-out), transform 200ms var(--nls-ease-out);
+}
+
+.nl-site-surface-accent {
+  background: linear-gradient(165deg, rgba(16, 185, 129, 0.08) 0%, var(--nls-surface) 58%);
+  border-color: var(--nls-accent-border);
+}
+
+/* Bento 2.0 — Grade Assimétrica Real (NUNCA 3 colunas iguais) */
+.nl-site-bento-row-1 {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+.nl-site-bento-row-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.35fr);
+  gap: 18px;
+}
+
+.nl-site-bento-card {
+  position: relative;
+  border-radius: 22px;
+  background: var(--nls-surface);
+  border: 1px solid var(--nls-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  padding: clamp(20px, 2.5vw, 28px);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+  overflow: hidden;
+  transition: border-color 220ms var(--nls-ease-out), transform 220ms var(--nls-ease-out);
+}
+
+.nl-site-bento-visual {
+  border-radius: 14px;
+  background: rgba(9, 9, 11, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 16px;
+}
+
+.nl-site-bento-title {
+  font-family: var(--nls-font-display);
+  font-size: 1.18rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--nls-text);
+  margin: 0 0 6px;
+}
+
+.nl-site-bento-desc {
+  font-size: 0.9rem;
+  color: var(--nls-text-muted);
+  margin: 0;
+  line-height: 1.55;
+}
+
+/* Fluxo 3 Passos */
+.nl-site-steps-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr 1fr;
+  gap: 18px;
+}
+
+.nl-site-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--nls-accent-soft);
+  border: 1px solid var(--nls-accent-border);
+  color: #6ee7b7;
+  font-family: var(--nls-font-mono);
+  font-weight: 700;
+  font-size: 0.86rem;
+  margin-bottom: 14px;
+}
+
+/* ============================================================================
+ * CALCULADORA DE LUCRO + PLANOS TRANSPARENTES
+ * ============================================================================ */
+.nl-site-pricing-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr);
+  gap: 22px;
+  align-items: stretch;
+}
+
+.nl-site-plans-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.nl-site-plan-card {
+  border-radius: 22px;
+  background: var(--nls-surface);
+  border: 1px solid var(--nls-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  padding: 26px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.nl-site-plan-card-featured {
+  background: linear-gradient(170deg, rgba(16, 185, 129, 0.11) 0%, var(--nls-surface) 52%);
+  border-color: var(--nls-accent-border);
+}
+
+.nl-site-range {
+  width: 100%;
+  accent-color: var(--nls-accent);
+  height: 6px;
+  cursor: pointer;
+}
+
+/* ============================================================================
+ * CADASTRO GRÁTIS INTEGRADO (CONVERSÃO DIRETA)
+ * ============================================================================ */
+.nl-site-register-wrap {
+  scroll-margin-top: 84px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: clamp(24px, 4vw, 52px);
+  align-items: center;
+  border-radius: 26px;
+  background: linear-gradient(145deg, rgba(16, 185, 129, 0.09) 0%, var(--nls-surface) 48%, #0c0f15 100%);
+  border: 1px solid var(--nls-accent-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  padding: clamp(22px, 4vw, 44px);
+}
+
+.nl-site-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: rgba(9, 9, 11, 0.72);
+  border: 1px solid var(--nls-border);
+  border-radius: 18px;
+  padding: clamp(18px, 3vw, 26px);
+}
+
+.nl-site-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nl-site-label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #e5e7eb;
+}
+
+.nl-site-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 11px;
+  border: 1px solid var(--nls-border-strong);
+  background: #0d1016;
+  color: var(--nls-text);
+  font-family: var(--nls-font-body);
+  font-size: 0.94rem;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.nl-site-input:focus {
+  outline: none;
+  border-color: var(--nls-accent);
+  background: #10151d;
+}
+
+.nl-site-input[aria-invalid='true'] {
+  border-color: var(--nls-danger);
+}
+
+.nl-site-field-error {
+  font-size: 0.78rem;
+  color: #fca5a5;
+}
+
+/* ============================================================================
+ * FAQ EDITORIAL SIDE-BY-SIDE & FOOTER
+ * ============================================================================ */
+.nl-site-faq-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 28px;
+}
+
+.nl-site-faq-item {
+  padding-top: 18px;
+  border-top: 1px solid var(--nls-border);
+}
+
+.nl-site-footer {
+  padding-block: 42px 52px;
+  background: #07080a;
+}
+
+.nl-site-footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.nl-site-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+}
+
+.nl-site-footer-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--nls-text-muted);
+  font-size: 0.86rem;
+  font-family: var(--nls-font-body);
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 160ms ease;
+}
+
+/* Barra CTA fixa na zona do polegar (somente mobile) */
+.nl-site-mobile-sticky-cta {
+  display: none;
+}
+
+/* Menu Mobile Drawer */
+.nl-site-mobile-drawer {
+  position: fixed;
+  inset: 68px 0 0 0;
+  z-index: 60;
+  background: rgba(9, 9, 11, 0.96);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  padding: 24px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* ============================================================================
+ * HOVER STATES PROTEGIDOS CONTRA TOUCH (@media hover:hover)
+ * ============================================================================ */
+@media (hover: hover) and (pointer: fine) {
+  .nl-site-nav-link:hover,
+  .nl-site-footer-link:hover {
+    color: var(--nls-text);
+  }
+
+  .nl-site-btn-primary:hover:not(:disabled) {
+    background-color: var(--nls-accent-hover);
+    transform: translateY(-1px);
+  }
+
+  .nl-site-btn-secondary:hover:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.28);
+    transform: translateY(-1px);
+  }
+
+  .nl-site-btn-ghost:hover:not(:disabled) {
+    color: var(--nls-text);
+  }
+
+  .nl-site-bento-card:hover,
+  .nl-site-surface:hover {
+    border-color: rgba(16, 185, 129, 0.32);
+  }
+
+  .nl-site-bento-card:hover::before {
+    opacity: 1;
+  }
+
+  .nl-site-tv-shortcut:hover {
+    border-color: rgba(16, 185, 129, 0.55);
+  }
+}
+
+/* ============================================================================
+ * RESPONSIVO TABLET & MOBILE-FIRST (393x852 SEM OVERFLOW HORIZONTAL)
+ * ============================================================================ */
+@media (max-width: 1080px) {
+  .nl-site-hero-grid,
+  .nl-site-pricing-layout,
+  .nl-site-register-wrap,
+  .nl-site-tour-body {
+    grid-template-columns: 1fr;
+  }
+
+  .nl-site-bento-row-1,
+  .nl-site-bento-row-2,
+  .nl-site-steps-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .nl-site-nav-links,
+  .nl-site-nav-actions {
+    display: none;
+  }
+
+  .nl-site-mobile-toggle {
+    display: inline-flex;
+  }
+
+  .nl-site-hero {
+    min-height: auto;
+    padding-top: 28px;
+    padding-bottom: 44px;
+  }
+
+  .nl-site-metrics-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .nl-site-compare-grid,
+  .nl-site-bento-row-1,
+  .nl-site-bento-row-2,
+  .nl-site-steps-grid,
+  .nl-site-plans-pair,
+  .nl-site-faq-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .nl-site-tv-bezel {
+    aspect-ratio: auto;
+    min-height: 290px;
+  }
+
+  .nl-site-tv-main-grid,
+  .nl-site-tv-vpn-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .nl-site-tv-lock-body {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .nl-site-trust-list {
+    justify-content: flex-start;
+    gap: 10px 16px;
+  }
+
+  .nl-site-tv-bottom {
+    grid-template-columns: 1fr;
+  }
+
+  .nl-site-cta-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .nl-site-cta-row .nl-site-btn {
+    width: 100%;
+  }
+
+  .nl-site-footer {
+    padding-bottom: 92px;
+  }
+
+  .nl-site-mobile-sticky-cta {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 48;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+    background: rgba(9, 9, 11, 0.92);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-top: 1px solid var(--nls-border-strong);
+  }
+}
+
+/* ============================================================================
+ * ACESSIBILIDADE: REDUCED MOTION
+ * ============================================================================ */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .nl-site-pulse-dot {
+    animation: none;
+  }
+
+  .nl-site-btn,
+  .nl-site-bento-card,
+  .nl-site-surface,
+  .nl-site-sim-tab,
+  .nl-site-tv-shortcut {
+    transition-duration: 0.01ms !important;
+  }
+}

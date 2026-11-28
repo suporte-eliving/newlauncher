@@ -1,0 +1,492 @@
+import { asNumber } from '../../db/types.js';
+import type { AppContext } from '../../shared/context.js';
+import { UnauthorizedError } from '../../shared/errors.js';
+import { sendJson, type MiniRouter } from '../../shared/http.js';
+import { requireMaster, requirePartner } from '../auth/guard.js';
+import { getTenantPlanSummary, reconcileStaleDevicesOffline } from '../commercial/service.js';
+
+function escapePromLabel(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
+}
+
+export function registerMetricRoutes(router: MiniRouter, app: AppContext): void {
+  // GET /api/v1/master/overview (campos aninhados + campos planos na raiz para o frontend)
+  router.get('/api/v1/master/overview', async (ctx) => {
+    await requireMaster(app, ctx);
+    await reconcileStaleDevicesOffline(app.db);
+
+    const deviceCounts = await app.db.queryOne<Record<string, unknown>>(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN online_status = 'ONLINE' THEN 1 ELSE 0 END) AS online,
+        SUM(CASE WHEN online_status = 'PLAYING' THEN 1 ELSE 0 END) AS playing,
+        SUM(CASE WHEN online_status = 'OFFLINE' THEN 1 ELSE 0 END) AS offline,
+        SUM(CASE WHEN online_status = 'PENDING' THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN online_status = 'BLOCKED' THEN 1 ELSE 0 END) AS blocked,
+        SUM(CASE WHEN vpn_status = 'ACTIVE' THEN 1 ELSE 0 END) AS vpn_active,
+        SUM(CASE WHEN vpn_status != 'ACTIVE' AND online_status IN ('ONLINE','PLAYING') THEN 1 ELSE 0 END) AS direct_active
+      FROM devices
+    `);
+
+    const traffic = await app.db.queryOne<Record<string, unknown>>(`
+      SELECT
+        COALESCE(SUM(measured_vpn_rx_bytes), 0) AS measured_vpn_rx_bytes,
+        COALESCE(SUM(measured_vpn_tx_bytes), 0) AS measured_vpn_tx_bytes,
+        COALESCE(SUM(direct_sessions_count), 0) AS direct_sessions_count,
+        COALESCE(SUM(vpn_sessions_count), 0) AS vpn_sessions_count,
+        COALESCE(SUM(estimated_saved_bytes), 0) AS estimated_saved_bytes
+      FROM traffic_metrics
+    `);
+
+    // [B-09] Usa parâmetro booleano `enabled = ?` para 100% compatibilidade PostgreSQL 16 BOOLEAN + SQLite INTEGER
+    const capacity = await app.db.queryOne<Record<string, unknown>>(
+      `SELECT
+        COUNT(*) AS total_servers,
+        SUM(CASE WHEN health_status = 'HEALTHY' AND enabled = ? THEN 1 ELSE 0 END) AS healthy_servers,
+        COALESCE(SUM(nominal_capacity_devices), 0) AS nominal_capacity_devices,
+        COALESCE(SUM(active_devices_count), 0) AS active_vpn_devices
+      FROM vpn_servers`,
+      [true],
+    );
+
+    const resellers = await app.db.queryOne<{ total: number; active: number }>(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN status = 'ACTIVE' THEN 1 ELSE 0 END) AS active
+      FROM tenants
+    `);
+
+    const licenses = await app.db.queryOne<{ total: number; active: number }>(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN status = 'ACTIVE' THEN 1 ELSE 0 END) AS active
+      FROM licenses
+    `);
+
+    const revenue = await app.db.queryOne<{ purchased_credits: number; revenue_cents: number }>(`
+      SELECT
+        COALESCE(SUM(CASE WHEN ct.type = 'PURCHASE' THEN ct.amount ELSE 0 END), 0) AS purchased_credits,
+        COALESCE(SUM(CASE WHEN ct.type = 'PURCHASE' THEN ct.amount * rp.unit_price_cents ELSE 0 END), 0) AS revenue_cents
+      FROM credit_transactions ct
+      JOIN reseller_profiles rp ON rp.tenant_id = ct.tenant_id
+    `);
+
+    const ops = await app.db.queryOne<{
+      pending_updates: number;
+      failed_installations: number;
+      open_alerts: number;
+      critical_alerts: number;
+    }>(`
+      SELECT
+        (SELECT COUNT(*) FROM update_jobs WHERE status IN ('PENDING', 'DOWNLOADING', 'DEFERRED')) AS pending_updates,
+        (SELECT COUNT(*) FROM installation_jobs WHERE status = 'FAILED') AS failed_installations,
+        (SELECT COUNT(*) FROM alerts WHERE status = 'OPEN') AS open_alerts,
+        (SELECT COUNT(*) FROM alerts WHERE status = 'OPEN' AND severity = 'CRITICAL') AS critical_alerts
+    `);
+
+    const devicesTotal = asNumber(deviceCounts?.total, 0);
+    const devicesOnline = asNumber(deviceCounts?.online, 0);
+    const devicesPlaying = asNumber(deviceCounts?.playing, 0);
+    const devicesOffline = asNumber(deviceCounts?.offline, 0);
+    const devicesPending = asNumber(deviceCounts?.pending, 0);
+    const devicesBlocked = asNumber(deviceCounts?.blocked, 0);
+    const devicesDirect = asNumber(deviceCounts?.direct_active, 0);
+    const devicesVpn = asNumber(deviceCounts?.vpn_active, 0);
+
+    const measuredRx = asNumber(traffic?.measured_vpn_rx_bytes, 0);
+    const measuredTx = asNumber(traffic?.measured_vpn_tx_bytes, 0);
+    const measuredTotal = measuredRx + measuredTx;
+    const estimatedSaved = asNumber(traffic?.estimated_saved_bytes, 0);
+
+    const nominalCap = asNumber(capacity?.nominal_capacity_devices, 0);
+    const usedCap = asNumber(capacity?.active_vpn_devices, 0);
+    const availCap = Math.max(0, nominalCap - usedCap);
+
+    const resellersTotal = asNumber(resellers?.total, 0);
+    const resellersActive = asNumber(resellers?.active, 0);
+    const licensesTotal = asNumber(licenses?.total, 0);
+    const licensesActive = asNumber(licenses?.active, 0);
+    const revenueCents = asNumber(revenue?.revenue_cents, 0);
+    const pendingUpdates = asNumber(ops?.pending_updates, 0);
+    const failedInstalls = asNumber(ops?.failed_installations, 0);
+    const openAlerts = asNumber(ops?.open_alerts, 0);
+    const criticalAlerts = asNumber(ops?.critical_alerts, 0);
+
+    sendJson(ctx.res, 200, {
+      // [B-04] Campos planos na raiz para consumo direto no frontend
+      devices_total: devicesTotal,
+      devices_online: devicesOnline,
+      devices_playing: devicesPlaying,
+      devices_offline: devicesOffline,
+      devices_pending: devicesPending,
+      devices_blocked: devicesBlocked,
+      devices_direct: devicesDirect,
+      direct_connections_count: devicesDirect,
+      devices_vpn: devicesVpn,
+      vpn_active_count: devicesVpn,
+      measured_vpn_rx_bytes: measuredRx,
+      measured_vpn_tx_bytes: measuredTx,
+      measured_vpn_total_bytes: measuredTotal,
+      measured_vpn_bytes: measuredTotal,
+      estimated_saved_bytes: estimatedSaved,
+      is_estimate_saved: true,
+      vpn_capacity_total_devices: nominalCap,
+      vpn_capacity_used_devices: usedCap,
+      vpn_capacity_available_devices: availCap,
+      resellers_total: resellersTotal,
+      resellers_active: resellersActive,
+      licenses_active: licensesActive,
+      revenue_cents: revenueCents,
+      updates_pending: pendingUpdates,
+      installation_failures: failedInstalls,
+      alerts_open: openAlerts,
+      alerts_critical: criticalAlerts,
+      // Estrutura aninhada preservada
+      devices: {
+        total: devicesTotal,
+        online: devicesOnline,
+        playing: devicesPlaying,
+        offline: devicesOffline,
+        pending: devicesPending,
+        blocked: devicesBlocked,
+        direct_active: devicesDirect,
+        vpn_active: devicesVpn,
+      },
+      bandwidth: {
+        measured_vpn_rx_bytes: measuredRx,
+        measured_vpn_tx_bytes: measuredTx,
+        measured_vpn_total_bytes: measuredTotal,
+        estimated_saved_bytes: estimatedSaved,
+        is_estimate_saved: true,
+        estimated_saved_label: 'Estimativa de economia por tráfego direto fora da VPN',
+        direct_sessions_count: asNumber(traffic?.direct_sessions_count, 0),
+        vpn_sessions_count: asNumber(traffic?.vpn_sessions_count, 0),
+      },
+      vpn_capacity: {
+        total_servers: asNumber(capacity?.total_servers, 0),
+        healthy_servers: asNumber(capacity?.healthy_servers, 0),
+        nominal_capacity_devices: nominalCap,
+        active_vpn_devices: usedCap,
+        available_capacity_devices: availCap,
+      },
+      business: {
+        total_resellers: resellersTotal,
+        active_resellers: resellersActive,
+        total_licenses: licensesTotal,
+        active_licenses: licensesActive,
+        purchased_credits: asNumber(revenue?.purchased_credits, 0),
+        estimated_revenue_cents: revenueCents,
+      },
+      operations: {
+        pending_updates: pendingUpdates,
+        failed_installations: failedInstalls,
+        open_alerts: openAlerts,
+        critical_alerts: criticalAlerts,
+      },
+    });
+  });
+
+  // GET /api/v1/master/metrics/bandwidth (totais na raiz + detalhamento; distingue medido vs estimativa)
+  router.get('/api/v1/master/metrics/bandwidth', async (ctx) => {
+    await requireMaster(app, ctx);
+
+    const totals = await app.db.queryOne<Record<string, unknown>>(`
+      SELECT
+        COALESCE(SUM(measured_vpn_rx_bytes), 0) AS measured_vpn_rx_bytes,
+        COALESCE(SUM(measured_vpn_tx_bytes), 0) AS measured_vpn_tx_bytes,
+        COALESCE(SUM(direct_sessions_count), 0) AS direct_sessions_count,
+        COALESCE(SUM(vpn_sessions_count), 0) AS vpn_sessions_count,
+        COALESCE(SUM(estimated_saved_bytes), 0) AS estimated_saved_bytes
+      FROM traffic_metrics
+    `);
+
+    const byServer = await app.db.query<Record<string, unknown>>(`
+      SELECT
+        vs.id AS vpn_server_id,
+        vs.name AS server_name,
+        vs.city,
+        vs.health_status,
+        COALESCE(SUM(tm.measured_vpn_rx_bytes), 0) AS measured_vpn_rx_bytes,
+        COALESCE(SUM(tm.measured_vpn_tx_bytes), 0) AS measured_vpn_tx_bytes,
+        COALESCE(SUM(tm.vpn_sessions_count), 0) AS vpn_sessions_count,
+        COALESCE(SUM(tm.estimated_saved_bytes), 0) AS estimated_saved_bytes
+      FROM vpn_servers vs
+      LEFT JOIN traffic_metrics tm ON tm.vpn_server_id = vs.id
+      GROUP BY vs.id, vs.name, vs.city, vs.health_status
+    `);
+
+    const byTenant = await app.db.query<Record<string, unknown>>(`
+      SELECT
+        t.id AS tenant_id,
+        t.name AS reseller_name,
+        COALESCE(SUM(tm.measured_vpn_rx_bytes), 0) AS measured_vpn_rx_bytes,
+        COALESCE(SUM(tm.measured_vpn_tx_bytes), 0) AS measured_vpn_tx_bytes,
+        COALESCE(SUM(tm.direct_sessions_count), 0) AS direct_sessions_count,
+        COALESCE(SUM(tm.vpn_sessions_count), 0) AS vpn_sessions_count,
+        COALESCE(SUM(tm.estimated_saved_bytes), 0) AS estimated_saved_bytes
+      FROM tenants t
+      LEFT JOIN traffic_metrics tm ON tm.tenant_id = t.id
+      GROUP BY t.id, t.name
+    `);
+
+    const byDevice = await app.db.query<Record<string, unknown>>(`
+      SELECT
+        d.id AS device_id,
+        d.tenant_id,
+        d.alias,
+        COALESCE(SUM(tm.measured_vpn_rx_bytes), 0) AS measured_vpn_rx_bytes,
+        COALESCE(SUM(tm.measured_vpn_tx_bytes), 0) AS measured_vpn_tx_bytes,
+        COALESCE(SUM(tm.direct_sessions_count), 0) AS direct_sessions_count,
+        COALESCE(SUM(tm.vpn_sessions_count), 0) AS vpn_sessions_count,
+        COALESCE(SUM(tm.estimated_saved_bytes), 0) AS estimated_saved_bytes
+      FROM devices d
+      LEFT JOIN traffic_metrics tm ON tm.device_id = d.id
+      GROUP BY d.id, d.tenant_id, d.alias
+      ORDER BY measured_vpn_rx_bytes DESC
+      LIMIT 100
+    `);
+
+    const rxTotal = asNumber(totals?.measured_vpn_rx_bytes, 0);
+    const txTotal = asNumber(totals?.measured_vpn_tx_bytes, 0);
+    const savedTotal = asNumber(totals?.estimated_saved_bytes, 0);
+    const disclaimer =
+      'measured_vpn_rx_bytes e measured_vpn_tx_bytes são bytes reais medidos no túnel WireGuard; estimated_saved_bytes é uma estimativa de economia por reprodução em internet direta.';
+
+    sendJson(ctx.res, 200, {
+      measured_vpn_rx_bytes: rxTotal,
+      measured_vpn_tx_bytes: txTotal,
+      measured_vpn_total_bytes: rxTotal + txTotal,
+      measured_vpn_bytes: rxTotal + txTotal,
+      estimated_saved_bytes: savedTotal,
+      direct_sessions_count: asNumber(totals?.direct_sessions_count, 0),
+      vpn_sessions_count: asNumber(totals?.vpn_sessions_count, 0),
+      is_estimate_saved: true,
+      estimation_disclaimer: disclaimer,
+      note: disclaimer,
+      by_server: byServer.map((r) => ({ ...r, is_estimate_saved: true })),
+      by_reseller: byTenant.map((r) => ({ ...r, is_estimate_saved: true })),
+      by_device: byDevice.map((r) => ({ ...r, is_estimate_saved: true })),
+    });
+  });
+
+  // GET /api/v1/partner/overview (isolado no tenant_id do JWT; expõe aninhado + plano na raiz)
+  router.get('/api/v1/partner/overview', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    await reconcileStaleDevicesOffline(app.db, undefined, partner.tenantId);
+
+    const profile = await app.db.queryOne<{
+      brand_name: string;
+      credit_balance: number;
+      unit_price_cents: number;
+      default_offline_grace_hours: number;
+    }>(
+      'SELECT brand_name, credit_balance, unit_price_cents, default_offline_grace_hours FROM reseller_profiles WHERE tenant_id = ?',
+      [partner.tenantId],
+    );
+
+    const devices = await app.db.queryOne<Record<string, unknown>>(
+      `SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN online_status = 'ONLINE' THEN 1 ELSE 0 END) AS online,
+        SUM(CASE WHEN online_status = 'PLAYING' THEN 1 ELSE 0 END) AS playing,
+        SUM(CASE WHEN online_status = 'OFFLINE' THEN 1 ELSE 0 END) AS offline,
+        SUM(CASE WHEN online_status = 'PENDING' THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN online_status = 'BLOCKED' THEN 1 ELSE 0 END) AS blocked,
+        SUM(CASE WHEN vpn_status = 'ACTIVE' THEN 1 ELSE 0 END) AS vpn_active,
+        SUM(CASE WHEN vpn_status != 'ACTIVE' AND online_status IN ('ONLINE','PLAYING') THEN 1 ELSE 0 END) AS direct_active
+      FROM devices WHERE tenant_id = ?`,
+      [partner.tenantId],
+    );
+
+    const customers = await app.db.queryOne<{ total: number }>(
+      'SELECT COUNT(*) AS total FROM customers WHERE tenant_id = ?',
+      [partner.tenantId],
+    );
+
+    const licenses = await app.db.queryOne<{ total: number; active: number; suspended: number }>(
+      `SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN status = 'ACTIVE' THEN 1 ELSE 0 END) AS active,
+        SUM(CASE WHEN status = 'SUSPENDED' THEN 1 ELSE 0 END) AS suspended
+      FROM licenses WHERE tenant_id = ?`,
+      [partner.tenantId],
+    );
+
+    const traffic = await app.db.queryOne<Record<string, unknown>>(
+      `SELECT
+        COALESCE(SUM(measured_vpn_rx_bytes), 0) AS measured_vpn_rx_bytes,
+        COALESCE(SUM(measured_vpn_tx_bytes), 0) AS measured_vpn_tx_bytes,
+        COALESCE(SUM(direct_sessions_count), 0) AS direct_sessions_count,
+        COALESCE(SUM(vpn_sessions_count), 0) AS vpn_sessions_count,
+        COALESCE(SUM(estimated_saved_bytes), 0) AS estimated_saved_bytes
+      FROM traffic_metrics WHERE tenant_id = ?`,
+      [partner.tenantId],
+    );
+
+    const ops = await app.db.queryOne<{
+      open_alerts: number;
+      pending_updates: number;
+      failed_installations: number;
+    }>(
+      `SELECT
+        (SELECT COUNT(*) FROM alerts WHERE tenant_id = ? AND status = 'OPEN') AS open_alerts,
+        (SELECT COUNT(*) FROM update_jobs WHERE tenant_id = ? AND status IN ('PENDING', 'DOWNLOADING', 'DEFERRED')) AS pending_updates,
+        (SELECT COUNT(*) FROM installation_jobs WHERE tenant_id = ? AND status = 'FAILED') AS failed_installations`,
+      [partner.tenantId, partner.tenantId, partner.tenantId],
+    );
+
+    const devicesTotal = asNumber(devices?.total, 0);
+    const devicesOnline = asNumber(devices?.online, 0);
+    const devicesPlaying = asNumber(devices?.playing, 0);
+    const devicesOffline = asNumber(devices?.offline, 0);
+    const devicesPending = asNumber(devices?.pending, 0);
+    const devicesBlocked = asNumber(devices?.blocked, 0);
+    const devicesDirect = asNumber(devices?.direct_active, 0);
+    const devicesVpn = asNumber(devices?.vpn_active, 0);
+
+    const measuredRx = asNumber(traffic?.measured_vpn_rx_bytes, 0);
+    const measuredTx = asNumber(traffic?.measured_vpn_tx_bytes, 0);
+    const measuredTotal = measuredRx + measuredTx;
+    const estimatedSaved = asNumber(traffic?.estimated_saved_bytes, 0);
+    const licensesActive = asNumber(licenses?.active, 0);
+    const licensesSuspended = asNumber(licenses?.suspended, 0);
+    const openAlerts = asNumber(ops?.open_alerts, 0);
+    const pendingUpdates = asNumber(ops?.pending_updates, 0);
+    const failedInstalls = asNumber(ops?.failed_installations, 0);
+    const planSummary = await getTenantPlanSummary(app.db, partner.tenantId);
+
+    sendJson(ctx.res, 200, {
+      tenant_id: partner.tenantId,
+      brand_name: profile?.brand_name ?? '',
+      credit_balance: asNumber(profile?.credit_balance, 0),
+      unit_price_cents: asNumber(profile?.unit_price_cents, 1500),
+      customers_total: asNumber(customers?.total, 0),
+      plan_summary: planSummary,
+      // [B-04] Campos planos na raiz
+      devices_total: devicesTotal,
+      devices_online: devicesOnline,
+      devices_playing: devicesPlaying,
+      devices_offline: devicesOffline,
+      devices_pending: devicesPending,
+      devices_blocked: devicesBlocked,
+      devices_direct: devicesDirect,
+      direct_connections_count: devicesDirect,
+      devices_vpn: devicesVpn,
+      vpn_active_count: devicesVpn,
+      licenses_active: licensesActive,
+      licenses_suspended: licensesSuspended,
+      measured_vpn_rx_bytes: measuredRx,
+      measured_vpn_tx_bytes: measuredTx,
+      measured_vpn_bytes: measuredTotal,
+      estimated_saved_bytes: estimatedSaved,
+      is_estimate_saved: true,
+      updates_pending: pendingUpdates,
+      installation_failures: failedInstalls,
+      alerts_open: openAlerts,
+      open_alerts: openAlerts,
+      // Estrutura aninhada preservada
+      devices: {
+        total: devicesTotal,
+        online: devicesOnline,
+        playing: devicesPlaying,
+        offline: devicesOffline,
+        pending: devicesPending,
+        blocked: devicesBlocked,
+        direct_active: devicesDirect,
+        vpn_active: devicesVpn,
+      },
+      licenses: {
+        total: asNumber(licenses?.total, 0),
+        active: licensesActive,
+        suspended: licensesSuspended,
+      },
+      bandwidth: {
+        measured_vpn_rx_bytes: measuredRx,
+        measured_vpn_tx_bytes: measuredTx,
+        measured_vpn_total_bytes: measuredTotal,
+        estimated_saved_bytes: estimatedSaved,
+        is_estimate_saved: true,
+        direct_sessions_count: asNumber(traffic?.direct_sessions_count, 0),
+        vpn_sessions_count: asNumber(traffic?.vpn_sessions_count, 0),
+      },
+    });
+  });
+
+  // [A-05] GET /api/v1/infra/metrics (Prometheus text format 0.0.4)
+  router.get('/api/v1/infra/metrics', async (ctx) => {
+    if (app.config.prometheusScrapeToken) {
+      const auth = String(ctx.headers.authorization ?? '');
+      const expected = `Bearer ${app.config.prometheusScrapeToken}`;
+      if (auth !== expected) {
+        throw new UnauthorizedError('Token de scrape Prometheus inválido ou ausente.');
+      }
+    }
+
+    const secRows = await app.db.query<{ event_type: string; cnt: number }>(
+      'SELECT event_type, COUNT(*) AS cnt FROM security_events GROUP BY event_type',
+    );
+    const devRow = await app.db.queryOne<{ total: number; vpn_active: number }>(
+      `SELECT COUNT(*) AS total, SUM(CASE WHEN vpn_status = 'ACTIVE' THEN 1 ELSE 0 END) AS vpn_active FROM devices`,
+    );
+    const vpsRow = await app.db.queryOne<{ total: number; healthy: number }>(
+      `SELECT COUNT(*) AS total, SUM(CASE WHEN health_status = 'HEALTHY' AND enabled = ? THEN 1 ELSE 0 END) AS healthy FROM vpn_servers`,
+      [true],
+    );
+
+    const lines: string[] = [
+      '# HELP http_requests_total Total de requisições HTTP processadas pelo backend NewLauncher',
+      '# TYPE http_requests_total counter',
+    ];
+
+    for (const entry of app.httpMetrics.entries()) {
+      const [key, count] = entry;
+      const [method, route, status] = key.split('|');
+      lines.push(
+        `http_requests_total{method="${escapePromLabel(method ?? 'GET')}",route="${escapePromLabel(route ?? '/')}",status="${escapePromLabel(status ?? '200')}"} ${count}`,
+      );
+    }
+
+    lines.push(
+      '# HELP newlauncher_security_events_total Eventos de segurança registrados no backend por tipo',
+      '# TYPE newlauncher_security_events_total counter',
+    );
+    let protectedViolationCount = 0;
+    for (const r of secRows) {
+      const count = asNumber(r.cnt, 0);
+      if (r.event_type === 'PROTECTED_APP_VPN_VIOLATION') {
+        protectedViolationCount = count;
+      }
+      lines.push(
+        `newlauncher_security_events_total{event_type="${escapePromLabel(r.event_type)}"} ${count}`,
+      );
+    }
+    // Expor explicitamente tanto PROTECTED_APP_VPN_VIOLATION quanto alias PROTECTED_APP_VPN_BLOCKED (alert-rules.yml:155)
+    if (!secRows.some((r) => r.event_type === 'PROTECTED_APP_VPN_VIOLATION')) {
+      lines.push(`newlauncher_security_events_total{event_type="PROTECTED_APP_VPN_VIOLATION"} 0`);
+    }
+    lines.push(
+      `newlauncher_security_events_total{event_type="PROTECTED_APP_VPN_BLOCKED"} ${protectedViolationCount}`,
+    );
+
+    lines.push(
+      '# HELP newlauncher_devices_total Total de dispositivos cadastrados',
+      '# TYPE newlauncher_devices_total gauge',
+      `newlauncher_devices_total ${asNumber(devRow?.total, 0)}`,
+      '# HELP newlauncher_vpn_active_devices Dispositivos com sessão VPN ativa',
+      '# TYPE newlauncher_vpn_active_devices gauge',
+      `newlauncher_vpn_active_devices ${asNumber(devRow?.vpn_active, 0)}`,
+      '# HELP newlauncher_vpn_servers_total Total de VPS VPN cadastradas',
+      '# TYPE newlauncher_vpn_servers_total gauge',
+      `newlauncher_vpn_servers_total ${asNumber(vpsRow?.total, 0)}`,
+      '# HELP newlauncher_vpn_servers_healthy Total de VPS VPN saudáveis e habilitadas',
+      '# TYPE newlauncher_vpn_servers_healthy gauge',
+      `newlauncher_vpn_servers_healthy ${asNumber(vpsRow?.healthy, 0)}`,
+    );
+
+    const body = `${lines.join('\n')}\n`;
+    ctx.res.statusCode = 200;
+    ctx.res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    ctx.res.setHeader('Content-Length', Buffer.byteLength(body));
+    ctx.res.end(body);
+  });
+}

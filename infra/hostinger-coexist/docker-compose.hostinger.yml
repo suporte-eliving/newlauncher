@@ -1,0 +1,135 @@
+# ==============================================================================
+# NewLauncher v2.1.1 — Stack Docker Compose Coexistente (Hostinger KVM4)
+#
+# Regras anti-quebra:
+#   - 100% isolado dos serviços EasyPanel (easypanel, ids-app, helena, tvguard).
+#   - Não ocupa portas 80, 443, 8080, 8081 ou 51820.
+#   - Publica Backend/Web APENAS em 127.0.0.1 e 172.18.0.1 (docker_gwbridge),
+#     protegidos contra acesso externo pela tabela isolada `table inet newlauncher_wg`.
+#   - Portátil: ao migrar para nova VPS + novo domínio, basta copiar /etc/newlauncher,
+#     /var/lib/newlauncher e rodar este compose ou infra/docker-compose.yml.
+# ==============================================================================
+
+name: newlauncher
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: newlauncher-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-newlauncher}
+      POSTGRES_USER: ${POSTGRES_USER:-newlauncher}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD obrigatoria}
+      TZ: America/Sao_Paulo
+    volumes:
+      - /var/lib/newlauncher/postgres:/var/lib/postgresql/data
+      - ../../backend/migrations/001_init_schema.sql:/docker-entrypoint-initdb.d/001_init_schema.sql:ro
+      - ../../backend/migrations/002_rls_and_indexes.sql:/docker-entrypoint-initdb.d/002_rls_and_indexes.sql:ro
+      - ../../backend/migrations/003_seed_protected_apps.sql:/docker-entrypoint-initdb.d/003_seed_protected_apps.sql:ro
+    networks:
+      - nl_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-newlauncher} -d ${POSTGRES_DB:-newlauncher}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  backend:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    container_name: newlauncher-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - /etc/newlauncher/newlauncher.env
+    environment:
+      NODE_ENV: production
+      PORT: "3333"
+      HOST: "0.0.0.0"
+      STORAGE_DIR: /var/lib/newlauncher/storage
+      STORAGE_LOCAL_PATH: /var/lib/newlauncher/storage
+      TRUST_PROXY_HOPS: "1"
+    volumes:
+      - /var/lib/newlauncher/storage:/var/lib/newlauncher/storage
+      - ../../contracts:/contracts:ro
+    ports:
+      - "127.0.0.1:3333:3333"
+      - "172.18.0.1:3333:3333"
+    networks:
+      - nl_internal
+      - nl_edge
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3333/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  web:
+    build:
+      context: ../../web
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""
+    container_name: newlauncher-web
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    volumes:
+      - ./nginx.hostinger.conf:/etc/nginx/nginx.conf:ro
+      - /var/lib/newlauncher/downloads:/usr/share/nginx/html/downloads:ro
+    ports:
+      - "127.0.0.1:3334:80"
+      - "172.18.0.1:3334:80"
+    networks:
+      - nl_edge
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/ >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 4
+      start_period: 10s
+
+  wg-agent:
+    build:
+      context: ..
+      dockerfile: hostinger-coexist/Dockerfile.wg-agent
+    container_name: newlauncher-wg-agent
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    environment:
+      NL_API_BASE_URL: "http://127.0.0.1:3333"
+      NL_VPN_SERVER_ID: "vps-br-sp-01"
+      NL_VPN_SERVER_KEY: ${SEED_VPS_SP1_KEY:?SEED_VPS_SP1_KEY obrigatoria}
+      NL_WG_INTERFACE: "wg1"
+      NL_WG_SUBNET_V4: "10.90.1.0/24"
+      NL_WG_SUBNET_V6: "fd90:4e4c:1::/64"
+      NL_SYNC_INTERVAL_SECONDS: "30"
+      NL_SYNC_NFTABLES: "false"
+      NL_METRICS_HOST: "127.0.0.1"
+      NL_METRICS_PORT: "9108"
+      NL_NOMINAL_CAPACITY_DEVICES: "150"
+      NL_MEASURED_CAPACITY_MBPS: "500"
+      NL_MONTHLY_TRAFFIC_LIMIT_GB: "4000"
+      NL_OPERATIONAL_LIMIT_PERCENT: "85"
+      NL_STATE_FILE: "/var/lib/newlauncher-wg-agent/traffic-state.json"
+    volumes:
+      - /var/lib/newlauncher/wg-agent:/var/lib/newlauncher-wg-agent
+
+networks:
+  nl_internal:
+    driver: bridge
+    internal: true
+  nl_edge:
+    driver: bridge

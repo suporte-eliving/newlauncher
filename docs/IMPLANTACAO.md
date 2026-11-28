@@ -1,0 +1,280 @@
+# Guia de Implantação em Produção — NewLauncher v3.0.1
+
+**Versão do Documento:** 3.0.1 *(go-live em produção real na VPS Hostinger KVM4 + portabilidade para VPS dedicada)*  
+**Escopo:** Implantação completa da Stack Central (Control Plane, Banco PostgreSQL 16 com **32 tabelas + FORCE RLS**, Painéis Web, Nginx/Traefik TLS, Armazenamento Privado e Monitoramento), modo **Coexistente em Produção (`infra/hostinger-coexist/`)**, backup automático diário (`newlauncher-backup.timer`) e persistência de firewall `wg1` no boot (`newlauncher-nft.service`).  
+**Referências no Repositório:** `infra/docker-compose.yml`, `infra/.env.production.example`, `infra/nginx/newlauncher.conf`, `infra/wireguard-vps/`, `infra/hostinger-coexist/`, `infra/backup/`, `infra/monitoring/`, `backend/Dockerfile`, `web/Dockerfile`, `backend/migrations/` (`001`–`004`).
+
+---
+
+## 1. Arquitetura Separada de Produção
+
+O **NewLauncher v2.0** impõe separação física e de rede entre o **Control Plane + Distribuição Direta de Arquivos** e as **VPS WireGuard Brasil (São Paulo)**. Essa separação impede que downloads de APKs, imagens de banners White Label, chamadas de painel administrativo e tráfego de banco de dados consumam banda ou exponham a infraestrutura de túnel VPN.
+
+```mermaid
+flowchart TB
+    subgraph Internet["Internet Pública"]
+        TV["TV Box / Android TV\n(NewLauncher TV)"]
+        Partner["Navegador Revendedor\n(/partner)"]
+        Master["IPs Admin Autorizados\n(/master)"]
+        Installer["Windows Técnico\n(NewLauncher Installer)"]
+    end
+
+    subgraph ControlPlane["Host 1 — Stack Central (Docker Compose)"]
+        Nginx["Nginx 1.27.3 TLS\n(80 -> 443 | Rate Limit | HSTS)"]
+        Web["newlauncher-web\n(Nginx estático :80 | read_only)"]
+        API["newlauncher-backend\n(Node 26 :3333 | read_only)"]
+        Storage[("private_storage / MinIO\n(APKs e Banners via URL assinada)")]
+        PG[("PostgreSQL 16.6\n(31 tabelas + FORCE RLS)\nRede internal: true")]
+        Prom["Prometheus v2.55.1\n(127.0.0.1:9090)"]
+        PGExp["postgres-exporter\n(:9187)"]
+    end
+
+    subgraph VPNFleet["Hosts 2..N — Frota Multi-VPS WireGuard Brasil (SP)"]
+        VPS1["VPS SP-01 (Primária)\nwg0: 10.90.1.1/24 | fd90:4e4c::1/64\nnftables anti-proxy + wg-agent"]
+        VPS2["VPS SP-02 (Failover)\nwg0: 10.90.2.1/24 | fd90:4e4c:2::1/64\nnftables anti-proxy + wg-agent"]
+    end
+
+    TV -- "HTTPS direto (config, heartbeat, APKs/banners FORA da VPN)" --> Nginx
+    Partner -- "HTTPS" --> Nginx
+    Master -- "HTTPS (allowlist $master_admin_allowed)" --> Nginx
+    Installer -- "HTTPS (enrollment/jobs)" --> Nginx
+
+    Nginx --> Web
+    Nginx --> API
+    API --> PG
+    API --> Storage
+    Prom --> API
+    Prom --> PGExp
+    PGExp --> PG
+
+    TV -. "UDP 51820 SOMENTE sob falha comprovada de rota direta\n(allowlist estrita apenas app TV autorizado)" .-> VPS1
+    TV -. "Failover automático se SP-01 degradar/lotar" .-> VPS2
+    VPS1 -- "POST /api/v1/infra/wg-agent/heartbeat\n(X-VPN-Server-Key + allowlist $wg_vps_allowed)" --> Nginx
+    VPS2 -- "POST /api/v1/infra/wg-agent/heartbeat" --> Nginx
+```
+
+### Garantias estruturais da topologia
+- **Stack Central (`docker-compose.yml`):**
+  - `postgres` (PostgreSQL 16 Alpine): isolado em rede Docker `internal: true` (`newlauncher-internal`), sem porta publicada no host.
+  - `newlauncher-backend` (Node 26): API REST `/api/v1/*`, somente acessível via Nginx TLS; container `read_only`, `cap_drop: ALL`, `no-new-privileges`, `SEED_ENABLED=false`, `TRUST_PROXY_HOPS=1`, volume gravável `private_storage:/var/lib/newlauncher/storage` (`STORAGE_DIR=/var/lib/newlauncher/storage`, alinhado ao `chown -R node:node /var/lib/newlauncher` do `backend/Dockerfile`).
+  - `newlauncher-web`: Painéis **Master** e **Partner White Label** (servidos na porta interna `80` via `web/Dockerfile`) atrás do Nginx TLS.
+  - `nginx` (`nginx/newlauncher.conf`): único ponto público (`80 -> 443`), TLS 1.2/1.3, HSTS preload, CSP, rate limiting granular por perfil de rota, exact match bloqueando `/metrics` e `/api/v1/infra/metrics` (`404`), upload limitado a `100m` em Partner e Master sem `^~` anulando blocos regex, separação de tráfego administrativo (`/master` e `/api/v1/master/*` com allowlist de go-live `$master_admin_allowed` e log próprio `master_access.log`), volume `private_storage:/var/lib/newlauncher/storage:ro` e **distribuição direta de APKs/banners (`/api/v1/files/*`) FORA das VPS VPN** (com bloqueio por IP de saída das VPS VPN via `geo $is_vpn_egress_ip`).
+  - `private_storage` / `minio` (profile opcional `s3-storage`): armazenamento privado de APKs e assets White Label, entregue apenas por URL temporária assinada.
+  - `prometheus` + `postgres-exporter` (`monitoring/prometheus.yml` + `monitoring/alert-rules.yml`): vinculado estritamente a `127.0.0.1:9090`, autenticando o scrape de `/api/v1/infra/metrics` via Bearer token montado de `./monitoring/scrape_token` (`/etc/prometheus/secrets/scrape_token:ro`).
+
+---
+
+## 2. Pré-Requisitos de Servidores e DNS
+
+### 2.1. Dimensionamento mínimo recomendado (estimativa inicial de infraestrutura)
+| Componente | Sistema Operacional | Recursos Mínimos | Portas Públicas | Observações |
+|---|---|---|---|---|
+| **Stack Central (Control Plane)** | Ubuntu 22.04 ou 24.04 LTS | 2 vCPU, 4 GB RAM, 40 GB SSD NVMe | `80/tcp`, `443/tcp`, SSH restrito | Docker Engine + Docker Compose v2 |
+| **Cada VPS WireGuard (Brasil — SP)** | Ubuntu 22.04 ou 24.04 LTS | 1–2 vCPU, 1–2 GB RAM, 20 GB SSD | `51820/udp`, SSH restrito | Latência baixa SP, franquia >= 1 TB/mês, Node.js 26 LTS |
+
+> **Nota de transparência:** Os requisitos acima representam um dimensionamento de referência compatível com os limites configurados em `infra/docker-compose.yml` (somatório de limites de memória dos 6 serviços padrão = 3.072 MB; 3.584 MB com MinIO) e em `infra/wireguard-vps/newlauncher-wg-agent.service` (`MemoryMax=256M`, `CPUQuota=40%`). Capacidade real de banda deve ser aferida no provedor escolhido após o provisionamento.
+
+### 2.2. Registros DNS obrigatórios
+Configure registros `A` (e `AAAA` se disponível) apontando para os respectivos servidores:
+- `app.<seu-dominio>` e `api.<seu-dominio>` → IP público da Stack Central (Control Plane)
+- `master.<seu-dominio>` → IP público da Stack Central (virtual host administrativo dedicado)
+- `files.<seu-dominio>` → IP público da Stack Central ou CDN dedicada **fora** das VPS VPN
+- `sp01.vpn.<seu-dominio>`, `sp02.vpn.<seu-dominio>` → IPs públicos das VPS WireGuard em São Paulo
+
+---
+
+## 3. Implantação da Stack Central (`infra/docker-compose.yml`)
+
+### 3.1. Serviços orquestrados no Compose
+| Serviço | Imagem / Build | Rede(s) Docker | Limite CPU / RAM | Healthcheck |
+|---|---|---|---|---|
+| `postgres` | `postgres:16.6-alpine` | `newlauncher-internal` (`internal: true`) | `2.0` vCPU / `1024M` | `pg_isready` a cada 10s |
+| `minio` *(opcional: `--profile s3-storage`)* | `minio/minio:RELEASE.2025-02-28T09-55-16Z` | `newlauncher-internal` | `1.0` vCPU / `512M` | `mc ready local` a cada 15s |
+| `newlauncher-backend` | Build de `../backend/Dockerfile` (`node:26-alpine`) | `internal`, `edge`, `monitoring` | `2.0` vCPU / `1024M` | `GET http://127.0.0.1:3333/api/v1/health` a cada 15s |
+| `newlauncher-web` | Build de `../web/Dockerfile` (`node:22-alpine` → `nginx:1.27.3-alpine`) | `newlauncher-edge` | `0.5` vCPU / `128M` | `wget http://127.0.0.1:80/` a cada 20s |
+| `nginx` | `nginx:1.27.3-alpine` | `newlauncher-edge`, `newlauncher-monitoring` | `1.0` vCPU / `256M` | `wget http://127.0.0.1:8081/nginx-health` a cada 15s |
+| `postgres-exporter` | `prometheuscommunity/postgres-exporter:v0.16.0` | `internal`, `monitoring` | `0.25` vCPU / `128M` | Scrape `:9187` |
+| `prometheus` | `prom/prometheus:v2.55.1` (`127.0.0.1:9090`) | `newlauncher-monitoring` | `0.5` vCPU / `512M` | `wget http://127.0.0.1:9090/-/healthy` a cada 20s |
+
+### 3.2. Configuração de `.env.production` (alinhada com `backend/src/config/env.ts`)
+Copie o template com permissão restrita `0600`:
+
+```bash
+cd /opt/newlauncher/infra
+cp .env.production.example .env.production
+chmod 600 .env.production
+```
+
+Gere chaves criptográficas independentes com `openssl rand -hex 32` para **cada** segredo. Em `NODE_ENV=production`, a função `validateProductionConfig()` em `backend/src/config/env.ts` aplica **fail-fast** na inicialização se qualquer segredo estiver ausente, possuir menos de 32 caracteres ou mantiver prefixo `nl2_dev_`.
+
+| Variável | Uso Real no Backend / Infra | Valor Obrigatório em Produção |
+|---|---|---|
+| `APP_VERSION` | Tag das imagens Docker (`newlauncher/backend`, `newlauncher/web`) | `2.0.0` |
+| `NODE_ENV` | Ativa fail-fast de segredos e desativa seeds por padrão | `production` |
+| `TZ` | Fuso horário dos containers | `America/Sao_Paulo` |
+| `PUBLIC_DOMAIN` / `ADMIN_DOMAIN` / `FILES_DOMAIN` | Domínios separados para API/Partner, Master e Arquivos | Domínios reais com TLS |
+| `PUBLIC_API_BASE_URL` | Base usada pelo backend para gerar URLs assinadas `/api/v1/files/:token` | `https://app.<seu-dominio>` |
+| `CORS_ORIGINS` | Origens permitidas no cabeçalho CORS | `https://app.<dom>,https://master.<dom>` |
+| `TLS_CERTS_DIR` | Diretório no host montado em `/etc/nginx/certs:ro` (`fullchain.pem`, `privkey.pem`) | Ex.: `/etc/letsencrypt/live/newlauncher` |
+| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Credenciais do PostgreSQL 16 | Senha forte >= 32 caracteres |
+| `DATABASE_URL` | String de conexão do `PostgresAdapter` | `postgres://...@postgres:5432/newlauncher` |
+| `JWT_SECRET` | Assinatura HS256 dos tokens de acesso/dispositivo | `openssl rand -hex 32` (único) |
+| `PASSWORD_PEPPER` | Pepper global combinado ao `scrypt` + salt por usuário | `openssl rand -hex 32` (único) |
+| `POLICY_HMAC_SECRET` | Assinatura HMAC-SHA256 das políticas VPN (deve coincidir com a chave validada no app Android) | `openssl rand -hex 32` (único) |
+| `COMMAND_HMAC_SECRET` | Assinatura HMAC-SHA256 dos 13 comandos remotos | `openssl rand -hex 32` (único) |
+| `FILE_URL_SECRET` | Assinatura HMAC dos links temporários `/api/v1/files/:token` | `openssl rand -hex 32` (único) |
+| `FILE_TOKEN_TTL_SECONDS` | Validade do link de download direto | `900` (15 minutos; mínimo 60s) |
+| `MFA_ISSUER` | Nome exibido no aplicativo autenticador TOTP | `NewLauncher Master` |
+| `TRUST_PROXY_HOPS` | Permite ler `X-Real-IP` do Nginx sem permitir spoof externo | `1` (obrigatório atrás do Nginx) |
+| `SEED_ENABLED` / `SEED_DEMO_RESELLERS` | Impede criação de credenciais padrão de desenvolvimento | `false` / `false` |
+| `STORAGE_DRIVER` / `STORAGE_DIR` / `STORAGE_LOCAL_PATH` | Driver de armazenamento privado (`local` ou `s3`) e caminho gravável pelo `USER node` no Dockerfile (`read_only: true`) | `local` e `/var/lib/newlauncher/storage` |
+| `WG_AGENT_HMAC_PEPPER` | Segredo auxiliar de autenticação de agentes WireGuard | `openssl rand -hex 32` (único) |
+| `PROMETHEUS_SCRAPE_TOKEN` / `PROMETHEUS_SCRAPE_TOKEN_FILE` | Token Bearer exigido em `GET /api/v1/infra/metrics` e arquivo montado em `/etc/prometheus/secrets/scrape_token:ro` (25 variáveis totais alinhadas ao `docker-compose.yml`) | `openssl rand -hex 24` + gravar mesmo valor em `./monitoring/scrape_token` |
+| `ALERT_WEBHOOK_URL` | Webhook para alertas críticos (falha VPS, violação app protegido) | URL interna/HTTPS |
+
+### 3.3. Migrations PostgreSQL 16 + RLS Automático (**32 Tabelas**)
+O volume `../backend/migrations:/docker-entrypoint-initdb.d:ro` (e `migrate.ts` para upgrades idempotentes em bancos existentes) aplica:
+1. `001_init_schema.sql` — cria as 31 tabelas base, constraints e chaves estrangeiras.
+2. `002_rls_and_indexes.sql` — cria os índices compostos liderados por `tenant_id`, as funções `nl_is_super_admin()` e `nl_current_tenant_id()`, e ativa `ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY` em 22 tabelas multi-tenant e 3 tabelas híbridas (`applications`, `alerts`, `security_events`).
+3. `003_seed_protected_apps.sql` — popula os **37 aplicativos protegidos imutáveis** (`ON CONFLICT (package_name) DO NOTHING`).
+4. `004_commercial_v3.sql` *(100% idempotente para PG16 novo ou já em produção)* — adiciona colunas de Plano Fixo e PIX em `tenants`, vencimento recorrente e dados protegidos AES-256-GCM (`tv_password_enc`, `protected_doc_enc`) em `customers`, trava/mensagem direta em `devices`, e cria a **32ª tabela `pix_payments`** com `ENABLE` + `FORCE ROW LEVEL SECURITY` e índices liderados por `tenant_id`.
+
+> **Importante:** Como `SEED_ENABLED=false` em produção, crie o primeiro usuário `super_admin` de produção via script controlado ou variável temporária de bootstrap controlada em manutenção (trocando imediatamente a senha e ativando MFA TOTP via `POST /api/v1/auth/mfa/setup` e `/verify`). Nunca deixe `SEED_ENABLED=true` com senha padrão exposto em produção.
+
+### 3.4. Checklist Obrigatório de Go-Live no Nginx (`infra/nginx/newlauncher.conf`)
+Antes de subir em produção, edite `infra/nginx/newlauncher.conf` para substituir os domínios de exemplo (`*.newlauncher.example.com`) e **fechar os 3 blocos `geo`**:
+
+1. **`geo $master_admin_allowed`**: altere `default 1;` para **`default 0;`** e adicione exclusivamente os IPs fixos ou rede de gerência corporativa autorizada a acessar `/master`, `/api/v1/master/*` e `master.<seu-dominio>`.
+2. **`geo $wg_vps_allowed`**: altere `default 1;` para **`default 0;`** e cadastre exclusivamente os IPs públicos das VPS WireGuard autorizadas a enviar `POST /api/v1/infra/wg-agent/heartbeat`.
+3. **`geo $is_vpn_egress_ip`**: mantenha `default 0;` e adicione **todos os IPs públicos de saída** das VPS WireGuard (`<ip_vps>/32 1;`) para garantir HTTP `403` caso qualquer cliente tente baixar APKs/banners por dentro da VPN.
+4. **Certificados TLS:** garanta `fullchain.pem` e `privkey.pem` válidos no caminho definido em `TLS_CERTS_DIR` (ex.: Let's Encrypt com renovação automática via `/.well-known/acme-challenge/` já mapeado na porta 80).
+
+### 3.5. Subindo a Stack Central
+```bash
+cd /opt/newlauncher/infra
+
+# Build e subida dos serviços padrão (storage local em volume privado)
+docker compose --env-file .env.production up -d --build
+
+# Ou, caso utilize MinIO S3 privado:
+docker compose --env-file .env.production --profile s3-storage up -d --build
+
+# Conferência de saúde dos containers
+docker compose --env-file .env.production ps
+```
+
+---
+
+## 4. Provisionamento das VPS WireGuard Brasil (São Paulo)
+
+Cada VPS WireGuard deve rodar **dedicada e separada** da Stack Central, preferencialmente em data centers de São Paulo (baixa latência para operadoras brasileiras). O provisionamento é 100% idempotente via `infra/wireguard-vps/setup-wg-vps.sh`.
+
+### 4.1. Esquema Determinístico de Sub-Redes por Nó
+| Índice (`--node-index`) | `SERVER_ID` padrão | Sub-Rede IPv4 (`wg0`) | Sub-Rede IPv6 ULA RFC 4193 (`wg0`) | MTU | Porta UDP |
+|---|---|---|---|---|---|
+| `1` | `vps-sp-01` | `10.90.1.1/24` | `fd90:4e4c::1/64` *(4e4c = "NL" hex)* | `1280` | `51820` |
+| `2` | `vps-sp-02` | `10.90.2.1/24` | `fd90:4e4c:2::1/64` | `1280` | `51820` |
+| `N` (`3..254`) | `vps-sp-0N` | `10.90.<N>.1/24` | `fd90:4e4c:<hex(N)>::1/64` | `1280` | `51820` |
+
+> **Consistência IPv6:** O backend (`backend/src/modules/vpn/policy.ts`) gera exatamente `fd90:4e4c::<hostHex>/128` para o nó 1 e `fd90:4e4c:<octHex>::<hostHex>/128` para os nós `2..254`, 100% alinhado com o `setup-wg-vps.sh`, `nftables-wg-hardening.conf`, `wg-agent` e `WireGuardTunnelAdapter.kt`.
+
+### 4.2. Passo a Passo em Cada VPS Ubuntu 22.04/24.04 LTS
+1. Instale **Node.js 26 LTS** na VPS (o `wg-agent` executa TypeScript nativo no Node 26 sem dependências externas).
+2. Copie o diretório `infra/wireguard-vps/` para a VPS (ex.: `/root/wireguard-vps/`).
+3. Opcionalmente valide o plano sem alterar o sistema com `--dry-run`:
+   ```bash
+   sudo ./setup-wg-vps.sh --node-index 1 --server-id vps-sp-01 --dry-run
+   ```
+4. Execute o provisionamento real:
+   ```bash
+   sudo ./setup-wg-vps.sh \
+     --node-index 1 \
+     --wg-port 51820 \
+     --ssh-port 22 \
+     --server-id vps-sp-01 \
+     --api-url https://api.<seu-dominio> \
+     --capacity-devices 120 \
+     --capacity-mbps 250 \
+     --monthly-limit-gb 1000
+   ```
+5. O que o script executa automaticamente:
+   - Instala `wireguard-tools`, `nftables`, `iproute2`, `curl`, `ca-certificates`, `jq` e `unattended-upgrades`.
+   - Aplica `/etc/sysctl.d/99-newlauncher-wg.conf` (`ip_forward=1`, IPv6 forwarding, `fq` + `bbr`, `nf_conntrack_max=65536`, `rp_filter=1`, `tcp_syncookies=1`, `vm.swappiness=10`).
+   - Gera par de chaves em `/etc/wireguard/wg0.{private,public}.key` (sem sobrescrever chaves existentes) e cria `/etc/wireguard/wg0.conf` com `SaveConfig = false` e `MTU = 1280`.
+   - Renderiza `nftables-wg-hardening.conf` com a interface WAN detectada, **valida sintaticamente com `nft -c -f` antes de aplicar** e habilita o serviço `nftables`.
+   - Cria usuário de sistema restrito `nl-wg-agent` (`/usr/sbin/nologin`), copia o agente para `/opt/newlauncher/wg-agent`, gera `/etc/newlauncher/wg-agent.env` (`0640 root:nl-wg-agent`) e instala `/etc/systemd/system/newlauncher-wg-agent.service`.
+6. **Cadastro no Painel Master e Chave Individual:**
+   - Copie a **Chave Pública WG** exibida ao final do script.
+   - No Painel Master (`/master/vpn-servers` ou `POST /api/v1/master/vpn-servers`), cadastre a VPS (ex.: `region: "BR-SP"`, `city: "São Paulo"`, `subnet_cidr: "10.90.1.0/24"`, `priority: 10` para SP-01 e `priority: 20` para SP-02).
+   - O backend retornará a `agent_key` individual uma única vez. Grave-a em `NL_VPN_SERVER_KEY` dentro de `/etc/newlauncher/wg-agent.env` e reinicie o serviço:
+     ```bash
+     sudo systemctl restart newlauncher-wg-agent
+     sudo journalctl -u newlauncher-wg-agent -n 50 --no-pager
+     ```
+7. **Atualize o Nginx da Stack Central:** inclua o IP público da nova VPS em `$wg_vps_allowed` e `$is_vpn_egress_ip` e recarregue o Nginx (`docker exec newlauncher-nginx nginx -t && docker exec newlauncher-nginx nginx -s reload`).
+
+### 4.3. Endurecimento da Unit `newlauncher-wg-agent.service`
+O agente executa sem privilégios de `root`, utilizando estritamente:
+- `User=nl-wg-agent` / `Group=nl-wg-agent`
+- `AmbientCapabilities=CAP_NET_ADMIN` e `CapabilityBoundingSet=CAP_NET_ADMIN` (apenas para `wg set` e transação atômica `nft -f -`)
+- `NoNewPrivileges=true`, `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `PrivateDevices=true`, `ProtectKernelModules=true`
+- `ReadWritePaths=/var/lib/newlauncher-wg-agent` (exclusivamente para persistência atômica de `traffic-state.json`)
+- `MemoryMax=256M`, `CPUQuota=40%`, `TasksMax=64`, `Restart=always` (`RestartSec=5s`)
+
+---
+
+## 5. Backups GFS, Monitoramento e Healthcheck
+
+### 5.1. Backup Automatizado PostgreSQL (`infra/backup/backup-pg.sh`)
+- Formato: `pg_dump --format=custom --compress=9 --no-owner --no-privileges`.
+- Integridade: gera automaticamente `<arquivo>.sha256` obrigatório para restauração.
+- Criptografia em repouso opcional: suporta `BACKUP_ENCRYPTION_METHOD=age` ou `gpg`.
+- Retenção **GFS (Grandfather-Father-Son)**: **7 diários** (`daily/`), **4 semanais** (promovidos aos domingos em `weekly/`) e **12 mensais** (promovidos no dia 01 em `monthly/`).
+- Telemetria: grava métricas atômicas (`newlauncher_pg_backup_last_success_timestamp_seconds`, `newlauncher_pg_backup_last_size_bytes`, `newlauncher_pg_backup_last_status`) para o alerta `NewLauncherBackupStale` (> 26h).
+
+Agendamento recomendado via `cron` no host da Stack Central (execução diária às 03:00):
+```cron
+0 3 * * * /opt/newlauncher/infra/backup/backup-pg.sh --backup-dir /var/backups/newlauncher/postgres >> /var/log/newlauncher-backup.log 2>&1
+```
+
+### 5.2. Verificação Completa da Stack (`infra/backup/healthcheck-stack.sh`)
+Verifica 7 componentes (PostgreSQL + >= 31 tabelas, Backend `/api/v1/health`, Nginx TLS + headers HSTS/nosniff/DENY, Prometheus `/-/ready`, recência + SHA-256 do último backup < 26h, espaço em disco < 85%/95% e MinIO se ativo), retornando exit code `0` (`HEALTHY`), `1` (`DEGRADED`) ou `2` (`CRITICAL`):
+
+```bash
+/opt/newlauncher/infra/backup/healthcheck-stack.sh \
+  --https-url https://app.<seu-dominio> \
+  --backup-dir /var/backups/newlauncher/postgres \
+  --json
+```
+
+### 5.3. Monitoramento Prometheus (`infra/monitoring/`)
+- `prometheus.yml` coleta:
+  1. `newlauncher-backend` em `newlauncher-backend:3333/api/v1/infra/metrics` (a cada 15s, autenticado com `authorization: { type: Bearer, credentials_file: /etc/prometheus/secrets/scrape_token }`; gere `./monitoring/scrape_token` antes do `docker compose up` usando `printf '%s' "$PROMETHEUS_SCRAPE_TOKEN" > ./monitoring/scrape_token`)
+  2. `newlauncher-postgres` em `postgres-exporter:9187` (a cada 30s)
+  3. `newlauncher-wg-vps` em `10.99.0.11:9108` / `10.99.0.12:9108` (via rede privada de gerência — **nunca** expor porta 9108 na WAN pública!)
+- `alert-rules.yml` define **12 regras de alerta** distribuídas em 3 grupos:
+  - *Control Plane:* `NewLauncherBackendDown`, `NewLauncherPostgresDown`, `NewLauncherPostgresConnectionsHigh` (> 80%), `NewLauncherHighHttp5xxRate` (> 5%).
+  - *Frota WireGuard:* `WireGuardServerDown`, `WireGuardServerDegraded`, `WireGuardServerOverloaded`, `WireGuardBandwidthNearLimit` (>= 80%), `WireGuardMonthlyTrafficWarning` (>= 80%), `WireGuardMonthlyTrafficCritical` (>= 95%).
+  - *Segurança e Backup:* `NewLauncherAuthBruteForceSpike`, `NewLauncherProtectedAppVpnViolationAttempt` (`event_type="PROTECTED_APP_VPN_VIOLATION"`), `NewLauncherBackupStale` (> 26h).
+
+---
+
+## 6. Implantação Real em Produção Coexistente — Hostinger KVM4 (`infra/hostinger-coexist/`)
+
+A plataforma **NewLauncher v3.0.1** está implantada e endurecida em **produção real** na VPS Hostinger KVM4 (`72.60.159.48`), operando de forma **100% isolada e coexistente** com os serviços pré-existentes do EasyPanel (`easypanel`, `ids-app`, `helena`, `tvguard`), sem ocupar as portas `80`, `443`, `8080`, `8081` ou `51820`:
+
+| Componente em Produção (Hostinger KVM4) | Configuração Real Validada |
+|---|---|
+| **URL Pública HTTPS (Traefik Hot-Reload)** | `https://newlauncher.d9v63q.easypanel.host` via `traefik-newlauncher.yaml` dedicado (**zero alteração** em `main.yaml` ou `tvguard-vpn.yaml`) |
+| **PostgreSQL 16 Real (`newlauncher-postgres`)** | `postgres:16-alpine` em rede `nl_internal` (`internal: true`), **`32` tabelas**, `FORCE ROW LEVEL SECURITY` ativo em todas as tabelas multi-tenant (incluindo `pix_payments` e `enrollment_tokens.short_code_hash` via `004_commercial_v3.sql`, `0` erros) |
+| **Backend API (`newlauncher-backend`)** | Node 26 em `127.0.0.1:3333` e `172.18.0.1:3333`, **108 rotas REST** ativas, `TRUST_PROXY_HOPS=1`, `/var/lib/newlauncher/storage`, **`SEED_ENABLED=false`** e **`SEED_DEMO_RESELLERS=false`** em `/etc/newlauncher/newlauncher.env` |
+| **Painel Web + Downloads Diretos (`newlauncher-web`)** | Nginx em `127.0.0.1:3334` / `172.18.0.1:3334` servindo SPA Master+Partner e download público direto em `https://newlauncher.d9v63q.easypanel.host/downloads/newlauncher-tv-v3.0.1-release.apk` (`7.278.014 B` / `6,94 MB`, `versionCode 30001`, `SHA-256: 92d50c9030d16260f312f7f37f8018e5c9b17b8d9eda3b834f0bd0b869036f6c`) |
+| **WireGuard Isolado (`wg1`) + `wg-agent` + Persistência Boot** | Interface dedicada **`wg1`** na porta **`51821/UDP`** (`10.90.1.0/24`, `fd90:4e4c:1::/64`), tabela isolada `table inet newlauncher_wg` (`newlauncher-wg.nft`), container `newlauncher-wg-agent` reportando **`HEALTHY`** e persistência automática das regras `DOCKER-USER` de `wg1` no boot via **`newlauncher-nft.service`** |
+| **Backup Automático Diário PG16 (`systemd` Timer)** | **`newlauncher-backup.timer`** agendado diariamente às **`03:30 UTC`**, gravando dumps comprimidos + arquivo `.sha256` em `/var/backups/newlauncher-pg/` com retenção automática de **14 dias** |
+
+### 6.1. Migração Portátil para Nova VPS + Novo Domínio (`migrate-export.sh`)
+Quando desejar mover o NewLauncher da Hostinger para uma VPS dedicada com domínio próprio, execute `infra/hostinger-coexist/migrate-export.sh`:
+```bash
+sudo /opt/newlauncher/infra/hostinger-coexist/migrate-export.sh /var/backups/newlauncher-migration
+```
+O script gera um pacote `.tar.gz` + `.sha256` contendo dump lógico completo do PostgreSQL 16 (`pg_dump --clean --if-exists --no-owner`), `/var/lib/newlauncher/storage`, `/var/lib/newlauncher/downloads` e cópia `0600` de `/etc/newlauncher/newlauncher.env` (sem vazar chaves WireGuard da VPS antiga), acompanhado do roteiro `COMO_MIGRAR_PARA_NOVA_VPS.txt` (trocar apenas `PUBLIC_API_BASE_URL` e `CORS_ORIGINS`, restaurar o SQL e atualizar `endpoint_host`/`public_key` da nova VPS VPN).

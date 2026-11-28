@@ -1,0 +1,1282 @@
+package com.newlauncher.tv
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.Dialog
+import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.View
+import android.view.animation.PathInterpolator
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.newlauncher.smartvpn.model.SmartConnectionSnapshot
+import com.newlauncher.smartvpn.model.SmartConnectionState
+import com.newlauncher.smartvpn.policy.ProtectedAppsPolicy
+import com.newlauncher.smartvpn.tunnel.NewLauncherVpnService
+import com.newlauncher.tv.cleaner.CleanSummaryCache
+import com.newlauncher.tv.cleaner.CleanerHealthStatus
+import com.newlauncher.tv.cleaner.DeviceCleanerDialog
+import com.newlauncher.tv.core.AvailableUpdate
+import com.newlauncher.tv.core.BackAction
+import com.newlauncher.tv.core.BackKeyPolicy
+import com.newlauncher.tv.core.CarouselSlide
+import com.newlauncher.tv.core.CarouselSlideType
+import com.newlauncher.tv.core.ClientStatusMapper
+import com.newlauncher.tv.core.ClientStatusTone
+import com.newlauncher.tv.core.CommercialV3Bundle
+import com.newlauncher.tv.core.CommercialV3Parser
+import com.newlauncher.tv.core.CommonAppsResolver
+import com.newlauncher.tv.core.CustomerBillingInfo
+import com.newlauncher.tv.core.DateFormatterPtBr
+import com.newlauncher.tv.core.DirectSupportMessage
+import com.newlauncher.tv.core.FrontRowTile
+import com.newlauncher.tv.core.LaunchableApp
+import com.newlauncher.tv.core.LauncherLockState
+import com.newlauncher.tv.core.PhoneAndQrHelper
+import com.newlauncher.tv.core.WhiteLabelConfigParser
+import com.newlauncher.tv.core.WhiteLabelProfile
+import com.newlauncher.tv.databinding.ActivityNewLauncherBinding
+import com.newlauncher.tv.system.AppIconCache
+import com.newlauncher.tv.system.DirectImageLoader
+import com.newlauncher.tv.system.EnrollmentReceiver
+import com.newlauncher.tv.system.NewLauncherAppRuntime
+import com.newlauncher.tv.system.PhysicalMedium
+import com.newlauncher.tv.system.QrBitmapRenderer
+import com.newlauncher.tv.system.SystemSettingsNavigator
+import com.newlauncher.tv.ui.ActivateDeviceDialog
+import com.newlauncher.tv.ui.DirectMessageDialog
+import com.newlauncher.tv.ui.FocusHelper
+import com.newlauncher.tv.ui.MoreAppsDialog
+import com.newlauncher.tv.ui.SupportDialog
+import com.newlauncher.tv.ui.TechDiagnosticsDialog
+import com.newlauncher.tv.ui.UpdateAvailableDialog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+/**
+ * Activity principal do NewLauncher TV v2.0 (Home Launcher Oficial + Leanback + White Label Offline-First).
+ *
+ * REGRAS INEGOCIÁVEIS:
+ * - VPN DESLIGADA por padrão; conexão direta é sempre prioritária.
+ * - ZERO termos técnicos de VPN na interface frontal do cliente.
+ * - Calibrado para 1280x720@160dpi (MXQ) e 1920x1080 (Android TV), D-Pad + Mouse USB.
+ */
+class NewLauncherActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityNewLauncherBinding
+    private lateinit var runtime: NewLauncherAppRuntime
+    private lateinit var iconCache: AppIconCache
+    private lateinit var imageLoader: DirectImageLoader
+
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var currentProfile: WhiteLabelProfile = WhiteLabelProfile()
+    private var currentSnapshot: SmartConnectionSnapshot? = null
+    private var currentUpdate: AvailableUpdate? = null
+    private var currentCleanSummary: CleanSummaryCache = CleanSummaryCache()
+    private var currentCommercialV3: CommercialV3Bundle = CommercialV3Bundle()
+    private var effectiveCarouselSlides: List<CarouselSlide> = emptyList()
+    private var carouselIndex: Int = 0
+    private var wasLockedUi: Boolean = false
+    private var lastLockQrPayload: String? = null
+    private var installedApps: List<LaunchableApp> = emptyList()
+    private var activeDialog: Dialog? = null
+    private var activeCleanerSubtitleView: TextView? = null
+    private var lastQrPayload: String? = null
+    private var receiversRegistered = false
+    private var networkCallbackRegistered = false
+
+    private val carouselEaseOut = PathInterpolator(0.23f, 1f, 0.32f, 1f)
+
+    private val carouselTicker = object : Runnable {
+        override fun run() {
+            if (!isCurrentlyVisible || currentCommercialV3.launcherLock.locked) return
+            if (effectiveCarouselSlides.size >= 2) {
+                advanceCarouselSlide(animate = true)
+            }
+        }
+    }
+
+    private val heartbeatTicker = object : Runnable {
+        override fun run() {
+            runtime.sendHeartbeatAndProcessCommandsAsync()
+            runtime.ioExecutor.execute {
+                runtime.engine.runPeriodicDirectRecoveryCheck(isSafeMomentNow = isCurrentlyVisible)
+                runtime.engine.checkInactivityTimeout()
+            }
+            mainHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
+        }
+    }
+
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            val pkg = intent.data?.schemeSpecificPart
+            if (!pkg.isNullOrBlank()) {
+                when (action) {
+                    Intent.ACTION_PACKAGE_REMOVED, Intent.ACTION_PACKAGE_FULLY_REMOVED ->
+                        runtime.engine.onPackageRemoved(pkg)
+                    Intent.ACTION_PACKAGE_REPLACED ->
+                        runtime.engine.onPackageReplaced(pkg)
+                }
+            }
+            reloadAppsAndFrontRow()
+        }
+    }
+
+    private val timeAndUnlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
+                currentProfile = runtime.store.loadProfileOffline()
+                applyProfileToUi(currentProfile)
+                reloadAppsAndFrontRow()
+                runtime.syncRemoteConfigAsync()
+            }
+            updateHeaderDateAndNetworkIcon()
+        }
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            runtime.ioExecutor.execute { runtime.engine.onNetworkRestored() }
+            mainHandler.post { updateHeaderDateAndNetworkIcon() }
+        }
+
+        override fun onLost(network: Network) {
+            val net = runtime.directHttp.inspectPhysicalNetwork()
+            if (!net.hasInternet) {
+                runtime.ioExecutor.execute { runtime.engine.onNetworkLost() }
+            }
+            mainHandler.post { updateHeaderDateAndNetworkIcon() }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityNewLauncherBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        runtime = NewLauncherAppRuntime.getInstance(this)
+        iconCache = AppIconCache(this)
+        imageLoader = DirectImageLoader(this, runtime.directHttp)
+
+        setupVisualChrome()
+        setupListeners()
+        observeRuntimeFlows()
+
+        currentProfile = runtime.profileFlow.value
+        currentCommercialV3 = runtime.commercialV3Flow.value
+        applyProfileToUi(currentProfile)
+        applyCommercialV3ToUi(currentCommercialV3)
+        reloadAppsAndFrontRow()
+        updateHeaderDateAndNetworkIcon()
+
+        handleIncomingIntent(intent)
+        runtime.syncRemoteConfigAsync()
+
+        binding.cardHeroTv.post {
+            if (currentCommercialV3.launcherLock.locked) {
+                binding.btnLockVerifyNow.requestFocus()
+            } else {
+                binding.cardHeroTv.requestFocus()
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        isCurrentlyVisible = true
+        registerDynamicReceivers()
+        registerNetworkObserver()
+        runtime.uiCommandCallbacks = object : NewLauncherAppRuntime.UiCommandCallbacks {
+            override fun onOpenTvRequested(packageName: String) {
+                runOnUiThread {
+                    if (!currentCommercialV3.launcherLock.locked) launchTvApp(packageName)
+                }
+            }
+
+            override fun onShowSupportMessage(message: String) {
+                runOnUiThread {
+                    Toast.makeText(this@NewLauncherActivity, message, Toast.LENGTH_LONG).show()
+                    if (!currentCommercialV3.launcherLock.locked) showSupportDialog()
+                }
+            }
+
+            override fun onShowDirectMessage(message: DirectSupportMessage) {
+                runOnUiThread {
+                    maybeShowPendingDirectMessage(message)
+                }
+            }
+
+            override fun onLauncherLockChanged(lockState: LauncherLockState) {
+                runOnUiThread {
+                    currentCommercialV3 = currentCommercialV3.copy(launcherLock = lockState)
+                    applyLauncherLockState(lockState)
+                }
+            }
+
+            override fun onRebootLauncherRequested() {
+                runOnUiThread { recreate() }
+            }
+
+            override fun onClearCachesRequested() {
+                runOnUiThread {
+                    iconCache.trimMemory()
+                    imageLoader.clearDiskAndMemoryCache()
+                }
+            }
+        }
+        updateHeaderDateAndNetworkIcon()
+        reloadAppsAndFrontRow()
+        scheduleNextCarouselTick()
+        mainHandler.removeCallbacks(heartbeatTicker)
+        mainHandler.postDelayed(heartbeatTicker, 10_000L)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Ao voltar para o Launcher, sinaliza ponto seguro para encerrar eventual VPN seletiva ociosa
+        runtime.ioExecutor.execute {
+            runtime.engine.onSafeTransitionPointReached()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        isCurrentlyVisible = false
+        mainHandler.removeCallbacks(heartbeatTicker)
+        mainHandler.removeCallbacks(carouselTicker)
+        unregisterDynamicReceivers()
+        unregisterNetworkObserver()
+        iconCache.trimMemory()
+        imageLoader.trimMemory()
+    }
+
+    override fun onDestroy() {
+        dismissActiveDialog()
+        uiScope.cancel()
+        iconCache.shutdown()
+        imageLoader.shutdown()
+        super.onDestroy()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            iconCache.trimMemory()
+            imageLoader.trimMemory()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dismissActiveDialog()
+        handleIncomingIntent(intent)
+        // Ao pressionar HOME vindo do app de TV, encerra sessão TV ativa se necessário
+        runtime.ioExecutor.execute {
+            runtime.engine.onTvAppClosed(null)
+        }
+        binding.cardHeroTv.post {
+            if (currentCommercialV3.launcherLock.locked) {
+                binding.btnLockVerifyNow.requestFocus()
+            } else {
+                binding.cardHeroTv.requestFocus()
+            }
+        }
+    }
+
+    @Deprecated("Compatibilidade API 21-35")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_VPN_CONSENT) {
+            if (resultCode == Activity.RESULT_OK) {
+                Toast.makeText(this, "Permissão de conexão confirmada.", Toast.LENGTH_SHORT).show()
+            } else {
+                runtime.engine.onVpnPermissionRevoked()
+            }
+        } else if (requestCode == REQ_GUIDED_UNINSTALL) {
+            (activeDialog as? DeviceCleanerDialog)?.onGuidedUninstallStepFinished()
+            reloadAppsAndFrontRow()
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (currentCommercialV3.launcherLock.locked) {
+                if (activeDialog?.isShowing == true) {
+                    dismissActiveDialog()
+                    binding.btnLockVerifyNow.requestFocus()
+                }
+                return true
+            }
+            when (BackKeyPolicy.decide(activeDialog?.isShowing == true, runtime.appsRepo.isDefaultHomeLauncher())) {
+                BackAction.CLOSE_MODAL -> {
+                    dismissActiveDialog()
+                    binding.cardHeroTv.requestFocus()
+                    return true
+                }
+                BackAction.FOCUS_PRIMARY_TV -> {
+                    binding.cardHeroTv.requestFocus()
+                    return true
+                }
+                BackAction.ALLOW_EXIT -> return super.onKeyDown(keyCode, event)
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun setupVisualChrome() {
+        val radiusPx = resources.getDimension(R.dimen.banner_radius)
+        FocusHelper.applyRoundedClip(binding.cardHeroTv, radiusPx)
+        FocusHelper.applyRoundedClip(binding.cardSideBanner, radiusPx)
+
+        FocusHelper.attachFocusScale(binding.cardHeroTv, 1.028f, 16f)
+        FocusHelper.attachFocusScale(binding.cardSideBanner, 1.028f, 16f)
+        FocusHelper.attachPressFeedback(binding.cardHeroTv)
+        FocusHelper.attachPressFeedback(binding.cardSideBanner)
+
+        FocusHelper.attachFocusScale(binding.btnDockUpdate, 1.04f, 8f)
+        FocusHelper.attachFocusScale(binding.btnDockActivate, 1.04f, 8f)
+        FocusHelper.attachFocusScale(binding.btnDockSupport, 1.04f, 8f)
+        FocusHelper.attachFocusScale(binding.btnDockWifi, 1.04f, 8f)
+        FocusHelper.attachFocusScale(binding.btnDockSettings, 1.04f, 8f)
+        FocusHelper.attachPressFeedback(binding.btnDockUpdate)
+        FocusHelper.attachPressFeedback(binding.btnDockActivate)
+        FocusHelper.attachPressFeedback(binding.btnDockSupport)
+        FocusHelper.attachPressFeedback(binding.btnDockWifi)
+        FocusHelper.attachPressFeedback(binding.btnDockSettings)
+
+        FocusHelper.attachFocusScale(binding.btnLockVerifyNow, 1.03f, 10f)
+        FocusHelper.attachFocusScale(binding.btnLockWifiSupport, 1.03f, 8f)
+        FocusHelper.attachPressFeedback(binding.btnLockVerifyNow)
+        FocusHelper.attachPressFeedback(binding.btnLockWifiSupport)
+    }
+
+    private fun setupListeners() {
+        binding.cardHeroTv.setOnClickListener {
+            if (!currentCommercialV3.launcherLock.locked) launchTvApp(currentProfile.tvAppPackage)
+        }
+        binding.cardSideBanner.setOnClickListener {
+            if (!currentCommercialV3.launcherLock.locked) handleSideCarouselClick()
+        }
+        binding.btnDockUpdate.setOnClickListener { showUpdateDialog() }
+        binding.btnDockActivate.setOnClickListener { showActivateDeviceDialog(allowRebind = false) }
+        binding.btnDockSupport.setOnClickListener { showSupportDialog() }
+        binding.btnDockWifi.setOnClickListener { SystemSettingsNavigator.openWifiSettings(this) }
+        binding.btnDockSettings.setOnClickListener { SystemSettingsNavigator.openSystemSettings(this) }
+
+        binding.btnLockVerifyNow.setOnClickListener { verifyPaymentAndUnlockNow() }
+        binding.btnLockWifiSupport.setOnClickListener { SystemSettingsNavigator.openWifiSettings(this) }
+        binding.btnLockWifiSupport.setOnLongClickListener {
+            showTechDiagnosticsDialog()
+            true
+        }
+    }
+
+    private fun observeRuntimeFlows() {
+        uiScope.launch {
+            runtime.profileFlow.collectLatest { profile ->
+                currentProfile = profile
+                applyProfileToUi(profile)
+                updateCarouselSlides(currentCommercialV3, profile)
+                reloadAppsAndFrontRow()
+            }
+        }
+        uiScope.launch {
+            runtime.commercialV3Flow.collectLatest { v3 ->
+                val shortcutsChanged = v3.frontShortcuts != currentCommercialV3.frontShortcuts
+                currentCommercialV3 = v3
+                applyCommercialV3ToUi(v3)
+                if (shortcutsChanged) reloadAppsAndFrontRow()
+            }
+        }
+        uiScope.launch {
+            runtime.engine.snapshotFlow.collectLatest { snap ->
+                currentSnapshot = snap
+                applyConnectionStatusToUi(snap)
+            }
+        }
+        uiScope.launch {
+            runtime.availableUpdateFlow.collectLatest { upd ->
+                currentUpdate = upd
+                binding.btnDockUpdate.visibility = if (upd != null) View.VISIBLE else View.GONE
+                wireDockFocusLinks()
+            }
+        }
+        uiScope.launch {
+            runtime.enrolledFlow.collectLatest { isEnrolled ->
+                binding.btnDockActivate.visibility = if (isEnrolled) View.GONE else View.VISIBLE
+                wireDockFocusLinks()
+            }
+        }
+        uiScope.launch {
+            runtime.cleanSummaryFlow.collectLatest { summary ->
+                currentCleanSummary = summary
+                applyCleanerBadgeText(activeCleanerSubtitleView, summary)
+            }
+        }
+    }
+
+    private fun applyProfileToUi(profile: WhiteLabelProfile) {
+        binding.tvBrandName.text = profile.displayBrand
+        binding.tvHeroTitle.text = profile.bannerTitle
+        binding.tvPrimaryTvButtonLabel.text = profile.primaryButtonLabel
+
+        // Cor primária White Label no botão gigante Assistir TV + contraste automático WCAG
+        if (WhiteLabelConfigParser.isSafeColorHex(profile.primaryColorHex)) {
+            try {
+                val bg = binding.pillPrimaryTvCta.background?.mutate()
+                if (bg is GradientDrawable) {
+                    bg.setColor(Color.parseColor(profile.primaryColorHex))
+                }
+                val fgColor = Color.parseColor(WhiteLabelConfigParser.pickContrastingForegroundHex(profile.primaryColorHex))
+                binding.tvPrimaryTvButtonLabel.setTextColor(fgColor)
+                binding.ivPrimaryTvPlayIcon.setColorFilter(fgColor)
+            } catch (_: Exception) {
+            }
+        }
+
+        // Imagens White Label sempre carregadas via conexão DIRETA (fora da VPN!)
+        if (profile.logoUrl.isNotBlank()) {
+            imageLoader.load(profile.logoUrl, maxW = 144, maxH = 144) { bmp ->
+                if (bmp != null) binding.ivBrandLogo.setImageBitmap(bmp)
+                else binding.ivBrandLogo.setImageResource(R.drawable.ic_brand_logo)
+            }
+        } else {
+            binding.ivBrandLogo.setImageResource(R.drawable.ic_brand_logo)
+        }
+
+        if (profile.bannerImageUrl.isNotBlank()) {
+            imageLoader.load(profile.bannerImageUrl, maxW = 960, maxH = 540) { bmp ->
+                if (bmp != null) {
+                    binding.ivHeroBannerImage.setImageBitmap(bmp)
+                    binding.ivHeroBannerImage.visibility = View.VISIBLE
+                    binding.ivHeroDefaultArt.visibility = View.GONE
+                } else {
+                    binding.ivHeroBannerImage.visibility = View.GONE
+                    binding.ivHeroDefaultArt.visibility = View.VISIBLE
+                }
+            }
+        } else {
+            binding.ivHeroBannerImage.visibility = View.GONE
+            binding.ivHeroDefaultArt.visibility = View.VISIBLE
+        }
+
+        if (profile.backgroundUrl.isNotBlank()) {
+            imageLoader.load(profile.backgroundUrl, maxW = 1280, maxH = 720) { bmp ->
+                if (bmp != null) {
+                    binding.ivCustomBackground.setImageBitmap(bmp)
+                    binding.ivCustomBackground.alpha = 0.55f
+                } else {
+                    binding.ivCustomBackground.setImageResource(R.drawable.bg_tv_cinema_default)
+                    binding.ivCustomBackground.alpha = 0.92f
+                }
+            }
+        } else {
+            binding.ivCustomBackground.setImageResource(R.drawable.bg_tv_cinema_default)
+            binding.ivCustomBackground.alpha = 0.92f
+        }
+
+        currentSnapshot?.let { applyConnectionStatusToUi(it) }
+    }
+
+    private fun applyCommercialV3ToUi(v3: CommercialV3Bundle) {
+        applyDueDateBadge(v3.customerBilling)
+        updateCarouselSlides(v3, currentProfile)
+        applyLauncherLockState(v3.launcherLock)
+        if (!v3.launcherLock.locked) {
+            maybeShowPendingDirectMessage(v3.directMessage)
+        }
+    }
+
+    private fun applyDueDateBadge(billing: CustomerBillingInfo) {
+        val label = billing.resolvedDueLabel()
+        if (!billing.showDueDateOnTv || label.isBlank()) {
+            binding.tvDueDateBadge.visibility = View.GONE
+            return
+        }
+        binding.tvDueDateBadge.text = label
+        binding.tvDueDateBadge.visibility = View.VISIBLE
+        when (billing.dueTone.uppercase()) {
+            "DUE_SOON" -> {
+                binding.tvDueDateBadge.setBackgroundResource(R.drawable.bg_header_pill_warn)
+                binding.tvDueDateBadge.setTextColor(ContextCompat.getColor(this, R.color.amber_bright))
+            }
+            "OVERDUE" -> {
+                binding.tvDueDateBadge.setBackgroundResource(R.drawable.bg_header_pill_error)
+                binding.tvDueDateBadge.setTextColor(ContextCompat.getColor(this, R.color.red_primary))
+            }
+            else -> {
+                binding.tvDueDateBadge.setBackgroundResource(R.drawable.bg_due_pill_ok)
+                binding.tvDueDateBadge.setTextColor(ContextCompat.getColor(this, R.color.blue_accent))
+            }
+        }
+    }
+
+    private fun updateCarouselSlides(v3: CommercialV3Bundle, profile: WhiteLabelProfile) {
+        val newSlides = CommercialV3Parser.buildEffectiveCarouselSlides(v3, profile)
+        val changed = newSlides != effectiveCarouselSlides
+        effectiveCarouselSlides = newSlides
+        if (changed) {
+            carouselIndex = 0
+            renderCarouselSlide(animate = false)
+            scheduleNextCarouselTick()
+        } else if (effectiveCarouselSlides.isNotEmpty()) {
+            renderCarouselSlide(animate = false)
+        }
+    }
+
+    private fun advanceCarouselSlide(animate: Boolean) {
+        if (effectiveCarouselSlides.size < 2) return
+        carouselIndex = (carouselIndex + 1) % effectiveCarouselSlides.size
+        renderCarouselSlide(animate = animate)
+        scheduleNextCarouselTick()
+    }
+
+    private fun scheduleNextCarouselTick() {
+        mainHandler.removeCallbacks(carouselTicker)
+        if (!isCurrentlyVisible || currentCommercialV3.launcherLock.locked) return
+        if (effectiveCarouselSlides.size < 2) return
+        val current = effectiveCarouselSlides.getOrNull(carouselIndex) ?: return
+        val delayMs = current.durationSec.coerceIn(3, 60) * 1_000L
+        mainHandler.postDelayed(carouselTicker, delayMs)
+    }
+
+    private fun renderCarouselSlide(animate: Boolean) {
+        val slide = effectiveCarouselSlides.getOrNull(carouselIndex) ?: return
+
+        fun applySlideContent() {
+            binding.tvSideTag.text = slide.badge
+            if (slide.type == CarouselSlideType.PIX) {
+                binding.tvSideTag.setBackgroundResource(R.drawable.bg_pix_tag_pill)
+                binding.tvSideTag.setTextColor(ContextCompat.getColor(this, R.color.emerald_bright))
+            } else {
+                binding.tvSideTag.setBackgroundResource(R.drawable.bg_ad_tag_pill)
+                binding.tvSideTag.setTextColor(ContextCompat.getColor(this, R.color.gold_tag_text))
+            }
+
+            binding.tvSideTitle.text = slide.title
+            binding.tvSideSubtitle.text = slide.subtitle
+
+            val footerText = when (slide.type) {
+                CarouselSlideType.PIX -> {
+                    val amount = CommercialV3Parser.formatCurrencyBrl(currentCommercialV3.pixPayment.amountBrl)
+                    when {
+                        amount.isNotBlank() && currentCommercialV3.pixPayment.pixKey.isNotBlank() ->
+                            "$amount · PIX ${currentCommercialV3.pixPayment.pixKey}"
+                        currentCommercialV3.pixPayment.pixKey.isNotBlank() ->
+                            "PIX: ${currentCommercialV3.pixPayment.pixKey}"
+                        amount.isNotBlank() -> "Valor: $amount"
+                        else -> "Clique OK para ampliar"
+                    }
+                }
+                CarouselSlideType.WHATSAPP -> {
+                    val phoneFormatted = PhoneAndQrHelper.formatBrazilianPhone(currentProfile.supportContact)
+                    phoneFormatted.ifBlank { "Suporte autorizado" }
+                }
+                CarouselSlideType.BANNER -> {
+                    if (effectiveCarouselSlides.size >= 2) "OK para próximo aviso" else ""
+                }
+            }
+            binding.tvSidePhone.text = footerText
+            binding.tvSidePhone.visibility = if (footerText.isBlank()) View.GONE else View.VISIBLE
+
+            // QR Code real (PIX EMV ou WhatsApp wa.me)
+            val qrPayload = slide.qrContent.trim()
+            if (qrPayload.isNotBlank()) {
+                binding.boxSideQr.visibility = View.VISIBLE
+                if (qrPayload != lastQrPayload) {
+                    lastQrPayload = qrPayload
+                    binding.ivSideQr.setImageBitmap(QrBitmapRenderer.render(qrPayload, 220))
+                }
+            } else {
+                binding.boxSideQr.visibility = View.GONE
+            }
+
+            // Imagem de fundo do slide (baixada sempre via conexão direta fora da VPN)
+            val bgUrl = slide.imageUrl.ifBlank { currentProfile.promoBannerImageUrl }
+            if (bgUrl.isNotBlank()) {
+                imageLoader.load(bgUrl, maxW = 768, maxH = 512) { bmp ->
+                    if (bmp != null) {
+                        binding.ivSideBannerImage.setImageBitmap(bmp)
+                        binding.ivSideBannerImage.visibility = View.VISIBLE
+                        binding.ivSideDefaultArt.visibility = View.GONE
+                    } else {
+                        binding.ivSideBannerImage.visibility = View.GONE
+                        binding.ivSideDefaultArt.visibility = View.VISIBLE
+                    }
+                }
+            } else {
+                binding.ivSideBannerImage.visibility = View.GONE
+                binding.ivSideDefaultArt.visibility = View.VISIBLE
+            }
+
+            renderCarouselDots()
+        }
+
+        if (!animate) {
+            binding.sideCarouselContent.animate().cancel()
+            binding.sideCarouselContent.alpha = 1f
+            applySlideContent()
+            return
+        }
+
+        binding.sideCarouselContent.animate().cancel()
+        binding.sideCarouselContent.animate()
+            .alpha(0.15f)
+            .setDuration(110L)
+            .setInterpolator(carouselEaseOut)
+            .withEndAction {
+                applySlideContent()
+                binding.sideCarouselContent.animate()
+                    .alpha(1f)
+                    .setDuration(240L)
+                    .setInterpolator(carouselEaseOut)
+                    .start()
+            }
+            .start()
+    }
+
+    private fun renderCarouselDots() {
+        val container = binding.carouselDotsContainer
+        container.removeAllViews()
+        if (effectiveCarouselSlides.size < 2) {
+            container.visibility = View.GONE
+            return
+        }
+        container.visibility = View.VISIBLE
+        val density = resources.displayMetrics.density
+        val dotHeight = (6 * density).toInt().coerceAtLeast(4)
+        val dotInactiveW = (6 * density).toInt().coerceAtLeast(4)
+        val dotActiveW = (18 * density).toInt().coerceAtLeast(12)
+        val dotGap = (6 * density).toInt().coerceAtLeast(4)
+
+        effectiveCarouselSlides.forEachIndexed { idx, _ ->
+            val dot = View(this)
+            val isActive = idx == carouselIndex
+            val lp = LinearLayout.LayoutParams(if (isActive) dotActiveW else dotInactiveW, dotHeight)
+            if (idx < effectiveCarouselSlides.lastIndex) lp.marginEnd = dotGap
+            dot.layoutParams = lp
+            dot.setBackgroundResource(
+                if (isActive) R.drawable.bg_carousel_dot_active else R.drawable.bg_carousel_dot_inactive
+            )
+            container.addView(dot)
+        }
+    }
+
+    private fun handleSideCarouselClick() {
+        val slide = effectiveCarouselSlides.getOrNull(carouselIndex)
+        if (slide == null) {
+            showSupportDialog()
+            return
+        }
+        when (slide.type) {
+            CarouselSlideType.PIX -> {
+                showDialog(
+                    DirectMessageDialog.forPixPayment(
+                        context = this,
+                        pix = currentCommercialV3.pixPayment,
+                        brcodeOverride = slide.qrContent,
+                        title = slide.title,
+                        subtitle = slide.subtitle,
+                        supportContact = currentProfile.supportContact,
+                        hasMultipleSlides = effectiveCarouselSlides.size >= 2,
+                        onNextSlide = { advanceCarouselSlide(animate = true) }
+                    )
+                )
+            }
+            CarouselSlideType.BANNER -> {
+                if (effectiveCarouselSlides.size >= 2) {
+                    advanceCarouselSlide(animate = true)
+                } else {
+                    showSupportDialog()
+                }
+            }
+            CarouselSlideType.WHATSAPP -> {
+                showSupportDialog()
+            }
+        }
+    }
+
+    private fun maybeShowPendingDirectMessage(msg: DirectSupportMessage?) {
+        if (msg == null || currentCommercialV3.launcherLock.locked) return
+        if (!CommercialV3Parser.shouldShowDirectMessage(msg, runtime.store.getLastSeenDirectMessageId())) return
+        // Marca como exibida assim que abrir/confirmar para não reabrir repetidamente
+        showDialog(
+            DirectMessageDialog.fromDirectMessage(
+                context = this,
+                msg = msg,
+                profile = currentProfile,
+                pix = currentCommercialV3.pixPayment,
+                onAcknowledged = {
+                    runtime.store.markDirectMessageSeen(msg.id)
+                }
+            )
+        )
+    }
+
+    private fun applyLauncherLockState(lock: LauncherLockState) {
+        if (lock.locked) {
+            if (!wasLockedUi) {
+                dismissActiveDialog()
+                mainHandler.removeCallbacks(carouselTicker)
+            }
+            wasLockedUi = true
+            binding.rootLauncher.visibility = View.INVISIBLE
+            binding.lockOverlay.visibility = View.VISIBLE
+
+            binding.tvLockBrandPill.text = currentProfile.displayBrand.uppercase()
+            binding.tvLockTitle.text = getString(R.string.lock_title_default)
+            binding.tvLockMessage.text = lock.message.ifBlank { getString(R.string.lock_message_default) }
+
+            val rawWa = lock.supportWhatsapp.ifBlank { currentProfile.supportContact }
+            val formattedWa = PhoneAndQrHelper.formatBrazilianPhone(rawWa)
+            if (formattedWa.isNotBlank()) {
+                binding.tvLockWhatsapp.text = "WhatsApp: $formattedWa"
+                binding.tvLockWhatsapp.visibility = View.VISIBLE
+            } else {
+                binding.tvLockWhatsapp.visibility = View.GONE
+            }
+
+            val brcode = lock.pixBrcode.ifBlank { currentCommercialV3.pixPayment.brcodePayload }
+            val qrPayload = if (brcode.isNotBlank()) {
+                brcode
+            } else {
+                CommercialV3Parser.sanitizeWhatsappQr("", rawWa, currentProfile.displayBrand)
+            }
+
+            if (qrPayload.isNotBlank()) {
+                binding.boxLockQrSection.visibility = View.VISIBLE
+                if (qrPayload != lastLockQrPayload) {
+                    lastLockQrPayload = qrPayload
+                    binding.ivLockQr.setImageBitmap(QrBitmapRenderer.render(qrPayload, 260))
+                }
+                if (brcode.isNotBlank()) {
+                    val amountTxt = CommercialV3Parser.formatCurrencyBrl(
+                        lock.amountBrl.takeIf { it > 0.0 } ?: currentCommercialV3.pixPayment.amountBrl
+                    )
+                    val keyTxt = lock.pixKey.ifBlank { currentCommercialV3.pixPayment.pixKey }
+                    binding.tvLockQrCaption.text = buildString {
+                        append("Pague pelo PIX para liberar na hora")
+                        if (amountTxt.isNotBlank()) append("\n").append(amountTxt)
+                        if (keyTxt.isNotBlank()) append(" · ").append(keyTxt)
+                    }
+                } else {
+                    binding.tvLockQrCaption.text = "Aponte a câmera para falar no WhatsApp"
+                }
+            } else {
+                binding.boxLockQrSection.visibility = View.GONE
+            }
+
+            binding.btnLockVerifyNow.post { binding.btnLockVerifyNow.requestFocus() }
+        } else {
+            val justUnlocked = wasLockedUi
+            wasLockedUi = false
+            binding.lockOverlay.visibility = View.GONE
+            binding.tvLockStatus.visibility = View.GONE
+            binding.rootLauncher.visibility = View.VISIBLE
+            scheduleNextCarouselTick()
+            if (justUnlocked) {
+                Toast.makeText(this, "Acesso liberado!", Toast.LENGTH_SHORT).show()
+                binding.cardHeroTv.post { binding.cardHeroTv.requestFocus() }
+            }
+        }
+    }
+
+    private fun verifyPaymentAndUnlockNow() {
+        binding.btnLockVerifyNow.isEnabled = false
+        binding.tvLockStatus.text = "Verificando liberação com o servidor…"
+        binding.tvLockStatus.setTextColor(ContextCompat.getColor(this, R.color.emerald_bright))
+        binding.tvLockStatus.visibility = View.VISIBLE
+
+        runtime.syncRemoteConfigAsync { ok ->
+            runOnUiThread {
+                binding.btnLockVerifyNow.isEnabled = true
+                if (!runtime.commercialV3Flow.value.launcherLock.locked) {
+                    applyLauncherLockState(runtime.commercialV3Flow.value.launcherLock)
+                } else {
+                    binding.tvLockStatus.text = if (ok) {
+                        "Pagamento ainda não confirmado. Aguarde alguns segundos ou fale no WhatsApp."
+                    } else {
+                        "Sem comunicação com o servidor. Verifique seu Wi-Fi no botão ao lado."
+                    }
+                    binding.tvLockStatus.setTextColor(ContextCompat.getColor(this, R.color.amber_bright))
+                    binding.tvLockStatus.visibility = View.VISIBLE
+                }
+            }
+        }
+    }
+
+    private fun applyConnectionStatusToUi(snapshot: SmartConnectionSnapshot) {
+        val friendly = ClientStatusMapper.map(snapshot.state, currentProfile.bannerSubtitle)
+        binding.tvHeaderStatusText.text = friendly.headerPillLabel
+        binding.tvHeroMessage.text = friendly.heroMessage
+
+        when (friendly.tone) {
+            ClientStatusTone.OK -> {
+                binding.statusPillHeader.setBackgroundResource(R.drawable.bg_header_pill_online)
+                binding.viewHeaderStatusDot.setBackgroundResource(R.drawable.ic_dot_green)
+                binding.tvHeaderStatusText.setTextColor(ContextCompat.getColor(this, R.color.emerald_bright))
+            }
+            ClientStatusTone.ADJUSTING -> {
+                binding.statusPillHeader.setBackgroundResource(R.drawable.bg_header_pill_warn)
+                binding.viewHeaderStatusDot.setBackgroundResource(R.drawable.ic_dot_amber)
+                binding.tvHeaderStatusText.setTextColor(ContextCompat.getColor(this, R.color.amber_bright))
+            }
+            ClientStatusTone.UNAVAILABLE -> {
+                binding.statusPillHeader.setBackgroundResource(R.drawable.bg_header_pill_error)
+                binding.viewHeaderStatusDot.setBackgroundResource(R.drawable.ic_dot_red)
+                binding.tvHeaderStatusText.setTextColor(ContextCompat.getColor(this, R.color.red_primary))
+            }
+        }
+
+        if (snapshot.state == SmartConnectionState.VPN_PERMISSION_REQUIRED && isCurrentlyVisible) {
+            requestVpnConsentIfNeeded()
+        }
+    }
+
+    private fun updateHeaderDateAndNetworkIcon() {
+        binding.tvHeaderDate.text = DateFormatterPtBr.formatHeaderDate(System.currentTimeMillis())
+        val net = runtime.directHttp.inspectPhysicalNetwork()
+        val iconRes = when (net.medium) {
+            PhysicalMedium.ETHERNET -> R.drawable.ic_ethernet
+            PhysicalMedium.WIFI, PhysicalMedium.OTHER -> R.drawable.ic_wifi
+            PhysicalMedium.NONE -> R.drawable.ic_wifi_off
+        }
+        binding.ivHeaderNetIcon.setImageResource(iconRes)
+    }
+
+    private fun reloadAppsAndFrontRow() {
+        installedApps = runtime.appsRepo.queryLaunchableApps()
+        val container = binding.frontAppsContainer
+        container.removeAllViews()
+        activeCleanerSubtitleView = null
+
+        val tiles = CommonAppsResolver.buildFrontRow(
+            profile = currentProfile,
+            installedApps = installedApps,
+            frontShortcuts = currentCommercialV3.frontShortcuts
+        )
+        val gapPx = resources.getDimensionPixelSize(R.dimen.banner_gap)
+        val inflater = LayoutInflater.from(this)
+        val createdViews = ArrayList<View>(tiles.size)
+
+        tiles.forEachIndexed { idx, tile ->
+            val card = inflater.inflate(R.layout.item_front_app_card, container, false)
+            card.id = View.generateViewId()
+            val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            if (idx < tiles.lastIndex) lp.marginEnd = gapPx
+            card.layoutParams = lp
+
+            val ivIcon = card.findViewById<ImageView>(R.id.ivFrontAppIcon)
+            val tvTitle = card.findViewById<TextView>(R.id.tvFrontAppTitle)
+            val tvSub = card.findViewById<TextView>(R.id.tvFrontAppSubtitle)
+
+            when (tile) {
+                is FrontRowTile.LicensedExtraTile -> {
+                    ivIcon.setImageResource(R.drawable.ic_grid_apps)
+                    tvTitle.text = tile.displayName
+                    tvSub.text = "Aplicativo autorizado"
+                    card.tag = tile.app.packageName
+                    iconCache.loadIcon(tile.app.packageName) { bmp ->
+                        if (card.tag == tile.app.packageName && bmp != null) ivIcon.setImageBitmap(bmp)
+                    }
+                    card.setOnClickListener { launchTvApp(tile.app.packageName) }
+                }
+                is FrontRowTile.YouTubeTile -> {
+                    ivIcon.setImageResource(R.drawable.ic_youtube)
+                    tvTitle.text = getString(R.string.front_youtube_title)
+                    tvSub.text = getString(R.string.front_youtube_subtitle)
+                    card.setOnClickListener {
+                        val pkg = tile.resolvedPackage
+                        if (pkg != null) {
+                            // YouTube SEMPRE em conexão direta, NUNCA na VPN!
+                            runtime.engine.onNonAuthorizedAppOpened(pkg)
+                            if (runtime.appsRepo.launchPackage(pkg)) return@setOnClickListener
+                        }
+                        Toast.makeText(this, "YouTube não está instalado neste aparelho.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                is FrontRowTile.CommonAppTile -> {
+                    ivIcon.setImageResource(R.drawable.ic_grid_apps)
+                    tvTitle.text = tile.app.label
+                    tvSub.text = "Internet direta"
+                    card.tag = tile.app.packageName
+                    iconCache.loadIcon(tile.app.packageName) { bmp ->
+                        if (card.tag == tile.app.packageName && bmp != null) ivIcon.setImageBitmap(bmp)
+                    }
+                    card.setOnClickListener {
+                        runtime.engine.onNonAuthorizedAppOpened(tile.app.packageName)
+                        if (!runtime.appsRepo.launchPackage(tile.app.packageName)) {
+                            Toast.makeText(this, "Não foi possível abrir ${tile.app.label}.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                is FrontRowTile.CustomShortcutTile -> {
+                    val pkg = tile.resolvedPackage
+                    ivIcon.setImageResource(R.drawable.ic_shortcut_streaming)
+                    tvTitle.text = tile.shortcut.label.ifBlank { tile.installedApp?.label ?: "Aplicativo" }
+                    tvSub.text = tile.shortcut.subtitle.ifBlank { "Internet direta" }
+                    if (!pkg.isNullOrBlank()) {
+                        card.tag = pkg
+                        iconCache.loadIcon(pkg) { bmp ->
+                            if (card.tag == pkg && bmp != null) ivIcon.setImageBitmap(bmp)
+                        }
+                    }
+                    card.setOnClickListener {
+                        if (pkg.isNullOrBlank()) {
+                            Toast.makeText(this, "${tile.shortcut.label} não está configurado.", Toast.LENGTH_SHORT).show()
+                            return@setOnClickListener
+                        }
+                        val isExplicitVpnTvApp = !ProtectedAppsPolicy.isProtected(pkg) && (
+                            pkg == currentProfile.tvAppPackage ||
+                                currentProfile.licensedExtraApps.any { it.packageName == pkg && it.vpnAuthorized }
+                            )
+                        if (isExplicitVpnTvApp) {
+                            launchTvApp(pkg)
+                        } else {
+                            // REGRA INVIOLÁVEL: streaming/apps comuns NUNCA acionam Smart VPN!
+                            runtime.engine.onNonAuthorizedAppOpened(pkg)
+                            if (!runtime.appsRepo.launchPackage(pkg)) {
+                                Toast.makeText(this, "${tile.shortcut.label} não está instalado neste aparelho.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+                FrontRowTile.CleanerTile -> {
+                    card.setBackgroundResource(R.drawable.bg_cleaner_card_selector)
+                    ivIcon.setImageResource(R.drawable.ic_shield_clean)
+                    tvTitle.text = getString(R.string.front_cleaner_title)
+                    activeCleanerSubtitleView = tvSub
+                    applyCleanerBadgeText(tvSub, currentCleanSummary)
+                    // Limpar TV NUNCA aciona VPN; roda 100% local com telemetria direta NOT_VPN
+                    card.setOnClickListener { showDeviceCleanerDialog() }
+                }
+                FrontRowTile.MoreAppsTile -> {
+                    ivIcon.setImageResource(R.drawable.ic_grid_apps)
+                    tvTitle.text = getString(R.string.front_more_apps_title)
+                    tvSub.text = getString(R.string.front_more_apps_subtitle)
+                    card.setOnClickListener { showMoreAppsDialog() }
+                }
+            }
+
+            FocusHelper.attachFocusScale(card, 1.028f, 12f)
+            FocusHelper.attachPressFeedback(card)
+            container.addView(card)
+            createdViews.add(card)
+        }
+
+        wireFocusGraph(createdViews)
+    }
+
+    private fun applyCleanerBadgeText(subtitleView: TextView?, summary: CleanSummaryCache) {
+        if (subtitleView == null) return
+        when (summary.healthStatus) {
+            CleanerHealthStatus.CLEAN -> {
+                subtitleView.text = getString(R.string.front_cleaner_subtitle_clean)
+                subtitleView.setTextColor(ContextCompat.getColor(this, R.color.emerald_bright))
+            }
+            CleanerHealthStatus.CRITICAL -> {
+                val n = summary.remainingRiskCount.coerceAtLeast(1)
+                subtitleView.text = if (n == 1) "1 alerta" else "$n alertas"
+                subtitleView.setTextColor(ContextCompat.getColor(this, R.color.amber_bright))
+            }
+            CleanerHealthStatus.WARNING -> {
+                subtitleView.text = "Ver aviso"
+                subtitleView.setTextColor(ContextCompat.getColor(this, R.color.amber_bright))
+            }
+            CleanerHealthStatus.NEVER_SCANNED -> {
+                subtitleView.text = getString(R.string.front_cleaner_subtitle_default)
+                subtitleView.setTextColor(ContextCompat.getColor(this, R.color.emerald_bright))
+            }
+        }
+    }
+
+    private fun wireFocusGraph(frontCards: List<View>) {
+        if (frontCards.isEmpty()) return
+        val firstId = frontCards.first().id
+        val middleId = frontCards[frontCards.size / 2].id
+        val lastId = frontCards.last().id
+
+        binding.cardHeroTv.nextFocusDownId = firstId
+        binding.cardSideBanner.nextFocusDownId = lastId
+
+        val leftDockTarget = when {
+            binding.btnDockUpdate.visibility == View.VISIBLE -> binding.btnDockUpdate.id
+            binding.btnDockActivate.visibility == View.VISIBLE -> binding.btnDockActivate.id
+            else -> binding.btnDockSupport.id
+        }
+
+        frontCards.forEachIndexed { idx, view ->
+            view.nextFocusLeftId = if (idx == 0) view.id else frontCards[idx - 1].id
+            view.nextFocusRightId = if (idx == frontCards.lastIndex) view.id else frontCards[idx + 1].id
+            val isLeftHalf = idx < (frontCards.size + 1) / 2
+            view.nextFocusUpId = if (isLeftHalf) binding.cardHeroTv.id else binding.cardSideBanner.id
+            view.nextFocusDownId = when {
+                idx == 0 -> leftDockTarget
+                idx == frontCards.lastIndex -> binding.btnDockSettings.id
+                else -> binding.btnDockWifi.id
+            }
+        }
+
+        binding.btnDockUpdate.nextFocusUpId = firstId
+        binding.btnDockActivate.nextFocusUpId = firstId
+        binding.btnDockSupport.nextFocusUpId = firstId
+        binding.btnDockWifi.nextFocusUpId = middleId
+        binding.btnDockSettings.nextFocusUpId = lastId
+        wireDockFocusLinks()
+    }
+
+    private fun wireDockFocusLinks() {
+        val updateVisible = binding.btnDockUpdate.visibility == View.VISIBLE
+        val activateVisible = binding.btnDockActivate.visibility == View.VISIBLE
+
+        binding.btnDockUpdate.nextFocusRightId = if (activateVisible) binding.btnDockActivate.id else binding.btnDockSupport.id
+        binding.btnDockActivate.nextFocusLeftId = if (updateVisible) binding.btnDockUpdate.id else binding.btnDockActivate.id
+        binding.btnDockActivate.nextFocusRightId = binding.btnDockSupport.id
+        binding.btnDockSupport.nextFocusLeftId = when {
+            activateVisible -> binding.btnDockActivate.id
+            updateVisible -> binding.btnDockUpdate.id
+            else -> binding.btnDockSupport.id
+        }
+    }
+
+    private fun launchTvApp(packageName: String) {
+        // Abre o app de TV prioritariamente em conexão direta; SmartConnectionEngine avalia rota em background
+        runtime.ioExecutor.execute {
+            runtime.engine.onTvAppOpened(packageName)
+        }
+        if (runtime.appsRepo.launchPackage(packageName)) return
+
+        AlertDialog.Builder(this)
+            .setTitle("Aplicativo de TV não instalado")
+            .setMessage("O aplicativo configurado ($packageName) não foi encontrado nesta TV Box.")
+            .setPositiveButton("Mais Apps") { _, _ -> showMoreAppsDialog() }
+            .setNeutralButton("Suporte") { _, _ -> showSupportDialog() }
+            .setNegativeButton("Fechar", null)
+            .show()
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra("request_vpn_permission", false)) {
+            requestVpnConsentIfNeeded()
+        }
+        if (intent.action == EnrollmentReceiver.ACTION_ENROLL || intent.getBooleanExtra("auto_enroll", false)) {
+            // [APP-03] Recusa sobrescrita de credenciais/segredos quando o aparelho já está provisionado
+            if (runtime.store.isEnrolled()) return
+            val serverUrl = (
+                intent.getStringExtra(EnrollmentReceiver.EXTRA_SERVER_URL)?.trim()?.ifEmpty { null }
+                    ?: intent.getStringExtra(EnrollmentReceiver.EXTRA_API_BASE_URL)?.trim()?.ifEmpty { null }
+                    ?: runtime.store.getServerUrl()
+                )
+            val token = intent.getStringExtra(EnrollmentReceiver.EXTRA_ENROLLMENT_TOKEN)?.trim().orEmpty()
+            val pSec = intent.getStringExtra(EnrollmentReceiver.EXTRA_POLICY_SECRET)
+            val cSec = intent.getStringExtra(EnrollmentReceiver.EXTRA_COMMAND_SECRET)
+            if (!pSec.isNullOrBlank() || !cSec.isNullOrBlank()) {
+                runtime.store.saveHmacSecrets(pSec, cSec)
+            }
+            if (token.isNotBlank()) {
+                runtime.performAutoEnrollment(serverUrl, token) { outcome ->
+                    runOnUiThread {
+                        val msg = if (outcome.success) "Aparelho configurado automaticamente!" else outcome.message
+                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun requestVpnConsentIfNeeded() {
+        val consent = NewLauncherVpnService.prepareConsentIntent(this) ?: return
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(consent, REQ_VPN_CONSENT)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun showUpdateDialog() {
+        val upd = currentUpdate ?: return
+        showDialog(UpdateAvailableDialog(this, upd, runtime.apkDownloader))
+    }
+
+    private fun showSupportDialog() {
+        val snap = currentSnapshot ?: runtime.engine.snapshotFlow.value
+        showDialog(
+            SupportDialog(
+                context = this,
+                profile = currentProfile,
+                snapshot = snap,
+                customSupportMessage = runtime.store.getCustomSupportBanner(),
+                onOpenTechDiagnostics = { showTechDiagnosticsDialog() }
+            )
+        )
+    }
+
+    private fun showTechDiagnosticsDialog() {
+        showDialog(
+            TechDiagnosticsDialog(
+                context = this,
+                runtime = runtime,
+                onOpenActivateDevice = { showActivateDeviceDialog(allowRebind = true) }
+            )
+        )
+    }
+
+    private fun showActivateDeviceDialog(allowRebind: Boolean) {
+        showDialog(
+            ActivateDeviceDialog(
+                context = this,
+                runtime = runtime,
+                allowRebind = allowRebind,
+                onActivated = {
+                    binding.btnDockActivate.visibility = View.GONE
+                    wireDockFocusLinks()
+                    reloadAppsAndFrontRow()
+                }
+            )
+        )
+    }
+
+    private fun showDeviceCleanerDialog() {
+        showDialog(
+            DeviceCleanerDialog(
+                context = this,
+                runtime = runtime,
+                onLaunchGuidedUninstall = { pkg ->
+                    try {
+                        val uninstallIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg"))
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(uninstallIntent, REQ_GUIDED_UNINSTALL)
+                    } catch (_: Exception) {
+                        Toast.makeText(this, "Não foi possível abrir o desinstalador do sistema.", Toast.LENGTH_SHORT).show()
+                        (activeDialog as? DeviceCleanerDialog)?.onGuidedUninstallStepFinished()
+                    }
+                },
+                onCleanStateUpdated = {
+                    currentCleanSummary = runtime.cleanSummaryFlow.value
+                    applyCleanerBadgeText(activeCleanerSubtitleView, currentCleanSummary)
+                }
+            )
+        )
+    }
+
+    private fun showMoreAppsDialog() {
+        installedApps = runtime.appsRepo.queryLaunchableApps()
+        showDialog(
+            MoreAppsDialog(this, installedApps, iconCache) { app ->
+                runtime.engine.onNonAuthorizedAppOpened(app.packageName)
+                if (!runtime.appsRepo.launchPackage(app.packageName)) {
+                    Toast.makeText(this, "Não foi possível abrir ${app.label}.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
+    private fun showDialog(dialog: Dialog) {
+        dismissActiveDialog()
+        activeDialog = dialog
+        dialog.show()
+    }
+
+    private fun dismissActiveDialog() {
+        try {
+            activeDialog?.takeIf { it.isShowing }?.dismiss()
+        } catch (_: Exception) {
+        }
+        activeDialog = null
+    }
+
+    private fun registerDynamicReceivers() {
+        if (receiversRegistered) return
+        receiversRegistered = true
+        try {
+            val pkgFilter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_FULLY_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            }
+            ContextCompat.registerReceiver(this, packageReceiver, pkgFilter, ContextCompat.RECEIVER_EXPORTED)
+
+            val timeFilter = IntentFilter().apply {
+                addAction(Intent.ACTION_DATE_CHANGED)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    addAction(Intent.ACTION_USER_UNLOCKED)
+                }
+            }
+            ContextCompat.registerReceiver(this, timeAndUnlockReceiver, timeFilter, ContextCompat.RECEIVER_EXPORTED)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterDynamicReceivers() {
+        if (!receiversRegistered) return
+        receiversRegistered = false
+        try { unregisterReceiver(packageReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(timeAndUnlockReceiver) } catch (_: Exception) {}
+    }
+
+    private fun registerNetworkObserver() {
+        if (networkCallbackRegistered) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        try {
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(req, networkCallback)
+            networkCallbackRegistered = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterNetworkObserver() {
+        if (!networkCallbackRegistered) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        try {
+            cm.unregisterNetworkCallback(networkCallback)
+        } catch (_: Exception) {
+        } finally {
+            networkCallbackRegistered = false
+        }
+    }
+
+    companion object {
+        private const val REQ_VPN_CONSENT = 9041
+        private const val REQ_GUIDED_UNINSTALL = 9042
+        private const val HEARTBEAT_INTERVAL_MS = 60_000L
+
+        @Volatile
+        var isCurrentlyVisible: Boolean = false
+    }
+}

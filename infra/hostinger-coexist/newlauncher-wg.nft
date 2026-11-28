@@ -1,0 +1,65 @@
+#!/usr/sbin/nft -f
+# ==============================================================================
+# NewLauncher v2.1.1 — Tabela nftables 100% Isolada (Hostinger KVM4 Coexist)
+#
+# GARANTIAS ANTI-QUEBRA:
+# - NUNCA executa `flush ruleset`.
+# - Opera EXCLUSIVAMENTE dentro de `table inet newlauncher_wg`.
+# - Deixa `table inet tvguard` (wg0), Docker, EasyPanel e host 100% intocados.
+# - Protege portas 3333/3334/9108 contra acesso direto pela WAN (eth0).
+# - Isola clientes wg1 entre si (wg1 -> wg1 DROP) e impede acesso lateral a Docker/SSH.
+# ==============================================================================
+
+table inet newlauncher_wg
+delete table inet newlauncher_wg
+
+table inet newlauncher_wg {
+    chain input {
+        type filter hook input priority filter - 4; policy accept;
+
+        # 1. Restringe portas internas do NewLauncher a loopback e docker_gwbridge (Traefik)
+        iifname != { "lo", "docker_gwbridge" } tcp dport { 3333, 3334, 9108 } counter drop comment "newlauncher: restrict internal ports to loopback and EasyPanel Traefik"
+
+        # 2. Libera porta WireGuard dedicada do NewLauncher (wg1: 51821/UDP)
+        udp dport 51821 counter accept comment "newlauncher: WireGuard wg1 UDP ingress"
+
+        # 3. Trafego vindo de dentro do tunel wg1 para o host (restrito)
+        iifname "wg1" ct state established,related accept comment "newlauncher: wg1 established input"
+        iifname "wg1" icmp type { echo-request, destination-unreachable, time-exceeded } limit rate 10/second accept comment "newlauncher: wg1 ICMP rate-limited"
+        iifname "wg1" icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, nd-neighbor-solicit, nd-neighbor-advert } limit rate 10/second accept comment "newlauncher: wg1 ICMPv6 rate-limited"
+
+        # Bloqueia clientes wg1 de acessar SSH, DBs, proxies ou portas internas do host
+        iifname "wg1" counter drop comment "newlauncher: block wg1 access to VPS host services"
+    }
+
+    chain forward {
+        type filter hook forward priority filter - 4; policy accept;
+
+        # 1. Isolamento total cliente-para-cliente
+        iifname "wg1" oifname "wg1" counter drop comment "newlauncher: strict wg1-to-wg1 client isolation"
+
+        # 2. Bloqueia qualquer ponte cruzada entre wg1 e wg0
+        iifname "wg1" oifname "wg0" counter drop comment "newlauncher: isolate wg1 from wg0"
+        iifname "wg0" oifname "wg1" counter drop comment "newlauncher: isolate wg0 from wg1"
+
+        # 3. TCP MSS clamping para MTU 1280 (ISPs brasileiros PPPoE/CGNAT)
+        iifname "wg1" tcp flags syn / syn,rst tcp option maxseg size set rt mtu comment "newlauncher: clamp egress TCP MSS"
+        oifname "wg1" tcp flags syn / syn,rst tcp option maxseg size set rt mtu comment "newlauncher: clamp ingress TCP MSS"
+
+        # 4. Egresso permitido APENAS para a WAN (eth0) + retorno estabelecido
+        iifname "wg1" oifname "eth0" counter accept comment "newlauncher: allow wg1 egress to WAN"
+        iifname "eth0" oifname "wg1" ct state established,related counter accept comment "newlauncher: allow established WAN return to wg1"
+
+        # 5. Bloqueia movimentacao lateral de wg1 para redes Docker/privadas e trafego nao solicitado
+        iifname "wg1" counter drop comment "newlauncher: block wg1 lateral movement to non-WAN"
+        oifname "wg1" counter drop comment "newlauncher: block unsolicited inbound to wg1"
+    }
+
+    chain postrouting {
+        type nat hook postrouting priority srcnat; policy accept;
+
+        # NAT IPv4 e IPv6 exclusivamente para a sub-rede do wg1
+        iifname "wg1" ip saddr 10.90.1.0/24 oifname "eth0" counter masquerade comment "newlauncher: IPv4 NAT masquerade wg1"
+        iifname "wg1" ip6 saddr fd90:4e4c:1::/64 oifname "eth0" counter masquerade comment "newlauncher: IPv6 NAT66 masquerade wg1"
+    }
+}

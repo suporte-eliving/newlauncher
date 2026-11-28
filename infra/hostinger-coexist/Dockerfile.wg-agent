@@ -1,0 +1,11 @@
+FROM node:22-alpine
+
+RUN apk add --no-cache wireguard-tools iproute2
+
+WORKDIR /app
+COPY wireguard-vps/wg-agent/package.json ./
+COPY wireguard-vps/wg-agent/src ./src
+
+RUN mkdir -p /var/lib/newlauncher-wg-agent
+
+CMD ["node", "src/index.ts"]

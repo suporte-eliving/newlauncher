@@ -1,0 +1,431 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Lock, Plus, RefreshCw, ShieldBan, Upload } from 'lucide-react';
+import { apiClient, ApiClientError } from '../../api/client';
+import { QuickApkUploadModal } from '../../components/QuickApkUploadModal';
+import {
+  EmptyState,
+  ErrorBanner,
+  LoadingBlock,
+  Modal,
+  PageHeader,
+  ProtectedAppsRuleBanner,
+  StatusBadge,
+} from '../../components/ui';
+import {
+  NEVER_ROUTE_PREFIXES,
+  VPN_ALLOWLIST_RULE,
+  validatePackageForVpn,
+} from '../../security/protectedApps';
+import type { ApplicationItem, ProtectedApplicationItem } from '../../types/api';
+import { formatBytes, parseJsonSafe } from '../../utils/format';
+
+export const MasterProtectedAppsPage: React.FC = () => {
+  const [apps, setApps] = useState<ProtectedApplicationItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const [openAdd, setOpenAdd] = useState(false);
+  const [pkg, setPkg] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [category, setCategory] = useState('STREAMING');
+  const [reason, setReason] = useState('Proteção contra tráfego indevido de streaming/sistema na VPN');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await apiClient.getMasterProtectedApps();
+      setApps(data);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao carregar apps protegidos.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleAdd = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      await apiClient.addMasterProtectedApp({
+        package_name: pkg.trim(),
+        display_name: displayName.trim(),
+        category,
+        reason: reason.trim(),
+      });
+      setOpenAdd(false);
+      setPkg('');
+      setDisplayName('');
+      setFeedback('Aplicativo adicionado à lista imutável de exclusão permanente da VPN.');
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao incluir aplicativo protegido.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Apps Protegidos (Fora da VPN — Imutável)"
+        subtitle={`Política ativa: ${VPN_ALLOWLIST_RULE} • Prefixos bloqueados: ${NEVER_ROUTE_PREFIXES.join(', ')}`}
+        actions={
+          <>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
+              <RefreshCw size={15} aria-hidden="true" /> Atualizar
+            </button>
+            <button type="button" className="nl-btn nl-btn-primary" onClick={() => setOpenAdd(true)}>
+              <Plus size={16} aria-hidden="true" /> Adicionar Pacote Protegido
+            </button>
+          </>
+        }
+      />
+
+      <ProtectedAppsRuleBanner />
+
+      {feedback ? <div className="nl-banner nl-banner-success" role="status">{feedback}</div> : null}
+      {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
+      {loading && apps.length === 0 ? <LoadingBlock /> : null}
+
+      {!loading && apps.length === 0 ? (
+        <EmptyState
+          title="Nenhum aplicativo retornado pela API"
+          description="Verifique se a migration 003_seed_protected_apps.sql foi executada no banco."
+        />
+      ) : null}
+
+      {apps.length > 0 ? (
+        <div className="nl-card" style={{ padding: 0 }}>
+          <div className="nl-table-wrap">
+            <table className="nl-table">
+              <thead>
+                <tr>
+                  <th>Aplicativo</th>
+                  <th>Pacote Android</th>
+                  <th>Categoria</th>
+                  <th>Motivo</th>
+                  <th>Proteção</th>
+                </tr>
+              </thead>
+              <tbody>
+                {apps.map((app) => (
+                  <tr key={app.id || app.package_name}>
+                    <td style={{ fontWeight: 600 }}>{app.display_name}</td>
+                    <td className="nl-mono">{app.package_name}</td>
+                    <td><StatusBadge tone="neutral">{app.category}</StatusBadge></td>
+                    <td style={{ color: 'var(--nl-text-muted)' }}>{app.reason}</td>
+                    <td>
+                      <StatusBadge tone="danger">
+                        <Lock size={11} aria-hidden="true" /> {app.immutable ? 'Imutável / Nunca VPN' : 'Bloqueado VPN'}
+                      </StatusBadge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      <Modal
+        open={openAdd}
+        title="Adicionar Aplicativo à Lista Protegida"
+        subtitle="Qualquer tentativa de habilitar VPN para este pacote será rejeitada com HTTP 422 e alerta de segurança."
+        onClose={() => setOpenAdd(false)}
+      >
+        <form onSubmit={handleAdd} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="nl-field">
+            <label htmlFor="prot-pkg" className="nl-label">Nome do pacote Android</label>
+            <input id="prot-pkg" required className="nl-input nl-mono" placeholder="com.exemplo.streaming" value={pkg} onChange={(e) => setPkg(e.target.value)} />
+          </div>
+          <div className="nl-field">
+            <label htmlFor="prot-name" className="nl-label">Nome exibido</label>
+            <input id="prot-name" required className="nl-input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+          </div>
+          <div className="nl-field">
+            <label htmlFor="prot-cat" className="nl-label">Categoria</label>
+            <select id="prot-cat" className="nl-select" value={category} onChange={(e) => setCategory(e.target.value)}>
+              <option value="STREAMING">Streaming Público</option>
+              <option value="BROWSER">Navegador</option>
+              <option value="SYSTEM">Sistema Android</option>
+              <option value="STORE">Loja / Google Play</option>
+              <option value="LAUNCHER">Launcher / Controle</option>
+            </select>
+          </div>
+          <div className="nl-field">
+            <label htmlFor="prot-reason" className="nl-label">Motivo técnico</label>
+            <textarea id="prot-reason" required className="nl-textarea" value={reason} onChange={(e) => setReason(e.target.value)} />
+          </div>
+          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => setOpenAdd(false)}>Cancelar</button>
+            <button type="submit" className="nl-btn nl-btn-danger" disabled={saving}>
+              <ShieldBan size={15} aria-hidden="true" /> Proteger Pacote
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </>
+  );
+};
+
+export const MasterApplicationsPage: React.FC = () => {
+  const [apps, setApps] = useState<ApplicationItem[]>([]);
+  const [protectedApps, setProtectedApps] = useState<ProtectedApplicationItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const [quickUploadOpen, setQuickUploadOpen] = useState(false);
+  const [uploadTarget, setUploadTarget] = useState<ApplicationItem | null>(null);
+  const [apkFile, setApkFile] = useState<File | null>(null);
+  const [versionCode, setVersionCode] = useState('1');
+  const [versionName, setVersionName] = useState('1.0.0');
+  const [channel, setChannel] = useState<'TEST' | 'PRODUCTION'>('TEST');
+  const [rolloutPercent, setRolloutPercent] = useState('100');
+  const [uploading, setUploading] = useState(false);
+
+  const [checkPkg, setCheckPkg] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [appsRes, prot] = await Promise.all([
+        apiClient.getMasterApplications().catch(() => []),
+        apiClient.getMasterProtectedApps(),
+      ]);
+      setApps(appsRes);
+      setProtectedApps(prot);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao carregar aplicativos.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const checkResult = checkPkg.trim()
+    ? validatePackageForVpn(checkPkg, protectedApps.map((p) => p.package_name))
+    : null;
+
+  const handleUploadApk = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!uploadTarget || !apkFile) return;
+    setUploading(true);
+    setError(null);
+    try {
+      const version = await apiClient.uploadMasterApplicationVersion(uploadTarget.id, {
+        file: apkFile,
+        version_code: Number(versionCode),
+        version_name: versionName.trim(),
+        channel,
+        rollout_percent: Number(rolloutPercent),
+      });
+      setFeedback(
+        `APK enviado e analisado com sucesso! SHA-256: ${version.file_sha256 || 'calculado pelo servidor'}.`,
+      );
+      setUploadTarget(null);
+      setApkFile(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Falha no upload e inspeção do APK.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Aplicativos & Versões (Inspeção Real de APK)"
+        subtitle="Envio direto de APK em 1 clique, validação de SHA-256/ABIs/relatório de risco e barreira imutável de apps protegidos."
+        actions={
+          <>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
+              <RefreshCw size={15} aria-hidden="true" /> Atualizar
+            </button>
+            <button type="button" className="nl-btn nl-btn-primary" onClick={() => setQuickUploadOpen(true)}>
+              <Plus size={16} aria-hidden="true" /> Adicionar Aplicativo (APK Direto)
+            </button>
+          </>
+        }
+      />
+
+      <section className="nl-card" aria-label="Validador rápido de pacote para política VPN">
+        <h2 style={{ margin: '0 0 8px', fontSize: 15 }}>Validador Instantâneo de Elegibilidade VPN</h2>
+        <div className="nl-filter-bar">
+          <div className="nl-field" style={{ flex: '1 1 320px' }}>
+            <label htmlFor="pkg-validator" className="nl-label">Pacote Android</label>
+            <input
+              id="pkg-validator"
+              className="nl-input nl-mono"
+              placeholder="Ex.: com.netflix.mediaclient ou com.minhatv.player"
+              value={checkPkg}
+              onChange={(e) => setCheckPkg(e.target.value)}
+            />
+          </div>
+        </div>
+        {checkResult ? (
+          <div
+            className={`nl-banner ${checkResult.allowed ? 'nl-banner-success' : 'nl-banner-danger'}`}
+            style={{ marginTop: 12 }}
+            role="status"
+          >
+            {checkResult.allowed
+              ? `Pacote "${checkResult.normalizedPackage}" não está na lista protegida — elegível apenas mediante assinatura válida, licença ativa e autorização explícita.`
+              : checkResult.reason}
+          </div>
+        ) : null}
+      </section>
+
+      {feedback ? <div className="nl-banner nl-banner-success" role="status">{feedback}</div> : null}
+      {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
+      {loading && apps.length === 0 ? <LoadingBlock /> : null}
+
+      {!loading && apps.length === 0 ? (
+        <EmptyState
+          title="Nenhum aplicativo global registrado"
+          description="Aplicativos comerciais cadastrados pelos revendedores ou publicados no catálogo global com versões APK verificadas aparecerão aqui."
+        />
+      ) : null}
+
+      {apps.length > 0 ? (
+        <div className="nl-card" style={{ padding: 0 }}>
+          <div className="nl-table-wrap">
+            <table className="nl-table">
+              <thead>
+                <tr>
+                  <th>Aplicativo</th>
+                  <th>Pacote</th>
+                  <th>Categoria</th>
+                  <th>Versões / SHA-256 / ABIs</th>
+                  <th>Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {apps.map((app) => {
+                  const latest = app.versions?.[0];
+                  const abis = latest?.supported_abis ?? parseJsonSafe<string[]>(latest?.supported_abis_json, []);
+                  const risk = latest?.risk_report ?? parseJsonSafe<Record<string, unknown>>(latest?.risk_report_json, {});
+                  return (
+                    <tr key={app.id}>
+                      <td style={{ fontWeight: 600 }}>{app.name}</td>
+                      <td className="nl-mono">{app.package_name}</td>
+                      <td><StatusBadge tone="primary">{app.category}</StatusBadge></td>
+                      <td>
+                        {latest ? (
+                          <div style={{ fontSize: 12 }}>
+                            <div>
+                              <strong>v{latest.version_name}</strong> ({latest.version_code}) • {latest.channel} • {formatBytes(latest.size_bytes)}
+                            </div>
+                            <div className="nl-mono nl-helper">SHA-256: {latest.file_sha256 || '—'}</div>
+                            <div className="nl-helper">
+                              ABIs: {abis.length ? abis.join(', ') : '—'} • Risco: {String(risk.risk_level || risk.level || risk.status || 'Verificado')}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="nl-helper">Sem APK enviado</span>
+                        )}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="nl-btn nl-btn-sm nl-btn-secondary"
+                          onClick={() => setUploadTarget(app)}
+                        >
+                          <Upload size={14} aria-hidden="true" /> Enviar APK
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      <section className="nl-card">
+        <h2 style={{ margin: '0 0 8px', fontSize: 15 }}>
+          Resumo da Lista Imutável de Apps Protegidos ({protectedApps.length} pacotes)
+        </h2>
+        <div className="nl-row" style={{ gap: 6 }}>
+          {protectedApps.slice(0, 18).map((p) => (
+            <StatusBadge key={p.id || p.package_name} tone="danger">
+              {p.display_name} ({p.package_name})
+            </StatusBadge>
+          ))}
+        </div>
+      </section>
+
+      <QuickApkUploadModal
+        open={quickUploadOpen}
+        scope="master"
+        onClose={() => setQuickUploadOpen(false)}
+        onSuccess={(msg) => {
+          setFeedback(msg);
+          void load();
+        }}
+      />
+
+      <Modal
+        open={Boolean(uploadTarget)}
+        title={`Enviar APK — ${uploadTarget?.name ?? ''}`}
+        subtitle="O servidor extrai SHA-256, certificado, ABIs e executa análise de risco real."
+        onClose={() => setUploadTarget(null)}
+      >
+        <form onSubmit={handleUploadApk} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="nl-field">
+            <label htmlFor="m-apk-file" className="nl-label">Arquivo .apk</label>
+            <input
+              id="m-apk-file"
+              type="file"
+              accept=".apk,application/vnd.android.package-archive"
+              required
+              className="nl-input"
+              onChange={(e) => setApkFile(e.target.files?.[0] ?? null)}
+            />
+          </div>
+          <div className="nl-grid-2">
+            <div className="nl-field">
+              <label htmlFor="m-apk-vc" className="nl-label">Version Code</label>
+              <input id="m-apk-vc" type="number" min={1} required className="nl-input" value={versionCode} onChange={(e) => setVersionCode(e.target.value)} />
+            </div>
+            <div className="nl-field">
+              <label htmlFor="m-apk-vn" className="nl-label">Version Name</label>
+              <input id="m-apk-vn" required className="nl-input" value={versionName} onChange={(e) => setVersionName(e.target.value)} />
+            </div>
+            <div className="nl-field">
+              <label htmlFor="m-apk-ch" className="nl-label">Canal</label>
+              <select id="m-apk-ch" className="nl-select" value={channel} onChange={(e) => setChannel(e.target.value as 'TEST' | 'PRODUCTION')}>
+                <option value="TEST">TEST (Homologação)</option>
+                <option value="PRODUCTION">PRODUCTION</option>
+              </select>
+            </div>
+            <div className="nl-field">
+              <label htmlFor="m-apk-roll" className="nl-label">Rollout (%)</label>
+              <input id="m-apk-roll" type="number" min={1} max={100} required className="nl-input" value={rolloutPercent} onChange={(e) => setRolloutPercent(e.target.value)} />
+            </div>
+          </div>
+          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => setUploadTarget(null)}>Cancelar</button>
+            <button type="submit" className="nl-btn nl-btn-primary" disabled={uploading || !apkFile}>
+              {uploading ? 'Inspecionando APK...' : 'Enviar e Inspecionar'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </>
+  );
+};

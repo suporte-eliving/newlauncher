@@ -1,0 +1,350 @@
+import React, { useState } from 'react';
+import { CheckCircle2, ChevronDown, ShieldCheck, Upload } from 'lucide-react';
+import { apiClient, ApiClientError } from '../api/client';
+import { validatePackageForVpn } from '../security/protectedApps';
+import { Modal } from './ui';
+
+interface QuickApkUploadModalProps {
+  open: boolean;
+  scope: 'partner' | 'master';
+  onClose: () => void;
+  onSuccess: (message: string) => void;
+}
+
+const ADVANCED_PRESETS = [
+  { label: 'UniTV (Padrão)', name: 'UniTV', package_name: 'com.global.unitviptv' },
+  { label: 'App Comercial Personalizado', name: 'Meu App TV', package_name: '' },
+];
+
+function inferAppNameFromFilename(filename: string): string {
+  const withoutExt = filename.replace(/\.apk$/i, '');
+  const cleaned = withoutExt
+    .replace(/[-_]+/g, ' ')
+    .replace(/\bv?\d+(\.\d+)*\b/gi, '')
+    .replace(/\b(release|signed|unsigned|debug|universal|arm64|armeabi|v7a)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return 'Meu App TV';
+  return cleaned
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .replace(/\bTv\b/g, 'TV')
+    .replace(/\bIptv\b/g, 'IPTV')
+    .replace(/\bUnitv\b/g, 'UniTV');
+}
+
+export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
+  open,
+  scope,
+  onClose,
+  onSuccess,
+}) => {
+  const [apkFile, setApkFile] = useState<File | null>(null);
+  const [friendlyName, setFriendlyName] = useState('');
+  const [vpnEligible, setVpnEligible] = useState(false);
+  const [setAsDefaultTv, setSetAsDefaultTv] = useState(true);
+  const [changelog, setChangelog] = useState('');
+  const [dragOver, setDragOver] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Modo avançado opcional (cadastrar só pelo pacote sem enviar APK)
+  const [advName, setAdvName] = useState('');
+  const [advPackage, setAdvPackage] = useState('');
+  const [advVpn, setAdvVpn] = useState(false);
+
+  const advVpnValidation = advVpn && advPackage.trim() ? validatePackageForVpn(advPackage) : null;
+
+  const handleSelectFile = (file: File | null) => {
+    setApkFile(file);
+    setError(null);
+    if (file && !friendlyName.trim()) {
+      setFriendlyName(inferAppNameFromFilename(file.name));
+    }
+  };
+
+  const resetForm = () => {
+    setApkFile(null);
+    setFriendlyName('');
+    setVpnEligible(false);
+    setSetAsDefaultTv(true);
+    setChangelog('');
+    setAdvName('');
+    setAdvPackage('');
+    setAdvVpn(false);
+    setError(null);
+  };
+
+  const handleQuickUpload = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!apkFile) {
+      setError('Selecione ou arraste um arquivo .apk para enviar.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      const payload = {
+        file: apkFile,
+        name: friendlyName.trim() || inferAppNameFromFilename(apkFile.name),
+        vpn_eligible: vpnEligible,
+        changelog: changelog.trim() || undefined,
+        set_as_default_tv: setAsDefaultTv,
+      };
+      const res =
+        scope === 'master'
+          ? await apiClient.quickUploadMasterApplication(payload)
+          : await apiClient.quickUploadPartnerApplication(payload);
+
+      const pkg = res.application?.package_name || 'extraído automaticamente';
+      const ver = res.version?.version_name || '1.0';
+      resetForm();
+      onSuccess(
+        `Aplicativo "${res.application?.name || payload.name}" (${pkg} • v${ver}) enviado direto e liberado automaticamente para suas TVs!`,
+      );
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Erro ao enviar o arquivo .apk. Verifique se é um APK Android válido.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAdvancedCreate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (advVpnValidation && !advVpnValidation.allowed) {
+      setError(advVpnValidation.reason || 'Pacote protegido não pode usar VPN.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await apiClient.createPartnerApplication({
+        name: advName.trim(),
+        package_name: advPackage.trim(),
+        category: 'COMMERCIAL_TV',
+        is_commercial: true,
+        requires_extra_license: false,
+        default_vpn_eligible: advVpn,
+      });
+      const label = advName.trim();
+      resetForm();
+      onSuccess(`Aplicativo "${label}" cadastrado no catálogo avançado.`);
+      onClose();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao cadastrar aplicativo.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      title="Adicionar Aplicativo (APK Direto)"
+      subtitle="Escolha o arquivo .apk e dê um nome simples — pacote Android, versão e SHA-256 são detectados automaticamente."
+      onClose={onClose}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="nl-banner nl-banner-success" role="note">
+          <CheckCircle2 size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+          <div>
+            <strong>APK comercial enviado direto — liberado automaticamente para suas TVs.</strong>{' '}
+            O download nas TV Boxes ocorre direto fora da VPN com verificação SHA-256.
+          </div>
+        </div>
+
+        {error ? (
+          <div className="nl-banner nl-banner-danger" role="alert">
+            {error}
+          </div>
+        ) : null}
+
+        <form onSubmit={handleQuickUpload} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              const dropped = e.dataTransfer.files?.[0] ?? null;
+              if (dropped) handleSelectFile(dropped);
+            }}
+            style={{
+              padding: '20px 16px',
+              borderRadius: 12,
+              border: dragOver
+                ? '2px dashed var(--nl-success)'
+                : '2px dashed var(--nl-border-strong)',
+              background: dragOver ? 'rgba(16, 185, 129, 0.1)' : 'rgba(255, 255, 255, 0.025)',
+              textAlign: 'center',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 10,
+            }}
+          >
+            <Upload size={26} color="var(--nl-info)" aria-hidden="true" />
+            <div>
+              <strong>
+                {apkFile ? `APK selecionado: ${apkFile.name}` : 'Arraste o arquivo .apk aqui ou clique para escolher'}
+              </strong>
+              <div className="nl-helper">
+                {apkFile
+                  ? `${(apkFile.size / (1024 * 1024)).toFixed(2)} MB • Pacote e versão extraídos automaticamente`
+                  : 'Aceita qualquer APK comercial (.apk) até 100 MB'}
+              </div>
+            </div>
+            <label className="nl-btn nl-btn-secondary nl-btn-sm" style={{ cursor: 'pointer' }}>
+              <Upload size={14} aria-hidden="true" /> {apkFile ? 'Trocar arquivo .apk' : 'Escolher arquivo .apk'}
+              <input
+                aria-label="Selecionar arquivo APK direto"
+                type="file"
+                accept=".apk,application/vnd.android.package-archive"
+                style={{ display: 'none' }}
+                onChange={(e) => handleSelectFile(e.target.files?.[0] ?? null)}
+              />
+            </label>
+          </div>
+
+          <div className="nl-field">
+            <label htmlFor="quick-apk-name" className="nl-label">
+              Nome simples do aplicativo
+            </label>
+            <input
+              id="quick-apk-name"
+              className="nl-input"
+              placeholder='Ex.: "Meu App TV" (preenchido automaticamente ao escolher o APK)'
+              value={friendlyName}
+              onChange={(e) => setFriendlyName(e.target.value)}
+            />
+          </div>
+
+          <div className="nl-field">
+            <label htmlFor="quick-apk-notes" className="nl-label">
+              Novidades da versão (opcional)
+            </label>
+            <input
+              id="quick-apk-notes"
+              className="nl-input"
+              placeholder="Ex.: Versão atualizada com canais mais rápidos"
+              value={changelog}
+              onChange={(e) => setChangelog(e.target.value)}
+            />
+          </div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={setAsDefaultTv}
+              onChange={(e) => setSetAsDefaultTv(e.target.checked)}
+            />
+            Definir como App Principal da TV (botão &quot;Assistir TV&quot;)
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={vpnEligible}
+              onChange={(e) => setVpnEligible(e.target.checked)}
+              style={{ marginTop: 3 }}
+            />
+            <span>
+              Permitir Smart VPN seletiva sob demanda para este app{' '}
+              <span className="nl-helper">(desligado por padrão; YouTube, Netflix e apps protegidos nunca entram na VPN)</span>
+            </span>
+          </label>
+
+          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={onClose}>
+              Cancelar
+            </button>
+            <button type="submit" className="nl-btn nl-btn-primary" disabled={saving || !apkFile}>
+              <ShieldCheck size={16} aria-hidden="true" />
+              {saving ? 'Enviando e analisando APK...' : 'Enviar APK em 1 Clique'}
+            </button>
+          </div>
+        </form>
+
+        {scope === 'partner' ? (
+          <details
+            style={{
+              borderTop: '1px solid var(--nl-border)',
+              paddingTop: 12,
+            }}
+          >
+            <summary
+              style={{
+                cursor: 'pointer',
+                color: 'var(--nl-text-muted)',
+                fontSize: 13,
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                listStyle: 'none',
+              }}
+            >
+              <ChevronDown size={15} aria-hidden="true" /> Avançado: cadastrar só pelo nome do pacote sem enviar APK
+            </summary>
+
+            <form
+              onSubmit={handleAdvancedCreate}
+              style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}
+            >
+              <div className="nl-row" style={{ gap: 6 }}>
+                {ADVANCED_PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    className="nl-btn nl-btn-sm nl-btn-secondary"
+                    onClick={() => {
+                      setAdvName(preset.name);
+                      setAdvPackage(preset.package_name);
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+              <div className="nl-grid-2">
+                <div className="nl-field">
+                  <label htmlFor="adv-app-name" className="nl-label">Nome exibido</label>
+                  <input id="adv-app-name" required className="nl-input" value={advName} onChange={(e) => setAdvName(e.target.value)} />
+                </div>
+                <div className="nl-field">
+                  <label htmlFor="adv-app-pkg" className="nl-label">Pacote Android</label>
+                  <input id="adv-app-pkg" required className="nl-input nl-mono" placeholder="com.global.unitviptv" value={advPackage} onChange={(e) => setAdvPackage(e.target.value)} />
+                </div>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input type="checkbox" checked={advVpn} onChange={(e) => setAdvVpn(e.target.checked)} />
+                Elegível para Smart VPN seletiva (bloqueado para apps protegidos)
+              </label>
+              {advVpnValidation && !advVpnValidation.allowed ? (
+                <div className="nl-banner nl-banner-danger" role="alert">
+                  {advVpnValidation.reason}
+                </div>
+              ) : null}
+              <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  type="submit"
+                  className="nl-btn nl-btn-sm nl-btn-secondary"
+                  disabled={saving || Boolean(advVpnValidation && !advVpnValidation.allowed)}
+                >
+                  Cadastrar Apenas Pacote
+                </button>
+              </div>
+            </form>
+          </details>
+        ) : null}
+      </div>
+    </Modal>
+  );
+};

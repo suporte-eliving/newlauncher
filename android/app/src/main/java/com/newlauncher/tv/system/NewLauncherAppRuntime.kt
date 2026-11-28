@@ -1,0 +1,410 @@
+package com.newlauncher.tv.system
+
+import android.content.Context
+import android.os.Build
+import android.util.Log
+import com.newlauncher.smartvpn.SmartVpnCore
+import com.newlauncher.smartvpn.engine.SmartConnectionConfig
+import com.newlauncher.smartvpn.engine.SmartConnectionEngine
+import com.newlauncher.smartvpn.engine.VpnSessionCoordinator
+import com.newlauncher.smartvpn.model.ConnectivityEvent
+import com.newlauncher.smartvpn.model.DeviceCapabilities
+import com.newlauncher.smartvpn.model.LicenseSnapshot
+import com.newlauncher.smartvpn.model.SecurityAuditEvent
+import com.newlauncher.smartvpn.model.VpnPeerConfig
+import com.newlauncher.smartvpn.model.VpnServerProfile
+import com.newlauncher.smartvpn.model.VpnSessionTelemetry
+import com.newlauncher.smartvpn.policy.ProtectedAppsPolicy
+import com.newlauncher.tv.BuildConfig
+import com.newlauncher.tv.cleaner.CleanSummaryCache
+import com.newlauncher.tv.cleaner.DeviceCleanerEngine
+import com.newlauncher.tv.core.AvailableUpdate
+import com.newlauncher.tv.core.CommercialV3Bundle
+import com.newlauncher.tv.core.CommercialV3Parser
+import com.newlauncher.tv.core.DirectSupportMessage
+import com.newlauncher.tv.core.LauncherLockState
+import com.newlauncher.tv.core.PredefinedRemoteCommand
+import com.newlauncher.tv.core.RemoteCommandActionHandler
+import com.newlauncher.tv.core.RemoteCommandExecutor
+import com.newlauncher.tv.core.UpdateVerifier
+import com.newlauncher.tv.core.WhiteLabelConfigParser
+import com.newlauncher.tv.core.WhiteLabelProfile
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+import java.util.concurrent.Executors
+
+/**
+ * Runtime central do NewLauncher TV integrando:
+ * - `:smart-vpn-core` (`SmartVpnCore.createAndroidEngine`) com VPN DESLIGADA por padrão
+ * - Cache offline-first do perfil White Label
+ * - Sincronização direta com `/api/v1/device/config` e `/api/v1/device/heartbeat`
+ * - Executor seguro dos 14 comandos remotos predefinidos com anti-replay e ACK
+ * - Motor seguro de limpeza local (`DeviceCleanerEngine`) sem nunca ativar VPN.
+ */
+class NewLauncherAppRuntime private constructor(context: Context) {
+
+    private val appContext = context.applicationContext
+    val store = DeviceCredentialsStore(appContext)
+    val directHttp = DirectNetworkHttpClient(appContext)
+    val appsRepo = InstalledAppsRepository(appContext)
+    val apiClient = BackendApiClient(appContext, directHttp, store, appsRepo)
+    val apkDownloader = DirectApkDownloader(appContext, directHttp)
+    val ioExecutor = Executors.newFixedThreadPool(2)
+
+    private val _profileFlow = MutableStateFlow(store.loadProfileOffline())
+    val profileFlow: StateFlow<WhiteLabelProfile> = _profileFlow.asStateFlow()
+
+    private val _availableUpdateFlow = MutableStateFlow<AvailableUpdate?>(null)
+    val availableUpdateFlow: StateFlow<AvailableUpdate?> = _availableUpdateFlow.asStateFlow()
+
+    private val _licenseFlow = MutableStateFlow<LicenseSnapshot?>(null)
+    val licenseFlow: StateFlow<LicenseSnapshot?> = _licenseFlow.asStateFlow()
+
+    private val _commercialV3Flow = MutableStateFlow(store.loadCommercialV3Offline())
+    val commercialV3Flow: StateFlow<CommercialV3Bundle> = _commercialV3Flow.asStateFlow()
+
+    private val _enrolledFlow = MutableStateFlow(store.isEnrolled())
+    val enrolledFlow: StateFlow<Boolean> = _enrolledFlow.asStateFlow()
+
+    val cleanerEngine: DeviceCleanerEngine = DeviceCleanerEngine(
+        context = appContext,
+        store = store,
+        apiClient = apiClient,
+        authorizedTvPackagesProvider = {
+            buildSet {
+                val prof = _profileFlow.value
+                if (prof.tvAppPackage.isNotBlank()) add(prof.tvAppPackage.trim())
+                prof.licensedExtraApps.forEach { if (it.packageName.isNotBlank()) add(it.packageName.trim()) }
+                engine.snapshotFlow.value.vpnAllowedPackages.forEach { if (it.isNotBlank()) add(it.trim()) }
+            }
+        }
+    )
+
+    val cleanSummaryFlow: StateFlow<CleanSummaryCache> = cleanerEngine.summaryFlow
+
+    @Volatile
+    var uiCommandCallbacks: UiCommandCallbacks? = null
+
+    interface UiCommandCallbacks {
+        fun onOpenTvRequested(packageName: String)
+        fun onShowSupportMessage(message: String)
+        fun onShowDirectMessage(message: DirectSupportMessage)
+        fun onLauncherLockChanged(lockState: LauncherLockState)
+        fun onRebootLauncherRequested()
+        fun onClearCachesRequested()
+    }
+
+    private val sessionCoordinator = object : VpnSessionCoordinator {
+        override fun requestVpnPeerSession(
+            selectedServer: VpnServerProfile,
+            targetPackages: Set<String>
+        ): VpnPeerConfig? {
+            return apiClient.requestVpnSession(selectedServer, targetPackages)
+        }
+
+        override fun reportVpnSessionEnded(telemetry: VpnSessionTelemetry) {
+            ioExecutor.execute { apiClient.reportVpnSessionEnded(telemetry) }
+        }
+
+        override fun reportConnectivityEvent(event: ConnectivityEvent) {
+            ioExecutor.execute { apiClient.reportConnectivityEvent(event) }
+        }
+
+        override fun reportSecurityEvent(event: SecurityAuditEvent) {
+            Log.w(TAG, "SecurityAuditEvent: ${event.eventType} [${event.severity}] ${event.details}")
+        }
+    }
+
+    val engine: SmartConnectionEngine = SmartVpnCore.createAndroidEngine(
+        context = appContext,
+        policySecretProvider = { store.getPolicyHmacSecret() },
+        playerSignalSecretProvider = { store.getPolicyHmacSecret() },
+        sessionCoordinator = sessionCoordinator,
+        config = SmartConnectionConfig()
+    )
+
+    val remoteCommandExecutor = RemoteCommandExecutor(
+        expectedDeviceId = { store.getDeviceId() },
+        hmacSecretProvider = { store.getCommandHmacSecret() },
+        nonceStore = store,
+        actionHandler = object : RemoteCommandActionHandler {
+            override fun execute(command: PredefinedRemoteCommand, payload: JSONObject): Pair<Boolean, String> {
+                return handlePredefinedCommand(command, payload)
+            }
+        }
+    )
+
+    init {
+        refreshDeviceCapabilities()
+        restoreCachedBundleOffline()
+    }
+
+    fun refreshDeviceCapabilities() {
+        engine.updateCapabilities(
+            DeviceCapabilities(
+                apiLevel = Build.VERSION.SDK_INT,
+                hasVpnService = appsRepo.isPackageInstalled("com.android.vpndialogs"),
+                supportsPerAppVpn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP,
+                hasSharedUidLeakRisk = false,
+                alwaysOnVpnEnabled = ProtectedAppsPolicy.ALWAYS_ON_VPN_DEFAULT,
+                lockdownEnabled = ProtectedAppsPolicy.LOCKDOWN_VPN_DEFAULT
+            )
+        )
+    }
+
+    private fun restoreCachedBundleOffline() {
+        val raw = store.loadLastRawConfig() ?: return
+        try {
+            val bundle = WhiteLabelConfigParser.parseRemoteConfigResponse(
+                rawJson = raw,
+                serverBaseUrl = store.getServerUrl(),
+                fallbackProfile = store.loadProfileOffline()
+            )
+            applyBundle(bundle)
+        } catch (_: Exception) {
+        }
+    }
+
+    private val enrollLock = Any()
+    @Volatile
+    private var inFlightEnrollmentToken: String? = null
+
+    fun performAutoEnrollment(
+        serverUrl: String,
+        enrollmentToken: String,
+        allowRebind: Boolean = false,
+        onComplete: ((EnrollmentOutcome) -> Unit)? = null
+    ) {
+        val normalizedToken = CommercialV3Parser.normalizeActivationCode(enrollmentToken)
+        val normalizedServer = CommercialV3Parser.normalizeServerUrl(serverUrl, BuildConfig.DEFAULT_SERVER_URL)
+        synchronized(enrollLock) {
+            if (!allowRebind && store.isEnrolled()) {
+                onComplete?.invoke(EnrollmentOutcome(false, store.getDeviceId(), "Dispositivo já provisionado."))
+                return
+            }
+            if (normalizedToken.isEmpty() || inFlightEnrollmentToken == normalizedToken) {
+                onComplete?.invoke(EnrollmentOutcome(false, message = "Informe um código de ativação válido."))
+                return
+            }
+            inFlightEnrollmentToken = normalizedToken
+        }
+
+        ioExecutor.execute {
+            try {
+                val outcome = apiClient.enrollDevice(normalizedServer, normalizedToken)
+                if (outcome.success && outcome.bundle != null) {
+                    _enrolledFlow.value = store.isEnrolled()
+                    applyBundle(outcome.bundle)
+                    syncRemoteConfigAsync()
+                }
+                onComplete?.invoke(outcome)
+            } finally {
+                synchronized(enrollLock) {
+                    if (inFlightEnrollmentToken == normalizedToken) {
+                        inFlightEnrollmentToken = null
+                    }
+                }
+            }
+        }
+    }
+
+    fun syncRemoteConfigAsync(onDone: ((Boolean) -> Unit)? = null) {
+        if (!store.isEnrolled()) {
+            onDone?.invoke(false)
+            return
+        }
+        ioExecutor.execute {
+            val res = apiClient.fetchDeviceConfig()
+            res.onSuccess { bundle ->
+                engine.setControlPlaneOffline(false)
+                applyBundle(bundle)
+                onDone?.invoke(true)
+            }.onFailure {
+                // Queda do painel JAMAIS ativa VPN indevidamente!
+                engine.setControlPlaneOffline(true)
+                onDone?.invoke(false)
+            }
+        }
+    }
+
+    fun sendHeartbeatAndProcessCommandsAsync() {
+        if (!store.isEnrolled()) return
+        ioExecutor.execute {
+            val snapshot = engine.snapshotFlow.value
+            val outcome = apiClient.sendHeartbeat(snapshot, _profileFlow.value.tvAppPackage)
+            if (!outcome.ok) {
+                engine.setControlPlaneOffline(true)
+                return@execute
+            }
+            engine.setControlPlaneOffline(false)
+            for (cmd in outcome.pendingCommands) {
+                val ack = remoteCommandExecutor.process(cmd)
+                apiClient.sendCommandAck(ack)
+            }
+        }
+    }
+
+    private fun applyBundle(bundle: com.newlauncher.tv.core.RemoteConfigBundle) {
+        _profileFlow.value = bundle.profile
+        _licenseFlow.value = bundle.license
+        _commercialV3Flow.value = bundle.commercialV3
+        store.saveCommercialV3Offline(bundle.commercialV3)
+        engine.updatePolicy(bundle.vpnPolicy)
+        engine.updateLicense(bundle.license)
+        engine.updateAvailableServers(bundle.vpnServers)
+        bundle.cleanerPolicy?.let { cleanerEngine.updatePolicy(it) }
+
+        val incomingMsg = bundle.commercialV3.directMessage
+        if (CommercialV3Parser.shouldShowDirectMessage(incomingMsg, store.getLastSeenDirectMessageId()) && incomingMsg != null) {
+            uiCommandCallbacks?.onShowDirectMessage(incomingMsg)
+        }
+
+        val eligibleUpdate = bundle.availableUpdates.firstOrNull { upd ->
+            val currentVerCode = if (upd.packageName == appContext.packageName) {
+                BuildConfig.VERSION_CODE
+            } else {
+                appsRepo.getPackageVersionCode(upd.packageName)
+            }
+            UpdateVerifier.isUpdateEligible(upd, currentVerCode, Build.VERSION.SDK_INT).valid
+        }
+        _availableUpdateFlow.value = eligibleUpdate
+    }
+
+    private fun handlePredefinedCommand(command: PredefinedRemoteCommand, payload: JSONObject): Pair<Boolean, String> {
+        return when (command) {
+            PredefinedRemoteCommand.SYNC_CONFIG,
+            PredefinedRemoteCommand.APPLY_THEME,
+            PredefinedRemoteCommand.RELOAD_VPN_POLICY,
+            PredefinedRemoteCommand.REFRESH_LICENSE,
+            PredefinedRemoteCommand.CHECK_APP_UPDATES -> {
+                val ok = apiClient.fetchDeviceConfig().onSuccess { applyBundle(it) }.isSuccess
+                ok to if (ok) "Configuração sincronizada ($command)." else "Painel indisponível no momento."
+            }
+            PredefinedRemoteCommand.DISCONNECT_VPN -> {
+                engine.onTvAppClosed(null)
+                true to "Conexão alternativa encerrada com segurança."
+            }
+            PredefinedRemoteCommand.RUN_NETWORK_DIAGNOSTIC,
+            PredefinedRemoteCommand.CHECK_DIRECT_ROUTE -> {
+                val pkg = _profileFlow.value.tvAppPackage
+                val state = engine.evaluateExternalTvAppHealth(pkg, forceProbe = true, triggerHint = command.name)
+                true to "Diagnóstico executado: estado=${state.name}."
+            }
+            PredefinedRemoteCommand.OPEN_TV_APP -> {
+                val pkg = payload.optString("package_name", "").ifBlank { _profileFlow.value.tvAppPackage }
+                uiCommandCallbacks?.onOpenTvRequested(pkg)
+                true to "Solicitada abertura de $pkg."
+            }
+            PredefinedRemoteCommand.REBOOT_LAUNCHER -> {
+                uiCommandCallbacks?.onRebootLauncherRequested()
+                true to "Launcher reiniciado com segurança."
+            }
+            PredefinedRemoteCommand.SHOW_SUPPORT_MESSAGE -> {
+                val body = payload.optString("body", "").trim()
+                    .ifEmpty { payload.optString("message", "").trim() }
+                if (body.isNotEmpty()) {
+                    val title = payload.optString("title", "").trim().ifEmpty { "Aviso do Atendimento" }
+                    val msgId = payload.optString("id", "").trim().ifEmpty { "cmd-${System.currentTimeMillis()}" }
+                    val showQr = payload.optBoolean("show_qr", false)
+                    val qrMode = payload.optString("qr_mode", "WHATSAPP").trim().uppercase()
+                    val qrContent = payload.optString("qr_content", "").trim()
+                    val directMsg = DirectSupportMessage(
+                        id = msgId,
+                        title = title,
+                        body = body,
+                        showQr = showQr,
+                        qrMode = qrMode,
+                        qrContent = qrContent,
+                        sentAtIso = payload.optString("sent_at", "")
+                    )
+                    store.saveCustomSupportBanner(body)
+                    val updated = _commercialV3Flow.value.copy(directMessage = directMsg)
+                    _commercialV3Flow.value = updated
+                    store.saveCommercialV3Offline(updated)
+                    uiCommandCallbacks?.onShowDirectMessage(directMsg)
+                }
+                true to "Mensagem direta do atendimento exibida."
+            }
+            PredefinedRemoteCommand.CLEAR_LAUNCHER_CACHE -> {
+                uiCommandCallbacks?.onClearCachesRequested()
+                true to "Cache local do launcher limpo."
+            }
+            PredefinedRemoteCommand.REVOKE_AND_LOCK -> {
+                engine.updatePolicy(null)
+                engine.updateLicense(null)
+                store.clearEnrollmentAndRevoke()
+                _enrolledFlow.value = false
+                val currentV3 = _commercialV3Flow.value
+                val locked = LauncherLockState(
+                    locked = true,
+                    message = payload.optString("message", "").trim()
+                        .ifEmpty { "Dispositivo desvinculado. Fale com o atendimento para reativar." },
+                    supportWhatsapp = _profileFlow.value.supportContact,
+                    pixBrcode = currentV3.pixPayment.brcodePayload,
+                    pixKey = currentV3.pixPayment.pixKey,
+                    amountBrl = currentV3.pixPayment.amountBrl
+                )
+                val updated = currentV3.copy(launcherLock = locked)
+                _commercialV3Flow.value = updated
+                store.saveCommercialV3Offline(updated)
+                uiCommandCallbacks?.onLauncherLockChanged(locked)
+                true to "Credenciais revogadas e launcher bloqueado."
+            }
+            PredefinedRemoteCommand.RUN_DEVICE_CLEAN -> {
+                val report = cleanerEngine.executeClean(
+                    triggeredBy = "REMOTE_COMMAND",
+                    visualStepDelayMs = 0L
+                )
+                true to "Limpeza concluída (${report.mode}): ${report.threatsDetected} detectada(s), ${report.threatsRemoved} removida(s), ${report.remainingRiskPackages.size} pendente(s), ${report.systemDroppersDetected} dropper(s)."
+            }
+            PredefinedRemoteCommand.LOCK_LAUNCHER -> {
+                engine.onTvAppClosed(null)
+                val currentV3 = _commercialV3Flow.value
+                val lockMsg = payload.optString("message", "").trim()
+                    .ifEmpty { "Acesso temporariamente suspenso. Regularize seu plano para liberar a TV imediatamente." }
+                val lockState = LauncherLockState(
+                    locked = true,
+                    message = lockMsg,
+                    supportWhatsapp = payload.optString("support_whatsapp", "").trim()
+                        .ifEmpty { currentV3.launcherLock.supportWhatsapp.ifBlank { _profileFlow.value.supportContact } },
+                    pixBrcode = payload.optString("pix_brcode", "").trim()
+                        .ifEmpty { currentV3.pixPayment.brcodePayload },
+                    pixKey = payload.optString("pix_key", "").trim()
+                        .ifEmpty { currentV3.pixPayment.pixKey },
+                    amountBrl = payload.optDouble("amount_brl", 0.0).takeIf { !it.isNaN() && it > 0.0 }
+                        ?: currentV3.pixPayment.amountBrl
+                )
+                val updated = currentV3.copy(launcherLock = lockState)
+                _commercialV3Flow.value = updated
+                store.saveCommercialV3Offline(updated)
+                uiCommandCallbacks?.onLauncherLockChanged(lockState)
+                syncRemoteConfigAsync()
+                true to "Launcher bloqueado com sucesso."
+            }
+            PredefinedRemoteCommand.UNLOCK_LAUNCHER -> {
+                val unlocked = _commercialV3Flow.value.launcherLock.copy(locked = false)
+                val updated = _commercialV3Flow.value.copy(launcherLock = unlocked)
+                _commercialV3Flow.value = updated
+                store.saveCommercialV3Offline(updated)
+                uiCommandCallbacks?.onLauncherLockChanged(unlocked)
+                syncRemoteConfigAsync()
+                true to "Launcher desbloqueado com sucesso."
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "NewLauncherRuntime"
+
+        @Volatile
+        private var instance: NewLauncherAppRuntime? = null
+
+        fun getInstance(context: Context): NewLauncherAppRuntime {
+            return instance ?: synchronized(this) {
+                instance ?: NewLauncherAppRuntime(context.applicationContext).also { instance = it }
+            }
+        }
+    }
+}

@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="@dimen/dialog_width"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_dialog_panel">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="@dimen/dialog_padding">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="16dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Suporte ao Cliente"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/dialog_title_size"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvSupportContactBig"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:textColor="@color/emerald_bright"
+                    android:textSize="24sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvSupportFriendlyState"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:lineSpacingExtra="4dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="@dimen/dialog_body_size" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:layout_width="140dp"
+                android:layout_height="140dp"
+                android:background="@drawable/bg_qr_container"
+                android:padding="8dp">
+
+                <ImageView
+                    android:id="@+id/ivSupportQrCode"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:contentDescription="@string/dock_support"
+                    android:scaleType="fitCenter" />
+            </FrameLayout>
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvTechHoldHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Técnico: mantenha OK pressionado por 3 segundos em Diagnóstico Técnico."
+            android:textColor="@color/text_muted"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:gravity="end"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnTechDiagnosticsHold"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/dialog_btn_height"
+                android:layout_marginEnd="12dp"
+                android:background="@drawable/bg_dialog_button_selector"
+                android:focusable="true"
+                android:nextFocusRight="@id/btnCloseSupportModal"
+                android:paddingStart="20dp"
+                android:paddingEnd="20dp"
+                android:text="Diagnóstico Técnico (Segurar OK 3s)"
+                android:textAllCaps="false"
+                android:textColor="@color/amber_bright"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnCloseSupportModal"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/dialog_btn_height"
+                android:background="@drawable/bg_dialog_button_primary_selector"
+                android:focusable="true"
+                android:nextFocusLeft="@id/btnTechDiagnosticsHold"
+                android:paddingStart="26dp"
+                android:paddingEnd="26dp"
+                android:text="@string/close"
+                android:textAllCaps="false"
+                android:textColor="@color/text_on_emerald"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

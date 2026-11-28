@@ -1,0 +1,131 @@
+# Manual Simplificado de Instalação — NewLauncher v3.0.1 (Sem PC na TV ou Com PC Windows)
+
+**Público-Alvo:** Técnicos de campo e revendedores que preparam TV Boxes / Android TV para clientes finais.  
+**Download Direto do APK v3.0.1 em Produção:** `https://newlauncher.d9v63q.easypanel.host/downloads/newlauncher-tv-v3.0.1-release.apk` (`6,94 MB`, `versionCode 30001`).  
+**Instalador Windows (Com PC):** `d:\dev-2027\vpn\newlauncher\installer\run_installer.bat` (recomendado) ou `dist\NewLauncherInstaller.exe` (`11,57 MB`, v3.0.1 — URL padrão já configurada para `https://newlauncher.d9v63q.easypanel.host`, editável).
+
+---
+
+## Opção A — Instalação Rápida **SEM PC** (Direto na Própria TV Box — v3.0.1)
+
+Ideal quando o técnico ou revendedor quer ativar uma TV Box usando apenas o controle remoto, sem ligar notebook nem ADB:
+
+1. **No Painel Partner** (`https://newlauncher.d9v63q.easypanel.host`), abra **Dispositivos** (ou **Clientes**) e clique em **`Vincular Nova TV`** / **`Token`** — anote o **Código de Ativação curto de 8 dígitos** (ex.: **`A7K4-9M2P`**).
+2. **Na TV Box**, baixe e instale o APK oficial **`newlauncher-tv-v3.0.1-release.apk`** pelo link `https://newlauncher.d9v63q.easypanel.host/downloads/newlauncher-tv-v3.0.1-release.apk` (via navegador/Downloader ou pendrive).
+3. Abra o **NewLauncher TV** e clique no botão discreto **`Vincular TV`** na barra inferior.
+4. Digite o código curto **`A7K4-9M2P`** no controle remoto (o campo Servidor já vem preenchido com `https://newlauncher.d9v63q.easypanel.host`) e aperte **Ativar TV Agora**.
+5. **Pronto!** O app vincula pela internet direta (`NOT_VPN`), baixa automaticamente as chaves seguras (`signing_keys`), aplica seu White Label, carrossel PIX, vencimento e ativa o botão **`Limpar TV`**. O botão `Vincular TV` some automaticamente após a ativação (permanecendo acessível apenas no Diagnóstico Técnico caso precise revincular no futuro).
+
+---
+
+## Opção B — Instalação Profissional **COM PC Windows** (NewLauncher Installer + Clean v3.0.1)
+
+## 1. O Que Você Precisa Antes de Começar
+
+1. **Computador Windows 10 ou 11** conectado à **mesma rede Wi-Fi ou cabo** da TV Box.
+2. **Pasta do NewLauncher Installer** com `adb.exe` disponível (o instalador detecta automaticamente `adb.exe` no pacote, no PATH ou no Android SDK do Windows).
+3. **Login do Revendedor/Técnico** no servidor NewLauncher (ou os arquivos `.apk` locais caso esteja operando em bancada).
+4. **TV Box ligada na TV** com o controle remoto em mãos.
+
+> **Dica importante no Windows 11 (Smart App Control / WDAC):**  
+> Use preferencialmente o atalho **`run_installer.bat`** (que executa via Python assinado do ambiente `.venv`). O executável único `NewLauncherInstaller.exe` ainda não possui assinatura digital Authenticode comercial e pode ser bloqueado pelo Controle de Aplicativo do Windows em máquinas com Smart App Control ativado.
+
+---
+
+## 2. Preparando a TV Box (2 Minutos)
+
+1. Na TV Box, abra **Configurações → Preferências do dispositivo → Sobre** (ou **Sobre o tablet/TV**).
+2. Desça até **Número da versão** (Build) e aperte **OK 7 vezes seguidas** até aparecer *"Você agora é um desenvolvedor"*.
+3. Volte uma tela, entre em **Opções do desenvolvedor** e ative:
+   - **Depuração USB** (obrigatório em Android 7 a 10 para ADB em rede porta `5555`);
+   - Em **Android TV 11 ou superior**, ative também **Depuração por Wi-Fi**.
+4. Anote o **IP local** da TV Box (em Configurações → Rede — ex.: `192.168.15.7`).
+
+---
+
+## 3. Passo a Passo no NewLauncher Installer (Interface Gráfica ou CLI)
+
+Dê duplo clique em **`run_installer.bat`** para abrir a interface visual (tema escuro com roteiro guiado na lateral esquerda). Todos os passos também funcionam por linha de comando.
+
+### Passo 1 — Descoberta Automática na Rede Local (LAN)
+- Clique em **Descobrir TV Boxes** (CLI: `.\run_installer.bat --discover`).
+- O instalador combina varredura rápida na sub-rede local (porta `5555`), descoberta oficial `adb mdns services` (Android 11+) e aparelhos ligados no cabo USB (`adb devices -l`).
+- **Segurança:** o instalador **bloqueia automaticamente qualquer IP público** — só aceita IPs de rede privada (`192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`) ou serial USB.
+
+### Passo 2 — Pareamento ADB Wi-Fi (Android 11+) ou Conexão Direta
+- **Android 11+ (pareamento oficial com código):** na TV, acesse *Depuração por Wi-Fi → Parear dispositivo com código de pareamento*. Digite `IP:PORTA` e o código de 6 dígitos no instalador e clique em **Parear**.
+  ```powershell
+  .\run_installer.bat --pair 192.168.15.7:37123 482910
+  ```
+- **Android 7 a 10 (ex.: MXQ):** selecione o IP descoberto (porta `5555`) e aceite a janela *"Permitir depuração USB?"* na tela da TV (se a ROM solicitar).
+
+### Passo 3 — Diagnóstico Real Anti-Spoof
+- Clique em **Inspecionar Aparelho** (CLI: `.\run_installer.bat --inspect 192.168.15.7`).
+- O instalador lê o hardware real diretamente do sistema (não confia no adesivo da caixa nem no menu "Sobre"):
+  - Mostra a **versão real do Android pela API** (ex.: detecta se uma MXQ anuncia "Android 12" mas é **Android 7.1.2 API 25**);
+  - Mostra armazenamento real em `/data`, ABI (`armeabi-v7a` ou `arm64-v8a`), resolução da TV e presença de `com.android.vpndialogs`;
+  - Sinaliza honestamente se o firmware possui riscos (`userdebug`, `ro.adb.secure=0`, `test-keys` ou droppers gravados em `/system`).
+
+### Passo 4 — Escolha do Modo do NewLauncher Clean
+Antes de limpar, o instalador gera uma **Prévia Obrigatória (`CleanPreview`)** mostrando exatamente o que será mantido protegido e o que será removido (CLI: `.\run_installer.bat --clean-preview 192.168.15.7 --clean-mode DEEP`).
+
+| Modo Clean | O Que Faz | Preserva YouTube/Netflix? | Quando Usar |
+|---|---|---|---|
+| **`FAST`** *(Rápido)* | Remove apenas apps de terceiros selecionados, limpa caches/APKs temporários e aplica ajustes seguros de Wi-Fi (`wifi_sleep_policy=2`, `wifi_scan_always_enabled=0`) | **Sim** (por padrão) | Instalação rápida em aparelho recém-tirado da caixa ou com poucos apps extras |
+| **`DEEP`** *(Profundo)* | Faz inventário completo, identifica indicadores suspeitos/droppers em `/data`, exige revisão do técnico e confirmação criptografada (`approval_hash`) do preview antes de executar | **Sim** (só remove com autorização explícita) | Aparelhos usados, lentos ou cheios de apps indesejados (recomendado para MXQ) |
+| **`FACTORY_RESET`** *(Instalação do Zero)* | Salva backup prévio do inventário (`pre_reset_inventory_*.json`), exibe avisos explícitos de perda total (contas, arquivos, Wi-Fi e desconexão ADB) e orienta a retomada pós-reset | **Não** (apaga todo o aparelho via reset de fábrica oficial) | Quando o cliente autoriza zerar totalmente a TV Box |
+
+> **Proteção Anti-Brick Garantida (Zero Root):** em nenhum modo o instalador remove `VpnDialogs`, teclado (`LatinIME`), launcher de sistema, Configurações, instalador de pacotes, drivers de HDMI/áudio/rede ou o próprio NewLauncher. Caso exista malware gravado dentro da partição `/system` ou `/vendor`, o instalador informa com transparência que nenhuma limpeza sem root remove firmware comprometido, recomendando firmware oficial ou troca da TV Box.
+
+### Passo 5 — Execução das 15 Etapas com Barra de Progresso e Retomada
+Ao clicar em **Iniciar Instalação** (ou via CLI), o orquestrador executa as **15 etapas reais** em sequência, atualizando a barra de progresso e gravando o estado atomicamente em **`job_state.json`**:
+
+1. Diagnóstico completo do dispositivo (`diagnose_device`)
+2. Inventário de aplicativos e métricas iniciais — ANTES (`collect_inventory`)
+3. Preparação do ambiente e verificação SHA-256 dos APKs (`prepare_device`)
+4. Execução aprovada do NewLauncher Clean + métricas DEPOIS (`execute_clean`)
+5. Instalação do **NewLauncher TV** (`install_newlauncher_tv`)
+6. Instalação do aplicativo de TV comercial (`install_commercial_tv_app`)
+7. Aplicação da configuração do perfil White Label (`apply_profile_config`)
+8. **Cadastro automático sem código na TV** via `enrollment_token` (`auto_enroll_device`)
+9. Associação e verificação da licença do cliente (`associate_license`)
+10. Configuração do NewLauncher TV como Launcher padrão (`configure_default_launcher`)
+11. Solicitação oficial da permissão `VpnService` — clique **OK** na tela da TV se solicitado (`request_vpn_authorization`)
+12. Verificação de rede e rota direta prioritária (`verify_network`)
+13. Verificação do controle remoto D-Pad / foco (`verify_remote_control`)
+14. Teste de inicialização do NewLauncher TV e encerramento seguro do ADB de rede (`verify_boot_and_startup`)
+15. Geração dos relatórios finais **HTML** e **JSON** (`generate_final_report`)
+
+Exemplo via linha de comando (URL padrão já aponta para `https://newlauncher.d9v63q.easypanel.host` e busca automaticamente `releases/newlauncher-tv-v3.0.1-release.apk` com fallback; inclui ativação opcional segura de **Device Owner** ou `--no-device-owner` para pular):
+```powershell
+.\run_installer.bat --install 192.168.15.7 `
+  --clean-mode FAST --approve-clean `
+  --newlauncher-apk .\releases\newlauncher-tv-v3.0.1-release.apk
+
+# Para pular a tentativa de Device Owner (ex.: aparelho já com conta Google configurada):
+.\run_installer.bat --install 192.168.15.7 `
+  --clean-mode FAST --approve-clean --no-device-owner `
+  --newlauncher-apk .\releases\newlauncher-tv-v3.0.1-release.apk
+```
+
+> **Modo Device Owner Opcional Seguro (`try_set_device_owner` — v2.1):** durante a configuração do launcher, o instalador pode tentar registrar `com.newlauncher.tv/.NewLauncherDeviceAdminReceiver` como Device Owner via `dpm set-device-owner`. Se o aparelho já tiver contas configuradas ou o firmware não permitir, a etapa **nunca falha nem bloqueia a instalação** — o app na TV opera automaticamente em modo convencional guiado com total segurança.
+
+### Passo 6 — Retomada Automática (Em Caso de Queda de Energia ou Wi-Fi)
+Se o Wi-Fi cair ou a TV Box reiniciar no meio do processo (inclusive após um `FACTORY_RESET`), **não é necessário começar do zero**:
+- Na interface gráfica, clique em **Retomar Instalação** e selecione o arquivo `job_state_*.json`.
+- Pela linha de comando:
+  ```powershell
+  .\run_installer.bat --resume .\jobs\job_state_nl-....json
+  ```
+O instalador pula automaticamente todas as etapas já concluídas com sucesso e continua do ponto exato onde parou.
+
+---
+
+## 4. Experiência Final para o Cliente (Inclusive Idosos)
+
+Ao concluir a etapa 15, o aparelho já está **100% pronto para uso imediato na casa do cliente**:
+- **Zero código na TV:** o vínculo com a conta do revendedor, o tema White Label e a licença foram gravados automaticamente via `enrollment_token` — o cliente jamais precisa digitar códigos longos com controle remoto.
+- **Ligar e assistir (Design Cinematográfico 16:9):** ao ligar a TV Box na tomada, ela abre direto na tela cinematográfica limpa do **NewLauncher TV v2.1.0** com o botão grande **`▶ Assistir TV`** já destacado no foco do controle remoto (basta apertar **OK**).
+- **Botão `Limpar TV` de 1 clique na própria tela:** o cliente (ou o revendedor remotamente pelo painel) pode clicar no cartão **`Limpar TV`**, abrir o radar animado 60 FPS e otimizar o aparelho com **garantia visual e técnica de que TV, YouTube, Netflix e o Sistema nunca serão apagados**.
+- **Apps comuns sempre livres:** YouTube, Netflix, Prime Video, Globoplay e demais aplicativos do cliente aparecem organizados e funcionam **100% na internet direta**, sem lentidão e sem bloqueios de VPN.
+- **Mensagens humanas e simples:** em vez de códigos técnicos confusos, a tela exibe apenas o essencial (relógio, status simples de conexão, selo discreto de saúde da limpeza e contato de suporte/QR Code do revendedor caso precise de ajuda).

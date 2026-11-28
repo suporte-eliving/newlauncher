@@ -1,0 +1,406 @@
+import type http from 'node:http';
+import { AppError, BadRequestError, TooManyRequestsError } from './errors.js';
+
+export interface UploadedFile {
+  fieldName: string;
+  filename: string;
+  mimeType: string;
+  buffer: Buffer;
+}
+
+export interface HttpRequestContext {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  method: string;
+  path: string;
+  params: Record<string, string>;
+  query: URLSearchParams;
+  headers: http.IncomingHttpHeaders;
+  ip: string;
+  body: Record<string, unknown>;
+  rawBody: Buffer;
+  files: UploadedFile[];
+}
+
+export type RouteHandler = (ctx: HttpRequestContext) => Promise<void> | void;
+
+interface CompiledRoute {
+  method: string;
+  pattern: string;
+  regex: RegExp;
+  paramNames: string[];
+  handler: RouteHandler;
+}
+
+export class RateLimiter {
+  private readonly hits = new Map<string, { count: number; resetAt: number }>();
+
+  public check(key: string, maxRequests: number, windowMs: number): void {
+    const now = Date.now();
+    const bucket = this.hits.get(key);
+    if (!bucket || bucket.resetAt <= now) {
+      this.hits.set(key, { count: 1, resetAt: now + windowMs });
+      if (this.hits.size > 10_000) {
+        for (const [k, v] of this.hits.entries()) {
+          if (v.resetAt <= now) this.hits.delete(k);
+        }
+      }
+      return;
+    }
+    bucket.count++;
+    if (bucket.count > maxRequests) {
+      throw new TooManyRequestsError(
+        `Limite de ${maxRequests} requisições excedido. Aguarde alguns segundos.`,
+      );
+    }
+  }
+}
+
+export class MiniRouter {
+  private readonly routes: CompiledRoute[] = [];
+
+  public add(method: string, pattern: string, handler: RouteHandler): void {
+    const paramNames: string[] = [];
+    const regexStr =
+      '^' +
+      pattern
+        .replace(/\/+$/, '')
+        .replace(/:([a-zA-Z0-9_]+)/g, (_, name: string) => {
+          paramNames.push(name);
+          return '([^/]+)';
+        }) +
+      '/?$';
+    this.routes.push({
+      method: method.toUpperCase(),
+      pattern,
+      regex: new RegExp(regexStr),
+      paramNames,
+      handler,
+    });
+  }
+
+  public get(pattern: string, handler: RouteHandler): void {
+    this.add('GET', pattern, handler);
+  }
+  public post(pattern: string, handler: RouteHandler): void {
+    this.add('POST', pattern, handler);
+  }
+  public patch(pattern: string, handler: RouteHandler): void {
+    this.add('PATCH', pattern, handler);
+  }
+  public put(pattern: string, handler: RouteHandler): void {
+    this.add('PUT', pattern, handler);
+  }
+  public delete(pattern: string, handler: RouteHandler): void {
+    this.add('DELETE', pattern, handler);
+  }
+
+  public match(
+    method: string,
+    pathname: string,
+  ): { handler: RouteHandler; params: Record<string, string> } | null {
+    const cleanPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+    for (const r of this.routes) {
+      if (r.method !== method.toUpperCase()) continue;
+      const m = r.regex.exec(cleanPath);
+      if (!m) continue;
+      const params: Record<string, string> = {};
+      r.paramNames.forEach((name, idx) => {
+        params[name] = decodeURIComponent(m[idx + 1] ?? '');
+      });
+      return { handler: r.handler, params };
+    }
+    return null;
+  }
+
+  public listRoutes(): Array<{ method: string; pattern: string }> {
+    return this.routes.map((r) => ({ method: r.method, pattern: r.pattern }));
+  }
+}
+
+export function sendJson(
+  res: http.ServerResponse,
+  statusCode: number,
+  data: unknown,
+  meta: Record<string, unknown> = {},
+): void {
+  if (res.writableEnded) return;
+  const payload = JSON.stringify({ success: true, data, meta });
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Length', Buffer.byteLength(payload));
+  res.end(payload);
+}
+
+export function sendError(
+  res: http.ServerResponse,
+  err: unknown,
+): void {
+  if (res.writableEnded) return;
+  let statusCode = 500;
+  let code = 'INTERNAL_SERVER_ERROR';
+  let message = 'Erro interno inesperado no servidor.';
+
+  if (err instanceof AppError) {
+    statusCode = err.statusCode;
+    code = err.code;
+    message = err.message;
+  } else if (err instanceof Error) {
+    const msg = err.message;
+    if (msg.includes('UNIQUE constraint failed') || msg.includes('duplicate key value')) {
+      statusCode = 409;
+      code = 'UNIQUE_CONFLICT';
+      message = 'Já existe um registro com este identificador único.';
+    } else if (msg.includes('FOREIGN KEY constraint failed') || msg.includes('violates foreign key')) {
+      statusCode = 400;
+      code = 'FOREIGN_KEY_ERROR';
+      message = 'Referência inválida para registro relacionado.';
+    } else if (msg.includes('CHECK constraint failed') || msg.includes('violates check constraint')) {
+      statusCode = 400;
+      code = 'CHECK_CONSTRAINT_ERROR';
+      message = 'Dados fora dos limites ou estados permitidos pelo contrato.';
+    }
+  }
+
+  const payload = JSON.stringify({
+    success: false,
+    error: { code, message },
+  });
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Length', Buffer.byteLength(payload));
+  res.end(payload);
+}
+
+export function setSecurityHeaders(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  corsOrigins: string[],
+): void {
+  const origin = req.headers.origin;
+  if (origin && (corsOrigins.includes('*') || corsOrigins.includes(origin))) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Authorization, Content-Type, X-Idempotency-Key, X-VPN-Server-Key, X-Audit-Justification, X-Pix-Webhook-Token',
+  );
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+}
+
+export function extractClientIp(req: http.IncomingMessage, trustProxyHops = 0): string {
+  if (trustProxyHops > 0) {
+    const realIp = req.headers['x-real-ip'];
+    if (typeof realIp === 'string' && realIp.trim()) {
+      return realIp.trim();
+    }
+    const fwd = req.headers['x-forwarded-for'];
+    if (typeof fwd === 'string' && fwd.trim()) {
+      const parts = fwd
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const idx = Math.max(0, parts.length - trustProxyHops);
+      if (parts[idx]) {
+        return parts[idx]!;
+      }
+    }
+  }
+  return req.socket.remoteAddress ?? '127.0.0.1';
+}
+
+const MAX_BODY_BYTES = 100 * 1024 * 1024; // 100 MB (suporte a APKs grandes)
+
+export async function readRequestBody(req: http.IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on('data', (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        reject(new BadRequestError('Tamanho máximo de upload excedido (100 MB).', 'PAYLOAD_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', (err) => reject(err));
+  });
+}
+
+function parseMultipartFormData(
+  raw: Buffer,
+  boundary: string,
+): { fields: Record<string, unknown>; files: UploadedFile[] } {
+  const fields: Record<string, unknown> = {};
+  const files: UploadedFile[] = [];
+  const delimBuf = Buffer.from(`--${boundary}`);
+  const headerSep = Buffer.from('\r\n\r\n');
+
+  let pos = raw.indexOf(delimBuf);
+  while (pos !== -1) {
+    const partStart = pos + delimBuf.length;
+    // Verifica fim "--"
+    if (raw[partStart] === 0x2d && raw[partStart + 1] === 0x2d) {
+      break;
+    }
+    const nextPos = raw.indexOf(delimBuf, partStart);
+    if (nextPos === -1) break;
+
+    let bodyStart = partStart;
+    if (raw[bodyStart] === 0x0d && raw[bodyStart + 1] === 0x0a) {
+      bodyStart += 2;
+    }
+    const headerEnd = raw.indexOf(headerSep, bodyStart);
+    if (headerEnd === -1 || headerEnd >= nextPos) {
+      pos = nextPos;
+      continue;
+    }
+
+    const headerText = raw.subarray(bodyStart, headerEnd).toString('utf8');
+    let contentEnd = nextPos;
+    if (raw[contentEnd - 2] === 0x0d && raw[contentEnd - 1] === 0x0a) {
+      contentEnd -= 2;
+    }
+    const contentBuf = raw.subarray(headerEnd + 4, contentEnd);
+
+    const dispMatch = /name="([^"]+)"/i.exec(headerText);
+    const fileMatch = /filename="([^"]*)"/i.exec(headerText);
+    const typeMatch = /content-type:\s*([^\r\n]+)/i.exec(headerText);
+
+    const fieldName = dispMatch?.[1];
+    if (fieldName) {
+      if (fileMatch && fileMatch[1] !== undefined) {
+        files.push({
+          fieldName,
+          filename: fileMatch[1] || 'upload.bin',
+          mimeType: typeMatch?.[1]?.trim() || 'application/octet-stream',
+          buffer: contentBuf,
+        });
+      } else {
+        fields[fieldName] = contentBuf.toString('utf8');
+      }
+    }
+
+    pos = nextPos;
+  }
+
+  return { fields, files };
+}
+
+export async function parseBodyAndFiles(
+  req: http.IncomingMessage,
+): Promise<{ body: Record<string, unknown>; rawBody: Buffer; files: UploadedFile[] }> {
+  const method = (req.method ?? 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return { body: {}, rawBody: Buffer.alloc(0), files: [] };
+  }
+
+  const rawBody = await readRequestBody(req);
+  if (rawBody.length === 0) {
+    return { body: {}, rawBody, files: [] };
+  }
+
+  const contentType = String(req.headers['content-type'] ?? '');
+  if (contentType.includes('application/json')) {
+    try {
+      const parsed = JSON.parse(rawBody.toString('utf8')) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return { body: parsed as Record<string, unknown>, rawBody, files: [] };
+      }
+      throw new BadRequestError('O corpo JSON deve ser um objeto válido.', 'INVALID_JSON');
+    } catch (e) {
+      if (e instanceof AppError) throw e;
+      throw new BadRequestError('JSON malformado no corpo da requisição.', 'INVALID_JSON');
+    }
+  }
+
+  if (contentType.includes('application/x-www-form-urlencoded')) {
+    if (rawBody.length > 1024 * 1024) {
+      throw new BadRequestError('Corpo x-www-form-urlencoded excede o limite de 1 MB.', 'PAYLOAD_TOO_LARGE');
+    }
+    const params = new URLSearchParams(rawBody.toString('utf8'));
+    const fields: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    let count = 0;
+    for (const [k, v] of params.entries()) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      count += 1;
+      if (count > 200) {
+        throw new BadRequestError('Número máximo de campos do formulário excedido.', 'TOO_MANY_FIELDS');
+      }
+      fields[k] = v;
+    }
+    return { body: fields, rawBody, files: [] };
+  }
+
+  if (contentType.includes('multipart/form-data')) {
+    const boundaryMatch = /boundary=([^;\s]+)/i.exec(contentType);
+    const boundary = boundaryMatch?.[1]?.replace(/^"|"$/g, '');
+    if (!boundary) {
+      throw new BadRequestError('Boundary multipart/form-data ausente.', 'INVALID_MULTIPART');
+    }
+    const { fields, files } = parseMultipartFormData(rawBody, boundary);
+    return { body: fields, rawBody, files };
+  }
+
+  // Fallback amigável para webhooks enviados por apps mobile (MacroDroid/iOS Atalhos) com text/plain ou sem Content-Type
+  const rawText = rawBody.toString('utf8').trim();
+  if (rawText.startsWith('{') && rawText.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(rawText) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return { body: parsed as Record<string, unknown>, rawBody, files: [] };
+      }
+    } catch {
+      // Ignora e cai no raw_text abaixo
+    }
+  }
+  if (rawText.length > 0 && contentType.includes('text/plain')) {
+    return { body: { raw_text: rawText }, rawBody, files: [] };
+  }
+
+  return { body: {}, rawBody, files: [] };
+}
+
+export function requireString(
+  obj: Record<string, unknown>,
+  key: string,
+  labelPtBr?: string,
+): string {
+  const val = obj[key];
+  if (typeof val !== 'string' || val.trim() === '') {
+    throw new BadRequestError(
+      `O campo obrigatório '${labelPtBr ?? key}' não foi informado.`,
+      'VALIDATION_ERROR',
+    );
+  }
+  return val.trim();
+}
+
+export function optionalString(obj: Record<string, unknown>, key: string): string | null {
+  const val = obj[key];
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  return trimmed === '' ? null : trimmed;
+}
+
+export function optionalNumber(obj: Record<string, unknown>, key: string): number | null {
+  const val = obj[key];
+  if (val === undefined || val === null || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function optionalBoolean(obj: Record<string, unknown>, key: string): boolean | null {
+  const val = obj[key];
+  if (typeof val === 'boolean') return val;
+  if (val === 'true' || val === '1' || val === 1) return true;
+  if (val === 'false' || val === '0' || val === 0) return false;
+  return null;
+}

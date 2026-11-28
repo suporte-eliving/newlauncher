@@ -1,0 +1,1024 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  History,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { apiClient, ApiClientError } from '../../api/client';
+import {
+  DEFAULT_FRONT_SHORTCUTS,
+  TvLauncherPreview16x9,
+  buildDefaultCarouselSlides,
+  buildWhatsappQrUrl,
+  canonicalizeFrontShortcut,
+} from '../../components/TvLauncherPreview16x9';
+import {
+  EmptyState,
+  ErrorBanner,
+  LoadingBlock,
+  PageHeader,
+  StatusBadge,
+} from '../../components/ui';
+import type {
+  ApplicationItem,
+  CarouselSlide,
+  CarouselSlideType,
+  DeviceItem,
+  FrontShortcutItem,
+  LauncherLayoutConfig,
+  LauncherProfile,
+  LauncherThemeConfig,
+} from '../../types/api';
+import { formatDateTime, parseJsonSafe } from '../../utils/format';
+
+const FRONT_APP_CATALOG: readonly FrontShortcutItem[] = [
+  {
+    id: 'youtube',
+    label: 'YouTube',
+    subtitle: 'Internet direta',
+    package_name: 'com.google.android.youtube.tv',
+    icon_type: 'youtube',
+    enabled: true,
+  },
+  {
+    id: 'netflix',
+    label: 'Netflix',
+    subtitle: 'Internet direta',
+    package_name: 'com.netflix.ninja',
+    icon_type: 'netflix',
+    enabled: false,
+  },
+  {
+    id: 'prime',
+    label: 'Prime Video',
+    subtitle: 'Internet direta',
+    package_name: 'com.amazon.amazonvideo.livingroom',
+    icon_type: 'prime',
+    enabled: false,
+  },
+  {
+    id: 'globoplay',
+    label: 'Globoplay',
+    subtitle: 'Internet direta',
+    package_name: 'com.globo.globotv',
+    icon_type: 'globoplay',
+    enabled: false,
+  },
+  {
+    id: 'disney',
+    label: 'Disney+',
+    subtitle: 'Internet direta',
+    package_name: 'com.disney.disneyplus',
+    icon_type: 'disney',
+    enabled: false,
+  },
+  {
+    id: 'cleaner',
+    label: 'Limpar TV',
+    subtitle: 'Protegida',
+    package_name: 'internal://clean',
+    icon_type: 'CLEANER',
+    enabled: true,
+  },
+  {
+    id: 'more_apps',
+    label: 'Mais Apps',
+    subtitle: 'Fora da VPN',
+    package_name: 'internal://more_apps',
+    icon_type: 'MORE_APPS',
+    enabled: true,
+  },
+];
+
+export const PartnerWhiteLabelPage: React.FC = () => {
+  const [profiles, setProfiles] = useState<LauncherProfile[]>([]);
+  const [devices, setDevices] = useState<DeviceItem[]>([]);
+  const [apps, setApps] = useState<ApplicationItem[]>([]);
+  const [samplePixBrcode, setSamplePixBrcode] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [uploadingKind, setUploadingKind] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  // Estado semi-preenchido do Editor White Label v3.0
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [profileName, setProfileName] = useState('Perfil Padrão Smart TV');
+  const [scope, setScope] = useState<'TENANT_DEFAULT' | 'GROUP' | 'DEVICE'>('TENANT_DEFAULT');
+  const [targetId, setTargetId] = useState('');
+  const [displayBrand, setDisplayBrand] = useState('Minha TV Premium');
+  const [primaryButtonLabel, setPrimaryButtonLabel] = useState('Assistir TV');
+  const [tvAppPackage, setTvAppPackage] = useState('com.global.unitviptv');
+  const [customTvPackageMode, setCustomTvPackageMode] = useState(false);
+  const [bannerTitle, setBannerTitle] = useState('Indique um Amigo');
+  const [bannerSubtitle, setBannerSubtitle] = useState('Qualidade e estabilidade na sua Smart TV');
+  const [supportWhatsapp, setSupportWhatsapp] = useState('(11) 99999-0000');
+  const [showDueDateOnTv, setShowDueDateOnTv] = useState(true);
+  const [showPixOnTv, setShowPixOnTv] = useState(true);
+  const [announcement, setAnnouncement] = useState('');
+  const [showCommonApps, setShowCommonApps] = useState(true);
+
+  // Apps da Frente clicáveis + Carrossel de 1 a 5 slides (já semi-preenchido com 3 slides!)
+  const [frontShortcuts, setFrontShortcuts] = useState<FrontShortcutItem[]>(() => [
+    ...DEFAULT_FRONT_SHORTCUTS,
+  ]);
+  const [carouselSlides, setCarouselSlides] = useState<CarouselSlide[]>(() =>
+    buildDefaultCarouselSlides({ whatsapp: '(11) 99999-0000', showPix: true }),
+  );
+
+  // Tema visual
+  const [primaryColor, setPrimaryColor] = useState('#0C5CAB');
+  const [accentColor, setAccentColor] = useState('#10b981');
+  const [backgroundColor, setBackgroundColor] = useState('#09090b');
+  const [surfaceColor, setSurfaceColor] = useState('#18181b');
+  const [textColor, setTextColor] = useState('#fafafa');
+  const [iconStyle, setIconStyle] = useState<'rounded' | 'sharp' | 'glass'>('rounded');
+  const [layoutMode, setLayoutMode] = useState<'hero-cards' | 'grid' | 'compact'>('hero-cards');
+  const [showClock, setShowClock] = useState(true);
+  const [showNetworkBadge, setShowNetworkBadge] = useState(true);
+
+  // Assets privados com URL assinada
+  const [logoAssetId, setLogoAssetId] = useState<string | null>(null);
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [bannerAssetId, setBannerAssetId] = useState<string | null>(null);
+  const [bannerUrl, setBannerUrl] = useState<string | null>(null);
+  const [bgAssetId, setBgAssetId] = useState<string | null>(null);
+  const [bgUrl, setBgUrl] = useState<string | null>(null);
+
+  const hydrateFromProfile = useCallback((p: LauncherProfile, brcode?: string | null) => {
+    const theme = parseJsonSafe<LauncherThemeConfig>(p.theme ?? p.theme_json, {});
+    const layout = parseJsonSafe<LauncherLayoutConfig>(p.layout ?? p.layout_json, {});
+
+    setEditingId(p.id);
+    setProfileName(p.name || 'Perfil White Label');
+    setScope(p.scope || 'TENANT_DEFAULT');
+    setTargetId(p.target_id || '');
+    setDisplayBrand(p.display_brand || '');
+    setPrimaryButtonLabel(p.primary_button_label || 'Assistir TV');
+    setTvAppPackage(p.tv_app_package || 'com.global.unitviptv');
+    setBannerTitle(p.banner_title || 'Indique um Amigo');
+    setBannerSubtitle(p.banner_subtitle || 'Qualidade e estabilidade na sua Smart TV');
+    const wa = p.support_whatsapp || theme.support_whatsapp || p.support_contact || '(11) 99999-0000';
+    setSupportWhatsapp(wa);
+    setShowDueDateOnTv(
+      p.show_due_date_on_tv !== undefined
+        ? p.show_due_date_on_tv
+        : theme.show_due_date_on_tv !== false,
+    );
+    const pixOn =
+      p.show_pix_on_tv !== undefined ? p.show_pix_on_tv : theme.show_pix_on_tv !== false;
+    setShowPixOnTv(pixOn);
+    setShowCommonApps(p.show_common_apps_section !== false);
+    setPrimaryColor(theme.primaryColor || theme.primary || '#0C5CAB');
+    setAccentColor(theme.accentColor || theme.accent || '#10b981');
+    setBackgroundColor(theme.backgroundColor || theme.background || '#09090b');
+    setSurfaceColor(theme.surfaceColor || theme.surface || '#18181b');
+    setTextColor(theme.textColor || theme.text || '#fafafa');
+    setIconStyle(theme.iconStyle || 'rounded');
+    setLayoutMode(layout.mode || 'hero-cards');
+    setShowClock(layout.showClock !== false);
+    setShowNetworkBadge(layout.showNetworkBadge !== false);
+    setAnnouncement(layout.announcement || '');
+    setLogoAssetId(p.logo_asset_id ?? null);
+    setLogoUrl(p.logo_url ?? null);
+    setBannerAssetId(p.banner_image_asset_id ?? null);
+    setBannerUrl(p.banner_image_url ?? null);
+    setBgAssetId(p.background_asset_id ?? null);
+    setBgUrl(p.background_url ?? null);
+
+    const savedSlides = p.carousel_slides ?? theme.carousel_slides;
+    if (Array.isArray(savedSlides) && savedSlides.length > 0) {
+      setCarouselSlides(savedSlides);
+    } else {
+      setCarouselSlides(
+        buildDefaultCarouselSlides({
+          whatsapp: wa,
+          pixSampleBrcode: brcode,
+          bannerTitle: p.banner_title,
+          bannerSubtitle: p.banner_subtitle,
+          bannerImageUrl: p.banner_image_url,
+          showPix: pixOn,
+        }),
+      );
+    }
+
+    const savedShortcuts = p.front_shortcuts ?? theme.front_shortcuts;
+    if (Array.isArray(savedShortcuts) && savedShortcuts.length > 0) {
+      setFrontShortcuts(savedShortcuts.map(canonicalizeFrontShortcut));
+    } else {
+      setFrontShortcuts([...DEFAULT_FRONT_SHORTCUTS]);
+    }
+  }, []);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [profs, devs, appList, pixCfg] = await Promise.all([
+        apiClient.getPartnerProfiles(true),
+        apiClient.getPartnerDevices().catch(() => []),
+        apiClient.getPartnerApplications().catch(() => []),
+        apiClient.getPartnerPixConfig().catch(() => null),
+      ]);
+      setProfiles(profs);
+      setDevices(devs);
+      setApps(appList);
+      setSamplePixBrcode(pixCfg?.sample_brcode ?? null);
+      const active = profs.find((p) => p.is_active) ?? profs[0];
+      if (active) {
+        hydrateFromProfile(active, pixCfg?.sample_brcode ?? null);
+      }
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao carregar perfis White Label.');
+    } finally {
+      setLoading(false);
+    }
+  }, [hydrateFromProfile]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Catálogo visual clicável de Apps da Frente (apps conhecidos + APKs cadastrados pelo revendedor)
+  const availableFrontApps = useMemo<FrontShortcutItem[]>(() => {
+    const map = new Map<string, FrontShortcutItem>();
+    for (const item of FRONT_APP_CATALOG) {
+      map.set(item.package_name, item);
+    }
+    for (const app of apps) {
+      if (!map.has(app.package_name)) {
+        map.set(app.package_name, {
+          id: `app-${app.id}`,
+          label: app.name,
+          subtitle: 'Seu aplicativo',
+          package_name: app.package_name,
+          icon_type: 'tv',
+          enabled: false,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [apps]);
+
+  const toggleFrontShortcut = (candidate: FrontShortcutItem) => {
+    setFrontShortcuts((prev) => {
+      const exists = prev.find((s) => s.package_name === candidate.package_name);
+      if (exists) {
+        const remaining = prev.filter((s) => s.package_name !== candidate.package_name);
+        return remaining.length > 0 ? remaining : prev;
+      }
+      if (prev.length >= 4) {
+        return [...prev.slice(0, 3), { ...candidate, enabled: true }];
+      }
+      return [...prev, { ...candidate, enabled: true }];
+    });
+  };
+
+  // Gerenciamento de slides do Carrossel (1 a 5 slides)
+  const updateSlide = (id: string, patch: Partial<CarouselSlide>) => {
+    setCarouselSlides((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  };
+
+  const moveSlide = (index: number, direction: -1 | 1) => {
+    setCarouselSlides((prev) => {
+      const next = [...prev];
+      const target = index + direction;
+      if (target < 0 || target >= next.length) return prev;
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  };
+
+  const addCarouselSlide = () => {
+    setCarouselSlides((prev) => {
+      if (prev.length >= 5) return prev;
+      const num = prev.length + 1;
+      return [
+        ...prev,
+        {
+          id: `slide-${Date.now()}-${num}`,
+          type: 'BANNER',
+          badge: `DESTAQUE ${num}`,
+          title: 'Novidade para você',
+          subtitle: 'Fale com nosso atendimento no WhatsApp',
+          duration_sec: 8,
+          enabled: true,
+        },
+      ];
+    });
+  };
+
+  const removeCarouselSlide = (id: string) => {
+    setCarouselSlides((prev) => {
+      if (prev.length <= 1) return prev;
+      return prev.filter((s) => s.id !== id);
+    });
+  };
+
+  const handleAssetUpload = async (
+    kind: 'LOGO' | 'BANNER' | 'BACKGROUND',
+    file: File | null,
+  ) => {
+    if (!file) return;
+    setUploadingKind(kind);
+    setError(null);
+    const localPreviewUrl = URL.createObjectURL(file);
+    try {
+      const res = await apiClient.uploadPartnerAsset(kind, file);
+      const resolvedUrl = res.signed_url || res.url || localPreviewUrl;
+      if (kind === 'LOGO') {
+        setLogoAssetId(res.id);
+        setLogoUrl(resolvedUrl);
+      } else if (kind === 'BANNER') {
+        setBannerAssetId(res.id);
+        setBannerUrl(resolvedUrl);
+      } else {
+        setBgAssetId(res.id);
+        setBgUrl(resolvedUrl);
+      }
+      setFeedback(`Asset ${kind} enviado em armazenamento privado com URL temporária assinada.`);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : `Falha ao enviar imagem (${kind}).`);
+    } finally {
+      setUploadingKind(null);
+    }
+  };
+
+  const resolvedSlides = useMemo(
+    () =>
+      carouselSlides.map((slide) => {
+        if (slide.type === 'WHATSAPP') {
+          return { ...slide, qr_content: buildWhatsappQrUrl(supportWhatsapp) };
+        }
+        if (slide.type === 'PIX') {
+          return { ...slide, qr_content: samplePixBrcode || slide.qr_content || null };
+        }
+        return slide;
+      }),
+    [carouselSlides, supportWhatsapp, samplePixBrcode],
+  );
+
+  const canonicalFrontShortcuts = useMemo(
+    () => frontShortcuts.map(canonicalizeFrontShortcut),
+    [frontShortcuts],
+  );
+
+  const parsedCommonApps = canonicalFrontShortcuts.map((s) => s.label);
+
+  const themePayload: LauncherThemeConfig = {
+    primary: primaryColor,
+    accent: accentColor,
+    background: backgroundColor,
+    surface: surfaceColor,
+    text: textColor,
+    primaryColor,
+    accentColor,
+    backgroundColor,
+    surfaceColor,
+    textColor,
+    iconStyle,
+    carousel_slides: resolvedSlides,
+    front_shortcuts: canonicalFrontShortcuts,
+    support_whatsapp: supportWhatsapp,
+    show_pix_on_tv: showPixOnTv,
+    show_due_date_on_tv: showDueDateOnTv,
+  };
+
+  const layoutPayload: LauncherLayoutConfig = {
+    heroRatio: '16:9',
+    mode: layoutMode,
+    showClock,
+    showNetworkBadge,
+    announcement,
+  };
+
+  const liveProfileDraft: Partial<LauncherProfile> = {
+    name: profileName,
+    scope,
+    target_id: scope === 'TENANT_DEFAULT' ? null : targetId || null,
+    display_brand: displayBrand,
+    primary_button_label: primaryButtonLabel,
+    tv_app_package: tvAppPackage || null,
+    show_common_apps_section: showCommonApps,
+    common_apps: parsedCommonApps,
+    common_apps_json: parsedCommonApps,
+    carousel_slides: resolvedSlides,
+    front_shortcuts: canonicalFrontShortcuts,
+    support_whatsapp: supportWhatsapp,
+    show_pix_on_tv: showPixOnTv,
+    show_due_date_on_tv: showDueDateOnTv,
+    banner_title: bannerTitle,
+    banner_subtitle: bannerSubtitle,
+    support_contact: supportWhatsapp,
+    logo_asset_id: logoAssetId,
+    logo_url: logoUrl,
+    banner_image_asset_id: bannerAssetId,
+    banner_image_url: bannerUrl,
+    background_asset_id: bgAssetId,
+    background_url: bgUrl,
+    theme: themePayload,
+    theme_json: themePayload,
+    layout: layoutPayload,
+    layout_json: layoutPayload,
+  };
+
+  const handleSave = async (event: React.FormEvent, asNewVersion = false) => {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const payload = {
+        ...liveProfileDraft,
+        theme: themePayload,
+        theme_json: themePayload,
+        layout: layoutPayload,
+        layout_json: layoutPayload,
+        common_apps: parsedCommonApps,
+        common_apps_json: parsedCommonApps,
+        carousel_slides: resolvedSlides,
+        front_shortcuts: canonicalFrontShortcuts,
+        support_whatsapp: supportWhatsapp,
+        show_pix_on_tv: showPixOnTv,
+        show_due_date_on_tv: showDueDateOnTv,
+      };
+      if (editingId && !asNewVersion) {
+        await apiClient.updatePartnerProfile(editingId, payload);
+        setFeedback('Perfil White Label atualizado! Carrossel, Apps da Frente e visual salvos no histórico.');
+      } else {
+        await apiClient.createPartnerProfile(payload);
+        setFeedback('Nova versão do perfil White Label publicada para suas TVs!');
+      }
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao salvar perfil White Label.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRestore = async (profileId: string) => {
+    setError(null);
+    setFeedback(null);
+    try {
+      await apiClient.restorePartnerProfile(profileId);
+      setFeedback('Versão anterior restaurada e ativada com sucesso!');
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao restaurar versão.');
+    }
+  };
+
+  const tvAppOptions = useMemo(() => {
+    const base = [{ label: 'UniTV (Padrão)', pkg: 'com.global.unitviptv' }];
+    for (const app of apps) {
+      if (!base.some((b) => b.pkg === app.package_name)) {
+        base.push({ label: `${app.name} (${app.package_name})`, pkg: app.package_name });
+      }
+    }
+    return base;
+  }, [apps]);
+
+  return (
+    <>
+      <PageHeader
+        title="Editor Visual White Label (Prévia 16:9 ao Vivo)"
+        subtitle="Tudo semi-preenchido e visual: escolha os apps da frente, personalize o carrossel lateral com QR Code WhatsApp/PIX e visualize a TV em tempo real."
+        actions={
+          <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
+            <RefreshCw size={15} aria-hidden="true" /> Recarregar
+          </button>
+        }
+      />
+
+      {feedback ? <div className="nl-banner nl-banner-success" role="status">{feedback}</div> : null}
+      {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
+      {loading && profiles.length === 0 ? <LoadingBlock /> : null}
+
+      <div className="nl-grid-2" style={{ alignItems: 'start' }}>
+        {/* Coluna Esquerda: Prévia 16:9 Interativa + Histórico */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <section className="nl-card">
+            <div className="nl-between" style={{ marginBottom: 10 }}>
+              <h2 style={{ margin: 0, fontSize: 16 }}>Prévia 16:9 ao Vivo (Smart TV)</h2>
+              <StatusBadge tone="primary">Escopo: {scope}</StatusBadge>
+            </div>
+            <TvLauncherPreview16x9
+              profile={liveProfileDraft}
+              deviceStatus="ONLINE"
+              vpnStatus="OFF"
+              directOk
+              cleanHealthStatus="CLEAN"
+              interactiveCarousel
+              dueDateLabel="Vencimento: Dia 10"
+              samplePixBrcode={samplePixBrcode}
+              resolvedLogoUrl={logoUrl}
+              resolvedBannerUrl={bannerUrl}
+              resolvedBackgroundUrl={bgUrl}
+            />
+            <div className="nl-between" style={{ marginTop: 10 }}>
+              <p className="nl-helper" style={{ margin: 0 }}>
+                Use as setas <strong>&lt; &gt;</strong> no cartão direito para testar todos os slides do carrossel e o QR Code real.
+              </p>
+              {bannerUrl || bgUrl || logoUrl ? (
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-sm nl-btn-secondary"
+                  onClick={() => {
+                    setLogoAssetId(null);
+                    setLogoUrl(null);
+                    setBannerAssetId(null);
+                    setBannerUrl(null);
+                    setBgAssetId(null);
+                    setBgUrl(null);
+                  }}
+                >
+                  Restaurar Artes Padrão
+                </button>
+              ) : null}
+            </div>
+          </section>
+
+          <section className="nl-card">
+            <div className="nl-between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <History size={16} aria-hidden="true" /> Histórico de Versões ({profiles.length})
+              </h2>
+            </div>
+
+            {profiles.length === 0 ? (
+              <EmptyState
+                title="Nenhuma versão publicada ainda"
+                description="Ajuste o visual ao lado e clique em Publicar Perfil para salvar a versão v1."
+              />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {profiles.map((p) => (
+                  <div
+                    key={p.id}
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      border: '1px solid var(--nl-border)',
+                      background: p.is_active ? 'rgba(12, 92, 171, 0.14)' : 'rgba(255,255,255,0.02)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600 }}>
+                        {p.name} — {p.display_brand}{' '}
+                        <StatusBadge tone={p.is_active ? 'success' : 'neutral'}>
+                          v{p.version} {p.is_active ? '• Ativo' : ''}
+                        </StatusBadge>
+                      </div>
+                      <div className="nl-helper">
+                        Escopo: {p.scope} {p.target_id ? `(${p.target_id})` : ''} • {formatDateTime(p.updated_at || p.created_at)}
+                      </div>
+                    </div>
+                    <div className="nl-row" style={{ gap: 6 }}>
+                      <button
+                        type="button"
+                        className="nl-btn nl-btn-sm nl-btn-secondary"
+                        onClick={() => hydrateFromProfile(p, samplePixBrcode)}
+                      >
+                        Carregar
+                      </button>
+                      <button
+                        type="button"
+                        className="nl-btn nl-btn-sm nl-btn-primary"
+                        onClick={() => void handleRestore(p.id)}
+                      >
+                        <RotateCcw size={13} aria-hidden="true" /> Restaurar
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* Coluna Direita: Editor Semi-Preenchido sem Jargão Técnico */}
+        <form
+          className="nl-card"
+          onSubmit={(e) => void handleSave(e, false)}
+          style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
+        >
+          <h2 style={{ margin: 0, fontSize: 16 }}>1. Identidade & App Principal da TV</h2>
+
+          <div className="nl-grid-2">
+            <div className="nl-field">
+              <label htmlFor="wl-brand" className="nl-label">Nome exibido na TV</label>
+              <input id="wl-brand" required className="nl-input" value={displayBrand} onChange={(e) => setDisplayBrand(e.target.value)} />
+            </div>
+            <div className="nl-field">
+              <label htmlFor="wl-btn" className="nl-label">Texto do botão principal</label>
+              <input id="wl-btn" required className="nl-input" value={primaryButtonLabel} onChange={(e) => setPrimaryButtonLabel(e.target.value)} />
+            </div>
+          </div>
+
+          <div className="nl-grid-2">
+            <div className="nl-field">
+              <label htmlFor="wl-tvapp-select" className="nl-label">App Principal da TV</label>
+              {!customTvPackageMode ? (
+                <select
+                  id="wl-tvapp-select"
+                  className="nl-select"
+                  value={tvAppOptions.some((o) => o.pkg === tvAppPackage) ? tvAppPackage : '__custom__'}
+                  onChange={(e) => {
+                    if (e.target.value === '__custom__') {
+                      setCustomTvPackageMode(true);
+                    } else {
+                      setTvAppPackage(e.target.value);
+                    }
+                  }}
+                >
+                  {tvAppOptions.map((opt) => (
+                    <option key={opt.pkg} value={opt.pkg}>
+                      {opt.label}
+                    </option>
+                  ))}
+                  <option value="__custom__">Outro pacote manualmente...</option>
+                </select>
+              ) : (
+                <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
+                  <input
+                    id="wl-tvapp-select"
+                    className="nl-input nl-mono"
+                    value={tvAppPackage}
+                    onChange={(e) => setTvAppPackage(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-sm nl-btn-secondary"
+                    onClick={() => setCustomTvPackageMode(false)}
+                  >
+                    Lista
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="nl-field">
+              <label htmlFor="wl-wa" className="nl-label">WhatsApp de Atendimento</label>
+              <input
+                id="wl-wa"
+                className="nl-input"
+                placeholder="(11) 99999-0000"
+                value={supportWhatsapp}
+                onChange={(e) => setSupportWhatsapp(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="nl-grid-2">
+            <div className="nl-field">
+              <label htmlFor="wl-name" className="nl-label">Nome interno deste tema</label>
+              <input id="wl-name" required className="nl-input" value={profileName} onChange={(e) => setProfileName(e.target.value)} />
+            </div>
+            <div className="nl-field">
+              <label htmlFor="wl-scope" className="nl-label">Aplicar para</label>
+              <select
+                id="wl-scope"
+                className="nl-select"
+                value={scope}
+                onChange={(e) => setScope(e.target.value as 'TENANT_DEFAULT' | 'GROUP' | 'DEVICE')}
+              >
+                <option value="TENANT_DEFAULT">Todas as minhas TVs</option>
+                <option value="GROUP">Grupo específico</option>
+                <option value="DEVICE">1 TV Box específica</option>
+              </select>
+            </div>
+          </div>
+
+          {scope === 'GROUP' ? (
+            <div className="nl-field">
+              <label htmlFor="wl-group" className="nl-label">Nome do Grupo</label>
+              <input id="wl-group" required className="nl-input" placeholder="ex.: sala-vip" value={targetId} onChange={(e) => setTargetId(e.target.value)} />
+            </div>
+          ) : null}
+
+          {scope === 'DEVICE' ? (
+            <div className="nl-field">
+              <label htmlFor="wl-device" className="nl-label">TV Box Alvo</label>
+              <select id="wl-device" required className="nl-select" value={targetId} onChange={(e) => setTargetId(e.target.value)}>
+                <option value="">Selecione a TV Box...</option>
+                {devices.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.alias || d.model} ({d.id})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+
+          <div className="nl-row" style={{ gap: 18 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={showDueDateOnTv}
+                onChange={(e) => setShowDueDateOnTv(e.target.checked)}
+              />
+              Exibir dia de vencimento no topo da TV
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={showPixOnTv}
+                onChange={(e) => setShowPixOnTv(e.target.checked)}
+              />
+              Mostrar QR Code PIX na TV
+            </label>
+          </div>
+
+          {/* 2. Apps da Frente da TV (Botões Clicáveis Visuais!) */}
+          <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 14 }}>
+            <div className="nl-between" style={{ marginBottom: 8 }}>
+              <h3 style={{ margin: 0, fontSize: 15 }}>2. Apps da Frente da TV (escolha até 4)</h3>
+              <StatusBadge tone="primary">{frontShortcuts.length} / 4 selecionados</StatusBadge>
+            </div>
+            <p className="nl-helper" style={{ marginTop: 0, marginBottom: 10 }}>
+              Clique para ligar ou desligar os cartões exibidos na barra inferior da TV. Apps comuns funcionam direto fora da VPN.
+            </p>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))',
+                gap: 8,
+              }}
+            >
+              {availableFrontApps.map((item) => {
+                const selected = frontShortcuts.some((s) => s.package_name === item.package_name);
+                return (
+                  <button
+                    key={item.package_name}
+                    type="button"
+                    aria-pressed={selected}
+                    className={`nl-btn nl-btn-sm ${selected ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+                    style={{ justifyContent: 'space-between', width: '100%' }}
+                    onClick={() => toggleFrontShortcut(item)}
+                  >
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</span>
+                    {selected ? <Check size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* 3. Carrossel do Banner Lateral (1 a 5 slides) */}
+          <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 14 }}>
+            <div className="nl-between" style={{ marginBottom: 10 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 15 }}>
+                  3. Carrossel Lateral da TV ({carouselSlides.length}/5 slides)
+                </h3>
+                <p className="nl-helper" style={{ margin: '2px 0 0' }}>
+                  Alterna automaticamente na TV entre atendimento WhatsApp, pagamento PIX e seus avisos.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-secondary"
+                disabled={carouselSlides.length >= 5}
+                onClick={addCarouselSlide}
+              >
+                <Plus size={14} aria-hidden="true" /> Adicionar Slide
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {carouselSlides.map((slide, idx) => (
+                <div
+                  key={slide.id}
+                  style={{
+                    padding: 12,
+                    borderRadius: 10,
+                    border: '1px solid var(--nl-border)',
+                    background: 'rgba(255,255,255,0.025)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div className="nl-between">
+                    <div className="nl-row" style={{ gap: 8 }}>
+                      <StatusBadge tone={slide.type === 'PIX' ? 'success' : slide.type === 'WHATSAPP' ? 'primary' : 'warning'}>
+                        Slide {idx + 1} • {slide.type}
+                      </StatusBadge>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                        <input
+                          type="checkbox"
+                          checked={slide.enabled}
+                          onChange={(e) => updateSlide(slide.id, { enabled: e.target.checked })}
+                        />
+                        Ativo
+                      </label>
+                    </div>
+                    <div className="nl-row" style={{ gap: 4 }}>
+                      <button
+                        type="button"
+                        className="nl-btn nl-btn-sm nl-btn-secondary"
+                        style={{ minHeight: 30, padding: '0 8px' }}
+                        aria-label={`Mover slide ${idx + 1} para cima`}
+                        disabled={idx === 0}
+                        onClick={() => moveSlide(idx, -1)}
+                      >
+                        <ArrowUp size={13} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className="nl-btn nl-btn-sm nl-btn-secondary"
+                        style={{ minHeight: 30, padding: '0 8px' }}
+                        aria-label={`Mover slide ${idx + 1} para baixo`}
+                        disabled={idx === carouselSlides.length - 1}
+                        onClick={() => moveSlide(idx, 1)}
+                      >
+                        <ArrowDown size={13} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className="nl-btn nl-btn-sm nl-btn-danger"
+                        style={{ minHeight: 30, padding: '0 8px' }}
+                        aria-label={`Remover slide ${idx + 1}`}
+                        disabled={carouselSlides.length <= 1}
+                        onClick={() => removeCarouselSlide(slide.id)}
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="nl-grid-3">
+                    <select
+                      aria-label={`Tipo do slide ${idx + 1}`}
+                      className="nl-select"
+                      value={slide.type}
+                      onChange={(e) =>
+                        updateSlide(slide.id, { type: e.target.value as CarouselSlideType })
+                      }
+                    >
+                      <option value="WHATSAPP">WhatsApp (QR Code)</option>
+                      <option value="PIX">Pagamento PIX (QR Code)</option>
+                      <option value="BANNER">Banner / Promoção</option>
+                    </select>
+                    <input
+                      aria-label={`Selo do slide ${idx + 1}`}
+                      className="nl-input"
+                      placeholder="Selo (ex.: ATENDIMENTO)"
+                      value={slide.badge}
+                      onChange={(e) => updateSlide(slide.id, { badge: e.target.value })}
+                    />
+                    <input
+                      aria-label={`Duração em segundos do slide ${idx + 1}`}
+                      type="number"
+                      min={3}
+                      max={30}
+                      className="nl-input"
+                      value={slide.duration_sec}
+                      onChange={(e) =>
+                        updateSlide(slide.id, { duration_sec: Number(e.target.value) || 8 })
+                      }
+                    />
+                  </div>
+                  <div className="nl-grid-2">
+                    <input
+                      aria-label={`Título do slide ${idx + 1}`}
+                      className="nl-input"
+                      placeholder="Título do slide"
+                      value={slide.title}
+                      onChange={(e) => updateSlide(slide.id, { title: e.target.value })}
+                    />
+                    <input
+                      aria-label={`Subtítulo do slide ${idx + 1}`}
+                      className="nl-input"
+                      placeholder="Subtítulo ou telefone"
+                      value={slide.subtitle}
+                      onChange={(e) => updateSlide(slide.id, { subtitle: e.target.value })}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* 4. Uploads, Cores e Layout */}
+          <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <h3 style={{ margin: 0, fontSize: 15 }}>4. Imagens, Cores e Layout (Opcional)</h3>
+
+            <div className="nl-grid-3">
+              <div className="nl-field">
+                <label htmlFor="wl-up-logo" className="nl-label">Logo (PNG/WEBP)</label>
+                <input
+                  id="wl-up-logo"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="nl-input"
+                  disabled={uploadingKind === 'LOGO'}
+                  onChange={(e) => void handleAssetUpload('LOGO', e.target.files?.[0] ?? null)}
+                />
+                {uploadingKind === 'LOGO' ? <span className="nl-helper"><Upload size={11} /> Enviando...</span> : null}
+              </div>
+              <div className="nl-field">
+                <label htmlFor="wl-up-banner" className="nl-label">Imagem do Banner</label>
+                <input
+                  id="wl-up-banner"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="nl-input"
+                  disabled={uploadingKind === 'BANNER'}
+                  onChange={(e) => void handleAssetUpload('BANNER', e.target.files?.[0] ?? null)}
+                />
+              </div>
+              <div className="nl-field">
+                <label htmlFor="wl-up-bg" className="nl-label">Imagem de Fundo</label>
+                <input
+                  id="wl-up-bg"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="nl-input"
+                  disabled={uploadingKind === 'BACKGROUND'}
+                  onChange={(e) => void handleAssetUpload('BACKGROUND', e.target.files?.[0] ?? null)}
+                />
+              </div>
+            </div>
+
+            <div className="nl-grid-3">
+              <div className="nl-field">
+                <label htmlFor="wl-c-prim" className="nl-label">Cor Principal</label>
+                <input id="wl-c-prim" type="color" className="nl-input" style={{ padding: 4 }} value={primaryColor} onChange={(e) => setPrimaryColor(e.target.value)} />
+              </div>
+              <div className="nl-field">
+                <label htmlFor="wl-c-acc" className="nl-label">Cor de Destaque</label>
+                <input id="wl-c-acc" type="color" className="nl-input" style={{ padding: 4 }} value={accentColor} onChange={(e) => setAccentColor(e.target.value)} />
+              </div>
+              <div className="nl-field">
+                <label htmlFor="wl-c-bg" className="nl-label">Cor de Fundo</label>
+                <input id="wl-c-bg" type="color" className="nl-input" style={{ padding: 4 }} value={backgroundColor} onChange={(e) => setBackgroundColor(e.target.value)} />
+              </div>
+            </div>
+
+            <div className="nl-grid-2">
+              <div className="nl-field">
+                <label htmlFor="wl-layout" className="nl-label">Organização da tela</label>
+                <select id="wl-layout" className="nl-select" value={layoutMode} onChange={(e) => setLayoutMode(e.target.value as 'hero-cards' | 'grid' | 'compact')}>
+                  <option value="hero-cards">Destaque TV + Carrossel lateral (Padrão)</option>
+                  <option value="grid">Grade simétrica 50/50</option>
+                  <option value="compact">Modo TV focado (sem carrossel lateral)</option>
+                </select>
+              </div>
+              <div className="nl-field">
+                <label htmlFor="wl-icons" className="nl-label">Estilo dos cartões</label>
+                <select id="wl-icons" className="nl-select" value={iconStyle} onChange={(e) => setIconStyle(e.target.value as 'rounded' | 'sharp' | 'glass')}>
+                  <option value="rounded">Arredondado moderno</option>
+                  <option value="glass">Glass amplo</option>
+                  <option value="sharp">Reto técnico</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="nl-row" style={{ gap: 18 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input type="checkbox" checked={showCommonApps} onChange={(e) => setShowCommonApps(e.target.checked)} />
+                Exibir apps da frente
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input type="checkbox" checked={showClock} onChange={(e) => setShowClock(e.target.checked)} />
+                Relógio no topo
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input type="checkbox" checked={showNetworkBadge} onChange={(e) => setShowNetworkBadge(e.target.checked)} />
+                Indicador de rede
+              </label>
+            </div>
+          </section>
+
+          <div className="nl-row" style={{ justifyContent: 'flex-end', marginTop: 6 }}>
+            <button
+              type="button"
+              className="nl-btn nl-btn-secondary"
+              disabled={saving}
+              onClick={(e) => void handleSave(e, true)}
+            >
+              Salvar como Nova Versão
+            </button>
+            <button type="submit" className="nl-btn nl-btn-primary" disabled={saving}>
+              <Save size={15} aria-hidden="true" /> {saving ? 'Publicando...' : 'Publicar Perfil White Label'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </>
+  );
+};

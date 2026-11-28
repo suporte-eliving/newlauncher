@@ -1,0 +1,1473 @@
+import { buildDeviceCleanerPolicyPayload } from '../../config/security-policy.js';
+import { asBool, asNumber, nowIso, parseJsonSafe } from '../../db/types.js';
+import { recordSecurityEvent, upsertGroupedAlert } from '../../shared/audit.js';
+import type { AppContext } from '../../shared/context.js';
+import {
+  deriveDeviceCommandHmacSecret,
+  deriveDevicePolicyHmacSecret,
+  generateEnrollmentShortCode,
+  normalizeEnrollmentShortCode,
+  randomId,
+  randomToken,
+  sha256Hex,
+  signJwt,
+  signRemoteCommand,
+  signVpnPolicy,
+  timingSafeEqualHex,
+  toEpochMsSafe,
+  toIsoStringSafe,
+} from '../../shared/crypto.js';
+import {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+  UnprocessableError,
+} from '../../shared/errors.js';
+import {
+  optionalBoolean,
+  optionalNumber,
+  optionalString,
+  requireString,
+  sendJson,
+  type MiniRouter,
+} from '../../shared/http.js';
+import { authenticateDevice, findTenantResourceOr404, requirePartner } from '../auth/guard.js';
+import {
+  assertTenantPlanActive,
+  computeCustomerEffectivePixAmount,
+  computeDueStatus,
+  ensureCustomerPixCentCode,
+  getTenantPlanSummary,
+  parseTenantPixConfig,
+  resolveCarouselSlidesForDevice,
+  resolveFrontShortcutsForDevice,
+} from '../commercial/service.js';
+import {
+  applyAtomicCreditTransaction,
+  computeCreditsForPlan,
+  computeLicenseExpiry,
+  type LicensePlanType,
+} from '../licensing/service.js';
+import {
+  allocateOrReuseVpnPeer,
+  buildCanonicalInputFromPolicyRow,
+  enforceVpnPackageAllowed,
+  formatSignedVpnPolicyForApi,
+  listEligibleVpnServers,
+  upsertSignedVpnPolicy,
+  type VpnPolicyDbRow,
+} from '../vpn/policy.js';
+
+const DEVICE_TOKEN_TTL_SEC = 365 * 24 * 60 * 60;
+const VALID_PLANS: LicensePlanType[] = ['MONTHLY', 'ANNUAL', 'LIFETIME', 'TRIAL'];
+
+async function resolveDeviceLauncherProfile(
+  app: AppContext,
+  tenantId: string,
+  deviceId: string,
+  explicitProfileId?: string | null,
+): Promise<Record<string, unknown> | null> {
+  const candidates = [
+    explicitProfileId
+      ? await app.db.queryOne<Record<string, unknown>>(
+          'SELECT * FROM launcher_profiles WHERE id = ? AND tenant_id = ?',
+          [explicitProfileId, tenantId],
+        )
+      : null,
+    await app.db.queryOne<Record<string, unknown>>(
+      `SELECT * FROM launcher_profiles
+       WHERE tenant_id = ? AND scope = 'DEVICE' AND target_id = ? AND is_active = ?
+       ORDER BY version DESC LIMIT 1`,
+      [tenantId, deviceId, true],
+    ),
+    await app.db.queryOne<Record<string, unknown>>(
+      `SELECT * FROM launcher_profiles
+       WHERE tenant_id = ? AND scope = 'TENANT_DEFAULT' AND is_active = ?
+       ORDER BY version DESC LIMIT 1`,
+      [tenantId, true],
+    ),
+  ];
+
+  const profile = candidates.find(Boolean) ?? null;
+  if (!profile) return null;
+
+  const signAsset = async (assetId: unknown): Promise<string | null> => {
+    if (typeof assetId !== 'string' || !assetId) return null;
+    const asset = await app.db.queryOne<{ storage_path: string; filename: string; mime_type: string }>(
+      'SELECT storage_path, filename, mime_type FROM branding_assets WHERE id = ? AND tenant_id = ?',
+      [assetId, tenantId],
+    );
+    if (!asset) return null;
+    return app.storage.createSignedToken(asset.storage_path, asset.filename, asset.mime_type, 3600).url;
+  };
+
+  return {
+    id: profile.id,
+    name: profile.name,
+    scope: profile.scope,
+    version: profile.version,
+    display_brand: profile.display_brand,
+    primary_button_label: profile.primary_button_label,
+    tv_app_package: profile.tv_app_package,
+    show_common_apps_section: asBool(profile.show_common_apps_section),
+    common_apps: parseJsonSafe<string[]>(profile.common_apps_json, []),
+    theme: parseJsonSafe<Record<string, unknown>>(profile.theme_json, {}),
+    layout: parseJsonSafe<Record<string, unknown>>(profile.layout_json, {}),
+    banner_title: profile.banner_title,
+    banner_subtitle: profile.banner_subtitle,
+    support_contact: profile.support_contact,
+    banner_image_url: await signAsset(profile.banner_image_asset_id),
+    logo_url: await signAsset(profile.logo_asset_id),
+    background_url: await signAsset(profile.background_asset_id),
+  };
+}
+
+export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppContext): void {
+  // POST /api/v1/enrollment/tokens (auth revendedor/técnico)
+  router.post('/api/v1/enrollment/tokens', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const customerId = requireString(ctx.body, 'customer_id', 'customer_id');
+    const profileId = optionalString(ctx.body, 'profile_id');
+    const tvAppId = optionalString(ctx.body, 'tv_app_id');
+    const planType = (optionalString(ctx.body, 'plan_type') ?? 'MONTHLY').toUpperCase() as LicensePlanType;
+    const ttlMinutes = Math.min(24 * 60, Math.max(5, optionalNumber(ctx.body, 'ttl_minutes') ?? 60));
+
+    if (!VALID_PLANS.includes(planType)) {
+      throw new BadRequestError(`plan_type inválido. Use: ${VALID_PLANS.join(', ')}.`);
+    }
+
+    await findTenantResourceOr404(
+      app.db,
+      'customers',
+      customerId,
+      partner,
+      ctx.ip,
+      'Cliente não encontrado.',
+    );
+
+    // [v3.0/v3.1] Bloqueia trial expirado (403 TRIAL_EXPIRED) e excesso de cota (409 PLAN_CLIENT_LIMIT_REACHED)
+    const planSummary = await assertTenantPlanActive(app.db, partner.tenantId);
+    if (
+      (planSummary.billing_mode === 'FIXED_PLAN' || planSummary.billing_mode === 'TRIAL') &&
+      planSummary.active_clients_count > planSummary.max_clients
+    ) {
+      throw new ConflictError(
+        planSummary.billing_mode === 'TRIAL'
+          ? `Limite do teste grátis excedido (${planSummary.active_clients_count}/${planSummary.max_clients} clientes ativos).`
+          : `Limite do plano fixo excedido (${planSummary.active_clients_count}/${planSummary.max_clients} clientes ativos).`,
+        'PLAN_CLIENT_LIMIT_REACHED',
+      );
+    }
+
+    if (profileId) {
+      await findTenantResourceOr404(
+        app.db,
+        'launcher_profiles',
+        profileId,
+        partner,
+        ctx.ip,
+        'Perfil White Label não encontrado.',
+      );
+    }
+
+    if (tvAppId) {
+      const appRow = await app.db.queryOne<{ id: string }>(
+        'SELECT id FROM applications WHERE id = ? AND (tenant_id = ? OR tenant_id IS NULL)',
+        [tvAppId, partner.tenantId],
+      );
+      if (!appRow) {
+        throw new NotFoundError('Aplicativo de TV informado não encontrado.');
+      }
+    }
+
+    const rawToken = `nlenr_${randomToken(32)}`;
+    const tokenHash = sha256Hex(rawToken);
+    let shortCode = generateEnrollmentShortCode();
+    let shortCodeHash = sha256Hex(normalizeEnrollmentShortCode(shortCode));
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const collision = await app.db.queryOne<{ id: string }>(
+        'SELECT id FROM enrollment_tokens WHERE short_code_hash = ?',
+        [shortCodeHash],
+      );
+      if (!collision) break;
+      shortCode = generateEnrollmentShortCode();
+      shortCodeHash = sha256Hex(normalizeEnrollmentShortCode(shortCode));
+    }
+
+    const id = randomId();
+    const now = nowIso();
+    const expiresAt = new Date(Date.now() + ttlMinutes * 60_000).toISOString();
+
+    await app.db.execute(
+      `INSERT INTO enrollment_tokens (
+        id, tenant_id, customer_id, created_by_user_id, token_hash, short_code_hash, profile_id,
+        tv_app_id, plan_type, status, used_by_device_id, expires_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', NULL, ?, ?)`,
+      [
+        id,
+        partner.tenantId,
+        customerId,
+        partner.id,
+        tokenHash,
+        shortCodeHash,
+        profileId,
+        tvAppId,
+        planType,
+        expiresAt,
+        now,
+      ],
+    );
+
+    const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+    const downloadApkUrl = `${basePublicUrl}/downloads/newlauncher-tv-v3.0.1-release.apk`;
+
+    sendJson(ctx.res, 201, {
+      id,
+      enrollment_token: rawToken,
+      short_code: shortCode,
+      download_apk_url: downloadApkUrl,
+      customer_id: customerId,
+      profile_id: profileId,
+      tv_app_id: tvAppId,
+      plan_type: planType,
+      expires_at: expiresAt,
+    });
+  });
+
+  // POST /api/v1/device/enroll (aceita enrollment_token longo OU short_code XXXX-XXXX / activation_code)
+  router.post('/api/v1/device/enroll', async (ctx) => {
+    app.rateLimiter.check(`enroll:${ctx.ip}`, 15, 60_000);
+
+    const rawToken =
+      optionalString(ctx.body, 'enrollment_token') ??
+      optionalString(ctx.body, 'short_code') ??
+      optionalString(ctx.body, 'activation_code');
+    if (!rawToken) {
+      throw new BadRequestError('Campo enrollment_token (ou short_code / activation_code) é obrigatório.');
+    }
+    const devicePublicKey = requireString(ctx.body, 'device_public_key', 'device_public_key');
+    const wgPublicKey = requireString(ctx.body, 'wg_public_key', 'wg_public_key');
+    const hardware = (ctx.body.hardware && typeof ctx.body.hardware === 'object'
+      ? ctx.body.hardware
+      : {}) as Record<string, unknown>;
+    const capabilities = (ctx.body.capabilities && typeof ctx.body.capabilities === 'object'
+      ? ctx.body.capabilities
+      : {}) as Record<string, unknown>;
+
+    if (devicePublicKey.length < 16 || wgPublicKey.length < 16) {
+      throw new BadRequestError('Chaves públicas do dispositivo (Ed25519 e WireGuard) inválidas.');
+    }
+
+    const tokenHash = sha256Hex(rawToken);
+    const normalizedShort = normalizeEnrollmentShortCode(rawToken);
+    const shortCodeHash = /^[A-Z2-9]{8}$/.test(normalizedShort)
+      ? sha256Hex(normalizedShort)
+      : null;
+
+    // [A-04] Consulta, validação e marcação USED do enrollment_token 100% dentro da transação SQL atômica!
+    const result = await app.db.transaction(async (tx) => {
+      type EnrollmentTokenRow = {
+        id: string;
+        tenant_id: string;
+        customer_id: string;
+        created_by_user_id: string;
+        profile_id: string | null;
+        tv_app_id: string | null;
+        plan_type: LicensePlanType;
+        status: string;
+        expires_at: string | Date;
+      };
+      const tokenRow = shortCodeHash
+        ? await tx.queryOne<EnrollmentTokenRow>(
+            'SELECT * FROM enrollment_tokens WHERE token_hash = ? OR short_code_hash = ?',
+            [tokenHash, shortCodeHash],
+          )
+        : await tx.queryOne<EnrollmentTokenRow>(
+            'SELECT * FROM enrollment_tokens WHERE token_hash = ?',
+            [tokenHash],
+          );
+
+      if (!tokenRow) {
+        await recordSecurityEvent(tx, {
+          eventType: 'ENROLLMENT_INVALID_TOKEN',
+          severity: 'WARNING',
+          ipAddress: ctx.ip,
+          details: { reason: 'token_not_found' },
+        });
+        throw new UnauthorizedError('Token de provisionamento inválido.', 'INVALID_ENROLLMENT_TOKEN');
+      }
+
+      if (tokenRow.status !== 'PENDING') {
+        await recordSecurityEvent(tx, {
+          tenantId: tokenRow.tenant_id,
+          eventType: 'ENROLLMENT_TOKEN_REUSE_ATTEMPT',
+          severity: 'CRITICAL',
+          ipAddress: ctx.ip,
+          details: { enrollment_token_id: tokenRow.id, status: tokenRow.status },
+        });
+        throw new ConflictError(
+          'Este token de provisionamento já foi utilizado ou revogado.',
+          'ENROLLMENT_TOKEN_USED',
+        );
+      }
+
+      if (toEpochMsSafe(tokenRow.expires_at, 0) <= Date.now()) {
+        await tx.execute(`UPDATE enrollment_tokens SET status = 'EXPIRED' WHERE id = ?`, [tokenRow.id]);
+        throw new UnauthorizedError(
+          'Token de provisionamento expirado. Gere um novo token no instalador.',
+          'ENROLLMENT_TOKEN_EXPIRED',
+        );
+      }
+
+      const now = nowIso();
+      const deviceId = randomId();
+
+      // Carrega app de TV associado (se informado no token)
+      let tvApp: {
+        id: string;
+        name: string;
+        package_name: string;
+        default_vpn_eligible: unknown;
+      } | null = null;
+      let tvAppLatestVer: { id: string; version_name: string; cert_sha256: string } | null = null;
+
+      if (tokenRow.tv_app_id) {
+        tvApp = await tx.queryOne<{
+          id: string;
+          name: string;
+          package_name: string;
+          default_vpn_eligible: unknown;
+        }>('SELECT id, name, package_name, default_vpn_eligible FROM applications WHERE id = ?', [
+          tokenRow.tv_app_id,
+        ]);
+        if (tvApp) {
+          tvAppLatestVer = await tx.queryOne<{ id: string; version_name: string; cert_sha256: string }>(
+            `SELECT id, version_name, cert_sha256 FROM application_versions
+             WHERE application_id = ? AND status = 'ACTIVE'
+             ORDER BY version_code DESC LIMIT 1`,
+            [tvApp.id],
+          );
+        }
+      }
+
+      const alias =
+        optionalString(ctx.body, 'alias') ??
+        `${optionalString(hardware, 'manufacturer') ?? 'TV'} ${optionalString(hardware, 'model') ?? 'Box'}`.trim();
+
+      const hasVpnService = optionalBoolean(capabilities, 'has_vpn_service') ?? true;
+      const supportsPerAppVpn = optionalBoolean(capabilities, 'supports_per_app_vpn') ?? true;
+      const sharedUidRisk = optionalBoolean(capabilities, 'shared_uid_risk') ?? false;
+      const initialVpnStatus = !hasVpnService || !supportsPerAppVpn ? 'UNSUPPORTED' : 'OFF';
+
+      // 1. Cria dispositivo com NewLauncher Device ID UUID
+      await tx.execute(
+        `INSERT INTO devices (
+          id, tenant_id, customer_id, alias, model, manufacturer, android_version, api_level,
+          firmware_build, abi, cpu_info, ram_mb, storage_total_mb, storage_free_mb, resolution,
+          local_ip, current_launcher, launcher_version, tv_app_package, tv_app_version,
+          online_status, vpn_status, direct_ok, last_seen_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?, ?, ?, ?)`,
+        [
+          deviceId,
+          tokenRow.tenant_id,
+          tokenRow.customer_id,
+          alias,
+          optionalString(hardware, 'model'),
+          optionalString(hardware, 'manufacturer'),
+          optionalString(hardware, 'android_version'),
+          optionalNumber(hardware, 'api_level'),
+          optionalString(hardware, 'firmware_build'),
+          optionalString(hardware, 'abi'),
+          optionalString(hardware, 'cpu_info'),
+          optionalNumber(hardware, 'ram_mb'),
+          optionalNumber(hardware, 'storage_total_mb'),
+          optionalNumber(hardware, 'storage_free_mb'),
+          optionalString(hardware, 'resolution'),
+          optionalString(hardware, 'local_ip'),
+          optionalString(hardware, 'current_launcher'),
+          optionalString(hardware, 'launcher_version') ?? '2.0.0',
+          tvApp?.package_name ?? null,
+          tvAppLatestVer?.version_name ?? null,
+          initialVpnStatus,
+          true,
+          now,
+          now,
+          now,
+        ],
+      );
+
+      // 1b. [A-04] Consome token atomicamente de forma condicional dentro da transação (anti-race em PG READ COMMITTED!)
+      // Executado logo após inserir o device (FK) e ANTES de consumir créditos ou emitir licença.
+      const consumed = await tx.execute(
+        `UPDATE enrollment_tokens
+         SET status = 'USED', used_by_device_id = ?
+         WHERE id = ? AND status = 'PENDING'`,
+        [deviceId, tokenRow.id],
+      );
+      if (consumed.changes !== 1) {
+        throw new ConflictError(
+          'Este token de provisionamento já foi utilizado ou revogado.',
+          'ENROLLMENT_TOKEN_USED',
+        );
+      }
+
+      // 2. Salva device_capabilities
+      await tx.execute(
+        `INSERT INTO device_capabilities (
+          id, device_id, tenant_id, has_vpn_service, supports_per_app_vpn, shared_uid_risk,
+          has_gms, is_device_owner, adb_wifi_supported, ethernet_available, firmware_notes, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          randomId(),
+          deviceId,
+          tokenRow.tenant_id,
+          hasVpnService,
+          supportsPerAppVpn,
+          sharedUidRisk,
+          optionalBoolean(capabilities, 'has_gms') ?? false,
+          optionalBoolean(capabilities, 'is_device_owner') ?? false,
+          optionalBoolean(capabilities, 'adb_wifi_supported') ?? true,
+          optionalBoolean(capabilities, 'ethernet_available') ?? false,
+          optionalString(capabilities, 'firmware_notes'),
+          now,
+        ],
+      );
+
+      // 3. Emite device_token assinado e persiste em device_credentials
+      const signedDeviceJwt = signJwt(
+        {
+          sub: deviceId,
+          typ: 'device',
+          role: 'device',
+          tenant_id: tokenRow.tenant_id,
+          device_id: deviceId,
+        },
+        app.config.jwtSecret,
+        DEVICE_TOKEN_TTL_SEC,
+      );
+
+      await tx.execute(
+        `INSERT INTO device_credentials (
+          id, device_id, tenant_id, public_key_ed25519, wg_public_key,
+          token_hash, token_jti, version, status, expires_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'ACTIVE', ?, ?)`,
+        [
+          randomId(),
+          deviceId,
+          tokenRow.tenant_id,
+          devicePublicKey,
+          wgPublicKey,
+          sha256Hex(signedDeviceJwt.token),
+          signedDeviceJwt.jti,
+          signedDeviceJwt.expiresAt,
+          now,
+        ],
+      );
+
+      // 4. Emite licença automática (no FIXED_PLAN e TRIAL ativo, licença mensal/trial não bloqueia por créditos avulsos!)
+      // [v3.1] Rejeita com 403 TRIAL_EXPIRED se o teste grátis do revendedor já terminou!
+      const tenantPlan = await assertTenantPlanActive(tx, tokenRow.tenant_id);
+      const creditsNeeded =
+        (tenantPlan.billing_mode === 'FIXED_PLAN' || tenantPlan.billing_mode === 'TRIAL') &&
+        (tokenRow.plan_type === 'MONTHLY' || tokenRow.plan_type === 'TRIAL')
+          ? 0
+          : computeCreditsForPlan(tokenRow.plan_type);
+      const resellerProfile = await tx.queryOne<{ default_offline_grace_hours: number }>(
+        'SELECT default_offline_grace_hours FROM reseller_profiles WHERE tenant_id = ?',
+        [tokenRow.tenant_id],
+      );
+      const licenseId = randomId();
+      if (creditsNeeded > 0) {
+        await applyAtomicCreditTransaction(
+          app,
+          {
+            tenantId: tokenRow.tenant_id,
+            actorUserId: tokenRow.created_by_user_id,
+            idempotencyKey: `enroll_lic:${tokenRow.id}`,
+            type: 'CONSUME_LICENSE',
+            delta: -creditsNeeded,
+            referenceType: 'license',
+            referenceId: licenseId,
+            notes: `Licença automática ${tokenRow.plan_type} criada no provisionamento do aparelho ${deviceId}`,
+          },
+          tx,
+        );
+      }
+
+      const licenseExpiresAt = computeLicenseExpiry(tokenRow.plan_type);
+      const offlineGraceHours = asNumber(resellerProfile?.default_offline_grace_hours, 72);
+      await tx.execute(
+        `INSERT INTO licenses (
+          id, tenant_id, device_id, customer_id, plan_type, status,
+          starts_at, expires_at, offline_grace_hours, credits_charged, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?)`,
+        [
+          licenseId,
+          tokenRow.tenant_id,
+          deviceId,
+          tokenRow.customer_id,
+          tokenRow.plan_type,
+          now,
+          licenseExpiresAt,
+          offlineGraceHours,
+          creditsNeeded,
+          now,
+          now,
+        ],
+      );
+
+      // 5. Vincula app comercial principal + política VPN assinada (se elegível e não protegido)
+      let vpnPolicy: Record<string, unknown> | null = null;
+      const assignedApps: Record<string, unknown>[] = [];
+      if (tvApp) {
+        const allowVpn = asBool(tvApp.default_vpn_eligible);
+        if (allowVpn) {
+          await enforceVpnPackageAllowed(app, tx, {
+            packageName: tvApp.package_name,
+            tenantId: tokenRow.tenant_id,
+            actorUserId: tokenRow.created_by_user_id,
+            deviceId,
+            ipAddress: ctx.ip,
+            contextAction: 'DEVICE_ENROLL_PRIMARY_TV',
+          });
+        }
+
+        await tx.execute(
+          `INSERT INTO license_entitlements (
+            id, license_id, tenant_id, application_id, is_primary_tv, vpn_authorized, status, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?)`,
+          [randomId(), licenseId, tokenRow.tenant_id, tvApp.id, true, allowVpn, now],
+        );
+
+        await tx.execute(
+          `INSERT INTO application_assignments (
+            id, tenant_id, device_id, application_id, application_version_id, role, status, assigned_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, 'PRIMARY_TV', 'ASSIGNED', ?, ?)`,
+          [randomId(), tokenRow.tenant_id, deviceId, tvApp.id, tvAppLatestVer?.id ?? null, now, now],
+        );
+
+        assignedApps.push({
+          application_id: tvApp.id,
+          name: tvApp.name,
+          package_name: tvApp.package_name,
+          version_name: tvAppLatestVer?.version_name ?? null,
+          role: 'PRIMARY_TV',
+          vpn_authorized: allowVpn,
+        });
+
+        if (allowVpn) {
+          vpnPolicy = await upsertSignedVpnPolicy(app, tx, {
+            tenantId: tokenRow.tenant_id,
+            deviceId,
+            applicationId: tvApp.id,
+            packageName: tvApp.package_name,
+            certSha256: tvAppLatestVer?.cert_sha256 ?? 'PENDING_APK_CERT',
+            actorUserId: tokenRow.created_by_user_id,
+            ipAddress: ctx.ip,
+          });
+        }
+      }
+
+      // 6. Emite alerta informativo de novo aparelho provisionado
+      await upsertGroupedAlert(tx, {
+        tenantId: tokenRow.tenant_id,
+        deviceId,
+        severity: 'INFO',
+        category: 'DEVICE_ENROLLED',
+        fingerprint: `device_enrolled:${deviceId}`,
+        title: 'Novo aparelho provisionado automaticamente',
+        message: `Aparelho '${alias}' (${optionalString(hardware, 'model') ?? 'Android TV'}) vinculado com sucesso.`,
+        webhookUrl: app.config.alertWebhookUrl,
+      });
+
+      const signingKeys = {
+        policy_hmac_secret: deriveDevicePolicyHmacSecret(app.config.policyHmacSecret, deviceId),
+        command_hmac_secret: deriveDeviceCommandHmacSecret(app.config.commandHmacSecret, deviceId),
+      };
+
+      return {
+        tenantId: tokenRow.tenant_id,
+        profileId: tokenRow.profile_id,
+        deviceId,
+        deviceToken: signedDeviceJwt.token,
+        signingKeys,
+        vpnPolicy,
+        assignedApps,
+        license: {
+          id: licenseId,
+          plan_type: tokenRow.plan_type,
+          status: 'ACTIVE',
+          starts_at: now,
+          expires_at: licenseExpiresAt,
+          offline_grace_hours: offlineGraceHours,
+        },
+      };
+    });
+
+    const launcherProfile = await resolveDeviceLauncherProfile(
+      app,
+      result.tenantId,
+      result.deviceId,
+      result.profileId,
+    );
+
+    sendJson(ctx.res, 201, {
+      device_id: result.deviceId,
+      tenant_id: result.tenantId,
+      device_token: result.deviceToken,
+      signing_keys: result.signingKeys,
+      launcher_profile: launcherProfile,
+      vpn_policy: result.vpnPolicy,
+      assigned_apps: result.assignedApps,
+      license: result.license,
+    });
+  });
+
+  // GET /api/v1/device/config
+  router.get('/api/v1/device/config', async (ctx) => {
+    const dev = await authenticateDevice(app, ctx);
+
+    const launcherProfile = await resolveDeviceLauncherProfile(app, dev.tenantId, dev.deviceId);
+    const vpnPolicyRow = await app.db.queryOne<VpnPolicyDbRow>(
+      `SELECT * FROM vpn_app_policies
+       WHERE tenant_id = ? AND device_id = ? AND enabled = ?
+       ORDER BY policy_version DESC LIMIT 1`,
+      [dev.tenantId, dev.deviceId, true],
+    );
+
+    const license = await app.db.queryOne<Record<string, unknown>>(
+      `SELECT * FROM licenses
+       WHERE tenant_id = ? AND device_id = ?
+       ORDER BY created_at DESC LIMIT 1`,
+      [dev.tenantId, dev.deviceId],
+    );
+
+    const eligibleServers = await listEligibleVpnServers(app.db);
+    const pendingUpdates = await app.db.query<Record<string, unknown>>(
+      `SELECT uj.id, uj.application_id, uj.target_version_id, uj.channel, uj.status,
+              a.name, a.package_name, av.version_code, av.version_name, av.file_sha256, av.cert_sha256, av.storage_path
+       FROM update_jobs uj
+       JOIN applications a ON a.id = uj.application_id
+       JOIN application_versions av ON av.id = uj.target_version_id
+       WHERE uj.tenant_id = ? AND uj.device_id = ? AND uj.status IN ('PENDING', 'DEFERRED')`,
+      [dev.tenantId, dev.deviceId],
+    );
+
+    const updatesWithSignedUrl = pendingUpdates.map((u) => {
+      const signed = app.storage.createSignedToken(
+        String(u.storage_path),
+        `${String(u.package_name)}-${String(u.version_name)}.apk`,
+        'application/vnd.android.package-archive',
+        1800,
+      );
+      return {
+        update_job_id: u.id,
+        application_id: u.application_id,
+        package_name: u.package_name,
+        version_code: u.version_code,
+        version_name: u.version_name,
+        file_sha256: u.file_sha256,
+        cert_sha256: u.cert_sha256,
+        direct_download_url: signed.url,
+        download_via_vpn: false,
+        expires_at: signed.expiresAt,
+      };
+    });
+
+    const protectedPackages = await app.db.query<{ package_name: string }>(
+      'SELECT package_name FROM protected_applications',
+    );
+
+    // Coleta o(s) app(s) comercial(is) autorizado(s) deste dispositivo para inclusão garantida na safe_whitelist_packages do Clean On-Device
+    const deviceRow = await app.db.queryOne<{
+      tv_app_package: string | null;
+      customer_id: string | null;
+      launcher_locked: unknown;
+      lock_message: string | null;
+      locked_at: string | Date | null;
+      direct_message_json: string | null;
+    }>(
+      `SELECT tv_app_package, customer_id, launcher_locked, lock_message, locked_at, direct_message_json
+       FROM devices WHERE id = ? AND tenant_id = ?`,
+      [dev.deviceId, dev.tenantId],
+    );
+    const assignedAppRows = await app.db.query<{ package_name: string }>(
+      `SELECT a.package_name
+       FROM application_assignments aa
+       JOIN applications a ON a.id = aa.application_id
+       WHERE aa.tenant_id = ? AND aa.device_id = ? AND aa.status IN ('ASSIGNED', 'INSTALLED')`,
+      [dev.tenantId, dev.deviceId],
+    );
+    const authorizedDeviceTvPackages: string[] = [];
+    if (deviceRow?.tv_app_package) authorizedDeviceTvPackages.push(deviceRow.tv_app_package);
+    if (vpnPolicyRow?.package_name) authorizedDeviceTvPackages.push(vpnPolicyRow.package_name);
+    for (const r of assignedAppRows) {
+      if (r.package_name) authorizedDeviceTvPackages.push(r.package_name);
+    }
+
+    const cleanerPolicy = buildDeviceCleanerPolicyPayload(app.policy, authorizedDeviceTvPackages);
+
+    // [v3.0] Carrega cliente, tenant PIX config e perfil White Label para montar
+    // customer_billing, pix_payment, carousel_slides, front_shortcuts, launcher_lock e direct_message
+    const tenantRow = await app.db.queryOne<{ name: string; pix_config_json: string | null }>(
+      'SELECT name, pix_config_json FROM tenants WHERE id = ?',
+      [dev.tenantId],
+    );
+    const resellerRow = await app.db.queryOne<{
+      brand_name: string;
+      support_whatsapp: string | null;
+    }>('SELECT brand_name, support_whatsapp FROM reseller_profiles WHERE tenant_id = ?', [
+      dev.tenantId,
+    ]);
+    const customerRow = deviceRow?.customer_id
+      ? await app.db.queryOne<{
+          id: string;
+          name: string;
+          billing_due_day: number | null;
+          next_due_date: string | Date | null;
+          monthly_price_brl: number | null;
+          show_due_date_on_tv: unknown;
+          pix_cent_code: number | null;
+        }>(
+          `SELECT id, name, billing_due_day, next_due_date, monthly_price_brl, show_due_date_on_tv, pix_cent_code
+           FROM customers WHERE id = ? AND tenant_id = ?`,
+          [deviceRow.customer_id, dev.tenantId],
+        )
+      : null;
+
+    const pixConfig = parseTenantPixConfig(tenantRow?.pix_config_json, {
+      brandName: resellerRow?.brand_name ?? tenantRow?.name,
+      whatsapp: resellerRow?.support_whatsapp,
+    });
+
+    const themeObj =
+      launcherProfile && typeof launcherProfile.theme === 'object' && launcherProfile.theme
+        ? (launcherProfile.theme as Record<string, unknown>)
+        : {};
+
+    const profileShowDue =
+      themeObj.show_due_date_on_tv !== undefined ? asBool(themeObj.show_due_date_on_tv) : true;
+    const customerShowDue =
+      customerRow && customerRow.show_due_date_on_tv !== undefined
+        ? asBool(customerRow.show_due_date_on_tv)
+        : true;
+    const dueInfo = customerRow
+      ? computeDueStatus(customerRow.next_due_date, customerRow.billing_due_day)
+      : { due_status: 'OK' as const, days_until_due: null, due_label: null, due_tone: 'OK' as const };
+
+    const customerBaseAmount = customerRow
+      ? asNumber(customerRow.monthly_price_brl, pixConfig.default_amount_brl)
+      : pixConfig.default_amount_brl;
+    const customerCentCode = customerRow
+      ? await ensureCustomerPixCentCode(app.db, dev.tenantId, customerRow.id, customerRow.pix_cent_code)
+      : null;
+    const effectivePixAmount = computeCustomerEffectivePixAmount(
+      customerBaseAmount,
+      customerCentCode,
+      pixConfig.use_unique_cents,
+    );
+
+    const customerBilling = {
+      show_due_date_on_tv: Boolean(customerRow && profileShowDue && customerShowDue && dueInfo.due_label),
+      billing_due_day: customerRow?.billing_due_day ?? null,
+      next_due_date: customerRow?.next_due_date ? toIsoStringSafe(customerRow.next_due_date) : null,
+      monthly_price_brl: customerBaseAmount,
+      pix_cent_code: customerCentCode,
+      effective_pix_amount_brl: effectivePixAmount,
+      due_label: dueInfo.due_label,
+      due_tone: dueInfo.due_tone,
+    };
+
+    const effectiveSupportWhatsapp =
+      (typeof themeObj.support_whatsapp === 'string' && themeObj.support_whatsapp.trim()) ||
+      pixConfig.support_whatsapp ||
+      resellerRow?.support_whatsapp ||
+      (typeof launcherProfile?.support_contact === 'string' ? launcherProfile.support_contact : '') ||
+      null;
+
+    const profileShowPix =
+      themeObj.show_pix_on_tv !== undefined ? asBool(themeObj.show_pix_on_tv) : pixConfig.show_pix_on_tv;
+    const effectivePixConfig = { ...pixConfig, show_pix_on_tv: pixConfig.show_pix_on_tv && profileShowPix };
+
+    const { slides: carouselSlides, pixBrCode } = resolveCarouselSlidesForDevice({
+      configuredSlides: themeObj.carousel_slides,
+      brandName:
+        (typeof launcherProfile?.display_brand === 'string' && launcherProfile.display_brand) ||
+        resellerRow?.brand_name ||
+        'NewLauncher',
+      bannerTitle: (launcherProfile?.banner_title as string | null) ?? null,
+      bannerSubtitle: (launcherProfile?.banner_subtitle as string | null) ?? null,
+      bannerImageUrl: (launcherProfile?.banner_image_url as string | null) ?? null,
+      supportWhatsapp: effectiveSupportWhatsapp,
+      pixConfig: effectivePixConfig,
+      customerAmountBrl: effectivePixAmount,
+      txid: customerRow ? `CLI${customerRow.id.replace(/-/g, '').slice(0, 18).toUpperCase()}` : 'NEWLAUNCHER',
+    });
+
+    const pixPayment = {
+      enabled: effectivePixConfig.enabled && Boolean(pixBrCode),
+      show_pix_on_tv: effectivePixConfig.enabled && effectivePixConfig.show_pix_on_tv && Boolean(pixBrCode),
+      pix_key: effectivePixConfig.pix_key || null,
+      merchant_name: effectivePixConfig.merchant_name,
+      amount_brl: effectivePixAmount,
+      brcode_payload: pixBrCode,
+    };
+
+    const frontShortcuts = resolveFrontShortcutsForDevice(themeObj.front_shortcuts);
+
+    const launcherLock = {
+      locked: asBool(deviceRow?.launcher_locked),
+      message:
+        deviceRow?.lock_message ||
+        (asBool(deviceRow?.launcher_locked)
+          ? 'Acesso temporariamente suspenso. Realize o pagamento ou fale com seu atendimento.'
+          : null),
+      support_whatsapp: effectiveSupportWhatsapp,
+      pix_brcode: pixBrCode,
+      pix_key: effectivePixConfig.pix_key || null,
+      amount_brl: effectivePixAmount,
+    };
+
+    const rawDirectMsg = parseJsonSafe<Record<string, unknown>>(deviceRow?.direct_message_json, {});
+    const directMessage =
+      typeof rawDirectMsg.id === 'string' && rawDirectMsg.id
+        ? {
+            id: rawDirectMsg.id,
+            title: String(rawDirectMsg.title ?? 'Aviso do Atendimento'),
+            body: String(rawDirectMsg.body ?? ''),
+            show_qr: asBool(rawDirectMsg.show_qr),
+            qr_mode: String(rawDirectMsg.qr_mode ?? 'WHATSAPP'),
+            sent_at: rawDirectMsg.sent_at ? toIsoStringSafe(rawDirectMsg.sent_at) : null,
+          }
+        : null;
+
+    const tenantPlanSummary = await getTenantPlanSummary(app.db, dev.tenantId);
+
+    sendJson(ctx.res, 200, {
+      device_id: dev.deviceId,
+      tenant_id: dev.tenantId,
+      launcher_profile: launcherProfile,
+      vpn_policy: vpnPolicyRow ? formatSignedVpnPolicyForApi(vpnPolicyRow) : null,
+      vpn_servers: eligibleServers.map((s) => ({
+        id: s.id,
+        name: s.name,
+        region: s.region,
+        city: s.city,
+        endpoint_host: s.endpoint_host,
+        wg_port: s.wg_port,
+        public_key: s.public_key,
+        latency_ms: s.latency_ms,
+        priority: s.priority,
+        health_status: s.health_status,
+      })),
+      protected_packages: protectedPackages.map((p) => p.package_name),
+      never_route_prefixes: app.policy.never_route_prefixes,
+      cleaner_policy: cleanerPolicy,
+      customer_billing: customerBilling,
+      pix_payment: pixPayment,
+      carousel_slides: carouselSlides,
+      front_shortcuts: frontShortcuts,
+      launcher_lock: launcherLock,
+      direct_message: directMessage,
+      tenant_trial: {
+        is_trial: tenantPlanSummary.is_trial,
+        trial_expired: tenantPlanSummary.trial_expired,
+        remaining_seconds: tenantPlanSummary.remaining_seconds,
+        plan_expires_at: tenantPlanSummary.plan_expires_at,
+      },
+      updates: updatesWithSignedUrl,
+      license,
+    });
+  });
+
+  // POST /api/v1/device/heartbeat
+  router.post('/api/v1/device/heartbeat', async (ctx) => {
+    const dev = await authenticateDevice(app, ctx);
+    const now = nowIso();
+
+    const state = optionalString(ctx.body, 'state') ?? 'DIRECT_OK';
+    const isPlaying = optionalBoolean(ctx.body, 'is_playing') ?? false;
+    const directOk = optionalBoolean(ctx.body, 'direct_ok') ?? true;
+    const vpnActive = optionalBoolean(ctx.body, 'vpn_active') ?? false;
+    const networkType = optionalString(ctx.body, 'network_type') ?? 'WIFI';
+    const wifiRssi = optionalNumber(ctx.body, 'wifi_rssi');
+    const vpnServerId = optionalString(ctx.body, 'vpn_server_id');
+    const ramFreeMb = optionalNumber(ctx.body, 'ram_free_mb');
+    const storageFreeMb = optionalNumber(ctx.body, 'storage_free_mb');
+    const rxBytes = Math.max(0, Math.floor(optionalNumber(ctx.body, 'rx_bytes') ?? 0));
+    const txBytes = Math.max(0, Math.floor(optionalNumber(ctx.body, 'tx_bytes') ?? 0));
+    const tvAppVersion = optionalString(ctx.body, 'tv_app_version');
+    const launcherVersion = optionalString(ctx.body, 'launcher_version');
+
+    await app.db.execute(
+      `INSERT INTO device_heartbeats (
+        id, device_id, tenant_id, state, is_playing, network_type, wifi_rssi,
+        vpn_active, vpn_server_id, ram_free_mb, storage_free_mb, rx_bytes, tx_bytes, reported_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        randomId(),
+        dev.deviceId,
+        dev.tenantId,
+        state,
+        isPlaying,
+        networkType,
+        wifiRssi,
+        vpnActive,
+        vpnServerId,
+        ramFreeMb,
+        storageFreeMb,
+        rxBytes,
+        txBytes,
+        now,
+      ],
+    );
+
+    const lic = await app.db.queryOne<{ status: string }>(
+      'SELECT status FROM licenses WHERE tenant_id = ? AND device_id = ? ORDER BY created_at DESC LIMIT 1',
+      [dev.tenantId, dev.deviceId],
+    );
+    const onlineStatus =
+      lic?.status === 'SUSPENDED' || lic?.status === 'REVOKED'
+        ? 'BLOCKED'
+        : isPlaying
+          ? 'PLAYING'
+          : 'ONLINE';
+    const vpnStatus = vpnActive ? 'ACTIVE' : state === 'VPN_FAILED' ? 'FAILED' : 'OFF';
+
+    await app.db.execute(
+      `UPDATE devices
+       SET online_status = ?, vpn_status = ?, direct_ok = ?,
+           storage_free_mb = COALESCE(?, storage_free_mb),
+           tv_app_version = COALESCE(?, tv_app_version),
+           launcher_version = COALESCE(?, launcher_version),
+           last_seen_at = ?, updated_at = ?
+       WHERE id = ? AND tenant_id = ?`,
+      [
+        onlineStatus,
+        vpnStatus,
+        directOk,
+        storageFreeMb,
+        tvAppVersion,
+        launcherVersion,
+        now,
+        now,
+        dev.deviceId,
+        dev.tenantId,
+      ],
+    );
+
+    // Atualiza métricas de sessão direta (economia estimada explícita quando isPlaying && directOk && !vpnActive!)
+    if (isPlaying && directOk && !vpnActive) {
+      const periodBucket = now.slice(0, 10);
+      const estimatedChunkBytes = 15 * 1024 * 1024; // estimativa conservadora por intervalo de playback direto
+      const existingMetric = await app.db.queryOne<{ id: string }>(
+        `SELECT id FROM traffic_metrics
+         WHERE tenant_id = ? AND device_id = ? AND period_bucket = ? AND vpn_server_id IS NULL`,
+        [dev.tenantId, dev.deviceId, periodBucket],
+      );
+      if (existingMetric) {
+        await app.db.execute(
+          `UPDATE traffic_metrics
+           SET direct_sessions_count = direct_sessions_count + 1,
+               estimated_saved_bytes = estimated_saved_bytes + ?,
+               is_estimate_saved = ?,
+               updated_at = ?
+           WHERE id = ?`,
+          [estimatedChunkBytes, true, now, existingMetric.id],
+        );
+      } else {
+        await app.db.execute(
+          `INSERT INTO traffic_metrics (
+            id, tenant_id, vpn_server_id, device_id, period_bucket,
+            measured_vpn_rx_bytes, measured_vpn_tx_bytes, direct_sessions_count,
+            vpn_sessions_count, estimated_saved_bytes, is_estimate_saved, updated_at
+          ) VALUES (?, ?, NULL, ?, ?, 0, 0, 1, 0, ?, ?, ?)`,
+          [randomId(), dev.tenantId, dev.deviceId, periodBucket, estimatedChunkBytes, true, now],
+        );
+      }
+    }
+
+    // Expira comandos vencidos e entrega comandos PENDING válidos assinados
+    await app.db.execute(
+      `UPDATE remote_commands SET status = 'EXPIRED'
+       WHERE tenant_id = ? AND device_id = ? AND status IN ('PENDING', 'DELIVERED') AND expires_at <= ?`,
+      [dev.tenantId, dev.deviceId, now],
+    );
+
+    const pendingCommands = await app.db.query<{
+      id: string;
+      tenant_id: string;
+      device_id: string;
+      command_type: string;
+      payload_json: string;
+      nonce: string;
+      signature: string;
+      expires_at: string;
+      created_at: string;
+    }>(
+      `SELECT id, tenant_id, device_id, command_type, payload_json, nonce, signature, expires_at, created_at
+       FROM remote_commands
+       WHERE tenant_id = ? AND device_id = ? AND status = 'PENDING' AND expires_at > ?
+       ORDER BY created_at ASC LIMIT 20`,
+      [dev.tenantId, dev.deviceId, now],
+    );
+
+    for (const cmd of pendingCommands) {
+      await app.db.execute(`UPDATE remote_commands SET status = 'DELIVERED' WHERE id = ?`, [cmd.id]);
+    }
+
+    sendJson(ctx.res, 200, {
+      ack: true,
+      tenant_id: dev.tenantId,
+      server_time: now,
+      online_status: onlineStatus,
+      license_status: lic?.status ?? 'UNKNOWN',
+      pending_commands: pendingCommands.map((c) => ({
+        id: c.id,
+        tenant_id: c.tenant_id,
+        device_id: c.device_id,
+        command_type: c.command_type,
+        payload_json: c.payload_json,
+        payload: parseJsonSafe<Record<string, unknown>>(c.payload_json, {}),
+        nonce: c.nonce,
+        signature: c.signature,
+        expires_at: toIsoStringSafe(c.expires_at),
+        created_at: toIsoStringSafe(c.created_at),
+      })),
+    });
+  });
+
+  // POST /api/v1/device/vpn/session/start
+  router.post('/api/v1/device/vpn/session/start', async (ctx) => {
+    const dev = await authenticateDevice(app, ctx);
+    const triggerReason = optionalString(ctx.body, 'trigger_reason') ?? 'ROUTE_FAILURE_SUSPECTED';
+    const requestedPackage = optionalString(ctx.body, 'package_name');
+    const preferredServerId = optionalString(ctx.body, 'preferred_server_id');
+    const now = nowIso();
+
+    // 0. [v3.1] Nega início de nova sessão VPN se o Teste Grátis 2h do revendedor expirou (YouTube/Netflix continuam diretos!)
+    await assertTenantPlanActive(app.db, dev.tenantId);
+
+    // 1. Valida licença ativa e não expirada
+    const license = await app.db.queryOne<{
+      id: string;
+      status: string;
+      expires_at: string | null;
+    }>(
+      `SELECT id, status, expires_at FROM licenses
+       WHERE tenant_id = ? AND device_id = ?
+       ORDER BY created_at DESC LIMIT 1`,
+      [dev.tenantId, dev.deviceId],
+    );
+    if (
+      !license ||
+      license.status !== 'ACTIVE' ||
+      (license.expires_at && new Date(license.expires_at).getTime() <= Date.now())
+    ) {
+      throw new ForbiddenError(
+        'Licença inativa, suspensa ou expirada. Sessão VPN não autorizada.',
+        'LICENSE_INVALID_FOR_VPN',
+      );
+    }
+
+    // 2. Valida política VPN ativa e assinatura íntegra (payload canônico 100% compatível com PolicySignatureVerifier.kt)
+    const policy = await app.db.queryOne<VpnPolicyDbRow>(
+      `SELECT * FROM vpn_app_policies
+       WHERE tenant_id = ? AND device_id = ? AND enabled = ?
+       ORDER BY policy_version DESC LIMIT 1`,
+      [dev.tenantId, dev.deviceId, true],
+    );
+
+    if (!policy) {
+      throw new ForbiddenError(
+        'Nenhuma política VPN ativa autorizada para este dispositivo.',
+        'VPN_POLICY_MISSING',
+      );
+    }
+    if (new Date(policy.valid_until).getTime() <= Date.now()) {
+      throw new ForbiddenError('Política VPN do dispositivo expirada.', 'VPN_POLICY_EXPIRED');
+    }
+
+    const canonicalPolicy = buildCanonicalInputFromPolicyRow(policy);
+    const expectedDerivedSig = signVpnPolicy(
+      canonicalPolicy,
+      deriveDevicePolicyHmacSecret(app.config.policyHmacSecret, dev.deviceId),
+    );
+    const expectedLegacySig = signVpnPolicy(canonicalPolicy, app.config.policyHmacSecret);
+    const policySignatureValid =
+      timingSafeEqualHex(policy.policy_signature, expectedDerivedSig) ||
+      timingSafeEqualHex(policy.policy_signature, expectedLegacySig);
+    if (!policySignatureValid) {
+      await recordSecurityEvent(app.db, {
+        tenantId: dev.tenantId,
+        deviceId: dev.deviceId,
+        eventType: 'VPN_POLICY_SIGNATURE_TAMPERED',
+        severity: 'CRITICAL',
+        ipAddress: ctx.ip,
+        details: { policy_id: policy.id },
+      });
+      throw new ForbiddenError('Assinatura da política VPN inválida.', 'VPN_POLICY_SIGNATURE_INVALID');
+    }
+
+    // 3. Revalida pacote contra lista imutável de apps protegidos (defesa em profundidade!)
+    const pkgToValidate = requestedPackage ?? policy.package_name;
+    await enforceVpnPackageAllowed(app, app.db, {
+      packageName: pkgToValidate,
+      tenantId: dev.tenantId,
+      actorUserId: null,
+      deviceId: dev.deviceId,
+      ipAddress: ctx.ip,
+      contextAction: 'VPN_SESSION_START',
+    });
+
+    if (requestedPackage && requestedPackage.toLowerCase() !== policy.package_name.toLowerCase()) {
+      throw new ForbiddenError(
+        `O pacote '${requestedPackage}' não corresponde ao aplicativo autorizado pela política VPN ('${policy.package_name}').`,
+        'VPN_PACKAGE_MISMATCH',
+      );
+    }
+
+    // 4. Seleciona servidor VPN saudável (pula OVERLOADED/OFFLINE/lotados e faz failover automático!)
+    const eligibleServers = await listEligibleVpnServers(app.db);
+    if (eligibleServers.length === 0) {
+      await upsertGroupedAlert(app.db, {
+        tenantId: null,
+        deviceId: dev.deviceId,
+        severity: 'CRITICAL',
+        category: 'INFRA_VPN_CAPACITY',
+        fingerprint: 'no_eligible_vpn_servers',
+        title: 'Nenhuma VPS VPN saudável disponível para failover',
+        message: 'Todas as VPS VPN estão sobrecarregadas, lotadas ou offline.',
+        webhookUrl: app.config.alertWebhookUrl,
+      });
+      throw new UnprocessableError(
+        'Nenhum servidor VPN saudável disponível no momento.',
+        'NO_HEALTHY_VPN_SERVER',
+      );
+    }
+
+    const chosenServer =
+      (preferredServerId ? eligibleServers.find((s) => s.id === preferredServerId) : undefined) ??
+      eligibleServers[0]!;
+
+    const sessionData = await app.db.transaction(async (tx) => {
+      const peer = await allocateOrReuseVpnPeer(tx, {
+        deviceId: dev.deviceId,
+        tenantId: dev.tenantId,
+        server: chosenServer,
+        clientPublicKey: dev.wgPublicKey,
+      });
+
+      const sessionId = randomId();
+      await tx.execute(
+        `INSERT INTO vpn_sessions (
+          id, device_id, tenant_id, vpn_server_id, vpn_peer_id, trigger_reason,
+          started_at, ended_at, end_reason, rx_bytes, tx_bytes, recovery_confirmed, unnecessary_activation_flag
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, 0, ?, ?)`,
+        [sessionId, dev.deviceId, dev.tenantId, chosenServer.id, peer.id, triggerReason, now, false, false],
+      );
+
+      await tx.execute(
+        'UPDATE vpn_servers SET active_devices_count = active_devices_count + 1 WHERE id = ?',
+        [chosenServer.id],
+      );
+      await tx.execute(
+        `UPDATE devices SET vpn_status = 'ACTIVE', updated_at = ? WHERE id = ? AND tenant_id = ?`,
+        [now, dev.deviceId, dev.tenantId],
+      );
+
+      return { sessionId, peer };
+    });
+
+    sendJson(ctx.res, 201, {
+      session_id: sessionData.sessionId,
+      authorized_package: policy.package_name,
+      policy_signature: policy.policy_signature,
+      server: {
+        id: chosenServer.id,
+        name: chosenServer.name,
+        region: chosenServer.region,
+        city: chosenServer.city,
+        endpoint: chosenServer.endpoint_host,
+        port: chosenServer.wg_port,
+        public_key: chosenServer.public_key,
+      },
+      peer: {
+        id: sessionData.peer.id,
+        address_v4: sessionData.peer.assigned_ip_v4,
+        address_v6: sessionData.peer.assigned_ip_v6,
+        dns_v4: '1.1.1.1',
+        dns_v6: '2606:4700:4700::1111',
+        mtu: 1280,
+      },
+    });
+  });
+
+  // POST /api/v1/device/vpn/session/end
+  router.post('/api/v1/device/vpn/session/end', async (ctx) => {
+    const dev = await authenticateDevice(app, ctx);
+    const sessionId = requireString(ctx.body, 'session_id', 'session_id');
+    const endReason = optionalString(ctx.body, 'end_reason') ?? 'DIRECT_RECOVERED';
+    const rxBytes = Math.max(0, Math.floor(optionalNumber(ctx.body, 'rx_bytes') ?? 0));
+    const txBytes = Math.max(0, Math.floor(optionalNumber(ctx.body, 'tx_bytes') ?? 0));
+    const recoveryConfirmed = optionalBoolean(ctx.body, 'recovery_confirmed') ?? false;
+    const unnecessaryFlag = optionalBoolean(ctx.body, 'unnecessary_activation_flag') ?? false;
+
+    const session = await app.db.queryOne<{
+      id: string;
+      vpn_server_id: string;
+      ended_at: string | null;
+    }>(
+      'SELECT id, vpn_server_id, ended_at FROM vpn_sessions WHERE id = ? AND device_id = ? AND tenant_id = ?',
+      [sessionId, dev.deviceId, dev.tenantId],
+    );
+    if (!session) {
+      throw new NotFoundError('Sessão VPN não encontrada para este dispositivo.');
+    }
+
+    const now = nowIso();
+    if (!session.ended_at) {
+      await app.db.transaction(async (tx) => {
+        await tx.execute(
+          `UPDATE vpn_sessions
+           SET ended_at = ?, end_reason = ?, rx_bytes = ?, tx_bytes = ?,
+               recovery_confirmed = ?, unnecessary_activation_flag = ?
+           WHERE id = ?`,
+          [now, endReason, rxBytes, txBytes, recoveryConfirmed, unnecessaryFlag, session.id],
+        );
+
+        await tx.execute(
+          `UPDATE vpn_servers
+           SET active_devices_count = CASE WHEN active_devices_count > 0 THEN active_devices_count - 1 ELSE 0 END
+           WHERE id = ?`,
+          [session.vpn_server_id],
+        );
+
+        await tx.execute(
+          `UPDATE devices SET vpn_status = 'OFF', direct_ok = ?, updated_at = ? WHERE id = ? AND tenant_id = ?`,
+          [recoveryConfirmed, now, dev.deviceId, dev.tenantId],
+        );
+
+        const periodBucket = now.slice(0, 10);
+        const existingMetric = await tx.queryOne<{ id: string }>(
+          `SELECT id FROM traffic_metrics
+           WHERE tenant_id = ? AND vpn_server_id = ? AND device_id = ? AND period_bucket = ?`,
+          [dev.tenantId, session.vpn_server_id, dev.deviceId, periodBucket],
+        );
+        if (existingMetric) {
+          await tx.execute(
+            `UPDATE traffic_metrics
+             SET measured_vpn_rx_bytes = measured_vpn_rx_bytes + ?,
+                 measured_vpn_tx_bytes = measured_vpn_tx_bytes + ?,
+                 vpn_sessions_count = vpn_sessions_count + 1,
+                 updated_at = ?
+             WHERE id = ?`,
+            [rxBytes, txBytes, now, existingMetric.id],
+          );
+        } else {
+          await tx.execute(
+            `INSERT INTO traffic_metrics (
+              id, tenant_id, vpn_server_id, device_id, period_bucket,
+              measured_vpn_rx_bytes, measured_vpn_tx_bytes, direct_sessions_count,
+              vpn_sessions_count, estimated_saved_bytes, is_estimate_saved, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, 0, ?, ?)`,
+            [
+              randomId(),
+              dev.tenantId,
+              session.vpn_server_id,
+              dev.deviceId,
+              periodBucket,
+              rxBytes,
+              txBytes,
+              true,
+              now,
+            ],
+          );
+        }
+      });
+    }
+
+    sendJson(ctx.res, 200, {
+      session_id: session.id,
+      ended_at: session.ended_at ?? now,
+      end_reason: endReason,
+      measured_rx_bytes: rxBytes,
+      measured_tx_bytes: txBytes,
+      recovery_confirmed: recoveryConfirmed,
+    });
+  });
+
+  // POST /api/v1/device/connectivity-events
+  router.post('/api/v1/device/connectivity-events', async (ctx) => {
+    const dev = await authenticateDevice(app, ctx);
+    const previousState = requireString(ctx.body, 'previous_state', 'previous_state');
+    const newState = requireString(ctx.body, 'new_state', 'new_state');
+    const reasonCode = requireString(ctx.body, 'reason_code', 'reason_code');
+    const directOk = optionalBoolean(ctx.body, 'direct_ok') ?? true;
+    const vpnActive = optionalBoolean(ctx.body, 'vpn_active') ?? false;
+    const now = nowIso();
+
+    const eventId = randomId();
+    await app.db.execute(
+      `INSERT INTO connectivity_events (
+        id, device_id, tenant_id, previous_state, new_state, reason_code,
+        direct_ok, vpn_active, details_json, occurred_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        eventId,
+        dev.deviceId,
+        dev.tenantId,
+        previousState,
+        newState,
+        reasonCode,
+        directOk,
+        vpnActive,
+        JSON.stringify(ctx.body.details ?? {}),
+        now,
+      ],
+    );
+
+    if (ctx.body.diagnostic && typeof ctx.body.diagnostic === 'object') {
+      const diag = ctx.body.diagnostic as Record<string, unknown>;
+      await app.db.execute(
+        `INSERT INTO network_diagnostics (
+          id, device_id, tenant_id, network_type, dns_ok, internet_ok, tv_endpoint_ok,
+          direct_latency_ms, vpn_latency_ms, diagnosis_code, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          randomId(),
+          dev.deviceId,
+          dev.tenantId,
+          optionalString(diag, 'network_type') ?? 'WIFI',
+          optionalBoolean(diag, 'dns_ok') ?? false,
+          optionalBoolean(diag, 'internet_ok') ?? false,
+          optionalBoolean(diag, 'tv_endpoint_ok') ?? false,
+          optionalNumber(diag, 'direct_latency_ms'),
+          optionalNumber(diag, 'vpn_latency_ms'),
+          optionalString(diag, 'diagnosis_code') ?? reasonCode,
+          now,
+        ],
+      );
+    }
+
+    sendJson(ctx.res, 201, { id: eventId, previous_state: previousState, new_state: newState, occurred_at: now });
+  });
+
+  // POST /api/v1/device/commands/:id/ack (anti-replay + expiração + verificação HMAC)
+  router.post('/api/v1/device/commands/:id/ack', async (ctx) => {
+    const dev = await authenticateDevice(app, ctx);
+    const commandId = ctx.params.id!;
+    const providedNonce = requireString(ctx.body, 'nonce', 'nonce');
+    const providedSignature = optionalString(ctx.body, 'signature');
+    const ackStatus = (optionalString(ctx.body, 'status') ?? 'EXECUTED').toUpperCase();
+
+    if (!['EXECUTED', 'REJECTED', 'FAILED'].includes(ackStatus)) {
+      throw new BadRequestError('status do ack deve ser EXECUTED, REJECTED ou FAILED.');
+    }
+
+    const cmd = await app.db.queryOne<{
+      id: string;
+      tenant_id: string;
+      device_id: string;
+      command_type: string;
+      payload_json: string;
+      nonce: string;
+      signature: string;
+      status: string;
+      expires_at: string | Date;
+    }>(
+      'SELECT * FROM remote_commands WHERE id = ? AND device_id = ? AND tenant_id = ?',
+      [commandId, dev.deviceId, dev.tenantId],
+    );
+
+    if (!cmd) {
+      throw new NotFoundError('Comando remoto não encontrado para este dispositivo.');
+    }
+
+    // Anti-replay: comando já finalizado não pode ser confirmado novamente!
+    if (['EXECUTED', 'REJECTED', 'FAILED', 'EXPIRED'].includes(cmd.status)) {
+      await recordSecurityEvent(app.db, {
+        tenantId: dev.tenantId,
+        deviceId: dev.deviceId,
+        eventType: 'REMOTE_COMMAND_REPLAY_DETECTED',
+        severity: 'CRITICAL',
+        ipAddress: ctx.ip,
+        details: { command_id: cmd.id, current_status: cmd.status, nonce: providedNonce },
+      });
+      throw new ConflictError(
+        'Comando remoto já processado ou expirado (proteção anti-replay ativada).',
+        'COMMAND_REPLAY_REJECTED',
+      );
+    }
+
+    if (cmd.nonce !== providedNonce) {
+      await recordSecurityEvent(app.db, {
+        tenantId: dev.tenantId,
+        deviceId: dev.deviceId,
+        eventType: 'REMOTE_COMMAND_INVALID_NONCE',
+        severity: 'CRITICAL',
+        ipAddress: ctx.ip,
+        details: { command_id: cmd.id },
+      });
+      throw new ForbiddenError('Nonce do comando remoto não corresponde.', 'INVALID_COMMAND_NONCE');
+    }
+
+    const cmdExpiresIso = toIsoStringSafe(cmd.expires_at);
+    const cmdSignInput = {
+      id: cmd.id,
+      tenant_id: cmd.tenant_id,
+      device_id: cmd.device_id,
+      command_type: cmd.command_type,
+      payload_json: cmd.payload_json,
+      nonce: cmd.nonce,
+      expires_at: cmdExpiresIso,
+    };
+    const expectedDerivedSig = signRemoteCommand(
+      cmdSignInput,
+      deriveDeviceCommandHmacSecret(app.config.commandHmacSecret, dev.deviceId),
+    );
+    const expectedLegacySig = signRemoteCommand(cmdSignInput, app.config.commandHmacSecret);
+    const matchedExpectedSig = timingSafeEqualHex(cmd.signature, expectedDerivedSig)
+      ? expectedDerivedSig
+      : timingSafeEqualHex(cmd.signature, expectedLegacySig)
+        ? expectedLegacySig
+        : null;
+    if (
+      !matchedExpectedSig ||
+      (providedSignature && !timingSafeEqualHex(providedSignature, matchedExpectedSig))
+    ) {
+      await recordSecurityEvent(app.db, {
+        tenantId: dev.tenantId,
+        deviceId: dev.deviceId,
+        eventType: 'REMOTE_COMMAND_INVALID_SIGNATURE',
+        severity: 'CRITICAL',
+        ipAddress: ctx.ip,
+        details: { command_id: cmd.id },
+      });
+      throw new ForbiddenError('Assinatura criptográfica do comando inválida.', 'INVALID_COMMAND_SIGNATURE');
+    }
+
+    // Valida expiração
+    const now = nowIso();
+    if (toEpochMsSafe(cmdExpiresIso, 0) <= Date.now()) {
+      await app.db.execute(`UPDATE remote_commands SET status = 'EXPIRED' WHERE id = ?`, [cmd.id]);
+      throw new UnprocessableError(
+        'Comando remoto expirado. Não é permitido executar após expires_at.',
+        'COMMAND_EXPIRED',
+      );
+    }
+
+    await app.db.execute(
+      `UPDATE remote_commands SET status = ?, result_json = ?, executed_at = ? WHERE id = ?`,
+      [ackStatus, JSON.stringify(ctx.body.result ?? {}), now, cmd.id],
+    );
+
+    sendJson(ctx.res, 200, {
+      id: cmd.id,
+      status: ackStatus,
+      executed_at: now,
+    });
+  });
+}

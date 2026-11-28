@@ -1,0 +1,1033 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  BellRing,
+  CheckCircle2,
+  ChevronDown,
+  Copy,
+  FlaskConical,
+  Link2,
+  QrCode,
+  RefreshCw,
+  Save,
+  Smartphone,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
+import { apiClient, ApiClientError } from '../../api/client';
+import { QrCodeSvg } from '../../components/QrCodeSvg';
+import {
+  EmptyState,
+  ErrorBanner,
+  KpiCard,
+  LoadingBlock,
+  PageHeader,
+  StatusBadge,
+  getHealthTone,
+} from '../../components/ui';
+import type {
+  CustomerItem,
+  PixConfig,
+  PixKeyType,
+  PixNotificationTestResponse,
+  PixPaymentItem,
+  PixPaymentsResponse,
+} from '../../types/api';
+import { formatDateTime } from '../../utils/format';
+
+const MACRODROID_JSON_BODY = '{"notification_text": "{not_title} {not_text}"}';
+
+function formatBRL(val: number): string {
+  return Number(val || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+function formatAmountPtBr(val: number): string {
+  return Number(val || 0).toLocaleString('pt-BR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function renderSourceBadge(source: PixPaymentItem['source']) {
+  if (source === 'WEBHOOK') {
+    return (
+      <StatusBadge tone="primary">
+        <Zap size={11} aria-hidden="true" /> Automático (Banco)
+      </StatusBadge>
+    );
+  }
+  if (source === 'MANUAL_CONFIRM') {
+    return <StatusBadge tone="success">Manual</StatusBadge>;
+  }
+  return <StatusBadge tone="neutral">Chave Direta</StatusBadge>;
+}
+
+function buildWebhookLinkWithToken(cfg: PixConfig | null): string {
+  if (!cfg) return '';
+  if (cfg.webhook_url_with_token && cfg.webhook_url_with_token.trim()) {
+    return cfg.webhook_url_with_token.trim();
+  }
+  if (cfg.webhook_url && cfg.webhook_token) {
+    const sep = cfg.webhook_url.includes('?') ? '&' : '?';
+    return `${cfg.webhook_url}${sep}token=${encodeURIComponent(cfg.webhook_token)}`;
+  }
+  return cfg.webhook_url || '';
+}
+
+export const PartnerPixPage: React.FC = () => {
+  const [config, setConfig] = useState<PixConfig | null>(null);
+  const [paymentsData, setPaymentsData] = useState<PixPaymentsResponse | null>(null);
+  const [customers, setCustomers] = useState<CustomerItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [liveArrivalNotice, setLiveArrivalNotice] = useState<string | null>(null);
+
+  // Campos semi-preenchidos e opcionais
+  const [enabled, setEnabled] = useState(true);
+  const [supportWhatsapp, setSupportWhatsapp] = useState('');
+  const [pixKeyType, setPixKeyType] = useState<PixKeyType>('PHONE');
+  const [pixKey, setPixKey] = useState('');
+  const [merchantName, setMerchantName] = useState('');
+  const [merchantCity, setMerchantCity] = useState('SAO PAULO');
+  const [defaultAmountBrl, setDefaultAmountBrl] = useState('35.00');
+  const [showPixOnTv, setShowPixOnTv] = useState(true);
+  const [useUniqueCents, setUseUniqueCents] = useState(true);
+  const [autoUnlockOnPayment, setAutoUnlockOnPayment] = useState(true);
+
+  // Guia 100% Grátis (Android MacroDroid / iPhone Atalhos) + Simulador ao Vivo
+  const [autoTab, setAutoTab] = useState<'android' | 'iphone'>('android');
+  const [simText, setSimText] = useState('Você recebeu um Pix de R$ 35,01 de João Silva');
+  const [simDirty, setSimDirty] = useState(false);
+  const [simBusy, setSimBusy] = useState<'dry' | 'real' | null>(null);
+  const [simResult, setSimResult] = useState<PixNotificationTestResponse | null>(null);
+
+  // Revisão 1-clique de PIX recebidos sem cliente vinculado (needs_review)
+  const [reviewCustomerMap, setReviewCustomerMap] = useState<Record<string, string>>({});
+
+  // Gerar cobrança rápida
+  const [chargeCustomerId, setChargeCustomerId] = useState('');
+  const [chargeAmount, setChargeAmount] = useState('35.00');
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const prevCountsRef = useRef<{ paid: number; pending: number } | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [cfg, pay, custs] = await Promise.all([
+        apiClient.getPartnerPixConfig(),
+        apiClient.getPartnerPayments(),
+        apiClient.getPartnerCustomers().catch(() => []),
+      ]);
+      setConfig(cfg);
+      setPaymentsData(pay);
+      setCustomers(custs);
+      prevCountsRef.current = {
+        paid: pay.summary.paid_count,
+        pending: pay.summary.pending_count,
+      };
+
+      setEnabled(cfg.enabled);
+      setSupportWhatsapp(cfg.support_whatsapp || '');
+      setPixKeyType(cfg.pix_key_type || 'PHONE');
+      setPixKey(cfg.pix_key || '');
+      setMerchantName(cfg.merchant_name || '');
+      setMerchantCity(cfg.merchant_city || 'SAO PAULO');
+      setDefaultAmountBrl(Number(cfg.default_amount_brl || 35).toFixed(2));
+      setShowPixOnTv(cfg.show_pix_on_tv !== false);
+      setUseUniqueCents(cfg.use_unique_cents !== false);
+      setAutoUnlockOnPayment(cfg.auto_unlock_on_payment !== false);
+
+      if (custs.length > 0) {
+        setChargeCustomerId((prev) => prev || custs[0].id);
+        if (!simDirty) {
+          const first = custs[0];
+          const amt =
+            typeof first.effective_pix_amount_brl === 'number'
+              ? first.effective_pix_amount_brl
+              : Number(first.monthly_price_brl ?? 35.01);
+          setSimText(`Você recebeu um Pix de R$ ${formatAmountPtBr(amt)} de ${first.name}`);
+        }
+      }
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao carregar configuração PIX.');
+    } finally {
+      setLoading(false);
+    }
+  }, [simDirty]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Auto-atualização silenciosa a cada 20s para avisar automaticamente quando cair um PIX novo
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      apiClient
+        .getPartnerPayments()
+        .then((nextPay) => {
+          const prev = prevCountsRef.current;
+          if (
+            prev &&
+            (nextPay.summary.paid_count > prev.paid ||
+              nextPay.summary.pending_count > prev.pending)
+          ) {
+            const newPaid = Math.max(0, nextPay.summary.paid_count - prev.paid);
+            const newPending = Math.max(0, nextPay.summary.pending_count - prev.pending);
+            setLiveArrivalNotice(
+              newPaid > 0
+                ? `Novo PIX confirmado automaticamente (+${newPaid})! A TV do cliente foi liberada e a lista foi atualizada.`
+                : `Novo PIX recebido do banco (+${newPending}) aguardando vínculo rápido abaixo!`,
+            );
+          }
+          prevCountsRef.current = {
+            paid: nextPay.summary.paid_count,
+            pending: nextPay.summary.pending_count,
+          };
+          setPaymentsData(nextPay);
+        })
+        .catch(() => {
+          // polling silencioso nunca interrompe o operador
+        });
+    }, 20_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const handleSaveConfig = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const updated = await apiClient.updatePartnerPixConfig({
+        enabled,
+        support_whatsapp: supportWhatsapp.trim(),
+        pix_key_type: pixKeyType,
+        pix_key: pixKey.trim(),
+        merchant_name: merchantName.trim(),
+        merchant_city: merchantCity.trim() || 'SAO PAULO',
+        default_amount_brl: Number(defaultAmountBrl.replace(',', '.')) || 35,
+        show_pix_on_tv: showPixOnTv,
+        use_unique_cents: useUniqueCents,
+        auto_unlock_on_payment: autoUnlockOnPayment,
+      });
+      setConfig(updated);
+      setFeedback('Configuração PIX salva! QR Code EMV e identificação automática atualizados.');
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao salvar configuração PIX.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleGenerateCharge = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!chargeCustomerId) return;
+    setBusyId('charge');
+    setError(null);
+    try {
+      await apiClient.createPartnerCustomerPixCharge(chargeCustomerId, {
+        amount_brl: Number(chargeAmount.replace(',', '.')) || 35,
+      });
+      setFeedback('Cobrança PIX gerada e registrada na lista abaixo!');
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao gerar cobrança PIX.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleConfirmPayment = async (paymentId: string, customerId?: string) => {
+    setBusyId(paymentId);
+    setError(null);
+    try {
+      await apiClient.confirmPartnerPayment(
+        paymentId,
+        customerId ? { customer_id: customerId } : undefined,
+      );
+      setFeedback(
+        customerId
+          ? 'PIX vinculado ao cliente e confirmado! Vencimento avançado em +1 mês e TV destravada automaticamente.'
+          : 'Pagamento confirmado! Vencimento avançado em +1 mês e TV destravada automaticamente.',
+      );
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao confirmar pagamento.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSimulateNotification = async (dryRun: boolean) => {
+    if (!simText.trim()) return;
+    setSimBusy(dryRun ? 'dry' : 'real');
+    setError(null);
+    setSimResult(null);
+    try {
+      const res = await apiClient.testPartnerPixNotification({
+        notification_text: simText.trim(),
+        dry_run: dryRun,
+      });
+      setSimResult(res);
+      if (!dryRun && res.applied) {
+        setFeedback(
+          res.matched_customer
+            ? `Baixa real aplicada para "${res.matched_customer.name}" (+1 mês${res.unlocked_devices_count ? ` • ${res.unlocked_devices_count} TV(s) destravada(s)` : ''})!`
+            : 'Notificação registrada na lista de pagamentos abaixo!',
+        );
+        await load();
+      }
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Erro ao testar notificação automática de PIX.',
+      );
+    } finally {
+      setSimBusy(null);
+    }
+  };
+
+  const copyToClipboard = (value: string, label: string) => {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(value);
+    }
+    setFeedback(`${label} copiado!`);
+  };
+
+  const summary = paymentsData?.summary ?? { paid_count: 0, paid_total_brl: 0, pending_count: 0 };
+  const payments = paymentsData?.payments ?? [];
+
+  const needsReviewPayments = useMemo(
+    () =>
+      payments.filter(
+        (p) => p.status === 'PENDING' && p.source === 'WEBHOOK' && !p.customer_id,
+      ),
+    [payments],
+  );
+
+  const readyWebhookLink = buildWebhookLinkWithToken(config);
+
+  return (
+    <>
+      <PageHeader
+        title="PIX & Pagamentos Recebidos"
+        subtitle="Receba PIX na sua própria conta (taxa zero), identifique quem pagou pelos centavos e dê baixa automática em qualquer banco."
+        actions={
+          <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
+            <RefreshCw size={15} aria-hidden="true" /> Atualizar
+          </button>
+        }
+      />
+
+      {liveArrivalNotice ? (
+        <div
+          className="nl-banner nl-banner-success"
+          role="status"
+          aria-live="polite"
+          data-testid="pix-live-arrival-banner"
+        >
+          <BellRing size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+          <span>{liveArrivalNotice}</span>
+        </div>
+      ) : null}
+
+      {feedback ? (
+        <div className="nl-banner nl-banner-success" role="status" aria-live="polite">
+          {feedback}
+        </div>
+      ) : null}
+      {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
+      {loading && !config ? <LoadingBlock /> : null}
+
+      <div className="nl-kpi-grid">
+        <KpiCard
+          label="Total Recebido (PIX)"
+          value={formatBRL(summary.paid_total_brl)}
+          hint="Pagamentos confirmados"
+          tone="success"
+        />
+        <KpiCard
+          label="Pagamentos Confirmados"
+          value={summary.paid_count}
+          hint="Mensalidades renovadas"
+          tone="primary"
+        />
+        <KpiCard
+          label="Cobranças Pendentes"
+          value={summary.pending_count}
+          hint={
+            needsReviewPayments.length > 0
+              ? `${needsReviewPayments.length} aguardando vínculo`
+              : 'Aguardando confirmação'
+          }
+          tone={summary.pending_count > 0 ? 'warning' : 'default'}
+        />
+      </div>
+
+      {/* Alerta de PIX Recebidos do Banco aguardando vínculo 1-clique */}
+      {needsReviewPayments.length > 0 ? (
+        <section
+          className="nl-card"
+          data-testid="pix-needs-review-alert"
+          style={{
+            borderColor: 'rgba(245, 158, 11, 0.55)',
+            background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.10), rgba(24, 24, 27, 0.92))',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+          }}
+        >
+          <div className="nl-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <div className="nl-row" style={{ gap: 8 }}>
+              <AlertTriangle size={18} aria-hidden="true" style={{ color: '#fbbf24' }} />
+              <div>
+                <h2 style={{ margin: 0, fontSize: 16 }}>
+                  {needsReviewPayments.length} PIX recebido(s) do banco aguardando vínculo rápido
+                </h2>
+                <p className="nl-page-subtitle" style={{ marginTop: 2 }}>
+                  O valor ou nome veio ambíguo — escolha o cliente abaixo e confirme em 1 clique (+1 mês e destrava TV).
+                </p>
+              </div>
+            </div>
+            <StatusBadge tone="warning">Revisão 1-Clique</StatusBadge>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {needsReviewPayments.map((p) => {
+              const selectedCustomerId = reviewCustomerMap[p.id] ?? customers[0]?.id ?? '';
+              return (
+                <div
+                  key={p.id}
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: 10,
+                    background: 'rgba(9, 9, 11, 0.65)',
+                    border: '1px solid rgba(245, 158, 11, 0.30)',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 14.5 }}>
+                      {formatBRL(p.amount_brl)} • {p.payer_name || 'Pagador não informado'}
+                    </div>
+                    <div className="nl-helper">
+                      Recebido em {formatDateTime(p.created_at)} • TXID <span className="nl-mono">{p.txid}</span>
+                    </div>
+                  </div>
+                  <div className="nl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    <select
+                      aria-label={`Selecionar cliente para PIX ${p.txid}`}
+                      className="nl-select"
+                      style={{ minWidth: 210 }}
+                      value={selectedCustomerId}
+                      onChange={(e) =>
+                        setReviewCustomerMap((prev) => ({ ...prev, [p.id]: e.target.value }))
+                      }
+                    >
+                      <option value="">Escolha o cliente...</option>
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="nl-btn nl-btn-sm nl-btn-success"
+                      disabled={!selectedCustomerId || busyId === p.id}
+                      onClick={() => void handleConfirmPayment(p.id, selectedCustomerId)}
+                    >
+                      <Link2 size={13} aria-hidden="true" />
+                      {busyId === p.id ? 'Confirmando...' : 'Vincular e Confirmar (+1 mês)'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      {/* Novo Card em Destaque: Aviso Automático de PIX — 100% Grátis (Qualquer Banco) */}
+      <section
+        className="nl-card"
+        data-testid="pix-free-auto-card"
+        style={{
+          borderColor: 'rgba(16, 185, 129, 0.45)',
+          background: 'linear-gradient(135deg, rgba(12, 92, 171, 0.14), rgba(16, 185, 129, 0.08))',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 14,
+        }}
+      >
+        <div className="nl-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 17, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Smartphone size={18} aria-hidden="true" style={{ color: '#34d399' }} />
+              Aviso Automático de PIX — 100% Grátis (Nubank, Inter, Itaú, Caixa, PicPay, Mercado Pago)
+            </h2>
+            <p className="nl-page-subtitle" style={{ marginTop: 4 }}>
+              Sem gateway pago e sem API bancária: seu próprio celular avisa o painel quando cair um PIX, renova +1 mês e destrava a TV do cliente sozinho!
+            </p>
+          </div>
+          <StatusBadge tone="success">Taxa Zero • Qualquer Banco</StatusBadge>
+        </div>
+
+        {/* Link pronto do Webhook com token embutido */}
+        <div className="nl-grid-2" style={{ gap: 12 }}>
+          <div className="nl-field">
+            <label htmlFor="pix-ready-webhook" className="nl-label">
+              1. Seu Link Pronto do Webhook (copie e cole no celular)
+            </label>
+            <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
+              <input
+                id="pix-ready-webhook"
+                readOnly
+                className="nl-input nl-mono"
+                value={readyWebhookLink || 'Salve sua chave PIX abaixo para gerar o link pronto'}
+              />
+              <button
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-primary"
+                disabled={!readyWebhookLink}
+                onClick={() => copyToClipboard(readyWebhookLink, 'Link do Webhook')}
+              >
+                <Copy size={14} aria-hidden="true" /> Copiar Link do Webhook
+              </button>
+            </div>
+          </div>
+
+          <div className="nl-field">
+            <label htmlFor="pix-macro-json" className="nl-label">
+              2. Corpo JSON da Solicitação HTTP (POST)
+            </label>
+            <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
+              <input
+                id="pix-macro-json"
+                readOnly
+                className="nl-input nl-mono"
+                value={MACRODROID_JSON_BODY}
+              />
+              <button
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-secondary"
+                onClick={() => copyToClipboard(MACRODROID_JSON_BODY, 'Corpo JSON')}
+              >
+                <Copy size={14} aria-hidden="true" /> Copiar JSON
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Abas Android (MacroDroid Grátis) vs iPhone (Atalhos) */}
+        <div
+          style={{
+            padding: 14,
+            borderRadius: 10,
+            background: 'rgba(9, 9, 11, 0.55)',
+            border: '1px solid rgba(255, 255, 255, 0.10)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+          }}
+        >
+          <div role="tablist" aria-label="Passo a passo por celular" className="nl-row" style={{ gap: 8 }}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={autoTab === 'android'}
+              className={`nl-btn nl-btn-sm ${autoTab === 'android' ? 'nl-btn-success' : 'nl-btn-secondary'}`}
+              onClick={() => setAutoTab('android')}
+            >
+              Android (MacroDroid Grátis)
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={autoTab === 'iphone'}
+              className={`nl-btn nl-btn-sm ${autoTab === 'iphone' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+              onClick={() => setAutoTab('iphone')}
+            >
+              iPhone (Atalhos)
+            </button>
+          </div>
+
+          {autoTab === 'android' ? (
+            <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, lineHeight: 1.5 }}>
+              <li>
+                Baixe o app <strong>MacroDroid</strong> grátis na Google Play.
+              </li>
+              <li>
+                Crie 1 macro: Gatilho <em>Notificação Recebida</em> (marque seu banco) → Ação{' '}
+                <em>Solicitação HTTP (POST)</em> com o <strong>Link do Webhook</strong> copiado acima e o corpo JSON{' '}
+                <code className="nl-mono">{MACRODROID_JSON_BODY}</code>.
+              </li>
+              <li>
+                Salve a macro no celular e clique em <strong>Simular Notificação Agora</strong> abaixo para testar ao vivo!
+              </li>
+            </ol>
+          ) : (
+            <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, lineHeight: 1.5 }}>
+              <li>
+                Abra o app nativo <strong>Atalhos</strong> no iPhone → toque em <em>Automação</em> → <em>Nova Automação</em>.
+              </li>
+              <li>
+                Escolha mensagem/notificação do seu banco → adicione a ação <em>Obter Conteúdo do URL</em> (método{' '}
+                <strong>POST</strong>, cabeçalho JSON com campo <code className="nl-mono">notification_text</code> e o{' '}
+                <strong>Link do Webhook</strong> copiado acima).
+              </li>
+              <li>
+                Salve a automação e clique em <strong>Simular Notificação Agora</strong> abaixo para validar!
+              </li>
+            </ol>
+          )}
+        </div>
+
+        {/* Simulador Ao Vivo */}
+        <div
+          style={{
+            padding: 14,
+            borderRadius: 10,
+            background: 'rgba(9, 9, 11, 0.72)',
+            border: '1px solid rgba(56, 189, 248, 0.28)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div className="nl-row" style={{ gap: 8 }}>
+            <FlaskConical size={16} aria-hidden="true" style={{ color: '#38bdf8' }} />
+            <strong style={{ fontSize: 14 }}>Simulador Ao Vivo (Teste em 1 Clique)</strong>
+          </div>
+          <div className="nl-field">
+            <label htmlFor="pix-sim-text" className="nl-label">
+              Texto da notificação do banco (ex.: Nubank, Inter, Caixa, Itaú, PicPay, Mercado Pago)
+            </label>
+            <input
+              id="pix-sim-text"
+              className="nl-input"
+              value={simText}
+              onChange={(e) => {
+                setSimDirty(true);
+                setSimText(e.target.value);
+              }}
+            />
+          </div>
+          <div className="nl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="nl-btn nl-btn-sm nl-btn-primary"
+              disabled={Boolean(simBusy) || !simText.trim()}
+              onClick={() => void handleSimulateNotification(true)}
+            >
+              <FlaskConical size={14} aria-hidden="true" />
+              {simBusy === 'dry' ? 'Simulando...' : 'Simular Notificação Agora'}
+            </button>
+            <button
+              type="button"
+              className="nl-btn nl-btn-sm nl-btn-success"
+              disabled={Boolean(simBusy) || !simText.trim()}
+              onClick={() => void handleSimulateNotification(false)}
+            >
+              <CheckCircle2 size={14} aria-hidden="true" />
+              {simBusy === 'real' ? 'Aplicando baixa...' : 'Simular e Dar Baixa Real'}
+            </button>
+          </div>
+
+          {simResult ? (
+            <div
+              data-testid="pix-simulator-result"
+              className={`nl-banner ${
+                !simResult.parsed.isIncomingPix
+                  ? 'nl-banner-warning'
+                  : simResult.matched
+                    ? 'nl-banner-success'
+                    : 'nl-banner-info'
+              }`}
+              role="status"
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {!simResult.parsed.isIncomingPix ? (
+                  <div>
+                    <strong>Notificação ignorada com segurança:</strong>{' '}
+                    {simResult.parsed.ignoredReason || 'Não é um PIX recebido (ex.: PIX enviado ou propaganda).'}
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <strong>PIX Recebido lido:</strong>{' '}
+                      {typeof simResult.parsed.amountBrl === 'number'
+                        ? formatBRL(simResult.parsed.amountBrl)
+                        : 'Valor não lido'}{' '}
+                      • <strong>Banco:</strong> {simResult.parsed.bankName || 'Detectado'} •{' '}
+                      <strong>Pagador:</strong> {simResult.parsed.payerName || 'Não informado'}
+                    </div>
+                    <div>
+                      {simResult.matched && simResult.matched_customer ? (
+                        <>
+                          <strong>Cliente identificado:</strong> {simResult.matched_customer.name}{' '}
+                          <span className="nl-mono">({simResult.match_strategy})</span>
+                          {simResult.applied ? ' — Baixa real aplicada (+1 mês e TV destravada)!' : ' — Simulação (sem alterar dados).'}
+                        </>
+                      ) : (
+                        <>
+                          <strong>Sem vínculo automático exato ({simResult.match_strategy}):</strong>{' '}
+                          ficaria pendente no alerta de Revisão 1-Clique para você confirmar sem risco de baixar cliente errado.
+                        </>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </section>
+
+      <div className="nl-grid-2" style={{ alignItems: 'start' }}>
+        {/* Configuração PIX Semi-Preenchida */}
+        <form className="nl-card" onSubmit={handleSaveConfig} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="nl-between">
+            <h2 style={{ margin: 0, fontSize: 16 }}>Configuração PIX & Atendimento (Opcional)</h2>
+            <StatusBadge tone={enabled ? 'success' : 'neutral'}>
+              {enabled ? 'Ativo' : 'Desativado'}
+            </StatusBadge>
+          </div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+            Ativar cobrança PIX no meu painel
+          </label>
+
+          <div className="nl-grid-2">
+            <div className="nl-field">
+              <label htmlFor="pix-wa" className="nl-label">WhatsApp de Atendimento</label>
+              <input
+                id="pix-wa"
+                className="nl-input"
+                placeholder="(11) 99999-0000"
+                value={supportWhatsapp}
+                onChange={(e) => setSupportWhatsapp(e.target.value)}
+              />
+            </div>
+
+            <div className="nl-field">
+              <label htmlFor="pix-type" className="nl-label">Tipo de Chave PIX</label>
+              <select
+                id="pix-type"
+                className="nl-select"
+                value={pixKeyType}
+                onChange={(e) => setPixKeyType(e.target.value as PixKeyType)}
+              >
+                <option value="PHONE">Celular</option>
+                <option value="CPF">CPF</option>
+                <option value="CNPJ">CNPJ</option>
+                <option value="EMAIL">E-mail</option>
+                <option value="RANDOM">Chave Aleatória</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="nl-field">
+            <label htmlFor="pix-key" className="nl-label">Sua Chave PIX</label>
+            <input
+              id="pix-key"
+              className="nl-input"
+              placeholder="Ex.: +5511999990000 ou seu@email.com"
+              value={pixKey}
+              onChange={(e) => setPixKey(e.target.value)}
+            />
+          </div>
+
+          <div className="nl-grid-3">
+            <div className="nl-field">
+              <label htmlFor="pix-merchant" className="nl-label">Nome do Titular</label>
+              <input
+                id="pix-merchant"
+                className="nl-input"
+                placeholder="Sua Marca / Nome"
+                value={merchantName}
+                onChange={(e) => setMerchantName(e.target.value)}
+              />
+            </div>
+            <div className="nl-field">
+              <label htmlFor="pix-city" className="nl-label">Cidade</label>
+              <input
+                id="pix-city"
+                className="nl-input"
+                placeholder="SAO PAULO"
+                value={merchantCity}
+                onChange={(e) => setMerchantCity(e.target.value)}
+              />
+            </div>
+            <div className="nl-field">
+              <label htmlFor="pix-amount" className="nl-label">Valor Padrão (R$)</label>
+              <input
+                id="pix-amount"
+                className="nl-input"
+                value={defaultAmountBrl}
+                onChange={(e) => setDefaultAmountBrl(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={useUniqueCents}
+              onChange={(e) => setUseUniqueCents(e.target.checked)}
+              style={{ marginTop: 3 }}
+            />
+            <span>
+              Usar centavos identificadores automáticos (ex.: R$ 35,01, R$ 35,02) para identificar 100% automático quem pagou em qualquer banco
+            </span>
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={showPixOnTv}
+              onChange={(e) => setShowPixOnTv(e.target.checked)}
+            />
+            Mostrar QR Code PIX na tela da TV (Carrossel lateral e tela de bloqueio)
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={autoUnlockOnPayment}
+              onChange={(e) => setAutoUnlockOnPayment(e.target.checked)}
+            />
+            Destravar TV automaticamente ao confirmar pagamento
+          </label>
+
+          <button type="submit" className="nl-btn nl-btn-primary" disabled={saving}>
+            <Save size={15} aria-hidden="true" /> {saving ? 'Salvando...' : 'Salvar Configuração PIX'}
+          </button>
+        </form>
+
+        {/* Prévia ao vivo do QR Code PIX real + Webhook avançado / Gerar cobrança */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <section className="nl-card" aria-label="Prévia do QR Code PIX real">
+            <div className="nl-between" style={{ marginBottom: 12 }}>
+              <h2 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <QrCode size={17} aria-hidden="true" /> Prévia Real do QR Code PIX
+              </h2>
+              <StatusBadge tone={config?.sample_brcode ? 'success' : 'neutral'}>
+                {config?.sample_brcode ? 'EMV CRC16 Válido' : 'Salve sua chave'}
+              </StatusBadge>
+            </div>
+
+            <div className="nl-row" style={{ alignItems: 'center', gap: 18 }}>
+              <QrCodeSvg
+                value={config?.sample_brcode || ''}
+                size={156}
+                label="QR Code PIX EMV real para teste no app do banco"
+              />
+              <div style={{ flex: 1, minWidth: 180, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <p style={{ margin: 0, fontSize: 13.5 }}>
+                  Aponte a câmera do aplicativo do seu banco agora mesmo para testar o QR Code que aparecerá na TV dos clientes.
+                </p>
+                {config?.sample_brcode ? (
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-sm nl-btn-secondary"
+                    onClick={() => copyToClipboard(config.sample_brcode || '', 'PIX Copia-e-Cola')}
+                  >
+                    <Copy size={14} aria-hidden="true" /> Copiar PIX Copia-e-Cola
+                  </button>
+                ) : (
+                  <span className="nl-helper">
+                    Informe sua chave PIX ao lado e clique em Salvar para gerar o BR Code EMV real.
+                  </span>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section className="nl-card">
+            <details>
+              <summary
+                style={{
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  fontSize: 14.5,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  listStyle: 'none',
+                }}
+              >
+                <ChevronDown size={16} aria-hidden="true" /> Webhook Avançado & Gerar Cobrança Manual (Opcional)
+              </summary>
+
+              <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <p className="nl-helper" style={{ margin: 0 }}>
+                  Se também usar gateway PIX (Mercado Pago, Efí, Asaas), você pode informar a URL e o cabeçalho abaixo:
+                </p>
+                <div className="nl-field">
+                  <label htmlFor="pix-webhook-url" className="nl-label">URL Base do Webhook PIX</label>
+                  <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
+                    <input
+                      id="pix-webhook-url"
+                      readOnly
+                      className="nl-input nl-mono"
+                      value={config?.webhook_url || 'Salve a configuração PIX para gerar a URL'}
+                    />
+                    {config?.webhook_url ? (
+                      <button
+                        type="button"
+                        className="nl-btn nl-btn-sm nl-btn-secondary"
+                        aria-label="Copiar URL do Webhook PIX"
+                        onClick={() => copyToClipboard(config.webhook_url || '', 'URL do Webhook')}
+                      >
+                        <Copy size={14} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+
+                {config?.webhook_token ? (
+                  <div className="nl-field">
+                    <label htmlFor="pix-webhook-token" className="nl-label">Token (`X-Pix-Webhook-Token`)</label>
+                    <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
+                      <input
+                        id="pix-webhook-token"
+                        readOnly
+                        className="nl-input nl-mono"
+                        value={config.webhook_token}
+                      />
+                      <button
+                        type="button"
+                        className="nl-btn nl-btn-sm nl-btn-secondary"
+                        aria-label="Copiar Token do Webhook PIX"
+                        onClick={() => copyToClipboard(config.webhook_token || '', 'Token do Webhook')}
+                      >
+                        <Copy size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                <form
+                  onSubmit={handleGenerateCharge}
+                  style={{
+                    borderTop: '1px solid var(--nl-border)',
+                    paddingTop: 12,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <strong style={{ fontSize: 13.5 }}>Gerar Cobrança PIX para Cliente</strong>
+                  <div className="nl-grid-2">
+                    <select
+                      aria-label="Selecionar cliente para cobrança PIX"
+                      className="nl-select"
+                      value={chargeCustomerId}
+                      onChange={(e) => setChargeCustomerId(e.target.value)}
+                    >
+                      <option value="">Selecione um cliente...</option>
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      aria-label="Valor da cobrança PIX em reais"
+                      className="nl-input"
+                      value={chargeAmount}
+                      onChange={(e) => setChargeAmount(e.target.value)}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="nl-btn nl-btn-sm nl-btn-secondary"
+                    disabled={!chargeCustomerId || busyId === 'charge'}
+                  >
+                    <Sparkles size={14} aria-hidden="true" /> Gerar Cobrança PIX Pendente
+                  </button>
+                </form>
+              </div>
+            </details>
+          </section>
+        </div>
+      </div>
+
+      {/* Tabela de Pagamentos Recebidos */}
+      <section className="nl-card" style={{ padding: 0 }}>
+        <div
+          className="nl-between"
+          style={{ padding: '16px 20px', borderBottom: '1px solid var(--nl-border)', flexWrap: 'wrap', gap: 8 }}
+        >
+          <h2 style={{ margin: 0, fontSize: 16 }}>Pagamentos Recebidos & Cobranças ({payments.length})</h2>
+          <span className="nl-helper" style={{ fontSize: 12 }}>
+            Atualização automática ativa (a cada 20s)
+          </span>
+        </div>
+
+        {payments.length === 0 ? (
+          <div style={{ padding: 20 }}>
+            <EmptyState
+              title="Nenhum pagamento PIX registrado ainda"
+              description="Quando cair um PIX no seu banco ou você confirmar na aba Clientes, o histórico aparecerá aqui automaticamente."
+            />
+          </div>
+        ) : (
+          <div className="nl-table-wrap" style={{ border: 'none', borderRadius: 0 }}>
+            <table className="nl-table">
+              <thead>
+                <tr>
+                  <th>Data</th>
+                  <th>Cliente / Pagador</th>
+                  <th>Valor</th>
+                  <th>Origem</th>
+                  <th>Status</th>
+                  <th>Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payments.map((p) => (
+                  <tr key={p.id}>
+                    <td>{formatDateTime(p.paid_at || p.created_at)}</td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{p.customer_name || p.payer_name || 'Cliente'}</div>
+                      <div className="nl-mono nl-helper">{p.txid}</div>
+                    </td>
+                    <td><strong>{formatBRL(p.amount_brl)}</strong></td>
+                    <td>{renderSourceBadge(p.source)}</td>
+                    <td><StatusBadge tone={getHealthTone(p.status === 'PAID' ? 'ACTIVE' : p.status)}>{p.status}</StatusBadge></td>
+                    <td>
+                      {p.status === 'PENDING' ? (
+                        <button
+                          type="button"
+                          className="nl-btn nl-btn-sm nl-btn-success"
+                          disabled={busyId === p.id}
+                          onClick={() => void handleConfirmPayment(p.id)}
+                        >
+                          <CheckCircle2 size={13} aria-hidden="true" /> Confirmar (+1 mês)
+                        </button>
+                      ) : (
+                        <span className="nl-helper">Confirmado</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  );
+};

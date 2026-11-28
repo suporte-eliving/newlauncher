@@ -1,0 +1,172 @@
+# ==============================================================================
+# NewLauncher v2.0 — Regras de Alerta Prometheus (Seções 9, 10, 25 e 26)
+# ==============================================================================
+
+groups:
+  # ----------------------------------------------------------------------------
+  # Grupo 1: Disponibilidade do Control Plane (Backend, Banco, Gateway)
+  # ----------------------------------------------------------------------------
+  - name: newlauncher_control_plane
+    interval: 15s
+    rules:
+      - alert: NewLauncherBackendDown
+        expr: up{job="newlauncher-backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: availability
+        annotations:
+          summary: "Backend API NewLauncher fora do ar"
+          description: "O serviço newlauncher-backend não responde ao scrape há mais de 1 minuto."
+
+      - alert: NewLauncherPostgresDown
+        expr: pg_up{job="newlauncher-postgres"} == 0 or up{job="newlauncher-postgres"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: database
+        annotations:
+          summary: "PostgreSQL 16 indisponível"
+          description: "O banco de dados principal PostgreSQL 16 não responde há mais de 1 minuto."
+
+      - alert: NewLauncherPostgresConnectionsHigh
+        expr: (sum(pg_stat_activity_count) / sum(pg_settings_max_connections)) * 100 > 80
+        for: 3m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Conexões PostgreSQL acima de 80% do limite"
+          description: "Uso atual de conexões PostgreSQL em {{ $value | printf \"%.1f\" }}%."
+
+      - alert: NewLauncherHighHttp5xxRate
+        expr: |
+          (
+            sum(rate(http_requests_total{job="newlauncher-backend",status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(http_requests_total{job="newlauncher-backend"}[5m])), 0.001)
+          ) * 100 > 5
+        for: 2m
+        labels:
+          severity: critical
+          category: reliability
+        annotations:
+          summary: "Taxa de erros HTTP 5xx acima de 5% no Backend"
+          description: "{{ $value | printf \"%.2f\" }}% das requisições no backend estão retornando erro 5xx."
+
+  # ----------------------------------------------------------------------------
+  # Grupo 2: Multi-VPS WireGuard Brasil (Capacidade, Banda, Franquia e Failover)
+  # ----------------------------------------------------------------------------
+  - name: newlauncher_wireguard_fleet
+    interval: 30s
+    rules:
+      - alert: WireGuardServerDown
+        expr: up{job="newlauncher-wg-vps"} == 0
+        for: 90s
+        labels:
+          severity: critical
+          category: vpn_infra
+        annotations:
+          summary: "VPS WireGuard {{ $labels.server_id }} ({{ $labels.city }}) indisponível"
+          description: "O agente wg-agent da VPS {{ $labels.server_id }} não responde há mais de 90s. Acione failover para outra VPS BR."
+
+      - alert: WireGuardServerDegraded
+        expr: newlauncher_wg_health_state{job="newlauncher-wg-vps"} == 1
+        for: 2m
+        labels:
+          severity: warning
+          category: vpn_capacity
+        annotations:
+          summary: "VPS WireGuard {{ $labels.server_id }} em estado DEGRADED"
+          description: "A VPS {{ $labels.server_id }} entrou em faixa de atenção de capacidade/latência."
+
+      - alert: WireGuardServerOverloaded
+        expr: newlauncher_wg_health_state{job="newlauncher-wg-vps"} == 2
+        for: 1m
+        labels:
+          severity: critical
+          category: vpn_capacity
+        annotations:
+          summary: "VPS WireGuard {{ $labels.server_id }} OVERLOADED — bloqueada para novos peers"
+          description: "A VPS {{ $labels.server_id }} atingiu limite operacional. O balanceador deve redirecionar novos dispositivos para outra VPS saudável."
+
+      - alert: WireGuardBandwidthNearLimit
+        expr: |
+          (
+            newlauncher_wg_current_bandwidth_mbps
+            /
+            clamp_min(newlauncher_wg_measured_capacity_mbps, 1)
+          ) * 100 >= 80
+        for: 3m
+        labels:
+          severity: warning
+          category: vpn_bandwidth
+        annotations:
+          summary: "Banda da VPS {{ $labels.server_id }} acima de 80% da capacidade medida"
+          description: "Consumo atual em {{ $value | printf \"%.1f\" }}% da capacidade medida."
+
+      - alert: WireGuardMonthlyTrafficWarning
+        expr: |
+          (
+            newlauncher_wg_monthly_traffic_used_gb
+            /
+            clamp_min(newlauncher_wg_monthly_traffic_limit_gb, 1)
+          ) * 100 >= 80
+        for: 5m
+        labels:
+          severity: warning
+          category: vpn_quota
+        annotations:
+          summary: "Franquia mensal da VPS {{ $labels.server_id }} acima de 80%"
+          description: "A VPS {{ $labels.server_id }} já consumiu {{ $value | printf \"%.1f\" }}% do limite mensal de tráfego."
+
+      - alert: WireGuardMonthlyTrafficCritical
+        expr: |
+          (
+            newlauncher_wg_monthly_traffic_used_gb
+            /
+            clamp_min(newlauncher_wg_monthly_traffic_limit_gb, 1)
+          ) * 100 >= 95
+        for: 2m
+        labels:
+          severity: critical
+          category: vpn_quota
+        annotations:
+          summary: "CRÍTICO: Franquia mensal da VPS {{ $labels.server_id }} >= 95%"
+          description: "Consumo mensal em {{ $value | printf \"%.1f\" }}%. Bloqueio de novas sessões e failover imediato recomendados."
+
+  # ----------------------------------------------------------------------------
+  # Grupo 3: Segurança Operacional, Regra Absoluta VPN & Backup
+  # ----------------------------------------------------------------------------
+  - name: newlauncher_security_and_backup
+    interval: 30s
+    rules:
+      - alert: NewLauncherAuthBruteForceSpike
+        expr: sum(rate(http_requests_total{job="newlauncher-backend",route=~"/api/v1/auth/.*",status=~"401|429"}[5m])) * 60 > 20
+        for: 2m
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "Pico de falhas de autenticação / rate limit"
+          description: "Mais de 20 tentativas bloqueadas por minuto nas rotas de autenticação."
+
+      - alert: NewLauncherProtectedAppVpnViolationAttempt
+        expr: increase(newlauncher_security_events_total{event_type="PROTECTED_APP_VPN_VIOLATION"}[10m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          category: security_policy
+        annotations:
+          summary: "Tentativa bloqueada de incluir aplicativo protegido na VPN"
+          description: "O backend bloqueou {{ $value }} tentativa(s) de rotear aplicativo protegido pela VPN nos últimos 10 minutos."
+
+      - alert: NewLauncherBackupStale
+        expr: (time() - newlauncher_pg_backup_last_success_timestamp_seconds) > 93600
+        for: 10m
+        labels:
+          severity: critical
+          category: backup
+        annotations:
+          summary: "Backup do PostgreSQL atrasado (> 26 horas)"
+          description: "O último backup bem-sucedido do PostgreSQL ocorreu há mais de 26 horas. Verifique backup-pg.sh e o espaço em disco."

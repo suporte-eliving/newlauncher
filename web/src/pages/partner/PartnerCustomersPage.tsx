@@ -1,0 +1,853 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Calendar,
+  CheckCircle2,
+  Copy,
+  Edit3,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  Megaphone,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  Shield,
+  Trash2,
+  Unlock,
+} from 'lucide-react';
+import { apiClient, ApiClientError } from '../../api/client';
+import { EnrollmentActivationModal } from '../../components/EnrollmentActivationModal';
+import {
+  EmptyState,
+  ErrorBanner,
+  LoadingBlock,
+  Modal,
+  PageHeader,
+  StatusBadge,
+  type BadgeTone,
+} from '../../components/ui';
+import type { CustomerItem, EnrollmentTokenResponse, PlanSummary } from '../../types/api';
+
+const MESSAGE_TEMPLATES = [
+  {
+    label: 'Lembrete de vencimento',
+    title: 'Lembrete da sua mensalidade',
+    body: 'Olá! Sua mensalidade da TV está próxima do vencimento. Escaneie o QR Code na tela para renovar rapidinho pelo PIX e continuar assistindo sem interrupção.',
+    qrMode: 'PIX' as const,
+  },
+  {
+    label: 'Aviso rápido',
+    title: 'Aviso importante do suporte',
+    body: 'Estamos atualizando nossos canais para deixar sua TV ainda mais rápida e estável. Qualquer dúvida, fale com a gente no WhatsApp.',
+    qrMode: 'WHATSAPP' as const,
+  },
+  {
+    label: 'Promoção',
+    title: 'Promoção Indique e Ganhe!',
+    body: 'Indique um amigo para instalar a TV e ganhe desconto especial na sua próxima mensalidade. Fale no nosso WhatsApp!',
+    qrMode: 'WHATSAPP' as const,
+  },
+];
+
+function getDefaultDueDay(): number {
+  return Math.min(28, Math.max(1, new Date().getDate()));
+}
+
+function getDueBadge(c: CustomerItem): { label: string; tone: BadgeTone } {
+  const dayLabel = c.billing_due_day ? `Dia ${c.billing_due_day}` : 'Sem dia fixo';
+  if (c.due_status === 'OVERDUE') {
+    return { label: `Vencido • ${dayLabel}`, tone: 'danger' };
+  }
+  if (c.due_status === 'DUE_SOON') {
+    const days = typeof c.days_until_due === 'number' ? `Vence em ${c.days_until_due}d` : 'Vence em breve';
+    return { label: `${days} • ${dayLabel}`, tone: 'warning' };
+  }
+  return { label: `Em dia • ${dayLabel}`, tone: 'success' };
+}
+
+export const PartnerCustomersPage: React.FC = () => {
+  const [customers, setCustomers] = useState<CustomerItem[]>([]);
+  const [plan, setPlan] = useState<PlanSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [tokenInfo, setTokenInfo] = useState<EnrollmentTokenResponse | null>(null);
+  const [tokenCustomerName, setTokenCustomerName] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  // Modal Criar / Editar Cliente (tudo semi-preenchido!)
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState<CustomerItem | null>(null);
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [notes, setNotes] = useState('');
+  const [billingDueDay, setBillingDueDay] = useState(String(getDefaultDueDay()));
+  const [monthlyPriceBrl, setMonthlyPriceBrl] = useState('35.00');
+  const [showDueDateOnTv, setShowDueDateOnTv] = useState(true);
+  const [autoLockOnOverdue, setAutoLockOnOverdue] = useState(false);
+  const [tvUsername, setTvUsername] = useState('');
+  const [tvPassword, setTvPassword] = useState('');
+  const [showFormPassword, setShowFormPassword] = useState(false);
+  const [protectedDoc, setProtectedDoc] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // Controle de exibição de senha salva na tabela
+  const [revealedPasswordIds, setRevealedPasswordIds] = useState<Record<string, boolean>>({});
+
+  // Modal Mensagem na TV (individual ou broadcast)
+  const [messageModal, setMessageModal] = useState<{
+    mode: 'device' | 'broadcast';
+    deviceId?: string;
+    targetLabel: string;
+  } | null>(null);
+  const [msgTitle, setMsgTitle] = useState(MESSAGE_TEMPLATES[0].title);
+  const [msgBody, setMsgBody] = useState(MESSAGE_TEMPLATES[0].body);
+  const [msgQrMode, setMsgQrMode] = useState<'WHATSAPP' | 'PIX' | 'NONE'>('PIX');
+
+  // Modal Travar TV
+  const [lockTarget, setLockTarget] = useState<{
+    deviceId: string;
+    customerName: string;
+  } | null>(null);
+  const [lockMessage, setLockMessage] = useState(
+    'Sua mensalidade está pendente. Escaneie o QR Code PIX na tela ou fale no WhatsApp para liberar na hora.',
+  );
+
+  // Modal Excluir Cliente
+  const [deleteTarget, setDeleteTarget] = useState<CustomerItem | null>(null);
+  const [deleteLockDevices, setDeleteLockDevices] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [custs, planInfo] = await Promise.all([
+        apiClient.getPartnerCustomers(),
+        apiClient.getPartnerPlan().catch(() => null),
+      ]);
+      setCustomers(custs);
+      if (planInfo) setPlan(planInfo);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao listar clientes.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const formatPlanError = (err: unknown, fallback: string): string => {
+    if (err instanceof ApiClientError) {
+      if (err.code === 'TRIAL_EXPIRED') {
+        return 'Seu teste grátis de 2 horas terminou. Fale com o administrador para ativar o Plano Fixo (R$ 100/mês · até 100 clientes).';
+      }
+      if (err.code === 'PLAN_CLIENT_LIMIT_REACHED') {
+        return err.message || 'Limite de clientes do seu plano atingido. Ative o Plano Fixo (R$ 100/mês · até 100 clientes) com o administrador.';
+      }
+      return err.message;
+    }
+    return fallback;
+  };
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const openNewCustomer = () => {
+    setEditingCustomer(null);
+    setName('');
+    setPhone('');
+    setNotes('');
+    setBillingDueDay(String(getDefaultDueDay()));
+    setMonthlyPriceBrl('35.00');
+    setShowDueDateOnTv(true);
+    setAutoLockOnOverdue(false);
+    setTvUsername('');
+    setTvPassword('');
+    setProtectedDoc('');
+    setShowFormPassword(false);
+    setFormOpen(true);
+  };
+
+  const openEditCustomer = (c: CustomerItem) => {
+    setEditingCustomer(c);
+    setName(c.name || '');
+    setPhone(c.phone || '');
+    setNotes(c.notes || '');
+    setBillingDueDay(String(c.billing_due_day ?? getDefaultDueDay()));
+    setMonthlyPriceBrl(Number(c.monthly_price_brl ?? 35).toFixed(2));
+    setShowDueDateOnTv(c.show_due_date_on_tv !== false);
+    setAutoLockOnOverdue(Boolean(c.auto_lock_on_overdue));
+    setTvUsername(c.tv_username || '');
+    setTvPassword(c.tv_password || '');
+    setProtectedDoc(c.protected_doc || '');
+    setShowFormPassword(false);
+    setFormOpen(true);
+  };
+
+  const handleSaveCustomer = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    setFeedback(null);
+    const dueDayNum = Number(billingDueDay);
+    const priceNum = Number(monthlyPriceBrl.replace(',', '.'));
+    const payload = {
+      name: name.trim(),
+      phone: phone.trim() || undefined,
+      notes: notes.trim() || undefined,
+      billing_due_day:
+        Number.isFinite(dueDayNum) && dueDayNum >= 1 && dueDayNum <= 31 ? dueDayNum : undefined,
+      monthly_price_brl: Number.isFinite(priceNum) && priceNum >= 0 ? priceNum : 35,
+      show_due_date_on_tv: showDueDateOnTv,
+      auto_lock_on_overdue: autoLockOnOverdue,
+      tv_username: tvUsername.trim() || undefined,
+      tv_password: tvPassword.trim() || undefined,
+      protected_doc: protectedDoc.trim() || undefined,
+    };
+
+    try {
+      if (editingCustomer) {
+        await apiClient.updatePartnerCustomer(editingCustomer.id, payload);
+        setFeedback(`Cliente "${payload.name}" atualizado com dados protegidos em AES-256.`);
+      } else {
+        await apiClient.createPartnerCustomer(payload);
+        setFeedback(`Cliente "${payload.name}" cadastrado com vencimento recorrente pronto!`);
+      }
+      setFormOpen(false);
+      await load();
+    } catch (err) {
+      setError(formatPlanError(err, 'Erro ao salvar cliente.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleMarkPaid = async (customer: CustomerItem) => {
+    setBusyAction(`paid-${customer.id}`);
+    setError(null);
+    setFeedback(null);
+    try {
+      await apiClient.markPartnerCustomerPaid(customer.id, {
+        amount_brl: customer.monthly_price_brl ?? 35,
+        payer_name: customer.name,
+      });
+      setFeedback(
+        `PIX confirmado para "${customer.name}"! Vencimento renovado em +1 mês e TV destravada automaticamente.`,
+      );
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao confirmar pagamento PIX.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleConfirmLock = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!lockTarget) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await apiClient.lockPartnerDevice(lockTarget.deviceId, lockMessage.trim());
+      setFeedback(
+        `TV Box de "${lockTarget.customerName}" travada com tela de cobrança PIX e WhatsApp.`,
+      );
+      setLockTarget(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao travar TV Box.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUnlock = async (deviceId: string, customerName: string) => {
+    setBusyAction(`unlock-${deviceId}`);
+    setError(null);
+    try {
+      await apiClient.unlockPartnerDevice(deviceId);
+      setFeedback(`TV Box de "${customerName}" destravada imediatamente!`);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao destravar TV Box.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSendMessage = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!messageModal) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const payload = {
+        title: msgTitle.trim(),
+        body: msgBody.trim(),
+        show_qr: msgQrMode !== 'NONE',
+        qr_mode: msgQrMode,
+      };
+      if (messageModal.mode === 'broadcast') {
+        const res = await apiClient.broadcastPartnerMessage(payload);
+        const total = res.sent_devices_count ?? res.sent_count ?? res.devices_count;
+        setFeedback(
+          typeof total === 'number'
+            ? `Mensagem enviada para ${total} TV${total === 1 ? '' : 's'} com sucesso!`
+            : 'Mensagem enviada para todas as TVs com sucesso!',
+        );
+      } else if (messageModal.deviceId) {
+        await apiClient.sendPartnerDeviceMessage(messageModal.deviceId, payload);
+        setFeedback(`Mensagem exibida na TV de "${messageModal.targetLabel}"!`);
+      }
+      setMessageModal(null);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao enviar mensagem para a TV.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await apiClient.deletePartnerCustomer(deleteTarget.id, deleteLockDevices);
+      setFeedback(
+        `Cliente "${deleteTarget.name}" excluído${deleteLockDevices ? ' e TV Box travada com segurança' : ''}.`,
+      );
+      setDeleteTarget(null);
+      setDeleteLockDevices(false);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao excluir cliente.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleGenerateToken = async (customerId: string) => {
+    setError(null);
+    const targetCustomer = customers.find((c) => c.id === customerId);
+    try {
+      const res = await apiClient.createEnrollmentToken({
+        customer_id: customerId,
+        plan_type: 'MONTHLY',
+      });
+      setTokenCustomerName(targetCustomer?.name ?? null);
+      setTokenInfo(res);
+    } catch (err) {
+      setError(formatPlanError(err, 'Erro ao gerar código de ativação.'));
+    }
+  };
+
+  const copyText = (text: string, label: string) => {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text);
+    }
+    setFeedback(`${label} copiado para a área de transferência.`);
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Clientes & Mensalidades"
+        subtitle="Tudo semi-preenchido e opcional: vencimento recorrente, dados protegidos AES-256, confirmação PIX (+1 mês), mensagem na TV e trava remota."
+        actions={
+          <>
+            {plan && (plan.is_trial || plan.billing_mode === 'TRIAL') ? (
+              <StatusBadge tone={plan.trial_expired ? 'danger' : 'warning'}>
+                {plan.active_clients_count}/{plan.max_clients} clientes (Teste 2h)
+              </StatusBadge>
+            ) : null}
+            <button
+              type="button"
+              className="nl-btn nl-btn-secondary"
+              onClick={() => {
+                setMsgTitle(MESSAGE_TEMPLATES[1].title);
+                setMsgBody(MESSAGE_TEMPLATES[1].body);
+                setMsgQrMode('WHATSAPP');
+                setMessageModal({ mode: 'broadcast', targetLabel: 'Todas as TVs' });
+              }}
+            >
+              <Megaphone size={15} aria-hidden="true" /> Enviar Mensagem para Todas as TVs
+            </button>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
+              <RefreshCw size={15} aria-hidden="true" /> Atualizar
+            </button>
+            <button type="button" className="nl-btn nl-btn-primary" onClick={openNewCustomer}>
+              <Plus size={16} aria-hidden="true" /> Novo Cliente
+            </button>
+          </>
+        }
+      />
+
+      {feedback ? (
+        <div className="nl-banner nl-banner-success" role="status" aria-live="polite">
+          {feedback}
+        </div>
+      ) : null}
+
+      <EnrollmentActivationModal
+        open={Boolean(tokenInfo)}
+        tokenInfo={tokenInfo}
+        customerName={tokenCustomerName}
+        onClose={() => {
+          setTokenInfo(null);
+          setTokenCustomerName(null);
+        }}
+      />
+
+      {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
+      {loading && customers.length === 0 ? <LoadingBlock /> : null}
+
+      {!loading && customers.length === 0 ? (
+        <EmptyState
+          title="Nenhum cliente cadastrado"
+          description="Clique em Novo Cliente — o formulário já vem semi-preenchido com dia de vencimento e mensalidade R$ 35,00 para facilitar!"
+          action={
+            <button type="button" className="nl-btn nl-btn-primary" onClick={openNewCustomer}>
+              <Plus size={16} aria-hidden="true" /> Cadastrar Primeiro Cliente
+            </button>
+          }
+        />
+      ) : null}
+
+      {customers.length > 0 ? (
+        <div className="nl-card" style={{ padding: 0 }}>
+          <div className="nl-table-wrap">
+            <table className="nl-table">
+              <thead>
+                <tr>
+                  <th>Cliente / WhatsApp</th>
+                  <th>Vencimento & Valor</th>
+                  <th>TV Box / Acesso AES-256</th>
+                  <th>Ações Rápidas</th>
+                </tr>
+              </thead>
+              <tbody>
+                {customers.map((c) => {
+                  const dueBadge = getDueBadge(c);
+                  const primaryDevice = c.devices?.[0] ?? null;
+                  const isLocked = Boolean(primaryDevice?.launcher_locked);
+                  const revealed = Boolean(revealedPasswordIds[c.id]);
+
+                  return (
+                    <tr key={c.id}>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{c.name}</div>
+                        <div className="nl-helper">{c.phone || c.email || 'Sem telefone'}</div>
+                        {c.notes ? <div className="nl-helper">{c.notes}</div> : null}
+                      </td>
+                      <td>
+                        <div className="nl-row" style={{ gap: 6 }}>
+                          <StatusBadge tone={dueBadge.tone}>
+                            <Calendar size={11} aria-hidden="true" /> {dueBadge.label}
+                          </StatusBadge>
+                        </div>
+                        <div className="nl-helper" style={{ marginTop: 4 }}>
+                          R$ {Number(c.monthly_price_brl ?? 35).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/mês
+                          {c.show_due_date_on_tv !== false ? ' • Visível na TV' : ' • Oculto na TV'}
+                        </div>
+                        {typeof c.effective_pix_amount_brl === 'number' &&
+                        Math.abs(c.effective_pix_amount_brl - Number(c.monthly_price_brl ?? 35)) >= 0.005 ? (
+                          <div className="nl-helper" style={{ marginTop: 2, color: '#34d399', fontWeight: 600 }}>
+                            PIX TV: R${' '}
+                            {c.effective_pix_amount_brl.toLocaleString('pt-BR', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td>
+                        <div className="nl-row" style={{ gap: 6 }}>
+                          {primaryDevice ? (
+                            <StatusBadge tone={isLocked ? 'danger' : 'success'}>
+                              {isLocked ? 'TV Travada' : 'TV Ativa'}
+                            </StatusBadge>
+                          ) : (
+                            <StatusBadge tone="neutral">Sem TV vinculada</StatusBadge>
+                          )}
+                          {c.tv_username || c.has_protected_data ? (
+                            <StatusBadge tone="primary">
+                              <Shield size={11} aria-hidden="true" /> AES-256
+                            </StatusBadge>
+                          ) : null}
+                        </div>
+                        {c.tv_username || c.tv_password ? (
+                          <div className="nl-row" style={{ gap: 6, marginTop: 6, fontSize: 12 }}>
+                            <span className="nl-mono">
+                              {c.tv_username || '—'} / {revealed ? c.tv_password || '—' : '••••••'}
+                            </span>
+                            {c.tv_password ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="nl-btn nl-btn-sm nl-btn-secondary"
+                                  style={{ minHeight: 28, padding: '0 8px' }}
+                                  aria-label={revealed ? 'Ocultar senha do cliente' : 'Mostrar senha do cliente'}
+                                  onClick={() =>
+                                    setRevealedPasswordIds((prev) => ({ ...prev, [c.id]: !prev[c.id] }))
+                                  }
+                                >
+                                  {revealed ? <EyeOff size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="nl-btn nl-btn-sm nl-btn-secondary"
+                                  style={{ minHeight: 28, padding: '0 8px' }}
+                                  aria-label="Copiar senha do cliente"
+                                  onClick={() => copyText(c.tv_password || '', 'Senha do cliente')}
+                                >
+                                  <Copy size={12} aria-hidden="true" />
+                                </button>
+                              </>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td>
+                        <div className="nl-row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-success"
+                            disabled={busyAction === `paid-${c.id}`}
+                            onClick={() => void handleMarkPaid(c)}
+                          >
+                            <CheckCircle2 size={13} aria-hidden="true" /> Confirmar PIX (+1 mês)
+                          </button>
+
+                          {primaryDevice ? (
+                            <button
+                              type="button"
+                              className="nl-btn nl-btn-sm nl-btn-secondary"
+                              onClick={() => {
+                                setMsgTitle(MESSAGE_TEMPLATES[0].title);
+                                setMsgBody(MESSAGE_TEMPLATES[0].body);
+                                setMsgQrMode('PIX');
+                                setMessageModal({
+                                  mode: 'device',
+                                  deviceId: primaryDevice.id,
+                                  targetLabel: c.name,
+                                });
+                              }}
+                            >
+                              <MessageSquare size={13} aria-hidden="true" /> Mensagem na TV
+                            </button>
+                          ) : null}
+
+                          {primaryDevice ? (
+                            isLocked ? (
+                              <button
+                                type="button"
+                                className="nl-btn nl-btn-sm nl-btn-success"
+                                disabled={busyAction === `unlock-${primaryDevice.id}`}
+                                onClick={() => void handleUnlock(primaryDevice.id, c.name)}
+                              >
+                                <Unlock size={13} aria-hidden="true" /> Destravar TV
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="nl-btn nl-btn-sm nl-btn-warning"
+                                onClick={() =>
+                                  setLockTarget({ deviceId: primaryDevice.id, customerName: c.name })
+                                }
+                              >
+                                <Lock size={13} aria-hidden="true" /> Travar TV
+                              </button>
+                            )
+                          ) : null}
+
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-secondary"
+                            onClick={() => openEditCustomer(c)}
+                          >
+                            <Edit3 size={13} aria-hidden="true" /> Editar
+                          </button>
+
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-secondary"
+                            onClick={() => void handleGenerateToken(c.id)}
+                          >
+                            <KeyRound size={13} aria-hidden="true" /> Token
+                          </button>
+
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-danger"
+                            onClick={() => {
+                              setDeleteTarget(c);
+                              setDeleteLockDevices(false);
+                            }}
+                          >
+                            <Trash2 size={13} aria-hidden="true" /> Excluir
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Modal Novo / Editar Cliente (Semi-Preenchido) */}
+      <Modal
+        open={formOpen}
+        size="lg"
+        title={editingCustomer ? `Editar Cliente — ${editingCustomer.name}` : 'Novo Cliente (Semi-Preenchido)'}
+        subtitle="Preencha apenas o que quiser e clique em Salvar. Campos extras são 100% opcionais."
+        onClose={() => setFormOpen(false)}
+      >
+        <form onSubmit={handleSaveCustomer} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <h3 style={{ margin: 0, fontSize: 14.5 }}>1. Dados Básicos</h3>
+            <div className="nl-grid-2">
+              <div className="nl-field">
+                <label htmlFor="c-name" className="nl-label">Nome do cliente</label>
+                <input id="c-name" required className="nl-input" placeholder="Ex.: João da Silva" value={name} onChange={(e) => setName(e.target.value)} />
+              </div>
+              <div className="nl-field">
+                <label htmlFor="c-phone" className="nl-label">Telefone / WhatsApp (opcional)</label>
+                <input id="c-phone" className="nl-input" placeholder="(11) 99999-0000" value={phone} onChange={(e) => setPhone(e.target.value)} />
+              </div>
+            </div>
+            <div className="nl-field">
+              <label htmlFor="c-notes" className="nl-label">Observação (opcional)</label>
+              <input id="c-notes" className="nl-input" placeholder="Ex.: TV da sala — gosta de futebol" value={notes} onChange={(e) => setNotes(e.target.value)} />
+            </div>
+          </section>
+
+          <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <h3 style={{ margin: 0, fontSize: 14.5 }}>2. Vencimento Recorrente (Opcional — já pré-preenchido)</h3>
+            <div className="nl-grid-2">
+              <div className="nl-field">
+                <label htmlFor="c-due-day" className="nl-label">Dia de vencimento todo mês (1 a 28)</label>
+                <input
+                  id="c-due-day"
+                  type="number"
+                  min={1}
+                  max={31}
+                  className="nl-input"
+                  value={billingDueDay}
+                  onChange={(e) => setBillingDueDay(e.target.value)}
+                />
+              </div>
+              <div className="nl-field">
+                <label htmlFor="c-price" className="nl-label">Valor mensal (R$)</label>
+                <input
+                  id="c-price"
+                  className="nl-input"
+                  value={monthlyPriceBrl}
+                  onChange={(e) => setMonthlyPriceBrl(e.target.value)}
+                />
+              </div>
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={showDueDateOnTv}
+                onChange={(e) => setShowDueDateOnTv(e.target.checked)}
+              />
+              Mostrar dia de vencimento no topo da TV do cliente
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={autoLockOnOverdue}
+                onChange={(e) => setAutoLockOnOverdue(e.target.checked)}
+              />
+              Sugerir trava automática quando a mensalidade vencer (opcional)
+            </label>
+          </section>
+
+          <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <h3 style={{ margin: 0, fontSize: 14.5 }}>
+              3. Dados Protegidos & Acesso do Cliente (Opcional — Criptografado AES-256)
+            </h3>
+            <div className="nl-grid-3">
+              <div className="nl-field">
+                <label htmlFor="c-tv-user" className="nl-label">Usuário do cliente (TV)</label>
+                <input id="c-tv-user" className="nl-input" placeholder="Ex.: joao123" value={tvUsername} onChange={(e) => setTvUsername(e.target.value)} />
+              </div>
+              <div className="nl-field">
+                <label htmlFor="c-tv-pass" className="nl-label">Senha do cliente (AES-256)</label>
+                <div className="nl-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                  <input
+                    id="c-tv-pass"
+                    type={showFormPassword ? 'text' : 'password'}
+                    className="nl-input"
+                    placeholder="Opcional"
+                    value={tvPassword}
+                    onChange={(e) => setTvPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-sm nl-btn-secondary"
+                    aria-label={showFormPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    onClick={() => setShowFormPassword((v) => !v)}
+                  >
+                    {showFormPassword ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                  </button>
+                  {tvPassword ? (
+                    <button
+                      type="button"
+                      className="nl-btn nl-btn-sm nl-btn-secondary"
+                      aria-label="Copiar senha"
+                      onClick={() => copyText(tvPassword, 'Senha')}
+                    >
+                      <Copy size={15} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              <div className="nl-field">
+                <label htmlFor="c-doc" className="nl-label">CPF / Documento protegido</label>
+                <input id="c-doc" className="nl-input" placeholder="Opcional" value={protectedDoc} onChange={(e) => setProtectedDoc(e.target.value)} />
+              </div>
+            </div>
+          </section>
+
+          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => setFormOpen(false)}>
+              Cancelar
+            </button>
+            <button type="submit" className="nl-btn nl-btn-primary" disabled={saving}>
+              {saving ? 'Salvando...' : editingCustomer ? 'Salvar Alterações' : 'Salvar Cliente'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Mensagem na TV (Individual ou Broadcast) */}
+      <Modal
+        open={Boolean(messageModal)}
+        title={`Mensagem na TV — ${messageModal?.targetLabel ?? ''}`}
+        subtitle="Escolha um modelo pronto ou personalize o texto que aparecerá na tela da TV."
+        onClose={() => setMessageModal(null)}
+      >
+        <form onSubmit={handleSendMessage} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="nl-row" style={{ gap: 6 }}>
+            {MESSAGE_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.label}
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-secondary"
+                onClick={() => {
+                  setMsgTitle(tpl.title);
+                  setMsgBody(tpl.body);
+                  setMsgQrMode(tpl.qrMode);
+                }}
+              >
+                {tpl.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="nl-field">
+            <label htmlFor="msg-title" className="nl-label">Título da mensagem</label>
+            <input id="msg-title" required className="nl-input" value={msgTitle} onChange={(e) => setMsgTitle(e.target.value)} />
+          </div>
+
+          <div className="nl-field">
+            <label htmlFor="msg-body" className="nl-label">Texto exibido na TV</label>
+            <textarea id="msg-body" required className="nl-textarea" value={msgBody} onChange={(e) => setMsgBody(e.target.value)} />
+          </div>
+
+          <div className="nl-field">
+            <label htmlFor="msg-qr" className="nl-label">Incluir QR Code na mensagem</label>
+            <select
+              id="msg-qr"
+              className="nl-select"
+              value={msgQrMode}
+              onChange={(e) => setMsgQrMode(e.target.value as 'WHATSAPP' | 'PIX' | 'NONE')}
+            >
+              <option value="PIX">QR Code PIX (Pagamento rápido)</option>
+              <option value="WHATSAPP">QR Code WhatsApp (Atendimento)</option>
+              <option value="NONE">Sem QR Code (somente texto)</option>
+            </select>
+          </div>
+
+          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => setMessageModal(null)}>
+              Cancelar
+            </button>
+            <button type="submit" className="nl-btn nl-btn-primary" disabled={saving}>
+              {saving ? 'Enviando...' : 'Enviar Mensagem na TV'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Travar TV */}
+      <Modal
+        open={Boolean(lockTarget)}
+        title={`Travar TV Box — ${lockTarget?.customerName ?? ''}`}
+        subtitle="Bloqueia a tela inicial exibindo aviso, QR Code PIX e WhatsApp (Wi-Fi continua acessível contra brick)."
+        onClose={() => setLockTarget(null)}
+      >
+        <form onSubmit={handleConfirmLock} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="nl-field">
+            <label htmlFor="lock-msg" className="nl-label">Mensagem exibida na tela bloqueada</label>
+            <textarea
+              id="lock-msg"
+              required
+              className="nl-textarea"
+              value={lockMessage}
+              onChange={(e) => setLockMessage(e.target.value)}
+            />
+          </div>
+          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => setLockTarget(null)}>
+              Cancelar
+            </button>
+            <button type="submit" className="nl-btn nl-btn-danger" disabled={saving}>
+              <Lock size={15} aria-hidden="true" /> {saving ? 'Travando...' : 'Confirmar Trava da TV'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Excluir Cliente */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        title={`Excluir Cliente — ${deleteTarget?.name ?? ''}`}
+        subtitle="Esta ação remove o cadastro deste cliente do seu painel."
+        onClose={() => setDeleteTarget(null)}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="nl-banner nl-banner-warning">
+            Confirme se deseja excluir <strong>{deleteTarget?.name}</strong>. Os registros de auditoria são preservados com segurança.
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={deleteLockDevices}
+              onChange={(e) => setDeleteLockDevices(e.target.checked)}
+            />
+            Travar também a TV Box deste cliente ao excluir
+          </label>
+          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => setDeleteTarget(null)}>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="nl-btn nl-btn-danger"
+              disabled={saving}
+              onClick={() => void handleConfirmDelete()}
+            >
+              <Trash2 size={15} aria-hidden="true" /> {saving ? 'Excluindo...' : 'Confirmar Exclusão'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </>
+  );
+};

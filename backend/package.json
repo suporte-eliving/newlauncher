@@ -1,0 +1,25 @@
+{
+  "name": "newlauncher-backend",
+  "version": "2.0.0",
+  "description": "Backend API REST Multi-Tenant e Camada de Banco Dual (PostgreSQL 16 + node:sqlite) da plataforma NewLauncher v2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "tsc --noEmit && node --experimental-strip-types src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/server.js",
+    "test": "npm run build && node --test dist/tests/*.test.js"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.11.10",
+    "typescript": "^5.7.3"
+  }
+}

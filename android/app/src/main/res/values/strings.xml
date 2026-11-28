@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NewLauncher</string>
+    <string name="device_admin_label">NewLauncher Modo Gerenciado</string>
+
+    <string name="default_tv_button_label">Assistir TV</string>
+    <string name="default_banner_title">TV AO VIVO</string>
+    <string name="default_banner_subtitle">Pronto para assistir com alta qualidade</string>
+    <string name="hero_live_hd_badge">● AO VIVO · HD</string>
+
+    <string name="status_connected">Conectado</string>
+    <string name="status_adjusting">Estamos ajustando sua conexão.</string>
+    <string name="status_unavailable">Não foi possível conectar. Tente novamente ou fale com o suporte.</string>
+
+    <string name="front_youtube_title">YouTube</string>
+    <string name="front_youtube_subtitle">Internet direta</string>
+    <string name="front_cleaner_title">Limpar TV</string>
+    <string name="front_cleaner_subtitle_default">Limpar agora</string>
+    <string name="front_cleaner_subtitle_clean">Protegida</string>
+    <string name="front_more_apps_title">Mais Apps</string>
+    <string name="front_more_apps_subtitle">Todos os aplicativos</string>
+
+    <string name="cleaner_modal_title">Limpar e Proteger TV</string>
+    <string name="cleaner_action_start">Limpar TV Agora</string>
+    <string name="cleaner_action_done">Concluir</string>
+
+    <string name="direct_message_ok">Entendi</string>
+    <string name="lock_title_default">Acesso temporariamente suspenso</string>
+    <string name="lock_message_default">Regularize seu plano para liberar a TV imediatamente.</string>
+    <string name="lock_verify_now">Já paguei — Verificar agora</string>
+    <string name="lock_wifi_support">Wi-Fi / Suporte</string>
+
+    <string name="dock_update">Atualizar</string>
+    <string name="dock_activate">Vincular TV</string>
+    <string name="dock_support">Suporte</string>
+    <string name="dock_wifi">Wi-Fi</string>
+    <string name="dock_settings">Configurações</string>
+
+    <string name="activate_modal_title">Ativar no Painel</string>
+    <string name="activate_action_now">Ativar TV Agora</string>
+
+    <string name="update_modal_title">Uma atualização está disponível.</string>
+    <string name="update_now">Atualizar agora</string>
+    <string name="update_later">Mais tarde</string>
+
+    <string name="close">Fechar</string>
+    <string name="cancel">Cancelar</string>
+    <string name="save">Salvar</string>
+</resources>

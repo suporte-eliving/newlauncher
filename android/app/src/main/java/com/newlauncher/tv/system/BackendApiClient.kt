@@ -1,0 +1,350 @@
+package com.newlauncher.tv.system
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import com.newlauncher.smartvpn.model.ConnectivityEvent
+import com.newlauncher.smartvpn.model.SmartConnectionSnapshot
+import com.newlauncher.smartvpn.model.VpnPeerConfig
+import com.newlauncher.smartvpn.model.VpnServerProfile
+import com.newlauncher.smartvpn.model.VpnSessionTelemetry
+import com.newlauncher.tv.BuildConfig
+import com.newlauncher.tv.NewLauncherDeviceAdminReceiver
+import com.newlauncher.tv.cleaner.CleanExecutionReport
+import com.newlauncher.tv.core.CommandExecutionAck
+import com.newlauncher.tv.core.CommercialV3Parser
+import com.newlauncher.tv.core.RemoteCommandEnvelope
+import com.newlauncher.tv.core.RemoteConfigBundle
+import com.newlauncher.tv.core.WhiteLabelConfigParser
+import org.json.JSONObject
+
+data class EnrollmentOutcome(
+    val success: Boolean,
+    val deviceId: String = "",
+    val message: String = "",
+    val bundle: RemoteConfigBundle? = null
+)
+
+data class HeartbeatOutcome(
+    val ok: Boolean,
+    val licenseStatus: String = "",
+    val pendingCommands: List<RemoteCommandEnvelope> = emptyList()
+)
+
+class BackendApiClient(
+    private val context: Context,
+    private val http: DirectNetworkHttpClient,
+    private val store: DeviceCredentialsStore,
+    private val appsRepo: InstalledAppsRepository
+) {
+
+    fun enrollDevice(serverUrl: String, enrollmentToken: String): EnrollmentOutcome {
+        val base = serverUrl.trim().removeSuffix("/")
+        if (base.isBlank() || enrollmentToken.isBlank()) {
+            return EnrollmentOutcome(false, message = "server_url ou enrollment_token ausentes.")
+        }
+
+        val wgKeys = store.getOrCreateWireGuardKeyPair()
+        val devicePubKey = store.getOrCreateDeviceIdentityPublicKey()
+        val net = http.inspectPhysicalNetwork()
+        val dm = context.resources.displayMetrics
+        val memStorage = readMemoryAndStorageMb()
+
+        val payload = JSONObject()
+            .put("enrollment_token", enrollmentToken.trim())
+            .put("device_public_key", devicePubKey)
+            .put("wg_public_key", wgKeys.publicKeyBase64)
+            .put(
+                "hardware",
+                JSONObject()
+                    .put("model", Build.MODEL ?: "AndroidTV")
+                    .put("manufacturer", Build.MANUFACTURER ?: "Generic")
+                    .put("android_version", Build.VERSION.RELEASE ?: "7.1")
+                    .put("api_level", Build.VERSION.SDK_INT)
+                    .put("firmware_build", Build.DISPLAY ?: "")
+                    .put("abi", Build.SUPPORTED_ABIS.firstOrNull() ?: "armeabi-v7a")
+                    .put("cpu_info", Build.HARDWARE ?: "")
+                    .put("ram_mb", memStorage.ramTotalMb)
+                    .put("storage_total_mb", memStorage.storageTotalMb)
+                    .put("storage_free_mb", memStorage.storageFreeMb)
+                    .put("resolution", "${dm.widthPixels}x${dm.heightPixels}@${dm.densityDpi}dpi")
+                    .put("local_ip", net.localIp ?: "")
+                    .put("current_launcher", context.packageName)
+                    .put("launcher_version", BuildConfig.VERSION_NAME)
+            )
+            .put(
+                "capabilities",
+                JSONObject()
+                    .put("has_vpn_service", appsRepo.isPackageInstalled("com.android.vpndialogs"))
+                    .put("supports_per_app_vpn", Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)
+                    .put("shared_uid_risk", false)
+                    .put("has_gms", appsRepo.isPackageInstalled("com.google.android.gms"))
+                    .put("is_device_owner", NewLauncherDeviceAdminReceiver.isDeviceOwner(context))
+                    .put("ethernet_available", net.medium == PhysicalMedium.ETHERNET)
+            )
+
+        val response = http.postJson("$base/api/v1/device/enroll", payload.toString())
+        return response.fold(
+            onSuccess = { resp ->
+                if (resp.statusCode !in 200..299) {
+                    EnrollmentOutcome(false, message = "HTTP ${resp.statusCode}: ${resp.body.take(180)}")
+                } else {
+                    try {
+                        val root = JSONObject(resp.body)
+                        val data = root.optJSONObject("data") ?: root
+                        val deviceId = data.optString("device_id", "").trim()
+                        val deviceToken = data.optString("device_token", "").trim()
+                        val tenantId = data.optString("tenant_id", "").trim()
+                            .ifEmpty { data.optJSONObject("vpn_policy")?.optString("tenant_id", "").orEmpty().trim() }
+                        if (deviceId.isEmpty() || deviceToken.isEmpty()) {
+                            return EnrollmentOutcome(false, message = "Resposta /device/enroll sem device_id/device_token.")
+                        }
+                        store.saveEnrollmentCredentials(base, deviceId, tenantId, deviceToken)
+                        val signingKeys = CommercialV3Parser.parseSigningKeys(data)
+                        if (signingKeys.hasAny()) {
+                            store.saveHmacSecrets(signingKeys.policyHmacSecret, signingKeys.commandHmacSecret)
+                        }
+                        store.saveLastRawConfig(resp.body)
+                        val bundle = WhiteLabelConfigParser.parseRemoteConfigResponse(
+                            rawJson = resp.body,
+                            serverBaseUrl = base,
+                            fallbackProfile = store.loadProfileOffline()
+                        )
+                        store.saveProfileOffline(bundle.profile)
+                        EnrollmentOutcome(true, deviceId = deviceId, message = "Provisionado com sucesso.", bundle = bundle)
+                    } catch (e: Exception) {
+                        EnrollmentOutcome(false, message = "Erro ao interpretar /device/enroll: ${e.message}")
+                    }
+                }
+            },
+            onFailure = { err ->
+                EnrollmentOutcome(false, message = "Falha de rede no enrollment: ${err.message}")
+            }
+        )
+    }
+
+    fun fetchDeviceConfig(): Result<RemoteConfigBundle> {
+        val token = store.getDeviceToken()
+        val base = store.getServerUrl()
+        if (token.isBlank()) {
+            return Result.failure(IllegalStateException("Dispositivo ainda não provisionado."))
+        }
+        return http.getJson("$base/api/v1/device/config", bearerToken = token).mapCatching { resp ->
+            if (resp.statusCode !in 200..299) {
+                throw IllegalStateException("HTTP ${resp.statusCode} em /device/config")
+            }
+            val root = JSONObject(resp.body)
+            val data = root.optJSONObject("data") ?: root
+            val tenantFromConfig = data.optString("tenant_id", "").trim()
+                .ifEmpty { data.optJSONObject("vpn_policy")?.optString("tenant_id", "").orEmpty().trim() }
+            store.updateTenantIdIfPresent(tenantFromConfig)
+            val bundle = WhiteLabelConfigParser.parseRemoteConfigResponse(
+                rawJson = resp.body,
+                serverBaseUrl = base,
+                fallbackProfile = store.loadProfileOffline()
+            )
+            store.saveLastRawConfig(resp.body)
+            store.saveProfileOffline(bundle.profile)
+            bundle
+        }
+    }
+
+    fun sendHeartbeat(snapshot: SmartConnectionSnapshot, tvAppPackage: String): HeartbeatOutcome {
+        val token = store.getDeviceToken()
+        val base = store.getServerUrl()
+        if (token.isBlank()) return HeartbeatOutcome(ok = false)
+
+        val net = http.inspectPhysicalNetwork()
+        val memStorage = readMemoryAndStorageMb()
+        val body = JSONObject()
+            .put("state", snapshot.state.name)
+            .put("is_playing", snapshot.activeTvPackage != null)
+            .put("direct_ok", snapshot.directOk)
+            .put("vpn_active", snapshot.vpnActive)
+            .put("network_type", net.medium.name)
+            .put("wifi_rssi", net.wifiRssiDbm)
+            .put("vpn_server_id", snapshot.activeServerId)
+            .put("ram_free_mb", memStorage.ramFreeMb)
+            .put("storage_free_mb", memStorage.storageFreeMb)
+            .put("tv_app_version", appsRepo.getPackageVersionName(tvAppPackage) ?: "")
+            .put("launcher_version", BuildConfig.VERSION_NAME)
+
+        val resp = http.postJson("$base/api/v1/device/heartbeat", body.toString(), bearerToken = token).getOrNull()
+            ?: return HeartbeatOutcome(ok = false)
+        if (resp.statusCode !in 200..299) return HeartbeatOutcome(ok = false)
+
+        return try {
+            val root = JSONObject(resp.body)
+            val data = root.optJSONObject("data") ?: root
+            val cmdsArr = data.optJSONArray("pending_commands")
+            val commands = buildList {
+                if (cmdsArr != null) {
+                    for (i in 0 until cmdsArr.length()) {
+                        val c = cmdsArr.optJSONObject(i) ?: continue
+                        val cmdTenantId = c.optString("tenant_id", "").trim().ifEmpty { store.getTenantId() }
+                        val rawPayloadJson = c.optString("payload_json", "").takeIf { it.isNotBlank() }
+                            ?: c.optJSONObject("payload")?.toString()
+                            ?: "{}"
+                        add(
+                            RemoteCommandEnvelope(
+                                id = c.optString("id", ""),
+                                tenantId = cmdTenantId,
+                                deviceId = store.getDeviceId(),
+                                commandType = c.optString("command_type", ""),
+                                payloadJson = rawPayloadJson,
+                                nonce = c.optString("nonce", ""),
+                                signature = c.optString("signature", ""),
+                                expiresAtIso = c.optString("expires_at", "")
+                            )
+                        )
+                    }
+                }
+            }
+            HeartbeatOutcome(
+                ok = true,
+                licenseStatus = data.optString("license_status", ""),
+                pendingCommands = commands
+            )
+        } catch (_: Exception) {
+            HeartbeatOutcome(ok = true)
+        }
+    }
+
+    fun requestVpnSession(selectedServer: VpnServerProfile, targetPackages: Set<String>): VpnPeerConfig? {
+        val token = store.getDeviceToken()
+        val base = store.getServerUrl()
+        val targetPkg = targetPackages.firstOrNull() ?: return null
+        if (token.isBlank()) return null
+
+        val body = JSONObject()
+            .put("trigger_reason", "ROUTE_RECOVERY_ELIGIBLE")
+            .put("package_name", targetPkg)
+            .put("preferred_server_id", selectedServer.id)
+
+        val resp = http.postJson("$base/api/v1/device/vpn/session/start", body.toString(), bearerToken = token).getOrNull()
+            ?: return null
+        if (resp.statusCode !in 200..299) return null
+
+        return try {
+            val root = JSONObject(resp.body)
+            val data = root.optJSONObject("data") ?: root
+            val srv = data.getJSONObject("server")
+            val peer = data.getJSONObject("peer")
+            val keys = store.getOrCreateWireGuardKeyPair()
+            VpnPeerConfig(
+                sessionId = data.getString("session_id"),
+                server = VpnServerProfile(
+                    id = srv.optString("id", selectedServer.id),
+                    name = srv.optString("name", selectedServer.name),
+                    region = srv.optString("region", selectedServer.region),
+                    city = srv.optString("city", selectedServer.city),
+                    endpointHost = srv.optString("endpoint", selectedServer.endpointHost),
+                    wgPort = srv.optInt("port", selectedServer.wgPort),
+                    publicKey = srv.optString("public_key", selectedServer.publicKey)
+                ),
+                privateKeyBase64 = keys.privateKeyBase64,
+                addressV4 = peer.getString("address_v4"),
+                addressV6 = peer.optString("address_v6", "").takeIf { it.isNotBlank() },
+                dnsV4 = peer.optString("dns_v4", "1.1.1.1"),
+                dnsV6 = peer.optString("dns_v6", "").takeIf { it.isNotBlank() },
+                mtu = peer.optInt("mtu", 1280)
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun reportVpnSessionEnded(telemetry: VpnSessionTelemetry) {
+        val token = store.getDeviceToken()
+        val base = store.getServerUrl()
+        if (token.isBlank()) return
+        val body = JSONObject()
+            .put("session_id", telemetry.sessionId)
+            .put("end_reason", telemetry.endReason.name)
+            .put("rx_bytes", telemetry.rxBytes)
+            .put("tx_bytes", telemetry.txBytes)
+            .put("recovery_confirmed", telemetry.recoveryConfirmed)
+            .put("unnecessary_activation_flag", telemetry.unnecessaryActivationFlag)
+        http.postJson("$base/api/v1/device/vpn/session/end", body.toString(), bearerToken = token)
+    }
+
+    fun reportConnectivityEvent(event: ConnectivityEvent) {
+        val token = store.getDeviceToken()
+        val base = store.getServerUrl()
+        if (token.isBlank()) return
+        val detailsObj = JSONObject()
+        event.details.forEach { (k, v) -> detailsObj.put(k, v) }
+        val body = JSONObject()
+            .put("previous_state", event.previousState.name)
+            .put("new_state", event.newState.name)
+            .put("reason_code", event.reasonCode)
+            .put("direct_ok", event.directOk)
+            .put("vpn_active", event.vpnActive)
+            .put("details", detailsObj)
+        http.postJson("$base/api/v1/device/connectivity-events", body.toString(), bearerToken = token)
+    }
+
+    fun sendCommandAck(ack: CommandExecutionAck) {
+        val token = store.getDeviceToken()
+        val base = store.getServerUrl()
+        if (token.isBlank() || ack.commandId.isBlank()) return
+        val body = JSONObject()
+            .put("nonce", ack.nonce)
+            .put("signature", ack.signature)
+            .put("status", ack.status.name)
+            .put(
+                "result",
+                JSONObject()
+                    .put("reason_code", ack.reasonCode)
+                    .put("message", ack.message)
+            )
+        http.postJson("$base/api/v1/device/commands/${ack.commandId}/ack", body.toString(), bearerToken = token)
+    }
+
+    /**
+     * Envia o relatório estruturado de limpeza (`POST /api/v1/device/clean-report`)
+     * SEMPRE via rede física direta (`DirectNetworkHttpClient`, nunca via VPN).
+     */
+    fun reportDeviceClean(report: CleanExecutionReport): Boolean {
+        val token = store.getDeviceToken()
+        val base = store.getServerUrl()
+        if (token.isBlank()) return false
+        val resp = http.postJson(
+            "$base/api/v1/device/clean-report",
+            report.toApiJson().toString(),
+            bearerToken = token
+        ).getOrNull() ?: return false
+        return resp.statusCode in 200..299
+    }
+
+    private data class MemoryAndStorageMb(
+        val ramTotalMb: Long,
+        val ramFreeMb: Long,
+        val storageTotalMb: Long,
+        val storageFreeMb: Long
+    )
+
+    private fun readMemoryAndStorageMb(): MemoryAndStorageMb {
+        var ramTotalMb = 0L
+        var ramFreeMb = 0L
+        try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val mi = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(mi)
+            ramTotalMb = mi.totalMem / (1024L * 1024L)
+            ramFreeMb = mi.availMem / (1024L * 1024L)
+        } catch (_: Exception) {
+        }
+        var totalStorageMb = 0L
+        var freeStorageMb = 0L
+        try {
+            val stat = StatFs(Environment.getDataDirectory().path)
+            totalStorageMb = stat.totalBytes / (1024L * 1024L)
+            freeStorageMb = stat.availableBytes / (1024L * 1024L)
+        } catch (_: Exception) {
+        }
+        return MemoryAndStorageMb(ramTotalMb, ramFreeMb, totalStorageMb, freeStorageMb)
+    }
+}

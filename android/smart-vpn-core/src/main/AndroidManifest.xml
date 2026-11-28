@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Permite compatibilidade minSdk=21 com com.wireguard.android:tunnel:1.0.20260102 + coreLibraryDesugaring 2.1.5 -->
+    <uses-sdk tools:overrideLibrary="com.wireguard.android.tunnel" />
+
+    <!-- Permissão signature exclusiva para IPC multi-processo autenticado (:vpn <-> :app) -->
+    <permission
+        android:name="${applicationId}.permission.SMART_VPN_IPC"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${applicationId}.permission.SMART_VPN_IPC" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <!--
+            Serviço VPN seletivo do NewLauncher v2.0 em processo isolado (:vpn).
+            Always-on VPN e lockdown ficam DESLIGADOS por padrão: a VPN só é ativada
+            quando houver necessidade real comprovada e apenas para app(s) comercial(is) autorizado(s).
+        -->
+        <service
+            android:name="com.newlauncher.smartvpn.tunnel.NewLauncherVpnService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:process=":vpn"
+            android:foregroundServiceType="specialUse">
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="false" />
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="NewLauncher selective per-app WireGuard VPN active only on proven direct-route failure for authorized commercial TV apps" />
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
+        <!--
+            Isola o GoBackend$VpnService da biblioteca oficial WireGuard no mesmo processo :vpn
+            e desabilita explicitamente Always-on VPN por padrão (Seção 5).
+        -->
+        <service
+            android:name="com.wireguard.android.backend.GoBackend$VpnService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:process=":vpn"
+            tools:node="merge">
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="false" />
+        </service>
+    </application>
+</manifest>

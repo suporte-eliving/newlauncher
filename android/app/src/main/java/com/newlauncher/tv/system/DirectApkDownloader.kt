@@ -1,0 +1,175 @@
+package com.newlauncher.tv.system
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.core.content.FileProvider
+import com.newlauncher.tv.core.AvailableUpdate
+import com.newlauncher.tv.core.UpdateVerifier
+import java.io.File
+import java.io.FileInputStream
+import java.io.RandomAccessFile
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+data class ApkDownloadOutcome(
+    val ok: Boolean,
+    val apkFile: File? = null,
+    val message: String
+)
+
+/**
+ * Baixador oficial de atualizações via conexão DIRETA (nunca pela VPN!) com:
+ * - Retomada automática via cabeçalho HTTP `Range: bytes=<offset>-`
+ * - Validação estrita SHA-256 byte-a-byte (`UpdateVerifier`)
+ * - Validação de certificado de assinatura do APK antes de chamar o instalador oficial Android
+ * - Instalação via `FileProvider` (API 24+) ou `Uri.fromFile` (API 21–23), sem simular cliques.
+ */
+class DirectApkDownloader(
+    private val context: Context,
+    private val directHttp: DirectNetworkHttpClient
+) {
+
+    fun downloadAndVerify(
+        update: AvailableUpdate,
+        onProgress: (percent: Int, statusText: String) -> Unit
+    ): ApkDownloadOutcome {
+        val updatesDir = File(context.applicationContext.cacheDir, "updates").apply { if (!exists()) mkdirs() }
+        val safeName = "${update.packageName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}-${update.versionCode}.apk"
+        val partialFile = File(updatesDir, "$safeName.part")
+        val finalFile = File(updatesDir, safeName)
+
+        // Se o arquivo final já existe e tem o SHA-256 exato, reutiliza imediatamente!
+        if (finalFile.exists() && finalFile.length() > 0L) {
+            onProgress(90, "Verificando integridade do arquivo já baixado…")
+            val existingHash = FileInputStream(finalFile).use { UpdateVerifier.computeSha256Hex(it) }
+            val certHash = extractApkSigningCertSha256(finalFile)
+            val check = UpdateVerifier.verifyDownloadedArtifact(existingHash, update.fileSha256, certHash, update.certSha256)
+            if (check.valid) {
+                onProgress(100, "Verificado com sucesso!")
+                return ApkDownloadOutcome(true, finalFile, check.message)
+            }
+            finalFile.delete()
+        }
+
+        var conn: HttpURLConnection? = null
+        try {
+            val existingBytes = if (partialFile.exists()) partialFile.length() else 0L
+            conn = directHttp.openDirectConnection(URL(update.directDownloadUrl), connectTimeoutMs = 10_000, readTimeoutMs = 20_000).apply {
+                requestMethod = "GET"
+                if (existingBytes > 0L) {
+                    setRequestProperty("Range", "bytes=$existingBytes-")
+                }
+            }
+
+            val code = conn.responseCode
+            val resumeAccepted = code == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L
+            if (code != HttpURLConnection.HTTP_OK && !resumeAccepted) {
+                return ApkDownloadOutcome(false, message = "Servidor retornou HTTP $code ao baixar atualização.")
+            }
+
+            val contentLength = conn.contentLengthLong.takeIf { it > 0 } ?: -1L
+            val totalExpected = if (resumeAccepted && contentLength > 0) existingBytes + contentLength else contentLength
+
+            RandomAccessFile(partialFile, "rw").use { raf ->
+                if (resumeAccepted) {
+                    raf.seek(existingBytes)
+                } else {
+                    raf.setLength(0L)
+                }
+                var downloaded = if (resumeAccepted) existingBytes else 0L
+                val buf = ByteArray(16 * 1024)
+                conn.inputStream.use { input ->
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        raf.write(buf, 0, read)
+                        downloaded += read
+                        val pct = if (totalExpected > 0L) {
+                            ((downloaded * 90L) / totalExpected).toInt().coerceIn(1, 90)
+                        } else {
+                            45
+                        }
+                        onProgress(pct, "Baixando atualização… $pct%")
+                    }
+                }
+            }
+
+            onProgress(95, "Verificando assinatura e integridade SHA-256…")
+            val actualSha = FileInputStream(partialFile).use { UpdateVerifier.computeSha256Hex(it) }
+            val actualCert = extractApkSigningCertSha256(partialFile)
+            val verification = UpdateVerifier.verifyDownloadedArtifact(
+                actualFileSha256 = actualSha,
+                expectedFileSha256 = update.fileSha256,
+                actualCertSha256 = actualCert,
+                expectedCertSha256 = update.certSha256
+            )
+            if (!verification.valid) {
+                partialFile.delete()
+                return ApkDownloadOutcome(false, message = verification.message)
+            }
+
+            if (finalFile.exists()) finalFile.delete()
+            if (!partialFile.renameTo(finalFile)) {
+                partialFile.copyTo(finalFile, overwrite = true)
+                partialFile.delete()
+            }
+
+            onProgress(100, "Pronto para instalar!")
+            return ApkDownloadOutcome(true, finalFile, verification.message)
+        } catch (e: Exception) {
+            return ApkDownloadOutcome(false, message = "Falha no download direto: ${e.message}")
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun launchOfficialInstaller(apkFile: File): Boolean {
+        return try {
+            val uri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+            } else {
+                Uri.fromFile(apkFile)
+            }
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractApkSigningCertSha256(apkFile: File): String? {
+        return try {
+            val pm = context.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            val info = pm.getPackageArchiveInfo(apkFile.absolutePath, flags) ?: return null
+            val sigBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+            } else {
+                info.signatures?.firstOrNull()?.toByteArray()
+            } ?: return null
+            val digest = MessageDigest.getInstance("SHA-256").digest(sigBytes)
+            digest.joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+}

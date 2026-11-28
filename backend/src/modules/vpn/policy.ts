@@ -1,0 +1,487 @@
+import { isPackageBlockedByPolicy } from '../../config/security-policy.js';
+import { asBool, asNumber, nowIso, parseJsonSafe, type DbExecutor } from '../../db/types.js';
+import { recordSecurityEvent, upsertGroupedAlert } from '../../shared/audit.js';
+import type { AppContext } from '../../shared/context.js';
+import {
+  deriveDevicePolicyHmacSecret,
+  normalizeAndroidCertSha256,
+  normalizeAndroidPackageName,
+  randomId,
+  signVpnPolicy,
+  toEpochMsSafe,
+  toIsoStringSafe,
+  type CanonicalAllowedApp,
+  type CanonicalVpnPolicyInput,
+} from '../../shared/crypto.js';
+import { UnprocessableError } from '../../shared/errors.js';
+
+export interface VpnServerRow {
+  id: string;
+  name: string;
+  provider: string;
+  region: string;
+  city: string;
+  endpoint_host: string;
+  wg_port: number;
+  public_key: string;
+  subnet_cidr: string;
+  nominal_capacity_devices: number;
+  measured_capacity_mbps: number;
+  monthly_traffic_limit_gb: number;
+  operational_limit_percent: number;
+  active_devices_count: number;
+  current_bandwidth_mbps: number;
+  monthly_traffic_used_gb: number;
+  latency_ms: number;
+  health_status: 'HEALTHY' | 'DEGRADED' | 'OVERLOADED' | 'OFFLINE';
+  access_policy_json: string;
+  agent_key_hash: string | null;
+  priority: number;
+  enabled: unknown;
+  last_check_at: string | null;
+  created_at: string;
+}
+
+export interface VpnPolicyDbRow {
+  id: string;
+  tenant_id: string;
+  device_id: string;
+  application_id: string;
+  package_name: string;
+  cert_sha256: string;
+  mode: string;
+  allowed_endpoints_json: string;
+  diagnostic_profile_json: string;
+  policy_version: number;
+  policy_signature: string;
+  enabled: unknown;
+  valid_until: string | Date;
+  updated_at: string | Date;
+}
+
+/**
+ * REGRA ABSOLUTA SMART VPN:
+ * Jamais permite incluir pacote de protected_applications ou prefixos com.android./com.google.android./android.
+ * em política VPN ou entitlement com vpn_authorized=true.
+ * Ao detectar violação: grava security_events + gera/agrupa alert + lança HTTP 422!
+ */
+export async function enforceVpnPackageAllowed(
+  app: AppContext,
+  db: DbExecutor,
+  params: {
+    packageName: string;
+    tenantId: string | null;
+    actorUserId: string | null;
+    deviceId?: string | null;
+    ipAddress?: string | null;
+    contextAction: string;
+  },
+): Promise<void> {
+  const rows = await db.query<{ package_name: string }>(
+    'SELECT package_name FROM protected_applications',
+  );
+  const dbProtected = new Set(rows.map((r) => r.package_name.toLowerCase()));
+  const check = isPackageBlockedByPolicy(params.packageName, app.policy, dbProtected);
+
+  if (check.blocked) {
+    await recordSecurityEvent(db, {
+      tenantId: params.tenantId,
+      actorUserId: params.actorUserId,
+      deviceId: params.deviceId ?? null,
+      eventType: 'PROTECTED_APP_VPN_VIOLATION',
+      severity: 'CRITICAL',
+      ipAddress: params.ipAddress ?? null,
+      details: {
+        package_name: params.packageName,
+        action: params.contextAction,
+        reason: check.reason,
+      },
+    });
+
+    await upsertGroupedAlert(db, {
+      tenantId: params.tenantId,
+      deviceId: params.deviceId ?? null,
+      severity: 'CRITICAL',
+      category: 'VPN_POLICY_VIOLATION',
+      fingerprint: `protected_app_vpn:${params.tenantId ?? 'global'}:${params.packageName.toLowerCase()}`,
+      title: 'Tentativa bloqueada de incluir app protegido na VPN',
+      message: `${check.reason} (Ação: ${params.contextAction})`,
+      webhookUrl: app.config.alertWebhookUrl,
+    });
+
+    throw new UnprocessableError(check.reason, 'PROTECTED_APP_FORBIDDEN_IN_VPN', {
+      package_name: params.packageName,
+    });
+  }
+}
+
+export function buildCanonicalInputFromPolicyRow(row: VpnPolicyDbRow): CanonicalVpnPolicyInput {
+  const allowedEndpoints = parseJsonSafe<string[]>(row.allowed_endpoints_json, []);
+  const diag = parseJsonSafe<Record<string, unknown>>(row.diagnostic_profile_json, {});
+  const issuedAtEpochMs =
+    typeof diag.issued_at_epoch_ms === 'number'
+      ? diag.issued_at_epoch_ms
+      : toEpochMsSafe(row.updated_at);
+  const validUntilEpochMs =
+    typeof diag.valid_until_epoch_ms === 'number'
+      ? diag.valid_until_epoch_ms
+      : toEpochMsSafe(row.valid_until);
+  const isPrimaryTv = typeof diag.is_primary_tv === 'boolean' ? diag.is_primary_tv : true;
+  const diagnosticEndpoints = Array.isArray(diag.diagnostic_endpoints)
+    ? diag.diagnostic_endpoints.filter((x): x is string => typeof x === 'string')
+    : [];
+
+  const allowedApps: CanonicalAllowedApp[] = [
+    {
+      package_name: normalizeAndroidPackageName(row.package_name),
+      expected_cert_sha256: normalizeAndroidCertSha256(row.cert_sha256),
+      vpn_authorized: true,
+      is_primary_tv: isPrimaryTv,
+      diagnostic_endpoints: diagnosticEndpoints,
+    },
+  ];
+
+  return {
+    policy_id: row.id,
+    policy_version: asNumber(row.policy_version, 1),
+    device_id: row.device_id,
+    tenant_id: row.tenant_id,
+    mode: row.mode,
+    allowed_apps: allowedApps,
+    allowed_endpoints: allowedEndpoints,
+    issued_at_epoch_ms: issuedAtEpochMs,
+    valid_until_epoch_ms: validUntilEpochMs,
+    revoked: !asBool(row.enabled),
+  };
+}
+
+export function formatSignedVpnPolicyForApi(row: VpnPolicyDbRow): Record<string, unknown> {
+  const canonical = buildCanonicalInputFromPolicyRow(row);
+  const diag = parseJsonSafe<Record<string, unknown>>(row.diagnostic_profile_json, {});
+  return {
+    id: row.id,
+    policy_id: row.id,
+    tenant_id: row.tenant_id,
+    device_id: row.device_id,
+    application_id: row.application_id,
+    package_name: row.package_name,
+    cert_sha256: row.cert_sha256,
+    mode: row.mode,
+    allowed_apps: canonical.allowed_apps,
+    allowed_endpoints: canonical.allowed_endpoints,
+    diagnostic_profile: diag,
+    policy_version: canonical.policy_version,
+    issued_at_epoch_ms: canonical.issued_at_epoch_ms,
+    valid_until_epoch_ms: canonical.valid_until_epoch_ms,
+    valid_until: toIsoStringSafe(row.valid_until),
+    revoked: canonical.revoked,
+    enabled: asBool(row.enabled),
+    policy_signature: row.policy_signature,
+    updated_at: toIsoStringSafe(row.updated_at),
+  };
+}
+
+export async function upsertSignedVpnPolicy(
+  app: AppContext,
+  db: DbExecutor,
+  params: {
+    tenantId: string;
+    deviceId: string;
+    applicationId: string;
+    packageName: string;
+    certSha256: string;
+    isPrimaryTv?: boolean;
+    allowedEndpoints?: string[];
+    diagnosticEndpoints?: string[];
+    diagnosticProfile?: Record<string, unknown>;
+    actorUserId: string | null;
+    ipAddress?: string | null;
+    validHours?: number;
+  },
+): Promise<Record<string, unknown>> {
+  await enforceVpnPackageAllowed(app, db, {
+    packageName: params.packageName,
+    tenantId: params.tenantId,
+    actorUserId: params.actorUserId,
+    deviceId: params.deviceId,
+    ipAddress: params.ipAddress,
+    contextAction: 'CREATE_OR_UPDATE_VPN_APP_POLICY',
+  });
+
+  const prev = await db.queryOne<{ max_ver: number | null }>(
+    'SELECT MAX(policy_version) AS max_ver FROM vpn_app_policies WHERE tenant_id = ? AND device_id = ?',
+    [params.tenantId, params.deviceId],
+  );
+  const nextVersion = asNumber(prev?.max_ver, 0) + 1;
+
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const validUntilMs = nowMs + (params.validHours ?? 24 * 30) * 3600_000;
+  const validUntil = new Date(validUntilMs).toISOString();
+
+  await db.execute(
+    'UPDATE vpn_app_policies SET enabled = ?, updated_at = ? WHERE tenant_id = ? AND device_id = ? AND enabled = ?',
+    [false, now, params.tenantId, params.deviceId, true],
+  );
+
+  const policyId = randomId();
+  const mode = 'STRICT_ALLOWLIST_ON_DEMAND';
+  const normalizedPkg = normalizeAndroidPackageName(params.packageName);
+  const normalizedCert = normalizeAndroidCertSha256(params.certSha256);
+  const allowedEndpoints = params.allowedEndpoints ?? [];
+  const diagnosticEndpoints = params.diagnosticEndpoints ?? [];
+  const isPrimaryTv = params.isPrimaryTv ?? true;
+
+  const canonicalInput: CanonicalVpnPolicyInput = {
+    policy_id: policyId,
+    policy_version: nextVersion,
+    device_id: params.deviceId,
+    tenant_id: params.tenantId,
+    mode,
+    allowed_apps: [
+      {
+        package_name: normalizedPkg,
+        expected_cert_sha256: normalizedCert,
+        vpn_authorized: true,
+        is_primary_tv: isPrimaryTv,
+        diagnostic_endpoints: diagnosticEndpoints,
+      },
+    ],
+    allowed_endpoints: allowedEndpoints,
+    issued_at_epoch_ms: nowMs,
+    valid_until_epoch_ms: validUntilMs,
+    revoked: false,
+  };
+
+  const devicePolicySecret = deriveDevicePolicyHmacSecret(
+    app.config.policyHmacSecret,
+    params.deviceId,
+  );
+  const signature = signVpnPolicy(canonicalInput, devicePolicySecret);
+
+  const diagPayload = {
+    probe_timeout_ms: 3500,
+    direct_first: true,
+    ...(params.diagnosticProfile ?? {}),
+    is_primary_tv: isPrimaryTv,
+    diagnostic_endpoints: diagnosticEndpoints,
+    issued_at_epoch_ms: nowMs,
+    valid_until_epoch_ms: validUntilMs,
+  };
+
+  await db.execute(
+    `INSERT INTO vpn_app_policies (
+      id, tenant_id, device_id, application_id, package_name, cert_sha256, mode,
+      allowed_endpoints_json, diagnostic_profile_json, policy_version, policy_signature,
+      enabled, valid_until, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      policyId,
+      params.tenantId,
+      params.deviceId,
+      params.applicationId,
+      normalizedPkg,
+      normalizedCert,
+      mode,
+      JSON.stringify(allowedEndpoints),
+      JSON.stringify(diagPayload),
+      nextVersion,
+      signature,
+      true,
+      validUntil,
+      now,
+    ],
+  );
+
+  return formatSignedVpnPolicyForApi({
+    id: policyId,
+    tenant_id: params.tenantId,
+    device_id: params.deviceId,
+    application_id: params.applicationId,
+    package_name: normalizedPkg,
+    cert_sha256: normalizedCert,
+    mode,
+    allowed_endpoints_json: JSON.stringify(allowedEndpoints),
+    diagnostic_profile_json: JSON.stringify(diagPayload),
+    policy_version: nextVersion,
+    policy_signature: signature,
+    enabled: true,
+    valid_until: validUntil,
+    updated_at: now,
+  });
+}
+
+/**
+ * Seleciona servidores VPN elegíveis ordenados por:
+ * - Exclui disabled, OFFLINE, OVERLOADED, lotados (active_devices_count >= nominal_capacity_devices)
+ *   ou acima do operational_limit_percent ou tráfego mensal esgotado.
+ * - Score composto: prioridade BR São Paulo + saúde (HEALTHY melhor que DEGRADED) + taxa de ocupação + latência!
+ */
+export async function listEligibleVpnServers(db: DbExecutor): Promise<VpnServerRow[]> {
+  const all = await db.query<VpnServerRow>('SELECT * FROM vpn_servers');
+  const eligible = all.filter((s) => {
+    if (!asBool(s.enabled)) return false;
+    if (s.health_status === 'OFFLINE' || s.health_status === 'OVERLOADED') return false;
+    const nominal = Math.max(1, asNumber(s.nominal_capacity_devices, 100));
+    const active = asNumber(s.active_devices_count, 0);
+    if (active >= nominal) return false;
+
+    const limitPct = Math.max(10, Math.min(100, asNumber(s.operational_limit_percent, 85)));
+    const loadPct = (active / nominal) * 100;
+    if (loadPct >= limitPct) return false;
+
+    const bwMax = asNumber(s.measured_capacity_mbps, 250);
+    const bwCur = asNumber(s.current_bandwidth_mbps, 0);
+    if (bwMax > 0 && (bwCur / bwMax) * 100 >= limitPct) return false;
+
+    const trafficLimit = asNumber(s.monthly_traffic_limit_gb, 2000);
+    const trafficUsed = asNumber(s.monthly_traffic_used_gb, 0);
+    if (trafficLimit > 0 && trafficUsed >= trafficLimit) return false;
+
+    return true;
+  });
+
+  const scoreOf = (s: VpnServerRow): number => {
+    const isBrSp = s.region.toUpperCase().startsWith('BR') || s.city.toLowerCase().includes('paulo');
+    const regionBonus = isBrSp ? 0 : 80;
+    const healthPenalty = s.health_status === 'HEALTHY' ? 0 : 120;
+    const nominal = Math.max(1, asNumber(s.nominal_capacity_devices, 100));
+    const loadRatio = asNumber(s.active_devices_count, 0) / nominal;
+    const latency = asNumber(s.latency_ms, 50);
+    const priority = asNumber(s.priority, 100);
+    return priority + regionBonus + healthPenalty + loadRatio * 100 + latency * 0.5;
+  };
+
+  return eligible.sort((a, b) => scoreOf(a) - scoreOf(b));
+}
+
+/**
+ * Aloca par IPv4/IPv6 ULA RFC 4193 100% válido (prefixo hex `fd90:4e4c` = "NL" em ASCII hex):
+ * - Nó 1 (terceiro octeto = 1): `fd90:4e4c::<hostHex>/128`
+ * - Nós 2+ (terceiro octeto = N): `fd90:4e4c:<octHex>::<hostHex>/128`
+ */
+export function allocateIpPair(subnetCidr: string, existingIps: Set<string>): { v4: string; v6: string } {
+  const baseIp = subnetCidr.split('/')[0] ?? '10.90.1.0';
+  const octets = baseIp.split('.').map((n) => Number(n));
+  const o1 = octets[0] ?? 10;
+  const o2 = octets[1] ?? 90;
+  const o3 = octets[2] ?? 1;
+
+  for (let host = 2; host <= 253; host++) {
+    const candidateV4 = `${o1}.${o2}.${o3}.${host}/32`;
+    if (!existingIps.has(candidateV4)) {
+      const hexOct = o3.toString(16);
+      const hexHost = host.toString(16);
+      const v6 = o3 === 1 ? `fd90:4e4c::${hexHost}/128` : `fd90:4e4c:${hexOct}::${hexHost}/128`;
+      return {
+        v4: candidateV4,
+        v6,
+      };
+    }
+  }
+  throw new UnprocessableError(
+    'Sub-rede WireGuard do servidor atingiu limite de IPs disponíveis.',
+    'VPN_SUBNET_EXHAUSTED',
+  );
+}
+
+export async function allocateOrReuseVpnPeer(
+  db: DbExecutor,
+  params: {
+    deviceId: string;
+    tenantId: string;
+    server: VpnServerRow;
+    clientPublicKey: string;
+  },
+): Promise<{ id: string; assigned_ip_v4: string; assigned_ip_v6: string }> {
+  const existing = await db.queryOne<{
+    id: string;
+    assigned_ip_v4: string;
+    assigned_ip_v6: string;
+    client_public_key: string;
+  }>(
+    `SELECT id, assigned_ip_v4, assigned_ip_v6, client_public_key
+     FROM vpn_peers
+     WHERE tenant_id = ? AND device_id = ? AND vpn_server_id = ? AND status = 'ACTIVE'
+     LIMIT 1`,
+    [params.tenantId, params.deviceId, params.server.id],
+  );
+
+  if (existing) {
+    if (existing.client_public_key !== params.clientPublicKey) {
+      await db.execute('UPDATE vpn_peers SET client_public_key = ? WHERE id = ?', [
+        params.clientPublicKey,
+        existing.id,
+      ]);
+    }
+    return {
+      id: existing.id,
+      assigned_ip_v4: existing.assigned_ip_v4,
+      assigned_ip_v6: existing.assigned_ip_v6,
+    };
+  }
+
+  const activeServerPeers = await db.query<{ assigned_ip_v4: string }>(
+    `SELECT assigned_ip_v4 FROM vpn_peers WHERE vpn_server_id = ? AND status = 'ACTIVE'`,
+    [params.server.id],
+  );
+  const usedIps = new Set(activeServerPeers.map((p) => p.assigned_ip_v4));
+  const { v4, v6 } = allocateIpPair(params.server.subnet_cidr, usedIps);
+
+  const peerId = randomId();
+  await db.execute(
+    `INSERT INTO vpn_peers (
+      id, device_id, tenant_id, vpn_server_id, client_public_key,
+      assigned_ip_v4, assigned_ip_v6, status, created_at, revoked_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, NULL)`,
+    [peerId, params.deviceId, params.tenantId, params.server.id, params.clientPublicKey, v4, v6, nowIso()],
+  );
+
+  return { id: peerId, assigned_ip_v4: v4, assigned_ip_v6: v6 };
+}
+
+export async function revokeDeviceVpnAccess(
+  db: DbExecutor,
+  tenantId: string,
+  deviceId: string,
+  endReason: string,
+): Promise<{ closedSessions: number; revokedPeers: number; disabledPolicies: number }> {
+  const now = nowIso();
+
+  const openSessions = await db.query<{ id: string; vpn_server_id: string }>(
+    `SELECT id, vpn_server_id FROM vpn_sessions WHERE tenant_id = ? AND device_id = ? AND ended_at IS NULL`,
+    [tenantId, deviceId],
+  );
+
+  for (const s of openSessions) {
+    await db.execute(
+      `UPDATE vpn_sessions SET ended_at = ?, end_reason = ? WHERE id = ?`,
+      [now, endReason, s.id],
+    );
+    await db.execute(
+      `UPDATE vpn_servers SET active_devices_count = CASE WHEN active_devices_count > 0 THEN active_devices_count - 1 ELSE 0 END WHERE id = ?`,
+      [s.vpn_server_id],
+    );
+  }
+
+  const revoked = await db.execute(
+    `UPDATE vpn_peers SET status = 'REVOKED', revoked_at = ? WHERE tenant_id = ? AND device_id = ? AND status = 'ACTIVE'`,
+    [now, tenantId, deviceId],
+  );
+
+  const disabled = await db.execute(
+    `UPDATE vpn_app_policies SET enabled = ?, updated_at = ? WHERE tenant_id = ? AND device_id = ? AND enabled = ?`,
+    [false, now, tenantId, deviceId, true],
+  );
+
+  await db.execute(
+    `UPDATE devices SET vpn_status = 'OFF', updated_at = ? WHERE id = ? AND tenant_id = ?`,
+    [now, deviceId, tenantId],
+  );
+
+  return {
+    closedSessions: openSessions.length,
+    revokedPeers: revoked.changes,
+    disabledPolicies: disabled.changes,
+  };
+}

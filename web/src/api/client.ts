@@ -1,0 +1,1734 @@
+import type {
+  AlertItem,
+  ApiErrorEnvelope,
+  ApiSuccessEnvelope,
+  ApplicationItem,
+  ApplicationVersion,
+  AuditLogItem,
+  AuthUser,
+  BandwidthMetricsResponse,
+  BillingMode,
+  BrandingAssetResponse,
+  CarouselSlide,
+  CleanHealthStatus,
+  CleanReportRecord,
+  CreateResellerPayload,
+  CreditTransaction,
+  CustomerItem,
+  DeviceCleanHistoryResponse,
+  DeviceItem,
+  EnrollmentTokenResponse,
+  FrontShortcutItem,
+  InstallationJobItem,
+  LauncherLayoutConfig,
+  LauncherProfile,
+  LauncherThemeConfig,
+  LicenseEntitlement,
+  LicenseItem,
+  LoginResponseData,
+  MasterOverview,
+  MfaSetupResponse,
+  PartnerOverview,
+  PixConfig,
+  PixNotificationTestPayload,
+  PixNotificationTestResponse,
+  PixPaymentItem,
+  PixPaymentsResponse,
+  PlanSummary,
+  ProtectedApplicationItem,
+  RegisterPartnerPayload,
+  RegisterPartnerResponseData,
+  ResellerItem,
+  SecurityEventItem,
+  UpdateJobItem,
+  UpdateResellerPayload,
+  VpnServerItem,
+} from '../types/api';
+import { parseJsonSafe } from '../utils/format';
+
+const STORAGE_ACCESS_KEY = 'nl_access_token';
+const STORAGE_REFRESH_KEY = 'nl_refresh_token';
+const STORAGE_USER_KEY = 'nl_auth_user';
+
+export class ApiClientError extends Error {
+  public readonly status: number;
+  public readonly code: string;
+  public readonly details?: unknown;
+
+  constructor(message: string, status: number, code = 'API_ERROR', details?: unknown) {
+    super(message);
+    this.name = 'ApiClientError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export interface SessionTokens {
+  accessToken: string;
+  refreshToken: string;
+  user?: AuthUser;
+}
+
+type SessionListener = (user: AuthUser | null) => void;
+
+function resolveApiBaseUrl(): string {
+  const configured = import.meta.env.VITE_API_URL?.trim();
+  if (!configured) return '';
+  return configured.replace(/\/+$/, '');
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function asNum(value: unknown, fallback = 0): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return fallback;
+}
+
+function resolveSignedUrl(url: unknown): string | null {
+  if (typeof url !== 'string' || !url.trim()) return null;
+  if (/^(https?:|blob:|data:)/i.test(url)) return url;
+  const base = resolveApiBaseUrl();
+  if (!base) return url;
+  return `${base}${url.startsWith('/') ? url : `/${url}`}`;
+}
+
+function extractList<T>(payload: unknown, keys: string[] = ['items', 'rows', 'data']): T[] {
+  if (Array.isArray(payload)) return payload as T[];
+  if (payload && typeof payload === 'object') {
+    const record = payload as Record<string, unknown>;
+    for (const key of keys) {
+      if (Array.isArray(record[key])) {
+        return record[key] as T[];
+      }
+    }
+  }
+  return [];
+}
+
+export function normalizeThemeConfig(input: unknown): LauncherThemeConfig {
+  const raw = parseJsonSafe<Record<string, unknown>>(input as string | Record<string, unknown>, {});
+  const primaryColor = String(raw.primaryColor ?? raw.primary ?? '#0C5CAB');
+  const accentColor = String(raw.accentColor ?? raw.accent ?? '#10b981');
+  const backgroundColor = String(raw.backgroundColor ?? raw.background ?? '#09090b');
+  const surfaceColor = String(raw.surfaceColor ?? raw.surface ?? 'rgba(24, 24, 27, 0.85)');
+  const textColor = String(raw.textColor ?? raw.text ?? '#fafafa');
+  const iconStyle =
+    raw.iconStyle === 'sharp' || raw.iconStyle === 'glass' || raw.iconStyle === 'rounded'
+      ? raw.iconStyle
+      : 'rounded';
+
+  return {
+    primaryColor,
+    accentColor,
+    backgroundColor,
+    surfaceColor,
+    textColor,
+    iconStyle,
+    primary: primaryColor,
+    accent: accentColor,
+    background: backgroundColor,
+    carousel_slides: Array.isArray(raw.carousel_slides)
+      ? (raw.carousel_slides as CarouselSlide[])
+      : undefined,
+    front_shortcuts: Array.isArray(raw.front_shortcuts)
+      ? (raw.front_shortcuts as FrontShortcutItem[])
+      : undefined,
+    support_whatsapp:
+      typeof raw.support_whatsapp === 'string' ? raw.support_whatsapp : undefined,
+    show_pix_on_tv: typeof raw.show_pix_on_tv === 'boolean' ? raw.show_pix_on_tv : undefined,
+    show_due_date_on_tv:
+      typeof raw.show_due_date_on_tv === 'boolean' ? raw.show_due_date_on_tv : undefined,
+  };
+}
+
+export function normalizeProfile(rawInput: unknown): LauncherProfile {
+  const raw = asRecord(rawInput);
+  const theme = normalizeThemeConfig(raw.theme ?? raw.theme_json);
+  const layout = parseJsonSafe<LauncherLayoutConfig>(
+    (raw.layout ?? raw.layout_json) as string | LauncherLayoutConfig | undefined,
+    {},
+  );
+  const commonApps = parseJsonSafe<string[]>(
+    (raw.common_apps ?? raw.common_apps_json) as string | string[] | undefined,
+    ['YouTube', 'Netflix', 'Prime Video'],
+  );
+
+  const carouselSlides = Array.isArray(raw.carousel_slides)
+    ? (raw.carousel_slides as CarouselSlide[])
+    : theme.carousel_slides;
+  const frontShortcuts = Array.isArray(raw.front_shortcuts)
+    ? (raw.front_shortcuts as FrontShortcutItem[])
+    : theme.front_shortcuts;
+
+  return {
+    ...(raw as unknown as LauncherProfile),
+    id: String(raw.id ?? ''),
+    tenant_id: String(raw.tenant_id ?? ''),
+    scope: (raw.scope as LauncherProfile['scope']) ?? 'TENANT_DEFAULT',
+    name: String(raw.name ?? 'Perfil White Label'),
+    version: asNum(raw.version, 1),
+    display_brand: String(raw.display_brand ?? 'NewLauncher TV'),
+    primary_button_label: String(raw.primary_button_label ?? 'Assistir TV'),
+    show_common_apps_section: raw.show_common_apps_section !== false && raw.show_common_apps_section !== 0,
+    is_active: raw.is_active === true || raw.is_active === 1,
+    common_apps: commonApps,
+    common_apps_json: commonApps,
+    theme,
+    theme_json: theme,
+    layout,
+    layout_json: layout,
+    carousel_slides: carouselSlides,
+    front_shortcuts: frontShortcuts,
+    support_whatsapp:
+      (typeof raw.support_whatsapp === 'string' ? raw.support_whatsapp : theme.support_whatsapp) ??
+      null,
+    show_pix_on_tv:
+      typeof raw.show_pix_on_tv === 'boolean' ? raw.show_pix_on_tv : theme.show_pix_on_tv,
+    show_due_date_on_tv:
+      typeof raw.show_due_date_on_tv === 'boolean'
+        ? raw.show_due_date_on_tv
+        : theme.show_due_date_on_tv,
+    logo_url: resolveSignedUrl(raw.logo_url ?? raw.logo_signed_url),
+    banner_image_url: resolveSignedUrl(raw.banner_image_url ?? raw.banner_signed_url),
+    background_url: resolveSignedUrl(raw.background_url ?? raw.background_signed_url),
+  };
+}
+
+function normalizeCleanHealthStatus(value: unknown): CleanHealthStatus {
+  if (value === 'CLEAN' || value === 'ATTENTION' || value === 'FIRMWARE_RISK') {
+    return value;
+  }
+  return 'UNKNOWN';
+}
+
+export function normalizeCleanHistory(
+  rawInput: unknown,
+  fallbackDeviceId: string,
+): DeviceCleanHistoryResponse {
+  const raw = asRecord(rawInput);
+  const rawHistory = Array.isArray(raw.history) ? (raw.history as CleanReportRecord[]) : [];
+  const latest =
+    raw.latest_report && typeof raw.latest_report === 'object'
+      ? (raw.latest_report as CleanReportRecord)
+      : rawHistory[0] ?? null;
+
+  return {
+    device_id: String(raw.device_id ?? fallbackDeviceId),
+    health_status: normalizeCleanHealthStatus(raw.health_status ?? latest?.health_status),
+    last_clean_at: typeof raw.last_clean_at === 'string' ? raw.last_clean_at : latest?.recorded_at ?? null,
+    total_cleans: asNum(raw.total_cleans, rawHistory.length),
+    total_threats_removed: asNum(raw.total_threats_removed, 0),
+    total_freed_mb: asNum(raw.total_freed_mb, 0),
+    latest_report: latest,
+    history: rawHistory,
+  };
+}
+
+export function normalizeDevice(rawInput: unknown): DeviceItem {
+  const raw = asRecord(rawInput);
+  const vp = asRecord(raw.visual_preview);
+  const hasVisualPreview = Object.keys(vp).length > 0;
+
+  let launcherProfile: Partial<LauncherProfile> | null = null;
+  if (raw.launcher_profile && typeof raw.launcher_profile === 'object') {
+    launcherProfile = normalizeProfile(raw.launcher_profile);
+  } else if (hasVisualPreview) {
+    launcherProfile = {
+      display_brand: typeof vp.display_brand === 'string' ? vp.display_brand : undefined,
+      primary_button_label:
+        typeof vp.primary_button_label === 'string' ? vp.primary_button_label : undefined,
+      banner_title: typeof vp.banner_title === 'string' ? vp.banner_title : null,
+      banner_subtitle: typeof vp.banner_subtitle === 'string' ? vp.banner_subtitle : null,
+      logo_url: resolveSignedUrl(vp.logo_url),
+      banner_image_url: resolveSignedUrl(vp.banner_image_url),
+      background_url: resolveSignedUrl(vp.background_url),
+      theme: normalizeThemeConfig(vp.theme),
+      theme_json: normalizeThemeConfig(vp.theme),
+      layout: parseJsonSafe<LauncherLayoutConfig>(vp.layout as LauncherLayoutConfig | undefined, {}),
+    };
+  }
+
+  return {
+    ...(raw as unknown as DeviceItem),
+    id: String(raw.id ?? ''),
+    tenant_id: String(raw.tenant_id ?? ''),
+    tenant_name: (raw.tenant_name ?? raw.reseller_name) as string | undefined,
+    reseller_name: (raw.reseller_name ?? raw.tenant_name) as string | undefined,
+    alerts_count: asNum(raw.alerts_count ?? raw.open_alerts_count, 0),
+    open_alerts_count: asNum(raw.open_alerts_count ?? raw.alerts_count, 0),
+    clean_health_status: normalizeCleanHealthStatus(raw.clean_health_status),
+    last_clean_at: typeof raw.last_clean_at === 'string' ? raw.last_clean_at : null,
+    remaining_risk_count: asNum(raw.remaining_risk_count, 0),
+    launcher_locked: raw.launcher_locked === true || raw.launcher_locked === 1,
+    lock_message: typeof raw.lock_message === 'string' ? raw.lock_message : null,
+    locked_at: typeof raw.locked_at === 'string' ? raw.locked_at : null,
+    direct_ok: raw.direct_ok === true || raw.direct_ok === 1,
+    launcher_profile: launcherProfile,
+  };
+}
+
+function parseBillingMode(val: unknown): BillingMode {
+  if (val === 'TRIAL') return 'TRIAL';
+  if (val === 'CREDITS') return 'CREDITS';
+  return 'FIXED_PLAN';
+}
+
+function computeRemainingSeconds(raw: Record<string, unknown>, expiresAt: string | null): number | null {
+  if (typeof raw.remaining_seconds === 'number' && Number.isFinite(raw.remaining_seconds)) {
+    return Math.max(0, Math.floor(raw.remaining_seconds));
+  }
+  if (!expiresAt) return null;
+  const ms = new Date(expiresAt).getTime();
+  if (Number.isNaN(ms)) return null;
+  return Math.max(0, Math.floor((ms - Date.now()) / 1000));
+}
+
+export function normalizePlanSummary(rawInput: unknown, fallbackActiveClients = 0): PlanSummary | undefined {
+  const raw = asRecord(rawInput);
+  if (Object.keys(raw).length === 0) return undefined;
+  const billingMode = parseBillingMode(raw.billing_mode);
+  const isTrial = raw.is_trial === true || billingMode === 'TRIAL';
+  const defaultMax = isTrial ? 5 : 100;
+  const defaultPrice = isTrial ? 0 : 100;
+  const maxClients = asNum(raw.max_clients, defaultMax);
+  const activeCount = asNum(raw.active_clients_count, fallbackActiveClients);
+  const expiresAt = typeof raw.plan_expires_at === 'string' ? raw.plan_expires_at : null;
+  const remainingSeconds = computeRemainingSeconds(raw, expiresAt);
+  const trialExpired =
+    raw.trial_expired === true ||
+    (isTrial && remainingSeconds !== null && remainingSeconds <= 0);
+  const planExpired =
+    raw.plan_expired === true ||
+    trialExpired ||
+    (remainingSeconds !== null && remainingSeconds <= 0);
+
+  return {
+    billing_mode: billingMode,
+    plan_name: String(
+      raw.plan_name ?? (isTrial ? 'Teste Grátis 2h (até 5 clientes)' : 'Plano Fixo 100 Clientes'),
+    ),
+    plan_price_brl: asNum(raw.plan_price_brl, defaultPrice),
+    max_clients: maxClients,
+    active_clients_count: activeCount,
+    remaining_slots: asNum(raw.remaining_slots, Math.max(0, maxClients - activeCount)),
+    plan_expires_at: expiresAt,
+    is_trial: isTrial,
+    trial_expired: trialExpired,
+    plan_expired: planExpired,
+    remaining_seconds: remainingSeconds,
+  };
+}
+
+export function normalizeReseller(rawInput: unknown): ResellerItem {
+  const raw = asRecord(rawInput);
+  const activeLic = asNum(raw.licenses_count ?? raw.active_licenses_count, 0);
+  const billingMode = parseBillingMode(raw.billing_mode);
+  const isTrial = raw.is_trial === true || billingMode === 'TRIAL';
+  const expiresAt = typeof raw.plan_expires_at === 'string' ? raw.plan_expires_at : null;
+  const remainingSeconds = computeRemainingSeconds(raw, expiresAt);
+  const trialExpired =
+    raw.trial_expired === true ||
+    (isTrial && remainingSeconds !== null && remainingSeconds <= 0);
+
+  return {
+    ...(raw as unknown as ResellerItem),
+    id: String(raw.id ?? ''),
+    tenant_id: String(raw.tenant_id ?? raw.id ?? ''),
+    billing_mode: billingMode,
+    plan_name:
+      typeof raw.plan_name === 'string'
+        ? raw.plan_name
+        : isTrial
+          ? 'Teste Grátis 2h (até 5 clientes)'
+          : 'Plano Fixo 100 Clientes',
+    plan_price_brl: asNum(raw.plan_price_brl, isTrial ? 0 : 100),
+    max_clients: asNum(raw.max_clients, isTrial ? 5 : 100),
+    plan_expires_at: expiresAt,
+    is_trial: isTrial,
+    trial_expired: trialExpired,
+    remaining_seconds: remainingSeconds,
+    credit_balance: asNum(raw.credit_balance, 0),
+    unit_price_cents: asNum(raw.unit_price_cents, 0),
+    devices_count: asNum(raw.devices_count, 0),
+    customers_count: asNum(raw.customers_count, 0),
+    licenses_count: activeLic,
+    active_licenses_count: activeLic,
+  };
+}
+
+export function normalizeLicense(rawInput: unknown): LicenseItem {
+  const raw = asRecord(rawInput);
+  const rawEnts = Array.isArray(raw.entitlements) ? raw.entitlements : [];
+  const entitlements: LicenseEntitlement[] = rawEnts.map((item) => {
+    const e = asRecord(item);
+    return {
+      ...(e as unknown as LicenseEntitlement),
+      application_name: (e.application_name ?? e.app_name) as string | undefined,
+      app_name: (e.app_name ?? e.application_name) as string | undefined,
+      is_primary_tv: e.is_primary_tv === true || e.is_primary_tv === 1,
+      vpn_authorized: e.vpn_authorized === true || e.vpn_authorized === 1,
+    };
+  });
+
+  return {
+    ...(raw as unknown as LicenseItem),
+    offline_grace_hours: asNum(raw.offline_grace_hours, 72),
+    entitlements,
+  };
+}
+
+export function normalizeAppVersion(rawInput: unknown): ApplicationVersion {
+  const raw = asRecord(rawInput);
+  const abis = parseJsonSafe<string[]>(
+    (raw.supported_abis ?? raw.supported_abis_json) as string | string[] | undefined,
+    [],
+  );
+  const perms = parseJsonSafe<string[]>(
+    (raw.permissions ?? raw.permissions_json) as string | string[] | undefined,
+    [],
+  );
+  const risk = parseJsonSafe<Record<string, unknown>>(
+    (raw.risk_report ?? raw.risk_report_json) as string | Record<string, unknown> | undefined,
+    {},
+  );
+  const downloadUrl = resolveSignedUrl(raw.signed_download_url ?? raw.download_url) ?? undefined;
+
+  return {
+    ...(raw as unknown as ApplicationVersion),
+    supported_abis: abis,
+    supported_abis_json: abis,
+    permissions: perms,
+    permissions_json: perms,
+    risk_report: risk,
+    risk_report_json: risk,
+    download_url: downloadUrl,
+    signed_download_url: downloadUrl,
+  };
+}
+
+export function normalizeApplication(rawInput: unknown): ApplicationItem {
+  const raw = asRecord(rawInput);
+  const versions = Array.isArray(raw.versions) ? raw.versions.map(normalizeAppVersion) : [];
+  return {
+    ...(raw as unknown as ApplicationItem),
+    is_commercial: raw.is_commercial === true || raw.is_commercial === 1,
+    requires_extra_license: raw.requires_extra_license === true || raw.requires_extra_license === 1,
+    default_vpn_eligible: raw.default_vpn_eligible === true || raw.default_vpn_eligible === 1,
+    versions,
+  };
+}
+
+class NewLauncherApiClient {
+  private refreshPromise: Promise<boolean> | null = null;
+  private listeners = new Set<SessionListener>();
+
+  public getBaseUrl(): string {
+    return resolveApiBaseUrl();
+  }
+
+  public onSessionChange(listener: SessionListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notifySession(user: AuthUser | null): void {
+    for (const listener of this.listeners) {
+      listener(user);
+    }
+  }
+
+  public getAccessToken(): string | null {
+    try {
+      return sessionStorage.getItem(STORAGE_ACCESS_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  public getRefreshToken(): string | null {
+    try {
+      return sessionStorage.getItem(STORAGE_REFRESH_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  public getStoredUser(): AuthUser | null {
+    try {
+      const raw = sessionStorage.getItem(STORAGE_USER_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw) as AuthUser;
+    } catch {
+      return null;
+    }
+  }
+
+  public saveSession(tokens: SessionTokens): void {
+    try {
+      sessionStorage.setItem(STORAGE_ACCESS_KEY, tokens.accessToken);
+      sessionStorage.setItem(STORAGE_REFRESH_KEY, tokens.refreshToken);
+      if (tokens.user) {
+        sessionStorage.setItem(STORAGE_USER_KEY, JSON.stringify(tokens.user));
+      }
+    } catch {
+      // ignora restrição de storage em ambientes isolados
+    }
+    if (tokens.user) {
+      this.notifySession(tokens.user);
+    }
+  }
+
+  public clearSession(): void {
+    try {
+      sessionStorage.removeItem(STORAGE_ACCESS_KEY);
+      sessionStorage.removeItem(STORAGE_REFRESH_KEY);
+      sessionStorage.removeItem(STORAGE_USER_KEY);
+    } catch {
+      // ignora
+    }
+    this.notifySession(null);
+  }
+
+  private buildUrl(
+    path: string,
+    query?: Record<string, string | number | boolean | undefined | null>,
+  ): string {
+    const base = this.getBaseUrl();
+    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+    const full = `${base}${normalizedPath}`;
+    if (!query) return full;
+
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== null && value !== '') {
+        params.set(key, String(value));
+      }
+    }
+    const qs = params.toString();
+    return qs ? `${full}?${qs}` : full;
+  }
+
+  private async tryRefreshToken(): Promise<boolean> {
+    if (this.refreshPromise) return this.refreshPromise;
+
+    this.refreshPromise = (async () => {
+      const refreshToken = this.getRefreshToken();
+      if (!refreshToken) return false;
+
+      try {
+        const res = await fetch(this.buildUrl('/api/v1/auth/refresh'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+        });
+
+        if (!res.ok) {
+          this.clearSession();
+          return false;
+        }
+
+        const body = (await res.json()) as ApiSuccessEnvelope<{
+          access_token: string;
+          refresh_token: string;
+          user?: AuthUser;
+        }>;
+
+        if (!body?.success || !body.data?.access_token || !body.data?.refresh_token) {
+          this.clearSession();
+          return false;
+        }
+
+        this.saveSession({
+          accessToken: body.data.access_token,
+          refreshToken: body.data.refresh_token,
+          user: body.data.user ?? this.getStoredUser() ?? undefined,
+        });
+        return true;
+      } catch {
+        this.clearSession();
+        return false;
+      } finally {
+        this.refreshPromise = null;
+      }
+    })();
+
+    return this.refreshPromise;
+  }
+
+  public async request<T>(
+    path: string,
+    options: {
+      method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+      body?: unknown;
+      query?: Record<string, string | number | boolean | undefined | null>;
+      skipAuth?: boolean;
+      retryOn401?: boolean;
+      isFormData?: boolean;
+    } = {},
+  ): Promise<T> {
+    const {
+      method = 'GET',
+      body,
+      query,
+      skipAuth = false,
+      retryOn401 = true,
+      isFormData = false,
+    } = options;
+
+    const headers: Record<string, string> = {};
+    if (!isFormData) {
+      headers['Content-Type'] = 'application/json';
+    }
+
+    if (!skipAuth) {
+      const token = this.getAccessToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(this.buildUrl(path, query), {
+        method,
+        headers,
+        body:
+          body === undefined
+            ? undefined
+            : isFormData
+              ? (body as FormData)
+              : JSON.stringify(body),
+      });
+    } catch {
+      throw new ApiClientError(
+        'Não foi possível conectar ao servidor da API NewLauncher. Verifique se o backend está online.',
+        0,
+        'NETWORK_UNREACHABLE',
+      );
+    }
+
+    if (response.status === 401 && !skipAuth && retryOn401 && this.getRefreshToken()) {
+      const refreshed = await this.tryRefreshToken();
+      if (refreshed) {
+        return this.request<T>(path, { ...options, retryOn401: false });
+      }
+    }
+
+    let parsed: ApiSuccessEnvelope<T> | ApiErrorEnvelope | null = null;
+    try {
+      parsed = (await response.json()) as ApiSuccessEnvelope<T> | ApiErrorEnvelope;
+    } catch {
+      parsed = null;
+    }
+
+    if (!response.ok || (parsed && parsed.success === false)) {
+      const errObj = parsed && 'error' in parsed ? parsed.error : undefined;
+      const fallbackMessage =
+        response.status === 401
+          ? 'Sessão expirada ou credenciais inválidas. Faça login novamente.'
+          : response.status === 403
+            ? 'Você não possui permissão para executar esta operação.'
+            : response.status === 404
+              ? 'Recurso não encontrado ou inacessível neste ambiente.'
+              : response.status === 422
+                ? 'Operação bloqueada pelas regras de segurança ou validação.'
+                : response.status === 423
+                  ? 'Conta temporariamente bloqueada após múltiplas tentativas inválidas.'
+                  : response.status === 429
+                    ? 'Muitas tentativas seguidas. Aguarde alguns instantes antes de tentar novamente.'
+                    : `Erro na API (HTTP ${response.status}).`;
+
+      throw new ApiClientError(
+        errObj?.message || fallbackMessage,
+        response.status,
+        errObj?.code || `HTTP_${response.status}`,
+        errObj?.details,
+      );
+    }
+
+    if (parsed && parsed.success === true) {
+      return parsed.data;
+    }
+
+    return parsed as unknown as T;
+  }
+
+  // ===================== SAÚDE =====================
+  public health(): Promise<Record<string, unknown>> {
+    return this.request<Record<string, unknown>>('/api/v1/health', { skipAuth: true });
+  }
+
+  // ===================== AUTH & MFA =====================
+  public async login(payload: {
+    email: string;
+    password: string;
+    totp_code?: string;
+  }): Promise<LoginResponseData> {
+    const data = await this.request<LoginResponseData>('/api/v1/auth/login', {
+      method: 'POST',
+      body: payload,
+      skipAuth: true,
+    });
+    if (data.access_token && data.refresh_token) {
+      this.saveSession({
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+        user: data.user,
+      });
+    }
+    return data;
+  }
+
+  public async registerPartner(payload: RegisterPartnerPayload): Promise<RegisterPartnerResponseData> {
+    const data = await this.request<RegisterPartnerResponseData>('/api/v1/auth/register', {
+      method: 'POST',
+      body: payload,
+      skipAuth: true,
+    });
+    if (data.access_token && data.refresh_token) {
+      this.saveSession({
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+        user: data.user,
+      });
+    }
+    return data;
+  }
+
+  public async me(): Promise<AuthUser> {
+    const user = await this.request<AuthUser>('/api/v1/auth/me');
+    const access = this.getAccessToken();
+    const refresh = this.getRefreshToken();
+    if (access && refresh) {
+      this.saveSession({ accessToken: access, refreshToken: refresh, user });
+    }
+    return user;
+  }
+
+  public async logout(): Promise<void> {
+    try {
+      const refreshToken = this.getRefreshToken();
+      await this.request('/api/v1/auth/logout', {
+        method: 'POST',
+        body: refreshToken ? { refresh_token: refreshToken } : {},
+        retryOn401: false,
+      });
+    } catch {
+      // garante encerramento local mesmo se o servidor não responder
+    } finally {
+      this.clearSession();
+    }
+  }
+
+  public async setupMfa(): Promise<MfaSetupResponse> {
+    const raw = await this.request<Record<string, unknown>>('/api/v1/auth/mfa/setup', {
+      method: 'POST',
+    });
+    const uri = String(raw.otpauth_uri ?? raw.otpauth_url ?? '');
+    return {
+      secret: String(raw.secret ?? ''),
+      otpauth_uri: uri,
+      otpauth_url: uri,
+    };
+  }
+
+  public verifyMfa(totp_code: string): Promise<{ mfa_enabled: boolean }> {
+    return this.request<{ mfa_enabled: boolean }>('/api/v1/auth/mfa/verify', {
+      method: 'POST',
+      body: { totp_code },
+    });
+  }
+
+  // ===================== MASTER (`/api/v1/master/*`) =====================
+  public async getMasterOverview(): Promise<MasterOverview> {
+    const raw = asRecord(await this.request<Record<string, unknown>>('/api/v1/master/overview'));
+    const devices = asRecord(raw.devices);
+    const bandwidth = asRecord(raw.bandwidth);
+    const vpnCap = asRecord(raw.vpn_capacity);
+    const business = asRecord(raw.business);
+    const ops = asRecord(raw.operations);
+
+    const measuredRx = asNum(bandwidth.measured_vpn_rx_bytes ?? raw.measured_vpn_rx_bytes, 0);
+    const measuredTx = asNum(bandwidth.measured_vpn_tx_bytes ?? raw.measured_vpn_tx_bytes, 0);
+    const measuredTotal = asNum(
+      bandwidth.measured_vpn_total_bytes ?? raw.measured_vpn_total_bytes,
+      measuredRx + measuredTx,
+    );
+    const capTotal = asNum(
+      vpnCap.nominal_capacity_devices ?? raw.vpn_capacity_total_devices,
+      0,
+    );
+    const capUsed = asNum(
+      vpnCap.active_vpn_devices ?? raw.vpn_capacity_used_devices ?? devices.vpn_active ?? raw.vpn_active_count,
+      0,
+    );
+
+    return {
+      devices_total: asNum(devices.total ?? raw.devices_total ?? raw.total_devices, 0),
+      devices_online: asNum(devices.online ?? raw.devices_online ?? raw.online_devices, 0),
+      devices_playing: asNum(devices.playing ?? raw.devices_playing ?? raw.playing_devices, 0),
+      devices_offline: asNum(devices.offline ?? raw.devices_offline ?? raw.offline_devices, 0),
+      devices_pending: asNum(devices.pending ?? raw.devices_pending ?? raw.pending_devices, 0),
+      devices_blocked: asNum(devices.blocked ?? raw.devices_blocked ?? raw.blocked_devices, 0),
+      direct_connections_count: asNum(
+        devices.direct_active ?? raw.direct_connections_count ?? raw.direct_count,
+        0,
+      ),
+      vpn_active_count: asNum(devices.vpn_active ?? raw.vpn_active_count ?? raw.vpn_count, 0),
+      measured_vpn_rx_bytes: measuredRx,
+      measured_vpn_tx_bytes: measuredTx,
+      measured_vpn_total_bytes: measuredTotal,
+      estimated_saved_bytes: asNum(bandwidth.estimated_saved_bytes ?? raw.estimated_saved_bytes, 0),
+      is_estimate_saved: (bandwidth.is_estimate_saved ?? raw.is_estimate_saved) !== false,
+      estimated_saved_label:
+        typeof bandwidth.estimated_saved_label === 'string'
+          ? bandwidth.estimated_saved_label
+          : undefined,
+      vpn_capacity_total_devices: capTotal,
+      vpn_capacity_used_devices: capUsed,
+      vpn_capacity_available_devices: asNum(
+        vpnCap.available_capacity_devices ?? raw.vpn_capacity_available_devices,
+        Math.max(0, capTotal - capUsed),
+      ),
+      resellers_total: asNum(business.total_resellers ?? raw.resellers_total ?? raw.total_resellers, 0),
+      resellers_active: asNum(business.active_resellers ?? raw.resellers_active ?? raw.active_resellers, 0),
+      licenses_active: asNum(business.active_licenses ?? raw.licenses_active ?? raw.active_licenses, 0),
+      revenue_cents: asNum(business.estimated_revenue_cents ?? raw.revenue_cents, 0),
+      updates_pending: asNum(ops.pending_updates ?? raw.updates_pending, 0),
+      installation_failures: asNum(ops.failed_installations ?? raw.installation_failures, 0),
+      alerts_open: asNum(ops.open_alerts ?? raw.alerts_open, 0),
+      alerts_critical: asNum(ops.critical_alerts ?? raw.alerts_critical, 0),
+    };
+  }
+
+  public async getMasterResellers(): Promise<ResellerItem[]> {
+    const res = await this.request<unknown>('/api/v1/master/resellers');
+    return extractList<unknown>(res, ['resellers', 'items']).map(normalizeReseller);
+  }
+
+  public async createMasterReseller(payload: CreateResellerPayload): Promise<ResellerItem> {
+    const res = await this.request<unknown>('/api/v1/master/resellers', {
+      method: 'POST',
+      body: payload,
+    });
+    return normalizeReseller(res);
+  }
+
+  public async updateMasterReseller(
+    id: string,
+    payload: UpdateResellerPayload,
+  ): Promise<ResellerItem> {
+    const res = await this.request<unknown>(`/api/v1/master/resellers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: payload,
+    });
+    return normalizeReseller(res);
+  }
+
+  public async grantMasterCredits(payload: {
+    tenant_id: string;
+    amount: number;
+    idempotency_key: string;
+    notes?: string;
+    justification?: string;
+  }): Promise<CreditTransaction> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/master/credits/grant', {
+        method: 'POST',
+        body: payload,
+      }),
+    );
+    const tx = asRecord(raw.transaction ?? raw);
+    return {
+      ...(tx as unknown as CreditTransaction),
+      balance_before: asNum(tx.balance_before, 0),
+      balance_after: asNum(tx.balance_after ?? raw.credit_balance, 0),
+    };
+  }
+
+  public async getMasterVpnServers(): Promise<VpnServerItem[]> {
+    const res = await this.request<unknown>('/api/v1/master/vpn-servers');
+    return extractList<VpnServerItem>(res, ['servers', 'vpn_servers', 'items']);
+  }
+
+  public createMasterVpnServer(payload: {
+    name: string;
+    provider: string;
+    region: string;
+    city: string;
+    endpoint_host: string;
+    wg_port: number;
+    public_key: string;
+    subnet_cidr: string;
+    nominal_capacity_devices: number;
+    measured_capacity_mbps: number;
+    monthly_traffic_limit_gb: number;
+    operational_limit_percent: number;
+    priority: number;
+    enabled: boolean;
+  }): Promise<VpnServerItem> {
+    return this.request<VpnServerItem>('/api/v1/master/vpn-servers', {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  public updateMasterVpnServer(
+    id: string,
+    payload: Partial<VpnServerItem>,
+  ): Promise<VpnServerItem> {
+    return this.request<VpnServerItem>(`/api/v1/master/vpn-servers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: payload,
+    });
+  }
+
+  public async getMasterProtectedApps(): Promise<ProtectedApplicationItem[]> {
+    const res = await this.request<unknown>('/api/v1/master/protected-apps');
+    return extractList<ProtectedApplicationItem>(res, ['protected_apps', 'apps', 'items']);
+  }
+
+  public addMasterProtectedApp(payload: {
+    package_name: string;
+    display_name: string;
+    category: string;
+    reason: string;
+  }): Promise<ProtectedApplicationItem> {
+    return this.request<ProtectedApplicationItem>('/api/v1/master/protected-apps', {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  public async getMasterApplications(): Promise<ApplicationItem[]> {
+    const res = await this.request<unknown>('/api/v1/master/applications');
+    return extractList<unknown>(res, ['applications', 'items']).map(normalizeApplication);
+  }
+
+  public async uploadMasterApplicationVersion(
+    applicationId: string,
+    payload: {
+      file: File;
+      version_code: number;
+      version_name: string;
+      channel: 'TEST' | 'PRODUCTION';
+      rollout_percent: number;
+    },
+  ): Promise<ApplicationVersion> {
+    const form = new FormData();
+    form.append('file', payload.file);
+    form.append('version_code', String(payload.version_code));
+    form.append('version_name', payload.version_name);
+    form.append('channel', payload.channel);
+    form.append('rollout_percent', String(payload.rollout_percent));
+    const res = await this.request<unknown>(
+      `/api/v1/master/applications/${encodeURIComponent(applicationId)}/versions`,
+      {
+        method: 'POST',
+        body: form,
+        isFormData: true,
+      },
+    );
+    return normalizeAppVersion(res);
+  }
+
+  public async quickUploadMasterApplication(payload: {
+    file: File;
+    name?: string;
+    vpn_eligible?: boolean;
+    changelog?: string;
+    set_as_default_tv?: boolean;
+  }): Promise<{ application: ApplicationItem; version: ApplicationVersion; download_url?: string }> {
+    const form = new FormData();
+    form.append('file', payload.file);
+    if (payload.name?.trim()) form.append('name', payload.name.trim());
+    form.append('vpn_eligible', String(Boolean(payload.vpn_eligible)));
+    if (payload.changelog?.trim()) form.append('changelog', payload.changelog.trim());
+    if (payload.set_as_default_tv !== undefined) {
+      form.append('set_as_default_tv', String(payload.set_as_default_tv));
+    }
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/master/applications/quick-upload', {
+        method: 'POST',
+        body: form,
+        isFormData: true,
+      }),
+    );
+    return {
+      application: normalizeApplication(raw.application ?? raw),
+      version: normalizeAppVersion(raw.version ?? raw),
+      download_url: resolveSignedUrl(raw.download_url) ?? undefined,
+    };
+  }
+
+  public async getMasterDevices(
+    filters?: Record<string, string | undefined>,
+  ): Promise<DeviceItem[]> {
+    const res = await this.request<unknown>('/api/v1/master/devices', { query: filters });
+    return extractList<unknown>(res, ['devices', 'items']).map(normalizeDevice);
+  }
+
+  public lockMasterDevice(deviceId: string, lock_message: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/v1/master/devices/${encodeURIComponent(deviceId)}/lock`, {
+      method: 'POST',
+      body: { message: lock_message, lock_message },
+    });
+  }
+
+  public unlockMasterDevice(deviceId: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/v1/master/devices/${encodeURIComponent(deviceId)}/unlock`, {
+      method: 'POST',
+      body: {},
+    });
+  }
+
+  public async getMasterDeviceCleanHistory(deviceId: string): Promise<DeviceCleanHistoryResponse> {
+    const res = await this.request<unknown>(
+      `/api/v1/master/devices/${encodeURIComponent(deviceId)}/clean-history`,
+    );
+    return normalizeCleanHistory(res, deviceId);
+  }
+
+  public sendMasterDeviceCommand(
+    deviceId: string,
+    payload: { command_type: string; payload?: Record<string, unknown> },
+  ): Promise<{ id: string; nonce: string; status: string; expires_at?: string }> {
+    return this.request(`/api/v1/master/devices/${encodeURIComponent(deviceId)}/commands`, {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  public async getMasterAlerts(status?: string): Promise<AlertItem[]> {
+    const res = await this.request<unknown>('/api/v1/master/alerts', {
+      query: status ? { status } : undefined,
+    });
+    return extractList<AlertItem>(res, ['alerts', 'items']);
+  }
+
+  public updateMasterAlert(
+    id: string,
+    status: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED',
+  ): Promise<AlertItem> {
+    return this.request<AlertItem>(`/api/v1/master/alerts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: { status },
+    });
+  }
+
+  public async getMasterAuditLogs(): Promise<AuditLogItem[]> {
+    const res = await this.request<unknown>('/api/v1/master/audit-logs');
+    return extractList<AuditLogItem>(res, ['audit_logs', 'logs', 'items']);
+  }
+
+  public async getMasterSecurityEvents(): Promise<SecurityEventItem[]> {
+    const res = await this.request<unknown>('/api/v1/master/security-events');
+    return extractList<SecurityEventItem>(res, ['security_events', 'events', 'items']);
+  }
+
+  public async getMasterBandwidthMetrics(): Promise<BandwidthMetricsResponse> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/master/metrics/bandwidth'),
+    );
+    const byServer = Array.isArray(raw.by_server)
+      ? (raw.by_server as BandwidthMetricsResponse['by_server'])
+      : [];
+    const byReseller = Array.isArray(raw.by_reseller)
+      ? (raw.by_reseller as BandwidthMetricsResponse['by_reseller'])
+      : [];
+    const byDevice = Array.isArray(raw.by_device)
+      ? (raw.by_device as BandwidthMetricsResponse['by_device'])
+      : [];
+
+    const sourceList = byReseller.length > 0 ? byReseller : byServer;
+    const sumRx = sourceList.reduce((acc, item) => acc + asNum(item.measured_vpn_rx_bytes, 0), 0);
+    const sumTx = sourceList.reduce((acc, item) => acc + asNum(item.measured_vpn_tx_bytes, 0), 0);
+    const sumSaved = sourceList.reduce((acc, item) => acc + asNum(item.estimated_saved_bytes, 0), 0);
+    const sumDirect = byReseller.reduce((acc, item) => acc + asNum(item.direct_sessions_count, 0), 0);
+    const sumVpn = sourceList.reduce((acc, item) => acc + asNum(item.vpn_sessions_count, 0), 0);
+
+    const measuredRx = asNum(raw.measured_vpn_rx_bytes, sumRx);
+    const measuredTx = asNum(raw.measured_vpn_tx_bytes, sumTx);
+
+    return {
+      measured_vpn_rx_bytes: measuredRx,
+      measured_vpn_tx_bytes: measuredTx,
+      measured_vpn_total_bytes: asNum(raw.measured_vpn_total_bytes, measuredRx + measuredTx),
+      estimated_saved_bytes: asNum(raw.estimated_saved_bytes, sumSaved),
+      is_estimate_saved: raw.is_estimate_saved !== false,
+      estimation_disclaimer:
+        typeof raw.estimation_disclaimer === 'string'
+          ? raw.estimation_disclaimer
+          : typeof raw.note === 'string'
+            ? raw.note
+            : 'Economia estimada calculada com base em sessões mantidas em conexão direta fora da VPN (valor estimado, não medido na rede do cliente).',
+      direct_sessions_count: asNum(raw.direct_sessions_count, sumDirect),
+      vpn_sessions_count: asNum(raw.vpn_sessions_count, sumVpn),
+      by_server: byServer,
+      by_reseller: byReseller,
+      by_device: byDevice,
+    };
+  }
+
+  public async getMasterOptionalList<T>(
+    path: string,
+    keys: string[],
+  ): Promise<{
+    items: T[];
+    endpointAvailable: boolean;
+  }> {
+    try {
+      const res = await this.request<unknown>(path);
+      return { items: extractList<T>(res, keys), endpointAvailable: true };
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 404) {
+        return { items: [], endpointAvailable: false };
+      }
+      throw err;
+    }
+  }
+
+  // ===================== PARTNER (`/api/v1/partner/*`) =====================
+  public async getPartnerOverview(): Promise<PartnerOverview> {
+    const raw = asRecord(await this.request<Record<string, unknown>>('/api/v1/partner/overview'));
+    const devices = asRecord(raw.devices);
+    const licenses = asRecord(raw.licenses);
+    const bandwidth = asRecord(raw.bandwidth);
+
+    const online = asNum(devices.online ?? raw.devices_online, 0);
+    const playing = asNum(devices.playing ?? raw.devices_playing, 0);
+    const vpnActive = asNum(devices.vpn_active ?? raw.vpn_active_count, 0);
+    const measuredRx = asNum(bandwidth.measured_vpn_rx_bytes ?? raw.measured_vpn_rx_bytes, 0);
+    const measuredTx = asNum(bandwidth.measured_vpn_tx_bytes ?? raw.measured_vpn_tx_bytes, 0);
+    const directFallback = Math.max(0, online + playing - vpnActive);
+
+    return {
+      tenant_id: String(raw.tenant_id ?? ''),
+      brand_name: typeof raw.brand_name === 'string' ? raw.brand_name : undefined,
+      credit_balance: asNum(raw.credit_balance, 0),
+      unit_price_cents: asNum(raw.unit_price_cents, 0),
+      customers_total: asNum(raw.customers_total, 0),
+      devices_total: asNum(devices.total ?? raw.devices_total, 0),
+      devices_online: online,
+      devices_playing: playing,
+      devices_offline: asNum(devices.offline ?? raw.devices_offline, 0),
+      devices_pending: asNum(devices.pending ?? raw.devices_pending, 0),
+      devices_blocked: asNum(devices.blocked ?? raw.devices_blocked, 0),
+      direct_connections_count: asNum(
+        devices.direct_active ?? raw.direct_connections_count,
+        directFallback,
+      ),
+      vpn_active_count: vpnActive,
+      licenses_active: asNum(licenses.active ?? raw.licenses_active, 0),
+      licenses_suspended: asNum(licenses.suspended ?? raw.licenses_suspended, 0),
+      measured_vpn_bytes: asNum(
+        bandwidth.measured_vpn_total_bytes ?? raw.measured_vpn_bytes,
+        measuredRx + measuredTx,
+      ),
+      estimated_saved_bytes: asNum(bandwidth.estimated_saved_bytes ?? raw.estimated_saved_bytes, 0),
+      is_estimate_saved: (bandwidth.is_estimate_saved ?? raw.is_estimate_saved) !== false,
+      updates_pending: asNum(raw.updates_pending, 0),
+      installation_failures: asNum(raw.installation_failures, 0),
+      alerts_open: asNum(raw.open_alerts ?? raw.alerts_open, 0),
+      plan_summary: normalizePlanSummary(raw.plan_summary, asNum(raw.customers_total, 0)),
+    };
+  }
+
+  public async getPartnerPlan(): Promise<PlanSummary> {
+    const raw = asRecord(await this.request<Record<string, unknown>>('/api/v1/partner/plan'));
+    return (
+      normalizePlanSummary(raw.plan_summary ?? raw) ?? {
+        billing_mode: 'FIXED_PLAN',
+        plan_name: 'Plano Fixo 100 Clientes',
+        plan_price_brl: 100,
+        max_clients: 100,
+        active_clients_count: 0,
+        remaining_slots: 100,
+      }
+    );
+  }
+
+  public async getPartnerCustomers(): Promise<CustomerItem[]> {
+    const res = await this.request<unknown>('/api/v1/partner/customers');
+    return extractList<CustomerItem>(res, ['customers', 'items']);
+  }
+
+  public createPartnerCustomer(payload: {
+    name: string;
+    phone?: string;
+    email?: string;
+    notes?: string;
+    billing_due_day?: number | null;
+    next_due_date?: string | null;
+    monthly_price_brl?: number;
+    show_due_date_on_tv?: boolean;
+    tv_username?: string;
+    tv_password?: string;
+    protected_doc?: string;
+    auto_lock_on_overdue?: boolean;
+  }): Promise<CustomerItem> {
+    return this.request<CustomerItem>('/api/v1/partner/customers', {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  public updatePartnerCustomer(
+    id: string,
+    payload: Partial<{
+      name: string;
+      phone: string;
+      email: string;
+      notes: string;
+      status: string;
+      billing_due_day: number | null;
+      next_due_date: string | null;
+      monthly_price_brl: number;
+      show_due_date_on_tv: boolean;
+      tv_username: string;
+      tv_password: string;
+      protected_doc: string;
+      auto_lock_on_overdue: boolean;
+    }>,
+  ): Promise<CustomerItem> {
+    return this.request<CustomerItem>(`/api/v1/partner/customers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: payload,
+    });
+  }
+
+  public deletePartnerCustomer(id: string, lockDevices = false): Promise<Record<string, unknown>> {
+    return this.request<Record<string, unknown>>(
+      `/api/v1/partner/customers/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        query: { lock_devices: lockDevices ? 'true' : 'false' },
+      },
+    );
+  }
+
+  public markPartnerCustomerPaid(
+    customerId: string,
+    payload: { amount_brl?: number; payer_name?: string; notes?: string } = {},
+  ): Promise<Record<string, unknown>> {
+    return this.request(`/api/v1/partner/customers/${encodeURIComponent(customerId)}/mark-paid`, {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  public createPartnerCustomerPixCharge(
+    customerId: string,
+    payload: { amount_brl?: number; device_id?: string } = {},
+  ): Promise<PixPaymentItem> {
+    return this.request<PixPaymentItem>(
+      `/api/v1/partner/customers/${encodeURIComponent(customerId)}/pix-charge`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    );
+  }
+
+  public lockPartnerDevice(deviceId: string, lock_message: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/v1/partner/devices/${encodeURIComponent(deviceId)}/lock`, {
+      method: 'POST',
+      body: { message: lock_message, lock_message },
+    });
+  }
+
+  public unlockPartnerDevice(deviceId: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/v1/partner/devices/${encodeURIComponent(deviceId)}/unlock`, {
+      method: 'POST',
+      body: {},
+    });
+  }
+
+  public deletePartnerDevice(deviceId: string): Promise<{ deleted: boolean; device_id: string }> {
+    return this.request<{ deleted: boolean; device_id: string }>(
+      `/api/v1/partner/devices/${encodeURIComponent(deviceId)}`,
+      {
+        method: 'DELETE',
+      },
+    );
+  }
+
+  public deleteMasterDevice(deviceId: string): Promise<{ deleted: boolean; device_id: string }> {
+    return this.request<{ deleted: boolean; device_id: string }>(
+      `/api/v1/master/devices/${encodeURIComponent(deviceId)}`,
+      {
+        method: 'DELETE',
+      },
+    );
+  }
+
+  public sendPartnerDeviceMessage(
+    deviceId: string,
+    payload: {
+      title: string;
+      body: string;
+      show_qr?: boolean;
+      qr_mode?: 'WHATSAPP' | 'PIX' | 'NONE';
+    },
+  ): Promise<Record<string, unknown>> {
+    return this.request(`/api/v1/partner/devices/${encodeURIComponent(deviceId)}/message`, {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  public broadcastPartnerMessage(payload: {
+    title: string;
+    body: string;
+    show_qr?: boolean;
+    qr_mode?: 'WHATSAPP' | 'PIX' | 'NONE';
+  }): Promise<{
+    broadcast_id?: string;
+    sent_devices_count?: number;
+    sent_count?: number;
+    devices_count?: number;
+  }> {
+    return this.request('/api/v1/partner/messages/broadcast', {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  public async getPartnerPixConfig(): Promise<PixConfig> {
+    const raw = asRecord(await this.request<Record<string, unknown>>('/api/v1/partner/pix-config'));
+    return {
+      enabled: raw.enabled === true,
+      pix_key: String(raw.pix_key ?? ''),
+      pix_key_type: (raw.pix_key_type as PixConfig['pix_key_type']) || 'PHONE',
+      merchant_name: String(raw.merchant_name ?? ''),
+      merchant_city: String(raw.merchant_city ?? 'SAO PAULO'),
+      default_amount_brl: asNum(raw.default_amount_brl, 35),
+      show_pix_on_tv: raw.show_pix_on_tv !== false,
+      support_whatsapp: String(raw.support_whatsapp ?? ''),
+      use_unique_cents: raw.use_unique_cents !== false,
+      webhook_token: typeof raw.webhook_token === 'string' ? raw.webhook_token : undefined,
+      webhook_url: typeof raw.webhook_url === 'string' ? raw.webhook_url : undefined,
+      webhook_url_with_token:
+        typeof raw.webhook_url_with_token === 'string' ? raw.webhook_url_with_token : undefined,
+      sample_brcode: typeof raw.sample_brcode === 'string' ? raw.sample_brcode : undefined,
+      auto_unlock_on_payment: raw.auto_unlock_on_payment !== false,
+    };
+  }
+
+  public async updatePartnerPixConfig(payload: Partial<PixConfig>): Promise<PixConfig> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/partner/pix-config', {
+        method: 'PUT',
+        body: payload,
+      }),
+    );
+    return {
+      enabled: raw.enabled === true,
+      pix_key: String(raw.pix_key ?? payload.pix_key ?? ''),
+      pix_key_type:
+        (raw.pix_key_type as PixConfig['pix_key_type']) || payload.pix_key_type || 'PHONE',
+      merchant_name: String(raw.merchant_name ?? payload.merchant_name ?? ''),
+      merchant_city: String(raw.merchant_city ?? payload.merchant_city ?? 'SAO PAULO'),
+      default_amount_brl: asNum(raw.default_amount_brl, payload.default_amount_brl ?? 35),
+      show_pix_on_tv: raw.show_pix_on_tv !== false,
+      support_whatsapp: String(raw.support_whatsapp ?? payload.support_whatsapp ?? ''),
+      use_unique_cents:
+        raw.use_unique_cents !== undefined
+          ? raw.use_unique_cents !== false
+          : payload.use_unique_cents !== false,
+      webhook_token: typeof raw.webhook_token === 'string' ? raw.webhook_token : undefined,
+      webhook_url: typeof raw.webhook_url === 'string' ? raw.webhook_url : undefined,
+      webhook_url_with_token:
+        typeof raw.webhook_url_with_token === 'string' ? raw.webhook_url_with_token : undefined,
+      sample_brcode: typeof raw.sample_brcode === 'string' ? raw.sample_brcode : undefined,
+      auto_unlock_on_payment: raw.auto_unlock_on_payment !== false,
+    };
+  }
+
+  public async getPartnerPayments(): Promise<PixPaymentsResponse> {
+    const raw = asRecord(await this.request<Record<string, unknown>>('/api/v1/partner/payments'));
+    const summary = asRecord(raw.summary);
+    const payments = extractList<PixPaymentItem>(raw.payments ?? raw, ['payments', 'items']);
+    return {
+      summary: {
+        paid_count: asNum(summary.paid_count, payments.filter((p) => p.status === 'PAID').length),
+        paid_total_brl: asNum(
+          summary.paid_total_brl,
+          payments
+            .filter((p) => p.status === 'PAID')
+            .reduce((acc, p) => acc + asNum(p.amount_brl, 0), 0),
+        ),
+        pending_count: asNum(
+          summary.pending_count,
+          payments.filter((p) => p.status === 'PENDING').length,
+        ),
+      },
+      payments,
+    };
+  }
+
+  public confirmPartnerPayment(
+    paymentId: string,
+    payload?: { customer_id?: string; payer_name?: string },
+  ): Promise<Record<string, unknown>> {
+    return this.request(`/api/v1/partner/payments/${encodeURIComponent(paymentId)}/confirm`, {
+      method: 'POST',
+      body: payload ?? {},
+    });
+  }
+
+  public testPartnerPixNotification(
+    payload: PixNotificationTestPayload,
+  ): Promise<PixNotificationTestResponse> {
+    return this.request<PixNotificationTestResponse>('/api/v1/partner/pix/test-notification', {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  public async quickUploadPartnerApplication(payload: {
+    file: File;
+    name?: string;
+    vpn_eligible?: boolean;
+    changelog?: string;
+    set_as_default_tv?: boolean;
+  }): Promise<{ application: ApplicationItem; version: ApplicationVersion; download_url?: string }> {
+    const form = new FormData();
+    form.append('file', payload.file);
+    if (payload.name?.trim()) form.append('name', payload.name.trim());
+    form.append('vpn_eligible', String(Boolean(payload.vpn_eligible)));
+    if (payload.changelog?.trim()) form.append('changelog', payload.changelog.trim());
+    if (payload.set_as_default_tv !== undefined) {
+      form.append('set_as_default_tv', String(payload.set_as_default_tv));
+    }
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/partner/applications/quick-upload', {
+        method: 'POST',
+        body: form,
+        isFormData: true,
+      }),
+    );
+    return {
+      application: normalizeApplication(raw.application ?? raw),
+      version: normalizeAppVersion(raw.version ?? raw),
+      download_url: resolveSignedUrl(raw.download_url) ?? undefined,
+    };
+  }
+
+  public async getPartnerDevices(
+    filters?: Record<string, string | undefined>,
+  ): Promise<DeviceItem[]> {
+    const res = await this.request<unknown>('/api/v1/partner/devices', { query: filters });
+    return extractList<unknown>(res, ['devices', 'items']).map(normalizeDevice);
+  }
+
+  public async getPartnerDevice(id: string): Promise<DeviceItem> {
+    const res = await this.request<unknown>(`/api/v1/partner/devices/${encodeURIComponent(id)}`);
+    return normalizeDevice(res);
+  }
+
+  public async updatePartnerDevice(
+    id: string,
+    payload: Partial<Pick<DeviceItem, 'alias' | 'customer_id' | 'online_status'>>,
+  ): Promise<DeviceItem> {
+    const res = await this.request<unknown>(`/api/v1/partner/devices/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: payload,
+    });
+    return normalizeDevice(res);
+  }
+
+  public sendPartnerDeviceCommand(
+    deviceId: string,
+    payload: { command_type: string; payload?: Record<string, unknown> },
+  ): Promise<{ id: string; nonce: string; status: string; expires_at?: string }> {
+    return this.request(`/api/v1/partner/devices/${encodeURIComponent(deviceId)}/commands`, {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  public async getPartnerDeviceCleanHistory(deviceId: string): Promise<DeviceCleanHistoryResponse> {
+    const res = await this.request<unknown>(
+      `/api/v1/partner/devices/${encodeURIComponent(deviceId)}/clean-history`,
+    );
+    return normalizeCleanHistory(res, deviceId);
+  }
+
+  public replacePartnerDeviceTvApp(
+    deviceId: string,
+    payload: {
+      application_id: string;
+      application_version_id?: string;
+      package_name?: string;
+      vpn_authorized: boolean;
+      confirm_vpn_invalidation: boolean;
+    },
+  ): Promise<Record<string, unknown>> {
+    return this.request(`/api/v1/partner/devices/${encodeURIComponent(deviceId)}/replace-tv-app`, {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  public createEnrollmentToken(payload: {
+    customer_id: string;
+    profile_id?: string;
+    tv_app_id?: string;
+    plan_type: 'MONTHLY' | 'ANNUAL' | 'LIFETIME' | 'TRIAL';
+  }): Promise<EnrollmentTokenResponse> {
+    return this.request<EnrollmentTokenResponse>('/api/v1/enrollment/tokens', {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  public async getPartnerLicenses(): Promise<LicenseItem[]> {
+    const res = await this.request<unknown>('/api/v1/partner/licenses');
+    return extractList<unknown>(res, ['licenses', 'items']).map(normalizeLicense);
+  }
+
+  public async createPartnerLicense(payload: {
+    device_id: string;
+    customer_id?: string;
+    primary_application_id?: string;
+    vpn_authorized?: boolean;
+    plan_type: 'MONTHLY' | 'ANNUAL' | 'LIFETIME' | 'TRIAL';
+    offline_grace_hours: number;
+    idempotency_key: string;
+  }): Promise<LicenseItem> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/partner/licenses', {
+        method: 'POST',
+        body: payload,
+      }),
+    );
+    return normalizeLicense(raw.license ?? raw);
+  }
+
+  public async suspendPartnerLicense(id: string, reason?: string): Promise<LicenseItem> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>(
+        `/api/v1/partner/licenses/${encodeURIComponent(id)}/suspend`,
+        {
+          method: 'POST',
+          body: { reason },
+        },
+      ),
+    );
+    const lic = asRecord(raw.license ?? raw);
+    return normalizeLicense({
+      ...lic,
+      id: String(lic.id ?? raw.license_id ?? id),
+      status: String(lic.status ?? raw.status ?? 'SUSPENDED'),
+    });
+  }
+
+  public async reactivatePartnerLicense(id: string): Promise<LicenseItem> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>(
+        `/api/v1/partner/licenses/${encodeURIComponent(id)}/reactivate`,
+        { method: 'POST' },
+      ),
+    );
+    return normalizeLicense(raw.license ?? raw);
+  }
+
+  public addPartnerLicenseEntitlement(
+    id: string,
+    payload: {
+      application_id: string;
+      package_name?: string;
+      is_primary_tv: boolean;
+      vpn_authorized: boolean;
+      idempotency_key?: string;
+    },
+  ): Promise<Record<string, unknown>> {
+    return this.request(`/api/v1/partner/licenses/${encodeURIComponent(id)}/entitlements`, {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  public async getPartnerCreditTransactions(): Promise<CreditTransaction[]> {
+    const res = await this.request<unknown>('/api/v1/partner/credits/transactions');
+    return extractList<CreditTransaction>(res, ['transactions', 'items']);
+  }
+
+  public async purchasePartnerCredits(payload: {
+    amount: number;
+    idempotency_key: string;
+    notes?: string;
+  }): Promise<CreditTransaction> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/partner/credits/purchase', {
+        method: 'POST',
+        body: payload,
+      }),
+    );
+    const tx = asRecord(raw.transaction ?? raw);
+    return {
+      ...(tx as unknown as CreditTransaction),
+      balance_before: asNum(tx.balance_before, 0),
+      balance_after: asNum(tx.balance_after ?? raw.credit_balance, 0),
+    };
+  }
+
+  public async getPartnerProfiles(includeHistory = true): Promise<LauncherProfile[]> {
+    const res = await this.request<unknown>('/api/v1/partner/profiles', {
+      query: includeHistory ? { include_history: 'true' } : undefined,
+    });
+    return extractList<unknown>(res, ['profiles', 'items']).map(normalizeProfile);
+  }
+
+  public async createPartnerProfile(payload: Record<string, unknown>): Promise<LauncherProfile> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/partner/profiles', {
+        method: 'POST',
+        body: payload,
+      }),
+    );
+    return normalizeProfile(raw.profile ?? raw);
+  }
+
+  public async updatePartnerProfile(
+    id: string,
+    payload: Record<string, unknown>,
+  ): Promise<LauncherProfile> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>(`/api/v1/partner/profiles/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    );
+    return normalizeProfile(raw.profile ?? raw);
+  }
+
+  public async restorePartnerProfile(id: string): Promise<LauncherProfile> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>(
+        `/api/v1/partner/profiles/${encodeURIComponent(id)}/restore`,
+        { method: 'POST' },
+      ),
+    );
+    return normalizeProfile(raw.profile ?? raw);
+  }
+
+  public async uploadPartnerAsset(
+    kind: 'LOGO' | 'BANNER' | 'BACKGROUND' | 'ICON',
+    file: File,
+  ): Promise<BrandingAssetResponse> {
+    const form = new FormData();
+    form.append('kind', kind);
+    form.append('file', file);
+    const raw = await this.request<BrandingAssetResponse>('/api/v1/partner/assets', {
+      method: 'POST',
+      body: form,
+      isFormData: true,
+    });
+    return {
+      ...raw,
+      signed_url: resolveSignedUrl(raw.signed_url ?? raw.url) ?? undefined,
+      url: resolveSignedUrl(raw.url ?? raw.signed_url) ?? undefined,
+    };
+  }
+
+  public async getPartnerApplications(): Promise<ApplicationItem[]> {
+    const res = await this.request<unknown>('/api/v1/partner/applications');
+    return extractList<unknown>(res, ['applications', 'items']).map(normalizeApplication);
+  }
+
+  public async createPartnerApplication(payload: {
+    name: string;
+    package_name: string;
+    category: 'COMMERCIAL_TV' | 'LAUNCHER' | 'UTILITY';
+    is_commercial: boolean;
+    requires_extra_license: boolean;
+    default_vpn_eligible: boolean;
+  }): Promise<ApplicationItem> {
+    const res = await this.request<unknown>('/api/v1/partner/applications', {
+      method: 'POST',
+      body: payload,
+    });
+    return normalizeApplication(res);
+  }
+
+  public async uploadPartnerApplicationVersion(
+    applicationId: string,
+    payload: {
+      file: File;
+      version_code: number;
+      version_name: string;
+      channel: 'TEST' | 'PRODUCTION';
+      rollout_percent: number;
+    },
+  ): Promise<ApplicationVersion> {
+    const form = new FormData();
+    form.append('file', payload.file);
+    form.append('version_code', String(payload.version_code));
+    form.append('version_name', payload.version_name);
+    form.append('channel', payload.channel);
+    form.append('rollout_percent', String(payload.rollout_percent));
+    const res = await this.request<unknown>(
+      `/api/v1/partner/applications/${encodeURIComponent(applicationId)}/versions`,
+      {
+        method: 'POST',
+        body: form,
+        isFormData: true,
+      },
+    );
+    return normalizeAppVersion(res);
+  }
+
+  public async getPartnerInstallationJobs(): Promise<InstallationJobItem[]> {
+    const res = await this.request<unknown>('/api/v1/partner/installation-jobs');
+    return extractList<InstallationJobItem>(res, ['jobs', 'installation_jobs', 'items']);
+  }
+
+  public async getPartnerUpdateJobs(): Promise<UpdateJobItem[]> {
+    const res = await this.request<unknown>('/api/v1/partner/update-jobs');
+    return extractList<UpdateJobItem>(res, ['jobs', 'update_jobs', 'items']);
+  }
+
+  public createPartnerUpdateJob(payload: {
+    device_id: string;
+    application_id: string;
+    target_version_id: string;
+    channel: 'TEST' | 'PRODUCTION';
+  }): Promise<UpdateJobItem> {
+    return this.request<UpdateJobItem>('/api/v1/partner/update-jobs', {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  public async getPartnerAlerts(status?: string): Promise<AlertItem[]> {
+    const res = await this.request<unknown>('/api/v1/partner/alerts', {
+      query: status ? { status } : undefined,
+    });
+    return extractList<AlertItem>(res, ['alerts', 'items']);
+  }
+
+  public updatePartnerAlert(
+    id: string,
+    status: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED',
+  ): Promise<AlertItem> {
+    return this.request<AlertItem>(`/api/v1/partner/alerts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: { status },
+    });
+  }
+}
+
+export const apiClient = new NewLauncherApiClient();

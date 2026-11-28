@@ -1,0 +1,887 @@
+import { asBool, asNumber, nowIso, parseJsonSafe } from '../../db/types.js';
+import { recordAuditLog } from '../../shared/audit.js';
+import type { AppContext } from '../../shared/context.js';
+import {
+  decryptSensitive,
+  encryptSensitive,
+  randomId,
+  toIsoStringSafe,
+} from '../../shared/crypto.js';
+import { BadRequestError, NotFoundError } from '../../shared/errors.js';
+import {
+  optionalBoolean,
+  optionalNumber,
+  optionalString,
+  requireString,
+  sendJson,
+  type MiniRouter,
+} from '../../shared/http.js';
+import { findTenantResourceOr404, requirePartner } from '../auth/guard.js';
+import { getCleanSummaryMapForDevices } from '../cleaner/service.js';
+import {
+  allocateUniquePixCentCode,
+  assertFixedPlanHasClientSlot,
+  computeCustomerEffectivePixAmount,
+  computeDueStatus,
+  computeNextDueDate,
+  deleteDeviceSafely,
+  ensureCustomerPixCentCode,
+  parseTenantPixConfig,
+  reconcileStaleDevicesOffline,
+  setDeviceLauncherLock,
+} from '../commercial/service.js';
+
+function formatCustomerForPartner(
+  row: Record<string, unknown>,
+  pepper: string,
+  linkedDevices: Array<Record<string, unknown>> = [],
+  pixOpts: { useUniqueCents: boolean; defaultAmountBrl: number } = {
+    useUniqueCents: true,
+    defaultAmountBrl: 35,
+  },
+): Record<string, unknown> {
+  const dueDay =
+    row.billing_due_day !== null && row.billing_due_day !== undefined
+      ? asNumber(row.billing_due_day, 0) || null
+      : null;
+  const nextDueIso = row.next_due_date ? toIsoStringSafe(row.next_due_date) : null;
+  const dueInfo = computeDueStatus(nextDueIso, dueDay);
+
+  const decryptedPassword = decryptSensitive(
+    typeof row.tv_password_enc === 'string' ? row.tv_password_enc : null,
+    pepper,
+  );
+  const decryptedDoc = decryptSensitive(
+    typeof row.protected_doc_enc === 'string' ? row.protected_doc_enc : null,
+    pepper,
+  );
+
+  const monthlyPriceBrl = asNumber(row.monthly_price_brl, pixOpts.defaultAmountBrl);
+  const rawCent =
+    row.pix_cent_code !== null && row.pix_cent_code !== undefined
+      ? Math.floor(asNumber(row.pix_cent_code, 0))
+      : null;
+  const pixCentCode = rawCent && rawCent >= 1 && rawCent <= 99 ? rawCent : null;
+  const effectivePixAmountBrl = computeCustomerEffectivePixAmount(
+    monthlyPriceBrl,
+    pixCentCode,
+    pixOpts.useUniqueCents,
+  );
+
+  const { tv_password_enc: _p, protected_doc_enc: _d, ...rest } = row;
+  return {
+    ...rest,
+    full_name: row.name,
+    billing_due_day: dueDay,
+    next_due_date: nextDueIso,
+    monthly_price_brl: monthlyPriceBrl,
+    pix_cent_code: pixCentCode,
+    effective_pix_amount_brl: effectivePixAmountBrl,
+    show_due_date_on_tv: row.show_due_date_on_tv !== undefined ? asBool(row.show_due_date_on_tv) : true,
+    auto_lock_on_overdue: asBool(row.auto_lock_on_overdue),
+    due_status: dueInfo.due_status,
+    days_until_due: dueInfo.days_until_due,
+    due_label: dueInfo.due_label,
+    tv_username: (row.tv_username as string | null) ?? null,
+    tv_password: decryptedPassword,
+    protected_doc: decryptedDoc,
+    has_protected_data: Boolean(row.tv_username || decryptedPassword || decryptedDoc),
+    devices_count: linkedDevices.length > 0 ? linkedDevices.length : asNumber(row.devices_count, 0),
+    devices: linkedDevices.map((d) => ({
+      id: d.id,
+      alias: d.alias,
+      model: d.model,
+      online_status: d.online_status,
+      vpn_status: d.vpn_status,
+      launcher_locked: asBool(d.launcher_locked),
+      lock_message: (d.lock_message as string | null) ?? null,
+    })),
+  };
+}
+
+export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void {
+  // ===========================================================================
+  // CLIENTES COMPLETOS v3.0/v3.2 (isolados estritamente por tenant_id do JWT!)
+  // ===========================================================================
+  const loadTenantPixOpts = async (tenantId: string) => {
+    const t = await app.db.queryOne<{ pix_config_json: string | null }>(
+      'SELECT pix_config_json FROM tenants WHERE id = ?',
+      [tenantId],
+    );
+    const cfg = parseTenantPixConfig(t?.pix_config_json);
+    return {
+      useUniqueCents: cfg.use_unique_cents,
+      defaultAmountBrl: cfg.default_amount_brl,
+    };
+  };
+
+  router.get('/api/v1/partner/customers', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    await reconcileStaleDevicesOffline(app.db, undefined, partner.tenantId);
+    const pixOpts = await loadTenantPixOpts(partner.tenantId);
+    const rows = await app.db.query<Record<string, unknown>>(
+      `SELECT c.*, (SELECT COUNT(*) FROM devices d WHERE d.customer_id = c.id AND d.tenant_id = c.tenant_id) AS devices_count
+       FROM customers c
+       WHERE c.tenant_id = ?
+       ORDER BY c.created_at DESC`,
+      [partner.tenantId],
+    );
+
+    const allDevices = await app.db.query<Record<string, unknown>>(
+      `SELECT id, customer_id, alias, model, online_status, vpn_status, launcher_locked, lock_message
+       FROM devices
+       WHERE tenant_id = ? AND customer_id IS NOT NULL`,
+      [partner.tenantId],
+    );
+
+    const devicesByCustomer = new Map<string, Array<Record<string, unknown>>>();
+    for (const d of allDevices) {
+      const cid = String(d.customer_id);
+      const list = devicesByCustomer.get(cid) ?? [];
+      list.push(d);
+      devicesByCustomer.set(cid, list);
+    }
+
+    const enriched: Array<Record<string, unknown>> = [];
+    for (const r of rows) {
+      let rowWithCent = r;
+      if (r.pix_cent_code === null || r.pix_cent_code === undefined) {
+        const allocated = await ensureCustomerPixCentCode(
+          app.db,
+          partner.tenantId,
+          String(r.id),
+          r.pix_cent_code,
+        );
+        rowWithCent = { ...r, pix_cent_code: allocated };
+      }
+      enriched.push(
+        formatCustomerForPartner(
+          rowWithCent,
+          app.config.passwordPepper,
+          devicesByCustomer.get(String(r.id)) ?? [],
+          pixOpts,
+        ),
+      );
+    }
+    sendJson(ctx.res, 200, enriched, { total: enriched.length });
+  });
+
+  router.get('/api/v1/partner/customers/:id', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const pixOpts = await loadTenantPixOpts(partner.tenantId);
+    const customer = await findTenantResourceOr404<Record<string, unknown>>(
+      app.db,
+      'customers',
+      ctx.params.id!,
+      partner,
+      ctx.ip,
+      'Cliente não encontrado.',
+    );
+    const centCode = await ensureCustomerPixCentCode(
+      app.db,
+      partner.tenantId,
+      String(customer.id),
+      customer.pix_cent_code,
+    );
+    const linked = await app.db.query<Record<string, unknown>>(
+      `SELECT id, alias, model, online_status, vpn_status, launcher_locked, lock_message
+       FROM devices WHERE tenant_id = ? AND customer_id = ?`,
+      [partner.tenantId, String(customer.id)],
+    );
+    sendJson(
+      ctx.res,
+      200,
+      formatCustomerForPartner(
+        { ...customer, pix_cent_code: centCode },
+        app.config.passwordPepper,
+        linked,
+        pixOpts,
+      ),
+    );
+  });
+
+  router.post('/api/v1/partner/customers', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+
+    // [v3.0/v3.1] Valida limite de clientes ativos no Plano Fixo / Trial (HTTP 409/403)
+    await assertFixedPlanHasClientSlot(app.db, partner.tenantId);
+    const pixOpts = await loadTenantPixOpts(partner.tenantId);
+
+    const name =
+      optionalString(ctx.body, 'name') ??
+      optionalString(ctx.body, 'full_name') ??
+      requireString(ctx.body, 'name', 'nome do cliente');
+
+    const billingDueDayRaw = optionalNumber(ctx.body, 'billing_due_day');
+    let billingDueDay: number | null = null;
+    if (billingDueDayRaw !== null) {
+      const dayInt = Math.floor(billingDueDayRaw);
+      if (dayInt < 1 || dayInt > 31) {
+        throw new BadRequestError('billing_due_day deve estar entre 1 e 31.');
+      }
+      billingDueDay = dayInt;
+    }
+
+    const nextDueRaw = optionalString(ctx.body, 'next_due_date');
+    const nextDueDate = nextDueRaw
+      ? toIsoStringSafe(nextDueRaw)
+      : billingDueDay !== null
+        ? computeNextDueDate(billingDueDay)
+        : null;
+
+    const monthlyPriceBrl = optionalNumber(ctx.body, 'monthly_price_brl') ?? 35;
+    if (monthlyPriceBrl < 0) {
+      throw new BadRequestError('monthly_price_brl não pode ser negativo.');
+    }
+
+    const showDueDateOnTv = optionalBoolean(ctx.body, 'show_due_date_on_tv') ?? true;
+    const autoLockOnOverdue = optionalBoolean(ctx.body, 'auto_lock_on_overdue') ?? false;
+    const tvUsername = optionalString(ctx.body, 'tv_username');
+    const tvPasswordPlain = optionalString(ctx.body, 'tv_password');
+    const protectedDocPlain = optionalString(ctx.body, 'protected_doc');
+
+    const tvPasswordEnc = tvPasswordPlain
+      ? encryptSensitive(tvPasswordPlain, app.config.passwordPepper)
+      : null;
+    const protectedDocEnc = protectedDocPlain
+      ? encryptSensitive(protectedDocPlain, app.config.passwordPepper)
+      : null;
+
+    const id = randomId();
+    const now = nowIso();
+    const pixCentCode = await allocateUniquePixCentCode(app.db, partner.tenantId, id);
+
+    await app.db.execute(
+      `INSERT INTO customers (
+        id, tenant_id, name, phone, email, notes, status,
+        billing_due_day, next_due_date, monthly_price_brl, show_due_date_on_tv,
+        tv_username, tv_password_enc, protected_doc_enc, auto_lock_on_overdue,
+        pix_cent_code, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        partner.tenantId,
+        name,
+        optionalString(ctx.body, 'phone'),
+        optionalString(ctx.body, 'email'),
+        optionalString(ctx.body, 'notes'),
+        billingDueDay,
+        nextDueDate,
+        monthlyPriceBrl,
+        showDueDateOnTv,
+        tvUsername,
+        tvPasswordEnc,
+        protectedDocEnc,
+        autoLockOnOverdue,
+        pixCentCode,
+        now,
+        now,
+      ],
+    );
+
+    const created = await app.db.queryOne<Record<string, unknown>>(
+      'SELECT * FROM customers WHERE id = ?',
+      [id],
+    );
+    sendJson(
+      ctx.res,
+      201,
+      created ? formatCustomerForPartner(created, app.config.passwordPepper, [], pixOpts) : { id },
+    );
+  });
+
+  router.patch('/api/v1/partner/customers/:id', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const id = ctx.params.id!;
+    const existing = await findTenantResourceOr404<Record<string, unknown>>(
+      app.db,
+      'customers',
+      id,
+      partner,
+      ctx.ip,
+      'Cliente não encontrado.',
+    );
+
+    const status = optionalString(ctx.body, 'status');
+    if (status && !['ACTIVE', 'SUSPENDED', 'ARCHIVED'].includes(status)) {
+      throw new BadRequestError('status inválido. Use ACTIVE, SUSPENDED ou ARCHIVED.');
+    }
+
+    const name = optionalString(ctx.body, 'name') ?? optionalString(ctx.body, 'full_name');
+    const billingDueDayRaw = optionalNumber(ctx.body, 'billing_due_day');
+    let billingDueDay: number | null | undefined = undefined;
+    if (ctx.body.billing_due_day === null) {
+      billingDueDay = null;
+    } else if (billingDueDayRaw !== null) {
+      const dayInt = Math.floor(billingDueDayRaw);
+      if (dayInt < 1 || dayInt > 31) {
+        throw new BadRequestError('billing_due_day deve estar entre 1 e 31.');
+      }
+      billingDueDay = dayInt;
+    }
+
+    let nextDueDate: string | null | undefined = undefined;
+    if (ctx.body.next_due_date === null) {
+      nextDueDate = null;
+    } else if (optionalString(ctx.body, 'next_due_date') !== null) {
+      nextDueDate = toIsoStringSafe(optionalString(ctx.body, 'next_due_date'));
+    } else if (typeof billingDueDay === 'number') {
+      nextDueDate = computeNextDueDate(billingDueDay);
+    }
+
+    const monthlyPriceBrl = optionalNumber(ctx.body, 'monthly_price_brl');
+    if (monthlyPriceBrl !== null && monthlyPriceBrl < 0) {
+      throw new BadRequestError('monthly_price_brl não pode ser negativo.');
+    }
+
+    const showDueDateOnTv = optionalBoolean(ctx.body, 'show_due_date_on_tv');
+    const autoLockOnOverdue = optionalBoolean(ctx.body, 'auto_lock_on_overdue');
+
+    const tvUsername =
+      ctx.body.tv_username !== undefined
+        ? optionalString(ctx.body, 'tv_username')
+        : (existing.tv_username as string | null);
+
+    let tvPasswordEnc = (existing.tv_password_enc as string | null) ?? null;
+    if (ctx.body.tv_password !== undefined) {
+      const plain = optionalString(ctx.body, 'tv_password');
+      tvPasswordEnc = plain ? encryptSensitive(plain, app.config.passwordPepper) : null;
+    }
+
+    let protectedDocEnc = (existing.protected_doc_enc as string | null) ?? null;
+    if (ctx.body.protected_doc !== undefined) {
+      const plain = optionalString(ctx.body, 'protected_doc');
+      protectedDocEnc = plain ? encryptSensitive(plain, app.config.passwordPepper) : null;
+    }
+
+    await app.db.execute(
+      `UPDATE customers
+       SET name = COALESCE(?, name),
+           phone = COALESCE(?, phone),
+           email = COALESCE(?, email),
+           notes = COALESCE(?, notes),
+           status = COALESCE(?, status),
+           billing_due_day = ?,
+           next_due_date = ?,
+           monthly_price_brl = COALESCE(?, monthly_price_brl),
+           show_due_date_on_tv = COALESCE(?, show_due_date_on_tv),
+           tv_username = ?,
+           tv_password_enc = ?,
+           protected_doc_enc = ?,
+           auto_lock_on_overdue = COALESCE(?, auto_lock_on_overdue),
+           updated_at = ?
+       WHERE id = ? AND tenant_id = ?`,
+      [
+        name,
+        optionalString(ctx.body, 'phone'),
+        optionalString(ctx.body, 'email'),
+        optionalString(ctx.body, 'notes'),
+        status,
+        billingDueDay !== undefined ? billingDueDay : (existing.billing_due_day as number | null),
+        nextDueDate !== undefined
+          ? nextDueDate
+          : existing.next_due_date
+            ? toIsoStringSafe(existing.next_due_date)
+            : null,
+        monthlyPriceBrl,
+        showDueDateOnTv,
+        tvUsername,
+        tvPasswordEnc,
+        protectedDocEnc,
+        autoLockOnOverdue,
+        nowIso(),
+        id,
+        partner.tenantId,
+      ],
+    );
+
+    const updated = await app.db.queryOne<Record<string, unknown>>(
+      'SELECT * FROM customers WHERE id = ? AND tenant_id = ?',
+      [id, partner.tenantId],
+    );
+    const pixOpts = await loadTenantPixOpts(partner.tenantId);
+    const linked = await app.db.query<Record<string, unknown>>(
+      `SELECT id, alias, model, online_status, vpn_status, launcher_locked, lock_message
+       FROM devices WHERE tenant_id = ? AND customer_id = ?`,
+      [partner.tenantId, id],
+    );
+    sendJson(
+      ctx.res,
+      200,
+      updated
+        ? formatCustomerForPartner(updated, app.config.passwordPepper, linked, pixOpts)
+        : null,
+    );
+  });
+
+  // [v3.0] DELETE /api/v1/partner/customers/:id (?lock_devices=true trava todas as TVs vinculadas!)
+  router.delete('/api/v1/partner/customers/:id', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const id = ctx.params.id!;
+    const existing = await findTenantResourceOr404<Record<string, unknown>>(
+      app.db,
+      'customers',
+      id,
+      partner,
+      ctx.ip,
+      'Cliente não encontrado.',
+    );
+
+    const lockDevices =
+      ctx.query.get('lock_devices') === 'true' ||
+      optionalBoolean(ctx.body, 'lock_devices') === true;
+
+    const linkedDevices = await app.db.query<{ id: string }>(
+      'SELECT id FROM devices WHERE tenant_id = ? AND customer_id = ?',
+      [partner.tenantId, id],
+    );
+
+    let lockedCount = 0;
+    if (lockDevices) {
+      for (const d of linkedDevices) {
+        await setDeviceLauncherLock(app, {
+          tenantId: partner.tenantId,
+          deviceId: d.id,
+          actorUserId: partner.id,
+          ipAddress: ctx.ip,
+          locked: true,
+          message:
+            optionalString(ctx.body, 'lock_message') ??
+            'Cadastro encerrado. Entre em contato com seu atendimento para reativar.',
+        });
+        lockedCount++;
+      }
+    }
+
+    await app.db.transaction(async (tx) => {
+      // Mantém integridade referencial de todas as FKs para customers(id)
+      await tx.execute(
+        'UPDATE devices SET customer_id = NULL, updated_at = ? WHERE tenant_id = ? AND customer_id = ?',
+        [nowIso(), partner.tenantId, id],
+      );
+      await tx.execute(
+        'UPDATE licenses SET customer_id = NULL, updated_at = ? WHERE tenant_id = ? AND customer_id = ?',
+        [nowIso(), partner.tenantId, id],
+      );
+      await tx.execute(
+        'UPDATE installation_jobs SET customer_id = NULL WHERE tenant_id = ? AND customer_id = ?',
+        [partner.tenantId, id],
+      );
+      await tx.execute(
+        'UPDATE pix_payments SET customer_id = NULL WHERE tenant_id = ? AND customer_id = ?',
+        [partner.tenantId, id],
+      );
+      await tx.execute(
+        'DELETE FROM enrollment_tokens WHERE tenant_id = ? AND customer_id = ?',
+        [partner.tenantId, id],
+      );
+      await tx.execute('DELETE FROM customers WHERE id = ? AND tenant_id = ?', [
+        id,
+        partner.tenantId,
+      ]);
+
+      await recordAuditLog(tx, {
+        actorUserId: partner.id,
+        actorRole: partner.role,
+        targetTenantId: partner.tenantId,
+        action: 'DELETE_CUSTOMER',
+        entityType: 'customer',
+        entityId: id,
+        justification: lockDevices
+          ? `Cliente removido com trava de ${lockedCount} TV(s)`
+          : 'Cliente removido pelo revendedor',
+        ipAddress: ctx.ip,
+        before: { id, name: existing.name, devices_count: linkedDevices.length },
+        after: { deleted: true, locked_devices_count: lockedCount },
+      });
+    });
+
+    sendJson(ctx.res, 200, {
+      deleted: true,
+      customer_id: id,
+      unlinked_devices_count: linkedDevices.length,
+      locked_devices_count: lockedCount,
+    });
+  });
+
+  // ===========================================================================
+  // APARELHOS (com Galeria Visual, filtros, Clean On-Device e Trava v3.0)
+  // ===========================================================================
+  router.get('/api/v1/partner/devices', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    await reconcileStaleDevicesOffline(app.db, undefined, partner.tenantId);
+    const customerId = ctx.query.get('customer_id');
+    const onlineStatus = ctx.query.get('online_status');
+    const vpnStatus = ctx.query.get('vpn_status');
+    const model = ctx.query.get('model');
+
+    const clauses = ['d.tenant_id = ?'];
+    const params: string[] = [partner.tenantId];
+    if (customerId) {
+      clauses.push('d.customer_id = ?');
+      params.push(customerId);
+    }
+    if (onlineStatus) {
+      clauses.push('d.online_status = ?');
+      params.push(onlineStatus);
+    }
+    if (vpnStatus) {
+      clauses.push('d.vpn_status = ?');
+      params.push(vpnStatus);
+    }
+    if (model) {
+      clauses.push('LOWER(d.model) LIKE ?');
+      params.push(`%${model.toLowerCase()}%`);
+    }
+
+    const rows = await app.db.query<Record<string, unknown>>(
+      `SELECT
+        d.*,
+        t.name AS reseller_name,
+        t.name AS tenant_name,
+        c.name AS customer_name,
+        (SELECT l.id FROM licenses l WHERE l.device_id = d.id AND l.tenant_id = d.tenant_id ORDER BY l.created_at DESC LIMIT 1) AS license_id,
+        (SELECT l.status FROM licenses l WHERE l.device_id = d.id AND l.tenant_id = d.tenant_id ORDER BY l.created_at DESC LIMIT 1) AS license_status,
+        (SELECT l.plan_type FROM licenses l WHERE l.device_id = d.id AND l.tenant_id = d.tenant_id ORDER BY l.created_at DESC LIMIT 1) AS license_plan,
+        (SELECT COUNT(*) FROM alerts a WHERE a.device_id = d.id AND a.tenant_id = d.tenant_id AND a.status = 'OPEN') AS open_alerts_count,
+        (SELECT COUNT(*) FROM alerts a WHERE a.device_id = d.id AND a.tenant_id = d.tenant_id AND a.status = 'OPEN') AS alerts_count
+      FROM devices d
+      LEFT JOIN tenants t ON t.id = d.tenant_id
+      LEFT JOIN customers c ON c.id = d.customer_id
+      WHERE ${clauses.join(' AND ')}
+      ORDER BY d.updated_at DESC`,
+      params,
+    );
+
+    const defaultProfile = await app.db.queryOne<Record<string, unknown>>(
+      `SELECT display_brand, primary_button_label, theme_json, layout_json, banner_title, banner_subtitle
+       FROM launcher_profiles
+       WHERE tenant_id = ? AND scope = 'TENANT_DEFAULT' AND is_active = ?
+       ORDER BY version DESC LIMIT 1`,
+      [partner.tenantId, true],
+    );
+
+    const cleanMap = await getCleanSummaryMapForDevices(
+      app.db,
+      rows.map((r) => String(r.id)),
+      partner.tenantId,
+    );
+
+    sendJson(
+      ctx.res,
+      200,
+      rows.map((r) => {
+        const clean = cleanMap.get(String(r.id));
+        const preview = {
+          display_brand: defaultProfile?.display_brand ?? 'NewLauncher',
+          primary_button_label: defaultProfile?.primary_button_label ?? 'Assistir TV',
+          banner_title: defaultProfile?.banner_title ?? null,
+          banner_subtitle: defaultProfile?.banner_subtitle ?? null,
+          theme: parseJsonSafe(defaultProfile?.theme_json, {
+            primary: '#0C5CAB',
+            primaryColor: '#0C5CAB',
+            background: '#09090b',
+            backgroundColor: '#09090b',
+          }),
+          theme_json: parseJsonSafe(defaultProfile?.theme_json, {
+            primary: '#0C5CAB',
+            primaryColor: '#0C5CAB',
+            background: '#09090b',
+            backgroundColor: '#09090b',
+          }),
+          layout_json: parseJsonSafe(defaultProfile?.layout_json, {}),
+        };
+        return {
+          ...r,
+          direct_ok: asBool(r.direct_ok),
+          launcher_locked: asBool(r.launcher_locked),
+          locked_at: r.locked_at ? toIsoStringSafe(r.locked_at) : null,
+          clean_health_status: clean?.clean_health_status ?? 'UNKNOWN',
+          last_clean_at: clean?.last_clean_at ?? null,
+          remaining_risk_count: clean?.remaining_risk_count ?? 0,
+          visual_preview: preview,
+          launcher_profile: preview,
+        };
+      }),
+      { total: rows.length },
+    );
+  });
+
+  router.get('/api/v1/partner/devices/:id', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const id = ctx.params.id!;
+    const device = await findTenantResourceOr404<Record<string, unknown>>(
+      app.db,
+      'devices',
+      id,
+      partner,
+      ctx.ip,
+      'Dispositivo não encontrado.',
+    );
+
+    const capabilities = await app.db.queryOne<Record<string, unknown>>(
+      'SELECT * FROM device_capabilities WHERE device_id = ? AND tenant_id = ?',
+      [id, partner.tenantId],
+    );
+    const license = await app.db.queryOne<Record<string, unknown>>(
+      'SELECT * FROM licenses WHERE device_id = ? AND tenant_id = ? ORDER BY created_at DESC LIMIT 1',
+      [id, partner.tenantId],
+    );
+    const vpnPolicy = await app.db.queryOne<Record<string, unknown>>(
+      'SELECT * FROM vpn_app_policies WHERE device_id = ? AND tenant_id = ? AND enabled = ? ORDER BY policy_version DESC LIMIT 1',
+      [id, partner.tenantId, true],
+    );
+    const recentHeartbeats = await app.db.query<Record<string, unknown>>(
+      'SELECT * FROM device_heartbeats WHERE device_id = ? AND tenant_id = ? ORDER BY reported_at DESC LIMIT 10',
+      [id, partner.tenantId],
+    );
+    const cleanMap = await getCleanSummaryMapForDevices(app.db, [id], partner.tenantId);
+    const clean = cleanMap.get(id);
+
+    sendJson(ctx.res, 200, {
+      ...device,
+      direct_ok: asBool(device.direct_ok),
+      launcher_locked: asBool(device.launcher_locked),
+      locked_at: device.locked_at ? toIsoStringSafe(device.locked_at) : null,
+      clean_health_status: clean?.clean_health_status ?? 'UNKNOWN',
+      last_clean_at: clean?.last_clean_at ?? null,
+      remaining_risk_count: clean?.remaining_risk_count ?? 0,
+      capabilities,
+      license,
+      vpn_policy: vpnPolicy ? { ...vpnPolicy, enabled: asBool(vpnPolicy.enabled) } : null,
+      recent_heartbeats: recentHeartbeats,
+    });
+  });
+
+  // [v3.1] DELETE /api/v1/partner/devices/:id (remoção segura de TV Box antiga sem erro de FK)
+  router.delete('/api/v1/partner/devices/:id', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const id = ctx.params.id!;
+    const existing = await findTenantResourceOr404<Record<string, unknown>>(
+      app.db,
+      'devices',
+      id,
+      partner,
+      ctx.ip,
+      'Dispositivo não encontrado.',
+    );
+
+    const deleted = await deleteDeviceSafely(app.db, {
+      deviceId: id,
+      tenantId: partner.tenantId,
+      actorUserId: partner.id,
+      actorRole: partner.role,
+      ipAddress: ctx.ip,
+      justification:
+        optionalString(ctx.body, 'justification') ??
+        'Remoção de TV Box antiga pelo painel do revendedor',
+      deviceSnapshot: existing,
+    });
+
+    sendJson(ctx.res, 200, deleted);
+  });
+
+  router.patch('/api/v1/partner/devices/:id', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const id = ctx.params.id!;
+    await findTenantResourceOr404(app.db, 'devices', id, partner, ctx.ip, 'Dispositivo não encontrado.');
+
+    const customerId = optionalString(ctx.body, 'customer_id');
+    if (customerId) {
+      await findTenantResourceOr404(app.db, 'customers', customerId, partner, ctx.ip, 'Cliente não encontrado.');
+    }
+
+    const onlineStatus = optionalString(ctx.body, 'online_status')?.toUpperCase() ?? null;
+    if (onlineStatus && !['ONLINE', 'PLAYING', 'OFFLINE', 'PENDING', 'BLOCKED'].includes(onlineStatus)) {
+      throw new BadRequestError('online_status inválido. Use ONLINE, PLAYING, OFFLINE, PENDING ou BLOCKED.');
+    }
+
+    await app.db.execute(
+      `UPDATE devices
+       SET alias = COALESCE(?, alias),
+           customer_id = COALESCE(?, customer_id),
+           online_status = COALESCE(?, online_status),
+           updated_at = ?
+       WHERE id = ? AND tenant_id = ?`,
+      [optionalString(ctx.body, 'alias'), customerId, onlineStatus, nowIso(), id, partner.tenantId],
+    );
+
+    const updated = await app.db.queryOne('SELECT * FROM devices WHERE id = ? AND tenant_id = ?', [
+      id,
+      partner.tenantId,
+    ]);
+    sendJson(ctx.res, 200, updated);
+  });
+
+  // ===========================================================================
+  // JOBS DE INSTALAÇÃO (usado pelo NewLauncher Installer Windows!)
+  // ===========================================================================
+  router.get('/api/v1/partner/installation-jobs', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const rows = await app.db.query<Record<string, unknown>>(
+      'SELECT * FROM installation_jobs WHERE tenant_id = ? ORDER BY started_at DESC LIMIT 100',
+      [partner.tenantId],
+    );
+    sendJson(
+      ctx.res,
+      200,
+      rows.map((r) => ({
+        ...r,
+        before_metrics: parseJsonSafe(r.before_metrics_json, {}),
+        after_metrics: parseJsonSafe(r.after_metrics_json, {}),
+        report: parseJsonSafe(r.report_json, {}),
+      })),
+      { total: rows.length },
+    );
+  });
+
+  router.post('/api/v1/partner/installation-jobs', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const targetIp = requireString(ctx.body, 'target_ip', 'target_ip');
+    const cleanMode = (optionalString(ctx.body, 'clean_mode') ?? 'NONE').toUpperCase();
+    if (!['NONE', 'FAST', 'DEEP', 'FACTORY_RESET'].includes(cleanMode)) {
+      throw new BadRequestError('clean_mode deve ser NONE, FAST, DEEP ou FACTORY_RESET.');
+    }
+
+    const customerId = optionalString(ctx.body, 'customer_id');
+    if (customerId) {
+      await findTenantResourceOr404(app.db, 'customers', customerId, partner, ctx.ip, 'Cliente não encontrado.');
+    }
+
+    const id = randomId();
+    const now = nowIso();
+    await app.db.execute(
+      `INSERT INTO installation_jobs (
+        id, tenant_id, customer_id, device_id, technician_user_id, target_ip, clean_mode,
+        status, progress_percent, current_step, before_metrics_json, after_metrics_json,
+        report_json, started_at, finished_at
+      ) VALUES (?, ?, ?, NULL, ?, ?, ?, 'RUNNING', 0, 'DISCOVERY', ?, '{}', '{}', ?, NULL)`,
+      [
+        id,
+        partner.tenantId,
+        customerId,
+        partner.id,
+        targetIp,
+        cleanMode,
+        JSON.stringify(ctx.body.before_metrics ?? {}),
+        now,
+      ],
+    );
+
+    const created = await app.db.queryOne('SELECT * FROM installation_jobs WHERE id = ?', [id]);
+    sendJson(ctx.res, 201, created);
+  });
+
+  router.patch('/api/v1/partner/installation-jobs/:id', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const id = ctx.params.id!;
+    const existing = await findTenantResourceOr404<Record<string, unknown>>(
+      app.db,
+      'installation_jobs',
+      id,
+      partner,
+      ctx.ip,
+      'Job de instalação não encontrado.',
+    );
+
+    const status = optionalString(ctx.body, 'status');
+    if (status && !['QUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'RESUMED'].includes(status)) {
+      throw new BadRequestError('status de instalação inválido.');
+    }
+
+    const deviceId = optionalString(ctx.body, 'device_id');
+    if (deviceId) {
+      await findTenantResourceOr404(app.db, 'devices', deviceId, partner, ctx.ip, 'Dispositivo não encontrado.');
+    }
+
+    const finishedAt =
+      status === 'COMPLETED' || status === 'FAILED'
+        ? nowIso()
+        : (existing.finished_at as string | null);
+
+    await app.db.execute(
+      `UPDATE installation_jobs
+       SET device_id = COALESCE(?, device_id),
+           status = COALESCE(?, status),
+           progress_percent = COALESCE(?, progress_percent),
+           current_step = COALESCE(?, current_step),
+           before_metrics_json = COALESCE(?, before_metrics_json),
+           after_metrics_json = COALESCE(?, after_metrics_json),
+           report_json = COALESCE(?, report_json),
+           finished_at = ?
+       WHERE id = ? AND tenant_id = ?`,
+      [
+        deviceId,
+        status,
+        optionalNumber(ctx.body, 'progress_percent'),
+        optionalString(ctx.body, 'current_step'),
+        ctx.body.before_metrics !== undefined ? JSON.stringify(ctx.body.before_metrics) : null,
+        ctx.body.after_metrics !== undefined ? JSON.stringify(ctx.body.after_metrics) : null,
+        ctx.body.report !== undefined ? JSON.stringify(ctx.body.report) : null,
+        finishedAt,
+        id,
+        partner.tenantId,
+      ],
+    );
+
+    const updated = await app.db.queryOne('SELECT * FROM installation_jobs WHERE id = ? AND tenant_id = ?', [
+      id,
+      partner.tenantId,
+    ]);
+    sendJson(ctx.res, 200, updated);
+  });
+
+  // ===========================================================================
+  // JOBS DE ATUALIZAÇÃO OTA (nunca trafegam pela VPN!)
+  // ===========================================================================
+  router.get('/api/v1/partner/update-jobs', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const rows = await app.db.query<Record<string, unknown>>(
+      `SELECT uj.*, d.alias AS device_alias, a.name AS app_name, a.package_name, av.version_name
+       FROM update_jobs uj
+       JOIN devices d ON d.id = uj.device_id
+       JOIN applications a ON a.id = uj.application_id
+       JOIN application_versions av ON av.id = uj.target_version_id
+       WHERE uj.tenant_id = ?
+       ORDER BY uj.created_at DESC LIMIT 100`,
+      [partner.tenantId],
+    );
+    sendJson(ctx.res, 200, rows, { total: rows.length });
+  });
+
+  router.post('/api/v1/partner/update-jobs', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const deviceId = requireString(ctx.body, 'device_id', 'device_id');
+    const applicationId = requireString(ctx.body, 'application_id', 'application_id');
+    const targetVersionId = requireString(ctx.body, 'target_version_id', 'target_version_id');
+    const channel = (optionalString(ctx.body, 'channel') ?? 'PRODUCTION').toUpperCase();
+
+    if (!['TEST', 'PRODUCTION'].includes(channel)) {
+      throw new BadRequestError('channel deve ser TEST ou PRODUCTION.');
+    }
+
+    await findTenantResourceOr404(app.db, 'devices', deviceId, partner, ctx.ip, 'Dispositivo não encontrado.');
+
+    const ver = await app.db.queryOne<{ id: string }>(
+      `SELECT av.id FROM application_versions av
+       JOIN applications a ON a.id = av.application_id
+       WHERE av.id = ? AND av.application_id = ? AND (a.tenant_id = ? OR a.tenant_id IS NULL)`,
+      [targetVersionId, applicationId, partner.tenantId],
+    );
+    if (!ver) {
+      throw new NotFoundError('Versão alvo do aplicativo não encontrada.');
+    }
+
+    const id = randomId();
+    const now = nowIso();
+    await app.db.execute(
+      `INSERT INTO update_jobs (
+        id, tenant_id, device_id, application_id, target_version_id, channel, status, error_message, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'PENDING', NULL, ?, ?)`,
+      [id, partner.tenantId, deviceId, applicationId, targetVersionId, channel, now, now],
+    );
+
+    const created = await app.db.queryOne('SELECT * FROM update_jobs WHERE id = ?', [id]);
+    sendJson(ctx.res, 201, created);
+  });
+}

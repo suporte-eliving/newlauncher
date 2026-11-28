@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        Modo Gerenciado opcional (Device Owner via dpm), sem bloquear o proprietário
+        de acessar Configurações ou remover o gerenciamento autorizado.
+    -->
+    <uses-policies />
+</device-admin>

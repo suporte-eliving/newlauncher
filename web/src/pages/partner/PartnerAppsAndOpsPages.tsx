@@ -1,0 +1,659 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  Eye,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Upload,
+} from 'lucide-react';
+import { apiClient, ApiClientError } from '../../api/client';
+import { useAuth } from '../../auth/AuthContext';
+import { EnrollmentTokenDetails } from '../../components/EnrollmentActivationModal';
+import { QuickApkUploadModal } from '../../components/QuickApkUploadModal';
+import {
+  EmptyState,
+  ErrorBanner,
+  LoadingBlock,
+  Modal,
+  PageHeader,
+  ProtectedAppsRuleBanner,
+  StatusBadge,
+  getHealthTone,
+} from '../../components/ui';
+import type {
+  AlertItem,
+  ApplicationItem,
+  CustomerItem,
+  DeviceItem,
+  EnrollmentTokenResponse,
+  InstallationJobItem,
+  MfaSetupResponse,
+  UpdateJobItem,
+} from '../../types/api';
+import { formatBytes, formatDateTime, parseJsonSafe } from '../../utils/format';
+
+export { PartnerCustomersPage } from './PartnerCustomersPage';
+
+export const PartnerAppsPage: React.FC = () => {
+  const [apps, setApps] = useState<ApplicationItem[]>([]);
+  const [updates, setUpdates] = useState<UpdateJobItem[]>([]);
+  const [devices, setDevices] = useState<DeviceItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const [quickUploadOpen, setQuickUploadOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const [uploadTarget, setUploadTarget] = useState<ApplicationItem | null>(null);
+  const [apkFile, setApkFile] = useState<File | null>(null);
+  const [versionCode, setVersionCode] = useState('1');
+  const [versionName, setVersionName] = useState('1.0.0');
+  const [channel, setChannel] = useState<'TEST' | 'PRODUCTION'>('TEST');
+  const [rolloutPercent, setRolloutPercent] = useState('100');
+
+  const [updateDeviceId, setUpdateDeviceId] = useState('');
+  const [updateAppId, setUpdateAppId] = useState('');
+  const [updateVerId, setUpdateVerId] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [a, u, d] = await Promise.all([
+        apiClient.getPartnerApplications(),
+        apiClient.getPartnerUpdateJobs().catch(() => []),
+        apiClient.getPartnerDevices().catch(() => []),
+      ]);
+      setApps(a);
+      setUpdates(u);
+      setDevices(d);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao listar aplicativos e atualizações.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleUploadApk = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!uploadTarget || !apkFile) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const ver = await apiClient.uploadPartnerApplicationVersion(uploadTarget.id, {
+        file: apkFile,
+        version_code: Number(versionCode),
+        version_name: versionName.trim(),
+        channel,
+        rollout_percent: Number(rolloutPercent),
+      });
+      setUploadTarget(null);
+      setApkFile(null);
+      setFeedback(`APK verificado! SHA-256: ${ver.file_sha256 || 'gerado no servidor'}.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro no upload real de APK.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleScheduleUpdate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!updateDeviceId || !updateAppId || !updateVerId) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await apiClient.createPartnerUpdateJob({
+        device_id: updateDeviceId,
+        application_id: updateAppId,
+        target_version_id: updateVerId,
+        channel,
+      });
+      setFeedback('Atualização agendada (download direto via URL assinada fora da VPN).');
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao agendar atualização.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const selectedUpdateApp = apps.find((a) => a.id === updateAppId);
+
+  return (
+    <>
+      <PageHeader
+        title="Aplicativos & Atualizações (APK Direto)"
+        subtitle="Envie seu arquivo .apk em 1 clique — pacote, versão e SHA-256 são extraídos automaticamente. Downloads diretos fora da VPN."
+        actions={
+          <>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
+              <RefreshCw size={15} aria-hidden="true" /> Atualizar
+            </button>
+            <button type="button" className="nl-btn nl-btn-primary" onClick={() => setQuickUploadOpen(true)}>
+              <Plus size={16} aria-hidden="true" /> Adicionar Aplicativo (APK Direto)
+            </button>
+          </>
+        }
+      />
+
+      <ProtectedAppsRuleBanner />
+      {feedback ? <div className="nl-banner nl-banner-success" role="status">{feedback}</div> : null}
+      {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
+      {loading && apps.length === 0 ? <LoadingBlock /> : null}
+
+      {!loading && apps.length === 0 ? (
+        <EmptyState
+          title="Nenhum aplicativo enviado ainda"
+          description="Clique no botão abaixo e escolha o arquivo .apk do seu app de TV — sem precisar digitar pacote Android!"
+          action={
+            <button type="button" className="nl-btn nl-btn-primary" onClick={() => setQuickUploadOpen(true)}>
+              <Plus size={16} aria-hidden="true" /> Adicionar Aplicativo (APK Direto)
+            </button>
+          }
+        />
+      ) : null}
+
+      {apps.length > 0 ? (
+        <div className="nl-card" style={{ padding: 0 }}>
+          <div className="nl-table-wrap">
+            <table className="nl-table">
+              <thead>
+                <tr>
+                  <th>Aplicativo / Pacote</th>
+                  <th>Elegível VPN</th>
+                  <th>Última Versão / SHA-256 / ABIs</th>
+                  <th>Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {apps.map((app) => {
+                  const latest = app.versions?.[0];
+                  const abis = latest?.supported_abis ?? parseJsonSafe<string[]>(latest?.supported_abis_json, []);
+                  const risk = latest?.risk_report ?? parseJsonSafe<Record<string, unknown>>(latest?.risk_report_json, {});
+                  return (
+                    <tr key={app.id}>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{app.name}</div>
+                        <div className="nl-mono nl-helper">{app.package_name}</div>
+                      </td>
+                      <td>
+                        <StatusBadge tone={app.default_vpn_eligible ? 'primary' : 'neutral'}>
+                          {app.default_vpn_eligible ? 'Elegível (mediante licença)' : 'Direto'}
+                        </StatusBadge>
+                      </td>
+                      <td>
+                        {latest ? (
+                          <div style={{ fontSize: 12 }}>
+                            <div>
+                              <strong>v{latest.version_name}</strong> ({latest.version_code}) • {latest.channel} • {formatBytes(latest.size_bytes)}
+                            </div>
+                            <div className="nl-mono nl-helper">SHA-256: {latest.file_sha256 || '—'}</div>
+                            <div className="nl-helper">
+                              ABIs: {abis.length ? abis.join(', ') : '—'} • Risco: {String(risk.risk_level || risk.level || 'Verificado')}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="nl-helper">Nenhum APK enviado</span>
+                        )}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="nl-btn nl-btn-sm nl-btn-secondary"
+                          onClick={() => setUploadTarget(app)}
+                        >
+                          <Upload size={14} aria-hidden="true" /> Enviar APK
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Agendar atualização + lista de update_jobs */}
+      <div className="nl-grid-2">
+        <section className="nl-card">
+          <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Agendar Atualização em Aparelho</h2>
+          <form onSubmit={handleScheduleUpdate} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="nl-field">
+              <label htmlFor="up-dev" className="nl-label">Aparelho</label>
+              <select id="up-dev" required className="nl-select" value={updateDeviceId} onChange={(e) => setUpdateDeviceId(e.target.value)}>
+                <option value="">Selecione...</option>
+                {devices.map((d) => (
+                  <option key={d.id} value={d.id}>{d.alias || d.model}</option>
+                ))}
+              </select>
+            </div>
+            <div className="nl-field">
+              <label htmlFor="up-app" className="nl-label">Aplicativo</label>
+              <select
+                id="up-app"
+                required
+                className="nl-select"
+                value={updateAppId}
+                onChange={(e) => {
+                  setUpdateAppId(e.target.value);
+                  setUpdateVerId('');
+                }}
+              >
+                <option value="">Selecione...</option>
+                {apps.map((a) => (
+                  <option key={a.id} value={a.id}>{a.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="nl-field">
+              <label htmlFor="up-ver" className="nl-label">Versão Alvo</label>
+              <select id="up-ver" required className="nl-select" value={updateVerId} onChange={(e) => setUpdateVerId(e.target.value)}>
+                <option value="">Selecione...</option>
+                {selectedUpdateApp?.versions?.map((v) => (
+                  <option key={v.id} value={v.id}>v{v.version_name} ({v.channel})</option>
+                ))}
+              </select>
+            </div>
+            <button type="submit" className="nl-btn nl-btn-primary" disabled={saving}>Agendar Update</button>
+          </form>
+        </section>
+
+        <section className="nl-card">
+          <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Histórico de Atualizações ({updates.length})</h2>
+          {updates.length === 0 ? (
+            <EmptyState title="Nenhuma atualização agendada" description="Envios de novas versões para aparelhos aparecerão aqui." />
+          ) : (
+            <div className="nl-table-wrap">
+              <table className="nl-table">
+                <thead>
+                  <tr>
+                    <th>Dispositivo</th>
+                    <th>Canal</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {updates.map((u) => (
+                    <tr key={u.id}>
+                      <td className="nl-mono">{u.device_id}</td>
+                      <td>{u.channel}</td>
+                      <td><StatusBadge tone={getHealthTone(u.status)}>{u.status}</StatusBadge></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+
+      <QuickApkUploadModal
+        open={quickUploadOpen}
+        scope="partner"
+        onClose={() => setQuickUploadOpen(false)}
+        onSuccess={(msg) => {
+          setFeedback(msg);
+          void load();
+        }}
+      />
+
+      <Modal open={Boolean(uploadTarget)} title={`Enviar Nova Versão APK — ${uploadTarget?.name ?? ''}`} onClose={() => setUploadTarget(null)}>
+        <form onSubmit={handleUploadApk} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="nl-field">
+            <label htmlFor="p-apk-file" className="nl-label">Arquivo .apk</label>
+            <input id="p-apk-file" type="file" accept=".apk" required className="nl-input" onChange={(e) => setApkFile(e.target.files?.[0] ?? null)} />
+          </div>
+          <div className="nl-grid-2">
+            <div className="nl-field">
+              <label htmlFor="p-apk-vc" className="nl-label">Version Code</label>
+              <input id="p-apk-vc" type="number" min={1} required className="nl-input" value={versionCode} onChange={(e) => setVersionCode(e.target.value)} />
+            </div>
+            <div className="nl-field">
+              <label htmlFor="p-apk-vn" className="nl-label">Version Name</label>
+              <input id="p-apk-vn" required className="nl-input" value={versionName} onChange={(e) => setVersionName(e.target.value)} />
+            </div>
+            <div className="nl-field">
+              <label htmlFor="p-apk-ch" className="nl-label">Canal</label>
+              <select id="p-apk-ch" className="nl-select" value={channel} onChange={(e) => setChannel(e.target.value as 'TEST' | 'PRODUCTION')}>
+                <option value="TEST">TEST</option>
+                <option value="PRODUCTION">PRODUCTION</option>
+              </select>
+            </div>
+            <div className="nl-field">
+              <label htmlFor="p-apk-roll" className="nl-label">Rollout (%)</label>
+              <input id="p-apk-roll" type="number" min={1} max={100} required className="nl-input" value={rolloutPercent} onChange={(e) => setRolloutPercent(e.target.value)} />
+            </div>
+          </div>
+          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => setUploadTarget(null)}>Cancelar</button>
+            <button type="submit" className="nl-btn nl-btn-primary" disabled={saving || !apkFile}>
+              {saving ? 'Analisando APK...' : 'Enviar APK'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </>
+  );
+};
+
+export const PartnerInstallationsPage: React.FC = () => {
+  const [jobs, setJobs] = useState<InstallationJobItem[]>([]);
+  const [customers, setCustomers] = useState<CustomerItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedCustomer, setSelectedCustomer] = useState('');
+  const [tokenInfo, setTokenInfo] = useState<EnrollmentTokenResponse | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [j, c] = await Promise.all([
+        apiClient.getPartnerInstallationJobs(),
+        apiClient.getPartnerCustomers().catch(() => []),
+      ]);
+      setJobs(j);
+      setCustomers(c);
+      if (c.length > 0 && !selectedCustomer) {
+        setSelectedCustomer(c[0].id);
+      }
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao listar jobs de instalação.');
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedCustomer]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const generateToken = async () => {
+    if (!selectedCustomer) return;
+    setError(null);
+    try {
+      const res = await apiClient.createEnrollmentToken({
+        customer_id: selectedCustomer,
+        plan_type: 'MONTHLY',
+      });
+      setTokenInfo(res);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao gerar enrollment_token.');
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Instalações (NewLauncher Installer Windows)"
+        subtitle="Gere sessões temporárias sem código na TV e acompanhe o progresso real das instalações em bancada."
+        actions={
+          <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
+            <RefreshCw size={15} aria-hidden="true" /> Atualizar
+          </button>
+        }
+      />
+
+      <section className="nl-card">
+        <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>
+          Gerar Código de Ativação da TV (Sem PC ou com Installer Windows)
+        </h2>
+        <div className="nl-filter-bar">
+          <div className="nl-field" style={{ flex: '1 1 260px' }}>
+            <label htmlFor="inst-cust" className="nl-label">Cliente</label>
+            <select id="inst-cust" className="nl-select" value={selectedCustomer} onChange={(e) => setSelectedCustomer(e.target.value)}>
+              <option value="">Selecione um cliente...</option>
+              {customers.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </div>
+          <button type="button" className="nl-btn nl-btn-primary" disabled={!selectedCustomer} onClick={() => void generateToken()}>
+            <KeyRound size={15} aria-hidden="true" /> Gerar Código de Ativação
+          </button>
+        </div>
+        {tokenInfo ? (
+          <div style={{ marginTop: 14 }} role="status">
+            <EnrollmentTokenDetails
+              tokenInfo={tokenInfo}
+              customerName={customers.find((c) => c.id === selectedCustomer)?.name ?? null}
+            />
+          </div>
+        ) : null}
+      </section>
+
+      {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
+      {loading && jobs.length === 0 ? <LoadingBlock /> : null}
+
+      {!loading && jobs.length === 0 ? (
+        <EmptyState
+          title="Nenhum job de instalação encontrado"
+          description="Quando um técnico iniciar o NewLauncher Installer Windows, todas as 15 etapas e o modo Clean aparecerão aqui."
+        />
+      ) : null}
+
+      {jobs.length > 0 ? (
+        <div className="nl-card" style={{ padding: 0 }}>
+          <div className="nl-table-wrap">
+            <table className="nl-table">
+              <thead>
+                <tr>
+                  <th>IP Alvo / ID</th>
+                  <th>Modo Clean</th>
+                  <th>Etapa Atual</th>
+                  <th>Progresso</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {jobs.map((j) => (
+                  <tr key={j.id}>
+                    <td className="nl-mono">{j.target_ip || j.id}</td>
+                    <td><StatusBadge tone="neutral">{j.clean_mode}</StatusBadge></td>
+                    <td>{j.current_step || '—'}</td>
+                    <td style={{ minWidth: 130 }}>
+                      <div className="nl-progress-track">
+                        <div className="nl-progress-fill" style={{ width: `${j.progress_percent}%` }} />
+                      </div>
+                      <span className="nl-helper">{j.progress_percent}%</span>
+                    </td>
+                    <td><StatusBadge tone={getHealthTone(j.status)}>{j.status}</StatusBadge></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+};
+
+export const PartnerAlertsPage: React.FC = () => {
+  const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setAlerts(await apiClient.getPartnerAlerts());
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao carregar alertas.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const updateStatus = async (id: string, status: AlertItem['status']) => {
+    try {
+      await apiClient.updatePartnerAlert(id, status);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Falha ao atualizar alerta.');
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Alertas do Revendedor"
+        subtitle="Alertas operacionais e de segurança isolados exclusivamente nos seus aparelhos."
+        actions={
+          <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
+            <RefreshCw size={15} aria-hidden="true" /> Atualizar
+          </button>
+        }
+      />
+      {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
+      {loading && alerts.length === 0 ? <LoadingBlock /> : null}
+      {!loading && alerts.length === 0 ? (
+        <EmptyState title="Nenhum alerta ativo" description="Todos os seus aparelhos estão operando sem incidentes reportados." />
+      ) : null}
+      {alerts.length > 0 ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {alerts.map((a) => (
+            <article key={a.id} className="nl-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="nl-between">
+                <div className="nl-row" style={{ gap: 6 }}>
+                  <StatusBadge tone={getHealthTone(a.severity)}>{a.severity}</StatusBadge>
+                  <StatusBadge tone={getHealthTone(a.status)}>{a.status}</StatusBadge>
+                  <StatusBadge tone="primary">{a.occurrence_count}x</StatusBadge>
+                </div>
+                <span className="nl-helper">{formatDateTime(a.last_seen_at || a.first_seen_at)}</span>
+              </div>
+              <h2 style={{ margin: 0, fontSize: 15 }}>{a.title}</h2>
+              <p style={{ margin: 0, color: 'var(--nl-text-muted)' }}>{a.message}</p>
+              <div className="nl-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                {a.status === 'OPEN' ? (
+                  <button type="button" className="nl-btn nl-btn-sm nl-btn-secondary" onClick={() => void updateStatus(a.id, 'ACKNOWLEDGED')}>
+                    <Eye size={14} aria-hidden="true" /> Reconhecer
+                  </button>
+                ) : null}
+                {a.status !== 'RESOLVED' ? (
+                  <button type="button" className="nl-btn nl-btn-sm nl-btn-success" onClick={() => void updateStatus(a.id, 'RESOLVED')}>
+                    <CheckCircle2 size={14} aria-hidden="true" /> Resolver
+                  </button>
+                ) : null}
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : null}
+    </>
+  );
+};
+
+export const PartnerSupportPage: React.FC = () => {
+  const { user, refreshUser } = useAuth();
+  const [mfaSetup, setMfaSetup] = useState<MfaSetupResponse | null>(null);
+  const [totpCode, setTotpCode] = useState('');
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const startMfa = async () => {
+    setError(null);
+    try {
+      setMfaSetup(await apiClient.setupMfa());
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao iniciar MFA.');
+    }
+  };
+
+  const verifyMfa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiClient.verifyMfa(totpCode.trim());
+      setFeedback('MFA TOTP ativado com sucesso na sua conta de revendedor!');
+      setMfaSetup(null);
+      setTotpCode('');
+      await refreshUser();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Código TOTP inválido.');
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Suporte Técnico & Segurança da Conta"
+        subtitle="Orientações operacionais da Smart VPN seletiva, proteção anti-brick e autenticação em 2 fatores."
+      />
+
+      {feedback ? <div className="nl-banner nl-banner-success" role="status">{feedback}</div> : null}
+      {error ? <ErrorBanner message={error} /> : null}
+
+      <div className="nl-grid-2">
+        <section className="nl-card">
+          <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Boas Práticas Operacionais</h2>
+          <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 8, color: 'var(--nl-text-muted)' }}>
+            <li>
+              <strong style={{ color: 'var(--nl-text)' }}>Conexão direta sempre primeiro:</strong> abrir o app de TV não ativa a VPN automaticamente — a VPN só sobe quando há falha real de rota direta elegível.
+            </li>
+            <li>
+              <strong style={{ color: 'var(--nl-text)' }}>Lista positiva estrita:</strong> Netflix, YouTube, Prime Video, Globoplay, navegadores, Play Store e sistema Android nunca trafegam pela VPN e não consomem licença.
+            </li>
+            <li>
+              <strong style={{ color: 'var(--nl-text)' }}>Substituição de App de TV:</strong> sempre utilize o botão <em>Substituir App de TV</em> para invalidar com segurança a política VPN anterior.
+            </li>
+            <li>
+              <strong style={{ color: 'var(--nl-text)' }}>Proteção LGPD:</strong> diagnósticos coletam apenas telemetria técnica sanitizada (nunca conteúdo assistido ou credenciais do cliente).
+            </li>
+          </ul>
+        </section>
+
+        <section className="nl-card">
+          <div className="nl-between" style={{ marginBottom: 10 }}>
+            <h2 style={{ margin: 0, fontSize: 16 }}>MFA TOTP da Conta</h2>
+            <StatusBadge tone={user?.mfa_enabled ? 'success' : 'neutral'}>
+              {user?.mfa_enabled ? 'Ativo' : 'Opcional / Desativado'}
+            </StatusBadge>
+          </div>
+          <p className="nl-helper">Conta autenticada: <strong>{user?.email}</strong></p>
+          {!mfaSetup ? (
+            <button type="button" className="nl-btn nl-btn-primary" style={{ marginTop: 12 }} onClick={() => void startMfa()}>
+              <ShieldCheck size={15} aria-hidden="true" /> Ativar MFA TOTP
+            </button>
+          ) : (
+            <form onSubmit={verifyMfa} style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
+              <div className="nl-banner nl-banner-info">
+                <div>
+                  <div className="nl-mono">Segredo: {mfaSetup.secret}</div>
+                  <div className="nl-mono" style={{ fontSize: 11, marginTop: 4 }}>
+                    {mfaSetup.otpauth_uri || mfaSetup.otpauth_url}
+                  </div>
+                </div>
+              </div>
+              <input
+                aria-label="Código TOTP de 6 dígitos"
+                className="nl-input nl-mono"
+                maxLength={6}
+                placeholder="000000"
+                required
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              />
+              <button type="submit" className="nl-btn nl-btn-success">Validar Código</button>
+            </form>
+          )}
+        </section>
+      </div>
+    </>
+  );
+};

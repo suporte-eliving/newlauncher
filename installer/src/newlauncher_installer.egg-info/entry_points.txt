@@ -1,0 +1,2 @@
+[console_scripts]
+newlauncher-installer = newlauncher_installer.cli:main

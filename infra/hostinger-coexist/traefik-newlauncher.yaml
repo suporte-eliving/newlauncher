@@ -1,0 +1,78 @@
+# ==============================================================================
+# NewLauncher v2.1.1 — Rota Traefik Separada (EasyPanel Hot-Reload)
+# Destino na VPS: /etc/easypanel/traefik/config/newlauncher.yaml
+# NUNCA edita main.yaml nem tvguard-vpn.yaml!
+# ==============================================================================
+
+http:
+  middlewares:
+    newlauncher-redirect-https:
+      redirectScheme:
+        scheme: https
+        permanent: true
+    newlauncher-sec-headers:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        browserXssFilter: true
+        contentTypeNosniff: true
+        frameDeny: true
+        referrerPolicy: no-referrer
+    newlauncher-deny-metrics:
+      ipAllowList:
+        sourceRange:
+          - "127.0.0.1/32"
+
+  routers:
+    newlauncher-http:
+      rule: "Host(`newlauncher.d9v63q.easypanel.host`)"
+      entryPoints:
+        - http
+      middlewares:
+        - newlauncher-redirect-https
+      service: newlauncher-web
+
+    newlauncher-metrics-block:
+      rule: "Host(`newlauncher.d9v63q.easypanel.host`) && (Path(`/api/v1/infra/metrics`) || Path(`/metrics`))"
+      priority: 300
+      entryPoints:
+        - https
+      tls:
+        certResolver: letsencrypt
+      middlewares:
+        - newlauncher-deny-metrics
+      service: newlauncher-backend
+
+    newlauncher-api-https:
+      rule: "Host(`newlauncher.d9v63q.easypanel.host`) && PathPrefix(`/api/`)"
+      priority: 200
+      entryPoints:
+        - https
+      tls:
+        certResolver: letsencrypt
+      middlewares:
+        - newlauncher-sec-headers
+      service: newlauncher-backend
+
+    newlauncher-web-https:
+      rule: "Host(`newlauncher.d9v63q.easypanel.host`)"
+      priority: 100
+      entryPoints:
+        - https
+      tls:
+        certResolver: letsencrypt
+      middlewares:
+        - newlauncher-sec-headers
+      service: newlauncher-web
+
+  services:
+    newlauncher-backend:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: "http://172.18.0.1:3333"
+    newlauncher-web:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: "http://172.18.0.1:3334"

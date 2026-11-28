@@ -1,0 +1,69 @@
+# ==============================================================================
+# NewLauncher v2.0 — Unit Systemd do Agente de Controle WireGuard (wg-agent)
+# Executa com usuário sem privilégios (nl-wg-agent) e APENAS CAP_NET_ADMIN.
+# ==============================================================================
+
+[Unit]
+Description=NewLauncher v2.0 WireGuard Control Agent (wg-agent)
+Documentation=https://newlauncher.example.com/docs/infra/wg-agent
+After=network-online.target wg-quick@wg0.service nftables.service
+Wants=network-online.target wg-quick@wg0.service
+
+[Service]
+Type=simple
+User=nl-wg-agent
+Group=nl-wg-agent
+WorkingDirectory=/opt/newlauncher/wg-agent
+EnvironmentFile=/etc/newlauncher/wg-agent.env
+ExecStart=/usr/bin/node /opt/newlauncher/wg-agent/src/index.ts
+
+# Capabilities mínimas estritas (apenas administração de interface wg0 e sets nftables)
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=true
+
+# Isolamento de sistema de arquivos e kernel
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ReadWritePaths=/var/lib/newlauncher-wg-agent
+
+# Restrições de chamadas de sistema e famílias de endereço
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+# V8 JIT do Node.js requer mapeamento executável em memória
+MemoryDenyWriteExecute=false
+# AF_NETLINK é obrigatório para comunicação netlink com o módulo WireGuard e nftables
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @reboot @swap @raw-io
+
+# Limites conservadores para VPS compacta (1-2 GB RAM)
+MemoryMax=256M
+CPUQuota=40%
+TasksMax=64
+LimitNOFILE=4096
+
+# Política de reinício automático resiliente
+Restart=always
+RestartSec=5s
+StartLimitIntervalSec=120
+StartLimitBurst=10
+TimeoutStopSec=15s
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=newlauncher-wg-agent
+
+[Install]
+WantedBy=multi-user.target

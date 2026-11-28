@@ -43,7 +43,17 @@ export interface AppConfig {
   fileUrlSecret: string;
   fileTokenTtlSeconds: number;
   mfaIssuer: string;
+  storageDriver: 'local' | 'r2';
   storageDir: string;
+  r2AccountId: string | null;
+  r2Endpoint: string | null;
+  r2BucketName: string | null;
+  r2BackupBucketName: string | null;
+  r2AccessKeyId: string | null;
+  r2SecretAccessKey: string | null;
+  r2PublicBaseUrl: string | null;
+  r2RedirectDownloads: boolean;
+  launcherApkDownloadUrl: string | null;
   publicApiBaseUrl: string;
   corsOrigins: string[];
   trustProxyHops: number;
@@ -84,6 +94,19 @@ export function validateProductionConfig(cfg: AppConfig): void {
       `FAIL-FAST DE SEGURANÇA (NODE_ENV=production): segredos ausentes, curtos (<32 chars) ou com valor padrão de desenvolvimento: ${violations.join(', ')}.`,
     );
   }
+
+  if (cfg.storageDriver === 'r2') {
+    const r2Missing: string[] = [];
+    if (!cfg.r2Endpoint) r2Missing.push('R2_ENDPOINT / R2_ACCOUNT_ID');
+    if (!cfg.r2BucketName) r2Missing.push('R2_BUCKET_NAME');
+    if (!cfg.r2AccessKeyId) r2Missing.push('R2_ACCESS_KEY_ID');
+    if (!cfg.r2SecretAccessKey) r2Missing.push('R2_SECRET_ACCESS_KEY');
+    if (r2Missing.length > 0) {
+      throw new Error(
+        `FAIL-FAST DE STORAGE (STORAGE_DRIVER=r2): variáveis Cloudflare R2 ausentes: ${r2Missing.join(', ')}.`,
+      );
+    }
+  }
 }
 
 export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -105,6 +128,25 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
 
   const storageRaw = env.STORAGE_DIR ?? env.STORAGE_LOCAL_PATH;
   const storageDir = storageRaw ? path.resolve(backendRoot, storageRaw) : defaultStorage;
+
+  const rawStorageDriver = (env.STORAGE_DRIVER ?? 'local').trim().toLowerCase();
+  const storageDriver: 'local' | 'r2' = rawStorageDriver === 'r2' ? 'r2' : 'local';
+  const r2AccountId = env.R2_ACCOUNT_ID?.trim() || null;
+  const r2Endpoint =
+    (
+      env.R2_ENDPOINT?.trim() ||
+      (r2AccountId ? `https://${r2AccountId}.r2.cloudflarestorage.com` : '')
+    ).replace(/\/+$/, '') || null;
+  const r2BucketName = (env.R2_BUCKET_NAME ?? env.S3_BUCKET_MEDIA)?.trim() || null;
+  const r2BackupBucketName = env.R2_BACKUP_BUCKET_NAME?.trim() || null;
+  const r2AccessKeyId = (env.R2_ACCESS_KEY_ID ?? env.S3_ACCESS_KEY)?.trim() || null;
+  const r2SecretAccessKey = (env.R2_SECRET_ACCESS_KEY ?? env.S3_SECRET_KEY)?.trim() || null;
+  const r2PublicBaseUrl = env.R2_PUBLIC_BASE_URL?.trim().replace(/\/+$/, '') || null;
+  const r2RedirectDownloads =
+    env.R2_REDIRECT_DOWNLOADS !== undefined
+      ? env.R2_REDIRECT_DOWNLOADS.toLowerCase() !== 'false'
+      : true;
+  const launcherApkDownloadUrl = env.LAUNCHER_APK_DOWNLOAD_URL?.trim() || null;
 
   const jwtSecret = env.JWT_SECRET ?? env.JWT_ACCESS_SECRET ?? DEV_DEFAULT_SECRETS.jwtSecret;
   const jwtRefreshSecret = env.JWT_REFRESH_SECRET ?? jwtSecret;
@@ -143,7 +185,17 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     fileUrlSecret,
     fileTokenTtlSeconds: Math.max(60, Number(env.FILE_TOKEN_TTL_SECONDS ?? 900)),
     mfaIssuer: env.MFA_ISSUER ?? 'NewLauncher',
+    storageDriver,
     storageDir,
+    r2AccountId,
+    r2Endpoint,
+    r2BucketName,
+    r2BackupBucketName,
+    r2AccessKeyId,
+    r2SecretAccessKey,
+    r2PublicBaseUrl,
+    r2RedirectDownloads,
+    launcherApkDownloadUrl,
     publicApiBaseUrl,
     corsOrigins,
     trustProxyHops: Math.max(0, Number(env.TRUST_PROXY_HOPS ?? 0)),

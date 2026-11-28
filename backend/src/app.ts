@@ -43,19 +43,40 @@ export interface NewLauncherAppInstance {
 }
 
 export async function createNewLauncherApp(
-  overrides: Partial<AppConfig> & { aiFetch?: typeof fetch } = {},
+  overrides: Partial<AppConfig> & { aiFetch?: typeof fetch; r2Fetch?: typeof fetch } = {},
 ): Promise<NewLauncherAppInstance> {
-  const { aiFetch, ...configOverrides } = overrides;
+  const { aiFetch, r2Fetch, ...configOverrides } = overrides;
   const config = loadConfig(configOverrides);
   const policy = loadSecurityPolicy(config.contractsDir);
   const db = createDbAdapter(config.databaseUrl, config.migrationsDir);
   await db.init();
 
   const seedSummary = await runInitialSeed(db, config, policy);
+  const r2Config =
+    config.storageDriver === 'r2' &&
+    config.r2Endpoint &&
+    config.r2BucketName &&
+    config.r2AccessKeyId &&
+    config.r2SecretAccessKey
+      ? {
+          endpoint: config.r2Endpoint,
+          bucket: config.r2BucketName,
+          accessKeyId: config.r2AccessKeyId,
+          secretAccessKey: config.r2SecretAccessKey,
+          publicBaseUrl: config.r2PublicBaseUrl,
+          fetchImpl: r2Fetch,
+        }
+      : null;
+
   const storage = new PrivateFileStorage(
     config.storageDir,
     config.fileUrlSecret,
     config.publicApiBaseUrl,
+    {
+      driver: r2Config ? 'r2' : 'local',
+      r2: r2Config,
+      r2RedirectDownloads: config.r2RedirectDownloads,
+    },
   );
   const rateLimiter = new RateLimiter();
   const httpMetrics = new Map<string, number>();

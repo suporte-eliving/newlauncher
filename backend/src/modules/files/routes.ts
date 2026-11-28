@@ -12,8 +12,10 @@ export function registerFileAndHealthRoutes(router: MiniRouter, app: AppContext)
     sendJson(ctx.res, 200, {
       status: 'ok',
       service: 'newlauncher-backend',
-      version: '2.0.0',
+      version: '4.0.0',
       dialect: app.db.dialect,
+      storage_driver: app.storage.driver,
+      r2_bucket: app.storage.r2Bucket,
       tables_count: tables.length,
       protected_apps_count: Number(protectedCount?.cnt ?? 0),
       server_time: new Date().toISOString(),
@@ -31,7 +33,18 @@ export function registerFileAndHealthRoutes(router: MiniRouter, app: AppContext)
       );
     }
 
-    const fileBuf = app.storage.readFile(verified.relPath);
+    // Quando Cloudflare R2 está ativo, descarrega 100% da banda direto da borda R2 (0 egress na VPS)
+    const r2RedirectUrl = app.storage.resolveR2DownloadUrl(verified);
+    if (r2RedirectUrl) {
+      ctx.res.statusCode = 302;
+      ctx.res.setHeader('Location', r2RedirectUrl);
+      ctx.res.setHeader('Cache-Control', 'private, no-store');
+      ctx.res.setHeader('X-Storage-Backend', 'cloudflare-r2');
+      ctx.res.end();
+      return;
+    }
+
+    const fileBuf = await app.storage.readFileAsync(verified.relPath);
     if (!fileBuf) {
       throw new NotFoundError('Arquivo solicitado não encontrado no armazenamento privado.');
     }

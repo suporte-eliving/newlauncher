@@ -146,14 +146,18 @@ services:
       FILE_TOKEN_TTL_SECONDS: ${FILE_TOKEN_TTL_SECONDS:-900}
       MFA_ISSUER: ${MFA_ISSUER:-NewLauncher Master}
       CORS_ORIGINS: ${CORS_ORIGINS:-https://app.newlauncher.example.com,https://master.newlauncher.example.com}
-      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-r2}
       STORAGE_DIR: /var/lib/newlauncher/storage
       STORAGE_LOCAL_PATH: /var/lib/newlauncher/storage
-      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
-      S3_BUCKET_APKS: ${S3_BUCKET_APKS:-newlauncher-apks-private}
-      S3_BUCKET_ASSETS: ${S3_BUCKET_ASSETS:-newlauncher-assets-private}
-      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-}
-      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ENDPOINT: ${R2_ENDPOINT:-}
+      R2_BUCKET_NAME: ${R2_BUCKET_NAME:-newlauncher-media}
+      R2_BACKUP_BUCKET_NAME: ${R2_BACKUP_BUCKET_NAME:-newlauncher-backups}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_PUBLIC_BASE_URL: ${R2_PUBLIC_BASE_URL:-}
+      R2_REDIRECT_DOWNLOADS: ${R2_REDIRECT_DOWNLOADS:-true}
+      LAUNCHER_APK_DOWNLOAD_URL: ${LAUNCHER_APK_DOWNLOAD_URL:-}
       WG_AGENT_HMAC_PEPPER: ${WG_AGENT_HMAC_PEPPER:?Defina WG_AGENT_HMAC_PEPPER em .env.production}
       PROMETHEUS_SCRAPE_TOKEN: ${PROMETHEUS_SCRAPE_TOKEN:?Defina PROMETHEUS_SCRAPE_TOKEN em .env.production}
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}

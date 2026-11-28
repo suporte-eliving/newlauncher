@@ -26,6 +26,10 @@ ENCRYPTION_METHOD="${BACKUP_ENCRYPTION_METHOD:-none}" # none | age | gpg
 AGE_RECIPIENT="${BACKUP_AGE_RECIPIENT:-}"
 GPG_RECIPIENT="${BACKUP_GPG_RECIPIENT:-}"
 PROM_TEXTFILE_DIR="${BACKUP_PROMETHEUS_TEXTFILE_DIR:-}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+R2_UPLOAD_HELPER="${SCRIPT_DIR}/r2-upload.mjs"
+R2_BACKUP_BUCKET_NAME="${R2_BACKUP_BUCKET_NAME:-}"
+R2_BACKUP_PREFIX="${R2_BACKUP_PREFIX:-postgres}"
 
 TIMESTAMP="$(date -u '+%Y%m%dT%H%M%SZ')"
 DAY_OF_WEEK="$(date -u '+%u')" # 7 = Domingo
@@ -131,6 +135,25 @@ write_sha256() {
   )
 }
 
+upload_tier_to_r2() {
+  local tier="$1"
+  local file_path="$2"
+  [[ -n "${R2_BACKUP_BUCKET_NAME}" ]] || return 0
+  [[ -n "${R2_ACCESS_KEY_ID:-}" && -n "${R2_SECRET_ACCESS_KEY:-}" ]] || return 0
+  if ! command -v node >/dev/null 2>&1 || [[ ! -f "${R2_UPLOAD_HELPER}" ]]; then
+    log "AVISO: Node ou r2-upload.mjs indisponível — upload off-site para R2 ignorado."
+    return 0
+  fi
+
+  local base_name
+  base_name="$(basename "$file_path")"
+  log "Enviando backup (${tier}) para Cloudflare R2 (s3://${R2_BACKUP_BUCKET_NAME}/${R2_BACKUP_PREFIX}/${tier}/${base_name})..."
+  node "${R2_UPLOAD_HELPER}" "$file_path" "${R2_BACKUP_PREFIX}/${tier}/${base_name}"
+  if [[ -f "${file_path}.sha256" ]]; then
+    node "${R2_UPLOAD_HELPER}" "${file_path}.sha256" "${R2_BACKUP_PREFIX}/${tier}/${base_name}.sha256"
+  fi
+}
+
 prune_tier() {
   local tier_dir="$1"
   local keep_count="$2"
@@ -195,12 +218,14 @@ main() {
   local daily_path="${BACKUP_DIR}/daily/${final_name}"
   mv -f "$processed_file" "$daily_path"
   write_sha256 "$daily_path"
+  upload_tier_to_r2 "daily" "$daily_path"
 
   # Promove para semanal (4w) aos domingos (ou se ainda não existir nenhum semanal)
   if [[ "$DAY_OF_WEEK" == "7" ]] || [[ -z "$(find "${BACKUP_DIR}/weekly" -maxdepth 1 -type f -name '*.dump*' 2>/dev/null | head -n 1)" ]]; then
     local weekly_path="${BACKUP_DIR}/weekly/${final_name}"
     cp -p "$daily_path" "$weekly_path"
     write_sha256 "$weekly_path"
+    upload_tier_to_r2 "weekly" "$weekly_path"
     log "Backup promovido para retenção semanal: ${weekly_path}"
   fi
 
@@ -209,6 +234,7 @@ main() {
     local monthly_path="${BACKUP_DIR}/monthly/${final_name}"
     cp -p "$daily_path" "$monthly_path"
     write_sha256 "$monthly_path"
+    upload_tier_to_r2 "monthly" "$monthly_path"
     log "Backup promovido para retenção mensal: ${monthly_path}"
   fi
 

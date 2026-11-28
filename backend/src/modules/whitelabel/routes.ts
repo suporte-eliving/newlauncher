@@ -662,7 +662,13 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
       );
     }
 
-    const stored = app.storage.saveFile('assets', partner.tenantId, filename, buffer);
+    const stored = await app.storage.saveFileAsync(
+      'assets',
+      partner.tenantId,
+      filename,
+      buffer,
+      normalizedMime,
+    );
     const id = randomId();
     const now = nowIso();
 

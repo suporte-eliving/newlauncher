@@ -214,7 +214,13 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       });
     }
 
-    const stored = app.storage.saveFile('apks', partner.tenantId, filename, buffer);
+    const stored = await app.storage.saveFileAsync(
+      'apks',
+      partner.tenantId,
+      filename,
+      buffer,
+      'application/vnd.android.package-archive',
+    );
     const versionCode = optionalNumber(ctx.body, 'version_code') ?? Math.floor(Date.now() / 1000);
     const versionName = optionalString(ctx.body, 'version_name') ?? '1.0.0';
     const minSdk = optionalNumber(ctx.body, 'min_sdk') ?? 21;
@@ -588,7 +594,13 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
     }
 
     const bucketSegment = appRow.tenant_id ?? 'global-master';
-    const stored = app.storage.saveFile('apks', bucketSegment, filename, buffer);
+    const stored = await app.storage.saveFileAsync(
+      'apks',
+      bucketSegment,
+      filename,
+      buffer,
+      'application/vnd.android.package-archive',
+    );
     const versionCode = optionalNumber(ctx.body, 'version_code') ?? Math.floor(Date.now() / 1000);
     const versionName = optionalString(ctx.body, 'version_name') ?? '1.0.0';
     const minSdk = optionalNumber(ctx.body, 'min_sdk') ?? 21;
@@ -741,7 +753,13 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
     }
 
     const bucketSegment = scope.tenantId ?? 'global-master';
-    const stored = app.storage.saveFile('apks', bucketSegment, filename, buffer);
+    const stored = await app.storage.saveFileAsync(
+      'apks',
+      bucketSegment,
+      filename,
+      buffer,
+      'application/vnd.android.package-archive',
+    );
     const now = nowIso();
 
     const versionCode =

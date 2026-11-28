@@ -221,7 +221,9 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     );
 
     const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
-    const downloadApkUrl = `${basePublicUrl}/downloads/newlauncher-tv-v3.0.1-release.apk`;
+    const downloadApkUrl =
+      app.config.launcherApkDownloadUrl ??
+      `${basePublicUrl}/downloads/newlauncher-tv-v3.0.1-release.apk`;
 
     sendJson(ctx.res, 201, {
       id,

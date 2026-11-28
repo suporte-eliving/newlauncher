@@ -22,6 +22,17 @@ import {
 } from '../auth/guard.js';
 import { issueSignedRemoteCommand } from '../commands/routes.js';
 import {
+  consumeQuotaCategoriesInTx,
+  createResellerUpgradeOrder,
+  expireStaleUpgradeOrders,
+  formatUpgradeOrderRow,
+  getPartnerQuotaSummary,
+  getPlatformMonetizationSettings,
+  processIncomingMasterPixNotification,
+  VALID_UPGRADE_ITEM_CODES,
+  type UpgradeItemCode,
+} from './monetization.js';
+import {
   computeCustomerEffectivePixAmount,
   ensureCustomerPixCentCode,
   getTenantPlanSummary,
@@ -346,18 +357,44 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
     };
 
     const now = nowIso();
-    await app.db.execute('UPDATE tenants SET pix_config_json = ?, updated_at = ? WHERE id = ?', [
-      JSON.stringify(nextCfg),
-      now,
-      partner.tenantId,
-    ]);
+    const prevPixKey = existing.pix_key.trim();
+    const nextPixKey = nextCfg.pix_key.trim();
+    const isFirstPixSetup = !prevPixKey && Boolean(nextPixKey);
+    const isPixKeyChange = Boolean(prevPixKey) && Boolean(nextPixKey) && prevPixKey !== nextPixKey;
 
-    if (nextCfg.support_whatsapp) {
-      await app.db.execute(
-        'UPDATE reseller_profiles SET support_whatsapp = ?, updated_at = ? WHERE tenant_id = ?',
-        [nextCfg.support_whatsapp, now, partner.tenantId],
-      );
-    }
+    const quotaConsumption = await app.db.transaction(async (tx) => {
+      const consumption = await consumeQuotaCategoriesInTx(tx, {
+        tenantId: partner.tenantId,
+        actorUserId: partner.id,
+        pixFirstActivation: isFirstPixSetup,
+        pixKeyChange: isPixKeyChange,
+        notes: isFirstPixSetup
+          ? '1ª configuração de Chave PIX do revendedor'
+          : isPixKeyChange
+            ? 'Alteração de Chave PIX do revendedor'
+            : 'Atualização de preferências PIX sem alteração de chave',
+        metadata: {
+          pix_key_type: nextCfg.pix_key_type,
+          is_first_setup: isFirstPixSetup,
+          is_key_change: isPixKeyChange,
+        },
+      });
+
+      await tx.execute('UPDATE tenants SET pix_config_json = ?, updated_at = ? WHERE id = ?', [
+        JSON.stringify(nextCfg),
+        now,
+        partner.tenantId,
+      ]);
+
+      if (nextCfg.support_whatsapp) {
+        await tx.execute(
+          'UPDATE reseller_profiles SET support_whatsapp = ?, updated_at = ? WHERE tenant_id = ?',
+          [nextCfg.support_whatsapp, now, partner.tenantId],
+        );
+      }
+
+      return consumption;
+    });
 
     let sampleBrcode: string | null = null;
     if (nextCfg.pix_key) {
@@ -373,12 +410,15 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
     const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
     const webhookUrl = `${basePublicUrl}/api/v1/webhooks/pix/${tenant?.slug ?? partner.tenantId}`;
     const webhookUrlWithToken = `${webhookUrl}?token=${encodeURIComponent(nextCfg.webhook_token)}`;
+    const quotas = await getPartnerQuotaSummary(app.db, partner.tenantId);
 
     sendJson(ctx.res, 200, {
       ...nextCfg,
       webhook_url: webhookUrl,
       webhook_url_with_token: webhookUrlWithToken,
       sample_brcode: sampleBrcode,
+      quota_consumption: quotaConsumption,
+      quotas,
     });
   });
 
@@ -826,5 +866,163 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
       webhook_accepted: true,
       ...result,
     });
+  });
+
+  // ===========================================================================
+  // [v4.0] COTAS DO REVENDEDOR & PEDIDOS PIX MASTER (Blindagem #3)
+  // ===========================================================================
+  router.get('/api/v1/partner/quotas', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const summary = await getPartnerQuotaSummary(app.db, partner.tenantId, {
+      includeHistory: true,
+    });
+    sendJson(ctx.res, 200, summary);
+  });
+
+  router.post('/api/v1/partner/upgrade-orders', async (ctx) => {
+    const partner = await requirePartnerOwner(app, ctx);
+    const rawCode = requireString(ctx.body, 'item_code', 'item_code').toUpperCase();
+    if (!VALID_UPGRADE_ITEM_CODES.includes(rawCode as UpgradeItemCode)) {
+      throw new BadRequestError(
+        `item_code inválido. Use: ${VALID_UPGRADE_ITEM_CODES.join(', ')}.`,
+      );
+    }
+
+    const result = await createResellerUpgradeOrder(app, {
+      tenantId: partner.tenantId,
+      actorUserId: partner.id,
+      itemCode: rawCode as UpgradeItemCode,
+    });
+
+    sendJson(ctx.res, 201, {
+      ...result.order,
+      order: result.order,
+      quotas: result.quotas,
+    });
+  });
+
+  router.get('/api/v1/partner/upgrade-orders', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    await expireStaleUpgradeOrders(app.db, partner.tenantId);
+
+    const statusFilter = ctx.query.get('status')?.toUpperCase() ?? null;
+    const rows =
+      statusFilter && ['PENDING', 'PAID', 'EXPIRED', 'CANCELLED'].includes(statusFilter)
+        ? await app.db.query<Record<string, unknown>>(
+            `SELECT * FROM reseller_upgrade_orders
+             WHERE tenant_id = ? AND status = ?
+             ORDER BY created_at DESC LIMIT 100`,
+            [partner.tenantId, statusFilter],
+          )
+        : await app.db.query<Record<string, unknown>>(
+            `SELECT * FROM reseller_upgrade_orders
+             WHERE tenant_id = ?
+             ORDER BY created_at DESC LIMIT 100`,
+            [partner.tenantId],
+          );
+
+    const formatted = rows.map(formatUpgradeOrderRow);
+    const pendingCount = formatted.filter((r) => r.status === 'PENDING').length;
+
+    sendJson(ctx.res, 200, formatted, {
+      total: formatted.length,
+      pending_count: pendingCount,
+    });
+  });
+
+  router.get('/api/v1/partner/upgrade-orders/:id', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    await expireStaleUpgradeOrders(app.db, partner.tenantId);
+    const orderRow = await findTenantResourceOr404<Record<string, unknown>>(
+      app.db,
+      'reseller_upgrade_orders',
+      ctx.params.id!,
+      partner,
+      ctx.ip,
+      'Pedido PIX de upgrade não encontrado.',
+    );
+
+    const formatted = formatUpgradeOrderRow(orderRow);
+    const quotas = await getPartnerQuotaSummary(app.db, partner.tenantId);
+
+    sendJson(ctx.res, 200, {
+      ...formatted,
+      order: formatted,
+      quotas,
+    });
+  });
+
+  // ===========================================================================
+  // [v4.0] WEBHOOK PIX MASTER (baixa automática de pacotes de revendedores!)
+  // ===========================================================================
+  router.post('/api/v1/webhooks/pix-master', async (ctx) => {
+    app.rateLimiter.check(`pix-master-webhook:${ctx.ip}`, 120, 60_000);
+    const providedToken =
+      String(ctx.headers['x-pix-webhook-token'] ?? '').trim() ||
+      String(ctx.query.get('token') ?? '').trim();
+
+    if (!providedToken) {
+      throw new UnauthorizedError(
+        'Token do webhook PIX Master ausente (use X-Pix-Webhook-Token ou ?token=).',
+      );
+    }
+
+    const result = await runWithRlsContext({ role: 'super_admin', tenantId: null }, async () => {
+      const settings = await getPlatformMonetizationSettings(app.db);
+      if (
+        !settings.master_pix_webhook_token ||
+        !timingSafeEqualHex(providedToken, settings.master_pix_webhook_token)
+      ) {
+        await recordSecurityEvent(app.db, {
+          eventType: 'PIX_MASTER_WEBHOOK_INVALID_TOKEN',
+          severity: 'CRITICAL',
+          ipAddress: ctx.ip,
+          details: { path: ctx.path },
+        });
+        throw new UnauthorizedError(
+          'Token do webhook PIX Master inválido.',
+          'INVALID_WEBHOOK_TOKEN',
+        );
+      }
+
+      const notifText =
+        optionalString(ctx.body, 'notification_text') ??
+        optionalString(ctx.body, 'raw_text');
+      const notifTitle = optionalString(ctx.body, 'title');
+      const notifBodyText = optionalString(ctx.body, 'text') ?? optionalString(ctx.body, 'body');
+      const hasBankNotification = Boolean(notifText || notifTitle || notifBodyText);
+
+      const txid = optionalString(ctx.body, 'txid');
+      const amountBrl = optionalNumber(ctx.body, 'amount_brl');
+      const payerName = optionalString(ctx.body, 'payer_name');
+
+      if (hasBankNotification && !txid) {
+        const parsed = parseBrazilianBankPixNotification({
+          notificationText: notifText,
+          title: notifTitle,
+          text: optionalString(ctx.body, 'text'),
+          body: optionalString(ctx.body, 'body'),
+          appPackage:
+            optionalString(ctx.body, 'app_package') ??
+            optionalString(ctx.body, 'package') ??
+            optionalString(ctx.body, 'app'),
+          bankName: optionalString(ctx.body, 'bank_name') ?? optionalString(ctx.body, 'bank'),
+        });
+
+        return processIncomingMasterPixNotification(app, {
+          parsed,
+          ipAddress: ctx.ip,
+        });
+      }
+
+      return processIncomingMasterPixNotification(app, {
+        txid,
+        amountBrl,
+        payerName,
+        ipAddress: ctx.ip,
+      });
+    });
+
+    sendJson(ctx.res, 200, result);
   });
 }

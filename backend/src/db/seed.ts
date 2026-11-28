@@ -162,6 +162,7 @@ export async function runInitialSeed(
         profileId: 'resprof-alpha-001',
         launcherProfileId: 'lprof-alpha-default',
         creditBalance: 25,
+        changeCredits: 5,
         whatsapp: '+5511999990001',
       },
       {
@@ -175,9 +176,12 @@ export async function runInitialSeed(
         profileId: 'resprof-beta-002',
         launcherProfileId: 'lprof-beta-default',
         creditBalance: 10,
+        changeCredits: 2,
         whatsapp: '+5511999990002',
       },
     ];
+
+    const sevenDaysIso = new Date(Date.now() + 7 * 24 * 3600_000).toISOString();
 
     for (const dt of demoTenants) {
       const tExists = await db.queryOne<{ id: string }>('SELECT id FROM tenants WHERE id = ?', [
@@ -185,9 +189,16 @@ export async function runInitialSeed(
       ]);
       if (!tExists) {
         await db.execute(
-          `INSERT INTO tenants (id, slug, name, status, plan_type, created_at, updated_at)
-           VALUES (?, ?, ?, 'ACTIVE', 'PRO', ?, ?)`,
-          [dt.tenantId, dt.slug, dt.name, now, now],
+          `INSERT INTO tenants (
+            id, slug, name, status, plan_type,
+            plan_activated_at, change_credits,
+            free_image_quota_total, free_image_quota_used,
+            free_app_quota_total, free_app_quota_used,
+            free_pix_quota_total, free_pix_quota_used,
+            ai_free_until, ai_cycle_started_at,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, 'ACTIVE', 'PRO', ?, ?, 1, 0, 1, 0, 1, 0, ?, ?, ?, ?)`,
+          [dt.tenantId, dt.slug, dt.name, now, dt.changeCredits, sevenDaysIso, now, now, now],
         );
 
         await db.execute(

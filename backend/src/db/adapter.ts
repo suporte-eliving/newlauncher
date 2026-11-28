@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import pg from 'pg';
-import { runPostgresMigrations, runSqliteCommercialV3Migration } from './migrate.js';
+import {
+  runPostgresMigrations,
+  runSqliteCommercialV3Migration,
+  runSqliteMonetizationV4Migration,
+} from './migrate.js';
 import { SQLITE_INIT_SCHEMA_SQL } from './sqlite-schema.js';
 import type { DbAdapter, DbExecutor, ExecuteResult, RlsContext, SqlParam } from './types.js';
 
@@ -104,6 +108,7 @@ export class SqliteAdapter implements DbAdapter {
     this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec(SQLITE_INIT_SCHEMA_SQL);
     runSqliteCommercialV3Migration(this.db);
+    runSqliteMonetizationV4Migration(this.db);
   }
 
   private getDb(): NodeSqliteDatabase {

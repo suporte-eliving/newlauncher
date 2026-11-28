@@ -162,9 +162,14 @@ export function sendError(
     }
   }
 
+  const errorObj: Record<string, unknown> = { code, message };
+  if (err instanceof AppError && err.details) {
+    errorObj.details = err.details;
+  }
+
   const payload = JSON.stringify({
     success: false,
-    error: { code, message },
+    error: errorObj,
   });
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');

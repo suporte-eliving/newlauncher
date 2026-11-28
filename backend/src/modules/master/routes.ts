@@ -12,7 +12,22 @@ import {
   type MiniRouter,
 } from '../../shared/http.js';
 import { requireMaster } from '../auth/guard.js';
+import { getMasterAiMetrics } from '../ai/service.js';
 import { getCleanSummaryMapForDevices } from '../cleaner/service.js';
+import {
+  activateFixedPlanBenefitInTx,
+  applyMasterQuotaAction,
+  cancelUpgradeOrder,
+  expireStaleUpgradeOrders,
+  formatSettingsForMasterApi,
+  formatUpgradeOrderRow,
+  fulfillUpgradeOrder,
+  getPartnerQuotaSummary,
+  getPlatformMonetizationSettings,
+  updatePlatformMonetizationSettings,
+  VALID_MASTER_QUOTA_ACTIONS,
+  type MasterQuotaAction,
+} from '../commercial/monetization.js';
 import {
   computeTrialAndExpiryMetrics,
   deleteDeviceSafely,
@@ -31,6 +46,12 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       SELECT
         t.id, t.id AS tenant_id, t.slug, t.name, t.status, t.plan_type,
         t.billing_mode, t.plan_name, t.plan_price_brl, t.max_clients, t.plan_expires_at,
+        t.plan_activated_at, t.change_credits,
+        t.free_image_quota_total, t.free_image_quota_used,
+        t.free_app_quota_total, t.free_app_quota_used,
+        t.free_pix_quota_total, t.free_pix_quota_used,
+        t.ai_free_until, t.ai_paid_until, t.ai_demo_used,
+        t.ai_cycle_registrations_used, t.ai_total_registrations,
         t.created_at, t.updated_at,
         rp.id AS profile_id, rp.brand_name, rp.support_whatsapp, rp.support_email,
         rp.credit_balance, rp.unit_price_cents, rp.default_offline_grace_hours,
@@ -45,22 +66,23 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       ORDER BY t.created_at DESC
     `);
 
-    sendJson(
-      ctx.res,
-      200,
-      rows.map((r) => {
-        const rawMode = String(r.billing_mode ?? 'FIXED_PLAN').toUpperCase();
-        const mode: BillingMode =
-          rawMode === 'TRIAL' ? 'TRIAL' : rawMode === 'CREDITS' ? 'CREDITS' : 'FIXED_PLAN';
-        const timing = computeTrialAndExpiryMetrics(mode, r.plan_expires_at);
-        return {
-          ...r,
-          billing_mode: mode,
-          ...timing,
-        };
-      }),
-      { total: rows.length },
-    );
+    const settings = await getPlatformMonetizationSettings(app.db);
+    const enriched = [];
+    for (const r of rows) {
+      const rawMode = String(r.billing_mode ?? 'FIXED_PLAN').toUpperCase();
+      const mode: BillingMode =
+        rawMode === 'TRIAL' ? 'TRIAL' : rawMode === 'CREDITS' ? 'CREDITS' : 'FIXED_PLAN';
+      const timing = computeTrialAndExpiryMetrics(mode, r.plan_expires_at);
+      const quotaSummary = await getPartnerQuotaSummary(app.db, String(r.id), { settings });
+      enriched.push({
+        ...r,
+        billing_mode: mode,
+        ...timing,
+        quota_summary: quotaSummary,
+      });
+    }
+
+    sendJson(ctx.res, 200, enriched, { total: enriched.length });
   };
 
   router.get('/api/v1/master/resellers', listResellersHandler);
@@ -103,6 +125,7 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       throw new ConflictError(`O identificador slug '${slug}' já está em uso.`);
     }
 
+    const settings = await getPlatformMonetizationSettings(app.db);
     const startAsTrial = optionalBoolean(ctx.body, 'start_as_trial') === true;
     const billingModeRaw = (
       optionalString(ctx.body, 'billing_mode') ?? (startAsTrial ? 'TRIAL' : 'FIXED_PLAN')
@@ -111,17 +134,22 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       throw new BadRequestError('billing_mode inválido. Use TRIAL, FIXED_PLAN ou CREDITS.');
     }
     const isTrial = billingModeRaw === 'TRIAL';
+    const isFixedPlan = billingModeRaw === 'FIXED_PLAN';
     const trialHours = Math.max(
       0.5,
-      optionalNumber(ctx.body, 'trial_hours') ?? TRIAL_DURATION_HOURS,
+      optionalNumber(ctx.body, 'trial_hours') ?? settings.trial_duration_hours ?? TRIAL_DURATION_HOURS,
     );
     const planName =
       optionalString(ctx.body, 'plan_name') ??
-      (isTrial ? TRIAL_PLAN_NAME : 'Plano Fixo 100 Clientes');
-    const planPriceBrl = optionalNumber(ctx.body, 'plan_price_brl') ?? (isTrial ? 0 : 100);
+      (isTrial ? TRIAL_PLAN_NAME : `Plano Fixo ${settings.base_plan_max_clients} Clientes`);
+    const planPriceBrl =
+      optionalNumber(ctx.body, 'plan_price_brl') ?? (isTrial ? 0 : settings.base_plan_price_brl);
     const maxClients = Math.max(
       1,
-      Math.floor(optionalNumber(ctx.body, 'max_clients') ?? (isTrial ? TRIAL_MAX_CLIENTS : 100)),
+      Math.floor(
+        optionalNumber(ctx.body, 'max_clients') ??
+          (isTrial ? settings.trial_max_clients ?? TRIAL_MAX_CLIENTS : settings.base_plan_max_clients),
+      ),
     );
     const planExpiresRaw = optionalString(ctx.body, 'plan_expires_at');
     const planExpiresAt = planExpiresRaw
@@ -144,14 +172,29 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
     const profileId = randomId();
     const ownerUserId = randomId();
     const now = nowIso();
+    // Blindagem #1: FIXED_PLAN recebe 1ª Montagem Completa Grátis + 7d IA; TRIAL recebe 0 cotas e ai_free_until = NULL!
+    const planActivatedAt = isFixedPlan ? now : null;
+    const freeImageTotal = isFixedPlan ? 1 : 0;
+    const freeAppTotal = isFixedPlan ? 1 : 0;
+    const freePixTotal = isFixedPlan && !settings.charge_first_pix_activation ? 1 : 0;
+    const aiFreeUntil =
+      isFixedPlan && settings.ai_free_days > 0
+        ? new Date(Date.now() + settings.ai_free_days * 24 * 3600_000).toISOString()
+        : null;
+    const aiCycleStartedAt = isFixedPlan ? now : null;
 
     await app.db.transaction(async (tx) => {
       await tx.execute(
         `INSERT INTO tenants (
           id, slug, name, status, plan_type,
           billing_mode, plan_name, plan_price_brl, max_clients, plan_expires_at, pix_config_json,
+          plan_activated_at, change_credits,
+          free_image_quota_total, free_image_quota_used,
+          free_app_quota_total, free_app_quota_used,
+          free_pix_quota_total, free_pix_quota_used,
+          ai_free_until, ai_paid_until, ai_demo_used, ai_cycle_started_at,
           created_at, updated_at
-        ) VALUES (?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, '{}', ?, ?)`,
+        ) VALUES (?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, '{}', ?, 0, ?, 0, ?, 0, ?, 0, ?, NULL, 0, ?, ?, ?)`,
         [
           tenantId,
           slug,
@@ -162,6 +205,12 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
           planPriceBrl,
           maxClients,
           planExpiresAt,
+          planActivatedAt,
+          freeImageTotal,
+          freeAppTotal,
+          freePixTotal,
+          aiFreeUntil,
+          aiCycleStartedAt,
           now,
           now,
         ],
@@ -241,6 +290,7 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       billingModeRaw as BillingMode,
       planExpiresAt,
     );
+    const createdQuotaSummary = await getPartnerQuotaSummary(app.db, tenantId, { settings });
     sendJson(ctx.res, 201, {
       id: tenantId,
       tenant_id: tenantId,
@@ -257,6 +307,7 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       credit_balance: initialCredits,
       unit_price_cents: unitPriceCents,
       owner_user: { id: ownerUserId, email: ownerEmail, role: 'reseller_owner' },
+      quota_summary: createdQuotaSummary,
       created_at: now,
     });
   };
@@ -325,8 +376,33 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       throw new BadRequestError('billing_mode inválido. Use TRIAL, FIXED_PLAN ou CREDITS.');
     }
 
+    const settings = await getPlatformMonetizationSettings(app.db);
+
     await app.db.transaction(async (tx) => {
-      if (
+      if (activateFixedPlan) {
+        await activateFixedPlanBenefitInTx(tx, {
+          tenantId,
+          actorUserId: master.id,
+          settings,
+          notes:
+            optionalString(ctx.body, 'justification') ??
+            'Ativação 1-clique do Plano Fixo via PATCH /master/resellers/:id',
+          planPriceOverride: optionalNumber(ctx.body, 'plan_price_brl'),
+          maxClientsOverride: optionalNumber(ctx.body, 'max_clients'),
+          planExpiresAtOverride: planExpiresRaw ? toIsoStringSafe(planExpiresRaw) : null,
+          planNameOverride: optionalString(ctx.body, 'plan_name'),
+        });
+        if (status || name) {
+          await tx.execute(
+            `UPDATE tenants
+             SET status = COALESCE(?, status),
+                 name = COALESCE(?, name),
+                 updated_at = ?
+             WHERE id = ?`,
+            [status, name, now, tenantId],
+          );
+        }
+      } else if (
         status ||
         name ||
         planType ||
@@ -417,10 +493,12 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
           : rawUpdatedMode === 'CREDITS'
             ? 'CREDITS'
             : 'FIXED_PLAN';
+      const quotaSummary = await getPartnerQuotaSummary(app.db, tenantId, { settings });
       sendJson(ctx.res, 200, {
         ...updated,
         billing_mode: updatedMode,
         ...computeTrialAndExpiryMetrics(updatedMode, updated.plan_expires_at),
+        quota_summary: quotaSummary,
       });
       return;
     }
@@ -430,6 +508,139 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
 
   router.patch('/api/v1/master/resellers/:id', updateResellerHandler);
   router.patch('/api/v1/master/tenants/:id', updateResellerHandler);
+
+  // ===========================================================================
+  // [v4.0] MONETIZAÇÃO MASTER, PIX MASTER, PEDIDOS UPGRADE & AÇÕES DE COTA
+  // ===========================================================================
+  router.get('/api/v1/master/monetization/settings', async (ctx) => {
+    await requireMaster(app, ctx);
+    const settings = await getPlatformMonetizationSettings(app.db);
+    const aiMetrics = await getMasterAiMetrics(app);
+    sendJson(ctx.res, 200, {
+      ...formatSettingsForMasterApi(settings, app),
+      ai_metrics: aiMetrics,
+      metrics: aiMetrics,
+    });
+  });
+
+  router.put('/api/v1/master/monetization/settings', async (ctx) => {
+    const master = await requireMaster(app, ctx);
+    const updated = await updatePlatformMonetizationSettings(app, ctx.body, {
+      id: master.id,
+      role: master.role,
+      ip: ctx.ip,
+    });
+    sendJson(ctx.res, 200, formatSettingsForMasterApi(updated, app));
+  });
+
+  router.get('/api/v1/master/upgrade-orders', async (ctx) => {
+    await requireMaster(app, ctx);
+    await expireStaleUpgradeOrders(app.db);
+    const statusFilter = ctx.query.get('status')?.toUpperCase() ?? null;
+
+    const rows =
+      statusFilter && ['PENDING', 'PAID', 'EXPIRED', 'CANCELLED'].includes(statusFilter)
+        ? await app.db.query<Record<string, unknown>>(
+            `SELECT o.*, t.name AS tenant_name, t.slug AS tenant_slug,
+                    rp.brand_name,
+                    (SELECT u.email FROM users u WHERE u.tenant_id = t.id AND u.role = 'reseller_owner' ORDER BY u.created_at ASC LIMIT 1) AS owner_email
+             FROM reseller_upgrade_orders o
+             LEFT JOIN tenants t ON t.id = o.tenant_id
+             LEFT JOIN reseller_profiles rp ON rp.tenant_id = o.tenant_id
+             WHERE o.status = ?
+             ORDER BY o.created_at DESC
+             LIMIT 200`,
+            [statusFilter],
+          )
+        : await app.db.query<Record<string, unknown>>(
+            `SELECT o.*, t.name AS tenant_name, t.slug AS tenant_slug,
+                    rp.brand_name,
+                    (SELECT u.email FROM users u WHERE u.tenant_id = t.id AND u.role = 'reseller_owner' ORDER BY u.created_at ASC LIMIT 1) AS owner_email
+             FROM reseller_upgrade_orders o
+             LEFT JOIN tenants t ON t.id = o.tenant_id
+             LEFT JOIN reseller_profiles rp ON rp.tenant_id = o.tenant_id
+             ORDER BY o.created_at DESC
+             LIMIT 200`,
+          );
+
+    const formatted = rows.map(formatUpgradeOrderRow);
+    const pendingCount = formatted.filter((r) => r.status === 'PENDING').length;
+    const paidTotalBrl =
+      Math.round(
+        formatted
+          .filter((r) => r.status === 'PAID')
+          .reduce((acc, r) => acc + asNumber(r.amount_brl, 0), 0) * 100,
+      ) / 100;
+
+    sendJson(ctx.res, 200, formatted, {
+      total: formatted.length,
+      pending_count: pendingCount,
+      paid_total_brl: paidTotalBrl,
+    });
+  });
+
+  router.post('/api/v1/master/upgrade-orders/:id/confirm', async (ctx) => {
+    const master = await requireMaster(app, ctx);
+    const result = await fulfillUpgradeOrder(app.db, {
+      orderId: ctx.params.id!,
+      paymentSource: 'MANUAL_MASTER',
+      payerName: optionalString(ctx.body, 'payer_name') ?? 'Confirmação Manual Master',
+      confirmedByUserId: master.id,
+      actorRole: master.role,
+      ipAddress: ctx.ip,
+      justification:
+        optionalString(ctx.body, 'justification') ??
+        String(ctx.headers['x-audit-justification'] ?? 'Confirmação 1-clique de PIX Master'),
+    });
+    sendJson(ctx.res, 200, result);
+  });
+
+  router.post('/api/v1/master/upgrade-orders/:id/cancel', async (ctx) => {
+    const master = await requireMaster(app, ctx);
+    const order = await cancelUpgradeOrder(app.db, {
+      orderId: ctx.params.id!,
+      actorUserId: master.id,
+      actorRole: master.role,
+      ipAddress: ctx.ip,
+      justification:
+        optionalString(ctx.body, 'justification') ??
+        String(ctx.headers['x-audit-justification'] ?? 'Cancelamento manual de pedido PIX'),
+    });
+    sendJson(ctx.res, 200, { ...order, order });
+  });
+
+  const quotaActionHandler = async (
+    ctx: Parameters<Parameters<MiniRouter['post']>[1]>[0],
+  ) => {
+    const master = await requireMaster(app, ctx);
+    const rawAction = requireString(ctx.body, 'action', 'action').toUpperCase();
+    if (!VALID_MASTER_QUOTA_ACTIONS.includes(rawAction as MasterQuotaAction)) {
+      throw new BadRequestError(
+        `Ação inválida. Use: ${VALID_MASTER_QUOTA_ACTIONS.join(', ')}.`,
+      );
+    }
+
+    const result = await applyMasterQuotaAction(app, {
+      tenantId: ctx.params.id!,
+      action: rawAction as MasterQuotaAction,
+      actorUserId: master.id,
+      actorRole: master.role,
+      ipAddress: ctx.ip,
+      creditsAmount: optionalNumber(ctx.body, 'credits_amount'),
+      aiDays: optionalNumber(ctx.body, 'ai_days'),
+      extraClients: optionalNumber(ctx.body, 'extra_clients'),
+      justification:
+        optionalString(ctx.body, 'justification') ??
+        (ctx.headers['x-audit-justification']
+          ? String(ctx.headers['x-audit-justification'])
+          : null),
+    });
+
+    sendJson(ctx.res, 200, result);
+  };
+
+  router.post('/api/v1/master/resellers/:id/quota-action', quotaActionHandler);
+  router.post('/api/v1/master/tenants/:id/quota-action', quotaActionHandler);
 
   // GET /api/v1/master/devices (visão global + filtros + dados para Galeria Visual de Aparelhos)
   router.get('/api/v1/master/devices', async (ctx) => {

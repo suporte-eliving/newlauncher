@@ -4,6 +4,7 @@ import { loadSecurityPolicy } from './config/security-policy.js';
 import { createDbAdapter, runWithRlsContext } from './db/adapter.js';
 import { runInitialSeed, type SeedSummary } from './db/seed.js';
 import type { DbAdapter } from './db/types.js';
+import { registerAiRoutes } from './modules/ai/routes.js';
 import { registerAlertRoutes } from './modules/alerts/routes.js';
 import { registerApplicationRoutes } from './modules/applications/routes.js';
 import { registerAuthRoutes } from './modules/auth/routes.js';
@@ -36,14 +37,16 @@ export interface NewLauncherAppInstance {
   config: AppConfig;
   router: MiniRouter;
   seedSummary: SeedSummary;
+  setAiFetch: (fn: typeof fetch | null) => void;
   listen: (port?: number, host?: string) => Promise<{ port: number; baseUrl: string }>;
   close: () => Promise<void>;
 }
 
 export async function createNewLauncherApp(
-  overrides: Partial<AppConfig> = {},
+  overrides: Partial<AppConfig> & { aiFetch?: typeof fetch } = {},
 ): Promise<NewLauncherAppInstance> {
-  const config = loadConfig(overrides);
+  const { aiFetch, ...configOverrides } = overrides;
+  const config = loadConfig(configOverrides);
   const policy = loadSecurityPolicy(config.contractsDir);
   const db = createDbAdapter(config.databaseUrl, config.migrationsDir);
   await db.init();
@@ -57,7 +60,7 @@ export async function createNewLauncherApp(
   const rateLimiter = new RateLimiter();
   const httpMetrics = new Map<string, number>();
 
-  const appCtx: AppContext = { db, config, policy, storage, rateLimiter, httpMetrics };
+  const appCtx: AppContext = { db, config, policy, storage, rateLimiter, httpMetrics, aiFetch };
   const router = new MiniRouter();
 
   registerFileAndHealthRoutes(router, appCtx);
@@ -70,6 +73,7 @@ export async function createNewLauncherApp(
   registerCommandRoutes(router, appCtx);
   registerCleanerRoutes(router, appCtx);
   registerCommercialRoutes(router, appCtx);
+  registerAiRoutes(router, appCtx);
   registerAlertRoutes(router, appCtx);
   registerMetricRoutes(router, appCtx);
   registerMasterRoutes(router, appCtx);
@@ -153,5 +157,9 @@ export async function createNewLauncherApp(
     await db.close();
   };
 
-  return { server, db, config, router, seedSummary, listen, close };
+  const setAiFetch = (fn: typeof fetch | null): void => {
+    appCtx.aiFetch = fn ?? undefined;
+  };
+
+  return { server, db, config, router, seedSummary, setAiFetch, listen, close };
 }

@@ -61,10 +61,172 @@ async function reqJson<T = Record<string, unknown>>(
   return { status: resp.status, json };
 }
 
+function buildSyntheticBinaryManifest(
+  packageName: string,
+  versionCode: number,
+  versionName: string,
+  minSdk = 21,
+): Buffer {
+  // Constrói um Android Binary XML (AXML) real compatível com parseBinaryAndroidManifest()
+  const strings = [
+    'manifest',
+    'package',
+    packageName,
+    'versionCode',
+    'versionName',
+    versionName,
+    'uses-sdk',
+    'minSdkVersion',
+  ];
+
+  // UTF-8 string pool
+  const encodedStrings: Buffer[] = [];
+  const offsets: number[] = [];
+  let cursor = 0;
+  for (const s of strings) {
+    offsets.push(cursor);
+    const utf8 = Buffer.from(s, 'utf8');
+    const entry = Buffer.concat([Buffer.from([s.length, utf8.length]), utf8, Buffer.from([0])]);
+    encodedStrings.push(entry);
+    cursor += entry.length;
+  }
+  const stringData = Buffer.concat(encodedStrings);
+  const padLen = (4 - (stringData.length % 4)) % 4;
+  const paddedStringData = padLen > 0 ? Buffer.concat([stringData, Buffer.alloc(padLen)]) : stringData;
+
+  const spHeaderSize = 28;
+  const offsetsBuf = Buffer.alloc(strings.length * 4);
+  offsets.forEach((off, i) => offsetsBuf.writeUInt32LE(off, i * 4));
+  const stringsStart = spHeaderSize + offsetsBuf.length;
+  const spChunkSize = stringsStart + paddedStringData.length;
+
+  const spHeader = Buffer.alloc(spHeaderSize);
+  spHeader.writeUInt16LE(0x0001, 0); // RES_STRING_POOL_TYPE
+  spHeader.writeUInt16LE(spHeaderSize, 2);
+  spHeader.writeUInt32LE(spChunkSize, 4);
+  spHeader.writeUInt32LE(strings.length, 8);
+  spHeader.writeUInt32LE(0, 12); // styleCount
+  spHeader.writeUInt32LE(1 << 8, 16); // UTF8_FLAG
+  spHeader.writeUInt32LE(stringsStart, 20);
+  spHeader.writeUInt32LE(0, 24);
+  const stringPoolChunk = Buffer.concat([spHeader, offsetsBuf, paddedStringData]);
+
+  const buildStartElement = (
+    nameIdx: number,
+    attrs: Array<{ nameIdx: number; rawValIdx: number; dataType: number; data: number }>,
+  ): Buffer => {
+    const headerSize = 16;
+    const extHeader = Buffer.alloc(20);
+    extHeader.writeInt32LE(-1, 0); // ns
+    extHeader.writeInt32LE(nameIdx, 4);
+    extHeader.writeUInt16LE(20, 8); // attrStart
+    extHeader.writeUInt16LE(20, 10); // attrSize
+    extHeader.writeUInt16LE(attrs.length, 12);
+
+    const attrBufs = attrs.map((a) => {
+      const b = Buffer.alloc(20);
+      b.writeInt32LE(-1, 0); // ns
+      b.writeInt32LE(a.nameIdx, 4);
+      b.writeInt32LE(a.rawValIdx, 8);
+      b.writeUInt16LE(8, 12); // typedValue size
+      b[14] = 0;
+      b[15] = a.dataType;
+      b.writeInt32LE(a.data, 16);
+      return b;
+    });
+    const body = Buffer.concat([extHeader, ...attrBufs]);
+    const chunkSize = headerSize + body.length;
+    const hdr = Buffer.alloc(headerSize);
+    hdr.writeUInt16LE(0x0102, 0); // RES_XML_START_ELEMENT_TYPE
+    hdr.writeUInt16LE(headerSize, 2);
+    hdr.writeUInt32LE(chunkSize, 4);
+    hdr.writeUInt32LE(1, 8);
+    hdr.writeInt32LE(-1, 12);
+    return Buffer.concat([hdr, body]);
+  };
+
+  const manifestElem = buildStartElement(0, [
+    { nameIdx: 1, rawValIdx: 2, dataType: 0x03, data: 2 },
+    { nameIdx: 3, rawValIdx: -1, dataType: 0x10, data: versionCode },
+    { nameIdx: 4, rawValIdx: 5, dataType: 0x03, data: 5 },
+  ]);
+  const usesSdkElem = buildStartElement(6, [
+    { nameIdx: 7, rawValIdx: -1, dataType: 0x10, data: minSdk },
+  ]);
+
+  const chunks = Buffer.concat([stringPoolChunk, manifestElem, usesSdkElem]);
+  const rootHeader = Buffer.alloc(8);
+  rootHeader.writeUInt16LE(0x0003, 0); // RES_XML_TYPE
+  rootHeader.writeUInt16LE(8, 2);
+  rootHeader.writeUInt32LE(8 + chunks.length, 4);
+  return Buffer.concat([rootHeader, chunks]);
+}
+
+function buildMinimalZipArchive(entries: Array<{ name: string; content: Buffer }>): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const e of entries) {
+    const nameBuf = Buffer.from(e.name, 'utf8');
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0, 6);
+    localHeader.writeUInt16LE(0, 8); // STORE
+    localHeader.writeUInt32LE(e.content.length, 18);
+    localHeader.writeUInt32LE(e.content.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+
+    localParts.push(localHeader, nameBuf, e.content);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(0, 8);
+    centralHeader.writeUInt16LE(0, 10); // STORE
+    centralHeader.writeUInt32LE(e.content.length, 20);
+    centralHeader.writeUInt32LE(e.content.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt32LE(offset, 42);
+    centralParts.push(centralHeader, nameBuf);
+
+    offset += localHeader.length + nameBuf.length + e.content.length;
+  }
+
+  const centralDir = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...localParts, centralDir, eocd]);
+}
+
+function loadOrBuildTestApkBytes(): Buffer<ArrayBuffer> {
+  const manifest = buildSyntheticBinaryManifest('com.tvguard.launcher', 20001, '2.0.1', 21);
+  const raw = buildMinimalZipArchive([
+    { name: 'AndroidManifest.xml', content: manifest },
+    { name: 'classes.dex', content: Buffer.from('dex\n035\0FAKE_DEX_TEST_BYTES_NEWLAUNCHER') },
+    { name: 'META-INF/CERT.RSA', content: Buffer.from('NEWLAUNCHER_TEST_CERT_SIGNATURE_V1') },
+    { name: 'lib/armeabi-v7a/libtvguard.so', content: Buffer.from('ELF_TEST') },
+  ]);
+  const copy = Buffer.alloc(raw.length);
+  raw.copy(copy);
+  return copy;
+}
+
 describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reais & Regressões (Zero Mocks)', () => {
   let app: NewLauncherAppInstance;
   let baseUrl: string;
   let tempDir: string;
+  let testStorageDir: string;
 
   let masterToken: string;
   let alphaToken: string;
@@ -80,7 +242,7 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
 
   before(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nl2-test-'));
-    const testStorageDir = path.resolve('d:\\dev-2027\\vpn\\newlauncher\\backend\\.test-storage');
+    testStorageDir = path.join(tempDir, 'storage');
     fs.rmSync(testStorageDir, { recursive: true, force: true });
 
     app = await createNewLauncherApp({
@@ -98,18 +260,17 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     if (app) {
       await app.close();
     }
-    fs.rmSync(path.resolve('d:\\dev-2027\\vpn\\newlauncher\\backend\\.test-storage'), {
-      recursive: true,
-      force: true,
-    });
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    if (tempDir) {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
-  it('1) Cria exatamente as 32 tabelas canônicas (31 + pix_payments v3.0), valida migrations PG16 (com FORCE RLS) e popula protected_applications', async () => {
+  it('1) Cria exatamente as 36 tabelas canônicas (32 + 4 tabelas v4.0), valida migrations PG16 (com FORCE RLS) e popula protected_applications', async () => {
     const tables = await app.db.listTables();
-    assert.equal(tables.length, 32, `Esperava 32 tabelas, encontrou ${tables.length}: ${tables.join(', ')}`);
+    assert.equal(tables.length, 36, `Esperava 36 tabelas, encontrou ${tables.length}: ${tables.join(', ')}`);
 
     const expectedTables = [
+      'ai_usage_logs',
       'alerts',
       'application_assignments',
       'application_versions',
@@ -130,9 +291,12 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
       'licenses',
       'network_diagnostics',
       'pix_payments',
+      'platform_monetization_settings',
       'protected_applications',
       'remote_commands',
       'reseller_profiles',
+      'reseller_quota_ledger',
+      'reseller_upgrade_orders',
       'security_events',
       'tenants',
       'traffic_metrics',
@@ -149,14 +313,19 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     const m2 = fs.readFileSync(path.join(app.config.migrationsDir, '002_rls_and_indexes.sql'), 'utf8');
     const m3 = fs.readFileSync(path.join(app.config.migrationsDir, '003_seed_protected_apps.sql'), 'utf8');
     const m4 = fs.readFileSync(path.join(app.config.migrationsDir, '004_commercial_v3.sql'), 'utf8');
+    const m5 = fs.readFileSync(path.join(app.config.migrationsDir, '005_monetization_ai_v4.sql'), 'utf8');
     assert.equal((m1.match(/CREATE TABLE IF NOT EXISTS /g) ?? []).length, 31);
     assert.ok(m2.includes('ENABLE ROW LEVEL SECURITY'));
     assert.ok(m2.includes('FORCE ROW LEVEL SECURITY'), '[B-09] Migration 002 deve ativar FORCE ROW LEVEL SECURITY');
     assert.ok(m3.includes('com.netflix.mediaclient') && m3.includes('com.google.android.youtube.tv'));
     assert.ok(m4.includes('CREATE TABLE IF NOT EXISTS pix_payments'));
     assert.ok(m4.includes('ALTER TABLE pix_payments FORCE ROW LEVEL SECURITY'));
+    assert.ok(m5.includes('CREATE TABLE IF NOT EXISTS platform_monetization_settings'));
+    assert.ok(m5.includes('ALTER TABLE reseller_upgrade_orders FORCE ROW LEVEL SECURITY'));
+    assert.ok(m5.includes('ALTER TABLE reseller_quota_ledger FORCE ROW LEVEL SECURITY'));
+    assert.ok(m5.includes('ALTER TABLE ai_usage_logs FORCE ROW LEVEL SECURITY'));
 
-    const dockerfile = fs.readFileSync(path.resolve('d:\\dev-2027\\vpn\\newlauncher\\backend\\Dockerfile'), 'utf8');
+    const dockerfile = fs.readFileSync(path.resolve(app.config.migrationsDir, '..', 'Dockerfile'), 'utf8');
     assert.ok(dockerfile.includes('FROM node:26-alpine'), '[B-13] Dockerfile multi-stage Node 26 deve existir');
 
     const health = await reqJson<{ tables_count: number; protected_apps_count: number }>(
@@ -165,7 +334,7 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
       '/api/v1/health',
     );
     assert.equal(health.status, 200);
-    assert.equal(health.json.data?.tables_count, 32);
+    assert.equal(health.json.data?.tables_count, 36);
     assert.ok((health.json.data?.protected_apps_count ?? 0) >= 37);
   });
 
@@ -424,8 +593,7 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     assert.equal(tvApp2.status, 201);
     alphaTvApp2Id = tvApp2.json.data!.id;
 
-    const realApkPath = 'd:\\dev-2027\\vpn\\apks\\tvguard-launcher-v2.0.1-release.apk';
-    const apkBytes = fs.readFileSync(realApkPath);
+    const apkBytes = loadOrBuildTestApkBytes();
     const expectedSha = sha256Hex(apkBytes);
 
     // Upload pelo Partner
@@ -1585,8 +1753,7 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     assert.equal(verifyPixBrCodeCrc(`${brcode.slice(0, -1)}${badLastChar}`), false);
 
     // 12d) Parser binário real AXML + quick-upload APK em 1 passo (Partner + Master)
-    const realApkPath = 'd:\\dev-2027\\vpn\\apks\\tvguard-launcher-v2.0.1-release.apk';
-    const apkBytes = fs.readFileSync(realApkPath);
+    const apkBytes = loadOrBuildTestApkBytes();
     const parsedApk = parseApkBinary(apkBytes);
     assert.equal(parsedApk.packageName, 'com.tvguard.launcher', 'Parser AXML deve extrair package_name real do APK');
     assert.ok((parsedApk.versionCode ?? 0) > 0, 'Parser AXML deve extrair versionCode real');

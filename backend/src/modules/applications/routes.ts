@@ -19,6 +19,11 @@ import {
   requirePartnerOwner,
 } from '../auth/guard.js';
 import {
+  consumeQuotaCategoriesInTx,
+  getPartnerQuotaSummary,
+  type QuotaConsumptionResult,
+} from '../commercial/monetization.js';
+import {
   enforceVpnPackageAllowed,
   revokeDeviceVpnAccess,
   upsertSignedVpnPolicy,
@@ -232,30 +237,47 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       zip_entries_count: analysis.entryCount,
     };
 
-    await app.db.execute(
-      `INSERT INTO application_versions (
-        id, application_id, version_code, version_name, cert_sha256, file_sha256,
-        size_bytes, min_sdk, supported_abis_json, permissions_json, channel,
-        rollout_percent, storage_path, risk_report_json, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)`,
-      [
-        versionId,
-        appRow.id,
-        versionCode,
-        versionName,
-        analysis.certSha256,
-        analysis.fileSha256,
-        analysis.sizeBytes,
-        minSdk,
-        JSON.stringify(analysis.supportedAbis),
-        JSON.stringify(analysis.detectedPermissions),
-        channel,
-        rolloutPercent,
-        stored.storagePath,
-        JSON.stringify(riskReport),
-        now,
-      ],
-    );
+    const quotaConsumption = await app.db.transaction(async (tx) => {
+      const consumption = await consumeQuotaCategoriesInTx(tx, {
+        tenantId: partner.tenantId,
+        actorUserId: partner.id,
+        appChanged: true,
+        notes: `Publicação de nova versão APK (${appRow.package_name} v${versionName})`,
+        metadata: {
+          application_id: appRow.id,
+          package_name: appRow.package_name,
+          version_id: versionId,
+          version_name: versionName,
+        },
+      });
+
+      await tx.execute(
+        `INSERT INTO application_versions (
+          id, application_id, version_code, version_name, cert_sha256, file_sha256,
+          size_bytes, min_sdk, supported_abis_json, permissions_json, channel,
+          rollout_percent, storage_path, risk_report_json, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)`,
+        [
+          versionId,
+          appRow.id,
+          versionCode,
+          versionName,
+          analysis.certSha256,
+          analysis.fileSha256,
+          analysis.sizeBytes,
+          minSdk,
+          JSON.stringify(analysis.supportedAbis),
+          JSON.stringify(analysis.detectedPermissions),
+          channel,
+          rolloutPercent,
+          stored.storagePath,
+          JSON.stringify(riskReport),
+          now,
+        ],
+      );
+
+      return consumption;
+    });
 
     const signedDownload = app.storage.createSignedToken(
       stored.storagePath,
@@ -263,6 +285,7 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       'application/vnd.android.package-archive',
       app.config.fileTokenTtlSeconds,
     );
+    const quotas = await getPartnerQuotaSummary(app.db, partner.tenantId);
 
     sendJson(ctx.res, 201, {
       id: versionId,
@@ -284,6 +307,8 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       signed_download_url: signedDownload.url,
       download_url: signedDownload.url,
       signed_download_expires_at: signedDownload.expiresAt,
+      quota_consumption: quotaConsumption,
+      quotas,
       created_at: now,
     });
   });
@@ -344,6 +369,18 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
     const result = await app.db.transaction(async (tx) => {
       const now = nowIso();
 
+      const quotaConsumption = await consumeQuotaCategoriesInTx(tx, {
+        tenantId: partner.tenantId,
+        actorUserId: partner.id,
+        appChanged: true,
+        notes: `Troca do app principal de TV no dispositivo ${deviceId} para ${newApp.package_name}`,
+        metadata: {
+          device_id: deviceId,
+          application_id: newApp.id,
+          package_name: newApp.package_name,
+        },
+      });
+
       const vpnInvalidated = await revokeDeviceVpnAccess(
         tx,
         partner.tenantId,
@@ -403,8 +440,10 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
         });
       }
 
-      return { vpnInvalidated, assignmentId, newPolicy };
+      return { vpnInvalidated, assignmentId, newPolicy, quotaConsumption };
     });
+
+    const quotas = await getPartnerQuotaSummary(app.db, partner.tenantId);
 
     sendJson(ctx.res, 200, {
       device_id: deviceId,
@@ -417,6 +456,8 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       },
       previous_vpn_invalidated: result.vpnInvalidated,
       new_vpn_policy: result.newPolicy,
+      quota_consumption: result.quotaConsumption,
+      quotas,
     });
   });
 
@@ -703,55 +744,6 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
     const stored = app.storage.saveFile('apks', bucketSegment, filename, buffer);
     const now = nowIso();
 
-    // Cria ou reutiliza aplicativo existente com mesmo (tenant_id, package_name)
-    let appRow = await app.db.queryOne<Record<string, unknown>>(
-      scope.tenantId
-        ? 'SELECT * FROM applications WHERE tenant_id = ? AND LOWER(package_name) = LOWER(?) LIMIT 1'
-        : 'SELECT * FROM applications WHERE tenant_id IS NULL AND LOWER(package_name) = LOWER(?) LIMIT 1',
-      scope.tenantId ? [scope.tenantId, extractedPackage] : [extractedPackage],
-    );
-
-    let applicationId: string;
-    if (appRow) {
-      applicationId = String(appRow.id);
-      await app.db.execute(
-        `UPDATE applications
-         SET name = ?, default_vpn_eligible = ?, updated_at = ?
-         WHERE id = ?`,
-        [displayName, vpnEligible, now, applicationId],
-      );
-      appRow = await app.db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM applications WHERE id = ?',
-        [applicationId],
-      );
-    } else {
-      applicationId = randomId();
-      await app.db.execute(
-        `INSERT INTO applications (
-          id, tenant_id, name, package_name, category, is_commercial,
-          requires_extra_license, default_vpn_eligible, technical_profile_json,
-          icon_asset_id, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'ACTIVE', ?, ?)`,
-        [
-          applicationId,
-          scope.tenantId,
-          displayName,
-          extractedPackage,
-          ['COMMERCIAL_TV', 'LAUNCHER', 'UTILITY'].includes(category) ? category : 'COMMERCIAL_TV',
-          category === 'COMMERCIAL_TV',
-          false,
-          vpnEligible,
-          JSON.stringify({ uploaded_via: 'quick-upload', changelog }),
-          now,
-          now,
-        ],
-      );
-      appRow = await app.db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM applications WHERE id = ?',
-        [applicationId],
-      );
-    }
-
     const versionCode =
       optionalNumber(ctx.body, 'version_code') ??
       analysis.versionCode ??
@@ -773,38 +765,106 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       changelog,
     };
 
-    await app.db.execute(
-      `INSERT INTO application_versions (
-        id, application_id, version_code, version_name, cert_sha256, file_sha256,
-        size_bytes, min_sdk, supported_abis_json, permissions_json, channel,
-        rollout_percent, storage_path, risk_report_json, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100, ?, ?, 'ACTIVE', ?)`,
-      [
-        versionId,
-        applicationId,
-        versionCode,
-        versionName,
-        analysis.certSha256,
-        analysis.fileSha256,
-        analysis.sizeBytes,
-        minSdk,
-        JSON.stringify(analysis.supportedAbis),
-        JSON.stringify(analysis.detectedPermissions),
-        ['TEST', 'PRODUCTION'].includes(channel) ? channel : 'PRODUCTION',
-        stored.storagePath,
-        JSON.stringify(riskReport),
-        now,
-      ],
-    );
+    const { applicationId, appRow, quotaConsumption } = await app.db.transaction(async (tx) => {
+      let consumption: QuotaConsumptionResult | null = null;
+      if (!scope.isMaster && scope.tenantId) {
+        consumption = await consumeQuotaCategoriesInTx(tx, {
+          tenantId: scope.tenantId,
+          actorUserId: scope.actorUserId,
+          appChanged: true,
+          notes: `Upload direto de APK (${extractedPackage} v${versionName})`,
+          metadata: {
+            package_name: extractedPackage,
+            version_name: versionName,
+            set_as_default_tv: setAsDefaultTv,
+          },
+        });
+      }
 
-    if (setAsDefaultTv && scope.tenantId) {
-      await app.db.execute(
-        `UPDATE launcher_profiles
-         SET tv_app_package = ?, updated_at = ?
-         WHERE tenant_id = ? AND scope = 'TENANT_DEFAULT' AND is_active = ?`,
-        [extractedPackage, now, scope.tenantId, true],
+      // Cria ou reutiliza aplicativo existente com mesmo (tenant_id, package_name)
+      let existingApp = await tx.queryOne<Record<string, unknown>>(
+        scope.tenantId
+          ? 'SELECT * FROM applications WHERE tenant_id = ? AND LOWER(package_name) = LOWER(?) LIMIT 1'
+          : 'SELECT * FROM applications WHERE tenant_id IS NULL AND LOWER(package_name) = LOWER(?) LIMIT 1',
+        scope.tenantId ? [scope.tenantId, extractedPackage] : [extractedPackage],
       );
-    }
+
+      let resolvedAppId: string;
+      if (existingApp) {
+        resolvedAppId = String(existingApp.id);
+        await tx.execute(
+          `UPDATE applications
+           SET name = ?, default_vpn_eligible = ?, updated_at = ?
+           WHERE id = ?`,
+          [displayName, vpnEligible, now, resolvedAppId],
+        );
+        existingApp = await tx.queryOne<Record<string, unknown>>(
+          'SELECT * FROM applications WHERE id = ?',
+          [resolvedAppId],
+        );
+      } else {
+        resolvedAppId = randomId();
+        await tx.execute(
+          `INSERT INTO applications (
+            id, tenant_id, name, package_name, category, is_commercial,
+            requires_extra_license, default_vpn_eligible, technical_profile_json,
+            icon_asset_id, status, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'ACTIVE', ?, ?)`,
+          [
+            resolvedAppId,
+            scope.tenantId,
+            displayName,
+            extractedPackage,
+            ['COMMERCIAL_TV', 'LAUNCHER', 'UTILITY'].includes(category) ? category : 'COMMERCIAL_TV',
+            category === 'COMMERCIAL_TV',
+            false,
+            vpnEligible,
+            JSON.stringify({ uploaded_via: 'quick-upload', changelog }),
+            now,
+            now,
+          ],
+        );
+        existingApp = await tx.queryOne<Record<string, unknown>>(
+          'SELECT * FROM applications WHERE id = ?',
+          [resolvedAppId],
+        );
+      }
+
+      await tx.execute(
+        `INSERT INTO application_versions (
+          id, application_id, version_code, version_name, cert_sha256, file_sha256,
+          size_bytes, min_sdk, supported_abis_json, permissions_json, channel,
+          rollout_percent, storage_path, risk_report_json, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100, ?, ?, 'ACTIVE', ?)`,
+        [
+          versionId,
+          resolvedAppId,
+          versionCode,
+          versionName,
+          analysis.certSha256,
+          analysis.fileSha256,
+          analysis.sizeBytes,
+          minSdk,
+          JSON.stringify(analysis.supportedAbis),
+          JSON.stringify(analysis.detectedPermissions),
+          ['TEST', 'PRODUCTION'].includes(channel) ? channel : 'PRODUCTION',
+          stored.storagePath,
+          JSON.stringify(riskReport),
+          now,
+        ],
+      );
+
+      if (setAsDefaultTv && scope.tenantId) {
+        await tx.execute(
+          `UPDATE launcher_profiles
+           SET tv_app_package = ?, updated_at = ?
+           WHERE tenant_id = ? AND scope = 'TENANT_DEFAULT' AND is_active = ?`,
+          [extractedPackage, now, scope.tenantId, true],
+        );
+      }
+
+      return { applicationId: resolvedAppId, appRow: existingApp, quotaConsumption: consumption };
+    });
 
     if (scope.isMaster) {
       await recordAuditLog(app.db, {
@@ -851,6 +911,11 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       created_at: now,
     };
 
+    const quotas =
+      !scope.isMaster && scope.tenantId
+        ? await getPartnerQuotaSummary(app.db, scope.tenantId)
+        : undefined;
+
     sendJson(ctx.res, 201, {
       application: {
         ...(appRow ?? { id: applicationId, name: displayName, package_name: extractedPackage }),
@@ -861,6 +926,8 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       version: versionPayload,
       download_url: signedDownload.url,
       set_as_default_tv: setAsDefaultTv,
+      ...(quotaConsumption ? { quota_consumption: quotaConsumption } : {}),
+      ...(quotas ? { quotas } : {}),
     });
   };
 

@@ -24,9 +24,23 @@ export class UnauthorizedError extends AppError {
   }
 }
 
+export class PaymentRequiredError extends AppError {
+  constructor(
+    message = 'Créditos ou plano insuficiente para concluir esta operação.',
+    code = 'PAYMENT_REQUIRED',
+    details?: Record<string, unknown>,
+  ) {
+    super(402, code, message, details);
+  }
+}
+
 export class ForbiddenError extends AppError {
-  constructor(message = 'Você não tem permissão para realizar esta operação.', code = 'FORBIDDEN') {
-    super(403, code, message);
+  constructor(
+    message = 'Você não tem permissão para realizar esta operação.',
+    code = 'FORBIDDEN',
+    details?: Record<string, unknown>,
+  ) {
+    super(403, code, message, details);
   }
 }
 

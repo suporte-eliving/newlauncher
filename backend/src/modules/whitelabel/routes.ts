@@ -10,6 +10,12 @@ import {
   type MiniRouter,
 } from '../../shared/http.js';
 import { findTenantResourceOr404, requirePartner, requirePartnerOwner } from '../auth/guard.js';
+import {
+  consumeQuotaCategoriesInTx,
+  detectWhiteLabelChanges,
+  getPartnerQuotaSummary,
+  previewWhiteLabelPublishCost,
+} from '../commercial/monetization.js';
 import { canonicalizeFrontShortcutsList } from '../commercial/service.js';
 
 const VALID_SCOPES = ['TENANT_DEFAULT', 'GROUP', 'DEVICE'] as const;
@@ -229,7 +235,35 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
       {},
     );
 
-    await app.db.transaction(async (tx) => {
+    const existingSameProfile = await app.db.queryOne<Record<string, unknown>>(
+      targetId
+        ? `SELECT * FROM launcher_profiles
+           WHERE tenant_id = ? AND scope = ? AND target_id = ? AND name = ? AND is_active = ?
+           ORDER BY version DESC LIMIT 1`
+        : `SELECT * FROM launcher_profiles
+           WHERE tenant_id = ? AND scope = ? AND target_id IS NULL AND name = ? AND is_active = ?
+           ORDER BY version DESC LIMIT 1`,
+      targetId
+        ? [partner.tenantId, scope, targetId, name, true]
+        : [partner.tenantId, scope, name, true],
+    );
+    const changeDetection = detectWhiteLabelChanges(existingSameProfile, ctx.body);
+
+    const quotaConsumption = await app.db.transaction(async (tx) => {
+      const consumption = await consumeQuotaCategoriesInTx(tx, {
+        tenantId: partner.tenantId,
+        actorUserId: partner.id,
+        imageChanged: changeDetection.image_changed,
+        appChanged: changeDetection.app_changed,
+        notes: `Publicação de perfil White Label '${name}' (${scope})`,
+        metadata: {
+          scope,
+          profile_name: name,
+          changed_image_fields: changeDetection.changed_image_fields,
+          changed_app_fields: changeDetection.changed_app_fields,
+        },
+      });
+
       await tx.execute(
         targetId
           ? `UPDATE launcher_profiles SET is_active = ?, updated_at = ?
@@ -273,17 +307,23 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
           now,
         ],
       );
+
+      return consumption;
     });
 
     const created = await app.db.queryOne<Record<string, unknown>>(
       'SELECT * FROM launcher_profiles WHERE id = ?',
       [id],
     );
-    sendJson(
-      ctx.res,
-      201,
-      created ? await formatProfileRowWithSignedAssets(app, partner.tenantId, created) : { id },
-    );
+    const quotas = await getPartnerQuotaSummary(app.db, partner.tenantId);
+    const formatted = created
+      ? await formatProfileRowWithSignedAssets(app, partner.tenantId, created)
+      : { id };
+    sendJson(ctx.res, 201, {
+      ...formatted,
+      quota_consumption: quotaConsumption,
+      quotas,
+    });
   });
 
   // PATCH /api/v1/partner/profiles/:id (cria nova versão mantendo histórico imutável)
@@ -377,7 +417,23 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
           )
         : String(current.layout_json ?? '{}');
 
-    await app.db.transaction(async (tx) => {
+    const patchChanges = detectWhiteLabelChanges(current, ctx.body);
+
+    const quotaConsumption = await app.db.transaction(async (tx) => {
+      const consumption = await consumeQuotaCategoriesInTx(tx, {
+        tenantId: partner.tenantId,
+        actorUserId: partner.id,
+        imageChanged: patchChanges.image_changed,
+        appChanged: patchChanges.app_changed,
+        notes: `Atualização do perfil White Label '${name}' (v${nextVersion})`,
+        metadata: {
+          profile_id: newId,
+          version: nextVersion,
+          changed_image_fields: patchChanges.changed_image_fields,
+          changed_app_fields: patchChanges.changed_app_fields,
+        },
+      });
+
       await tx.execute(
         targetId
           ? `UPDATE launcher_profiles SET is_active = ?, updated_at = ?
@@ -431,19 +487,23 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
           now,
         ],
       );
+
+      return consumption;
     });
 
     const created = await app.db.queryOne<Record<string, unknown>>(
       'SELECT * FROM launcher_profiles WHERE id = ?',
       [newId],
     );
-    sendJson(
-      ctx.res,
-      200,
-      created
-        ? await formatProfileRowWithSignedAssets(app, partner.tenantId, created)
-        : { id: newId, version: nextVersion },
-    );
+    const quotas = await getPartnerQuotaSummary(app.db, partner.tenantId);
+    const formatted = created
+      ? await formatProfileRowWithSignedAssets(app, partner.tenantId, created)
+      : { id: newId, version: nextVersion };
+    sendJson(ctx.res, 200, {
+      ...formatted,
+      quota_consumption: quotaConsumption,
+      quotas,
+    });
   });
 
   // POST /api/v1/partner/profiles/:id/restore
@@ -645,7 +705,34 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
   });
 
   // ===========================================================================
-  // [v3.0] GET / POST / PUT /api/v1/partner/white-label (perfil padrão TENANT_DEFAULT)
+  // [v4.0 Blindagem #2] POST /api/v1/partner/white-label/preview-cost
+  // Analisa mudanças efetivas de imagem/app sem debitar cotas ou créditos!
+  // ===========================================================================
+  router.post('/api/v1/partner/white-label/preview-cost', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const profileId = optionalString(ctx.body, 'profile_id');
+    const current = profileId
+      ? await findTenantResourceOr404<Record<string, unknown>>(
+          app.db,
+          'launcher_profiles',
+          profileId,
+          partner,
+          ctx.ip,
+          'Perfil White Label não encontrado.',
+        )
+      : await app.db.queryOne<Record<string, unknown>>(
+          `SELECT * FROM launcher_profiles
+           WHERE tenant_id = ? AND scope = 'TENANT_DEFAULT' AND is_active = ?
+           ORDER BY version DESC LIMIT 1`,
+          [partner.tenantId, true],
+        );
+
+    const preview = await previewWhiteLabelPublishCost(app.db, partner.tenantId, current, ctx.body);
+    sendJson(ctx.res, 200, preview);
+  });
+
+  // ===========================================================================
+  // [v3.0/v4.0] GET / POST / PUT /api/v1/partner/white-label (perfil padrão TENANT_DEFAULT)
   // ===========================================================================
   router.get('/api/v1/partner/white-label', async (ctx) => {
     const partner = await requirePartner(app, ctx);
@@ -741,7 +828,23 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
     );
     const nextVersion = asNumber(maxRow?.max_ver, 0) + 1;
 
-    await app.db.transaction(async (tx) => {
+    const wlChanges = detectWhiteLabelChanges(current, ctx.body);
+
+    const quotaConsumption = await app.db.transaction(async (tx) => {
+      const consumption = await consumeQuotaCategoriesInTx(tx, {
+        tenantId: partner.tenantId,
+        actorUserId: partner.id,
+        imageChanged: wlChanges.image_changed,
+        appChanged: wlChanges.app_changed,
+        notes: `Publicação White Label TENANT_DEFAULT (v${nextVersion})`,
+        metadata: {
+          profile_id: newId,
+          version: nextVersion,
+          changed_image_fields: wlChanges.changed_image_fields,
+          changed_app_fields: wlChanges.changed_app_fields,
+        },
+      });
+
       await tx.execute(
         `UPDATE launcher_profiles SET is_active = ?, updated_at = ?
          WHERE tenant_id = ? AND scope = 'TENANT_DEFAULT' AND is_active = ?`,
@@ -794,17 +897,23 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
           [optionalString(ctx.body, 'support_whatsapp'), now, partner.tenantId],
         );
       }
+
+      return consumption;
     });
 
     const saved = await app.db.queryOne<Record<string, unknown>>(
       'SELECT * FROM launcher_profiles WHERE id = ?',
       [newId],
     );
-    sendJson(
-      ctx.res,
-      200,
-      saved ? await formatProfileRowWithSignedAssets(app, partner.tenantId, saved) : { id: newId },
-    );
+    const quotas = await getPartnerQuotaSummary(app.db, partner.tenantId);
+    const formatted = saved
+      ? await formatProfileRowWithSignedAssets(app, partner.tenantId, saved)
+      : { id: newId };
+    sendJson(ctx.res, 200, {
+      ...formatted,
+      quota_consumption: quotaConsumption,
+      quotas,
+    });
   };
 
   router.post('/api/v1/partner/white-label', upsertWhiteLabelHandler);

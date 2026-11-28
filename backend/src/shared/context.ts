@@ -11,4 +11,5 @@ export interface AppContext {
   storage: PrivateFileStorage;
   rateLimiter: RateLimiter;
   httpMetrics: Map<string, number>;
+  aiFetch?: typeof fetch;
 }

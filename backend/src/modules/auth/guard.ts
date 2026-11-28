@@ -191,7 +191,8 @@ export async function findTenantResourceOr404<T extends Record<string, unknown>>
     | 'update_jobs'
     | 'remote_commands'
     | 'alerts'
-    | 'pix_payments',
+    | 'pix_payments'
+    | 'reseller_upgrade_orders',
   resourceId: string,
   partner: AuthenticatedPartner,
   ipAddress: string,

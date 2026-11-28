@@ -14,10 +14,11 @@ const PG_MIGRATION_FILES = [
   '002_rls_and_indexes.sql',
   '003_seed_protected_apps.sql',
   '004_commercial_v3.sql',
+  '005_monetization_ai_v4.sql',
 ] as const;
 
 /**
- * Executa todas as migrations oficiais PostgreSQL 16 (001..004) de forma 100% idempotente,
+ * Executa todas as migrations oficiais PostgreSQL 16 (001..005) de forma 100% idempotente,
  * garantindo compatibilidade tanto com bancos novos quanto com bancos PG16 já em produção.
  */
 export async function runPostgresMigrations(
@@ -113,4 +114,178 @@ export function runSqliteCommercialV3Migration(db: SqliteRawDb): void {
 
   // 6. Centavos Identificadores Automáticos em customers (v3.2.0)
   addSqliteColumnIfMissing(db, 'customers', 'pix_cent_code', 'INTEGER');
+}
+
+/**
+ * Aplica a Migration 005 (Monetização Sob Demanda + IA GPT-6 Luna v4.0) de forma
+ * 100% idempotente em bancos SQLite novos ou já existentes, espelhando 1:1 PG16.
+ */
+export function runSqliteMonetizationV4Migration(db: SqliteRawDb): void {
+  // 1. Novas colunas em tenants
+  addSqliteColumnIfMissing(db, 'tenants', 'plan_activated_at', 'TEXT');
+  addSqliteColumnIfMissing(db, 'tenants', 'change_credits', 'INTEGER NOT NULL DEFAULT 0');
+  addSqliteColumnIfMissing(db, 'tenants', 'free_image_quota_total', 'INTEGER NOT NULL DEFAULT 0');
+  addSqliteColumnIfMissing(db, 'tenants', 'free_image_quota_used', 'INTEGER NOT NULL DEFAULT 0');
+  addSqliteColumnIfMissing(db, 'tenants', 'free_app_quota_total', 'INTEGER NOT NULL DEFAULT 0');
+  addSqliteColumnIfMissing(db, 'tenants', 'free_app_quota_used', 'INTEGER NOT NULL DEFAULT 0');
+  addSqliteColumnIfMissing(db, 'tenants', 'free_pix_quota_total', 'INTEGER NOT NULL DEFAULT 0');
+  addSqliteColumnIfMissing(db, 'tenants', 'free_pix_quota_used', 'INTEGER NOT NULL DEFAULT 0');
+  addSqliteColumnIfMissing(db, 'tenants', 'ai_free_until', 'TEXT');
+  addSqliteColumnIfMissing(db, 'tenants', 'ai_paid_until', 'TEXT');
+  addSqliteColumnIfMissing(db, 'tenants', 'ai_demo_used', 'INTEGER NOT NULL DEFAULT 0');
+  addSqliteColumnIfMissing(db, 'tenants', 'ai_cycle_started_at', 'TEXT');
+  addSqliteColumnIfMissing(
+    db,
+    'tenants',
+    'ai_cycle_registrations_used',
+    'INTEGER NOT NULL DEFAULT 0',
+  );
+  addSqliteColumnIfMissing(db, 'tenants', 'ai_total_registrations', 'INTEGER NOT NULL DEFAULT 0');
+
+  const nowIso = new Date().toISOString();
+  const sevenDaysIso = new Date(Date.now() + 7 * 24 * 3600_000).toISOString();
+
+  // Backfill idempotente: apenas FIXED_PLAN existentes sem plan_activated_at
+  db.exec(`
+    UPDATE tenants
+    SET plan_activated_at = '${nowIso}',
+        free_image_quota_total = CASE WHEN free_image_quota_total < 1 THEN 1 ELSE free_image_quota_total END,
+        free_app_quota_total = CASE WHEN free_app_quota_total < 1 THEN 1 ELSE free_app_quota_total END,
+        free_pix_quota_total = CASE WHEN free_pix_quota_total < 1 THEN 1 ELSE free_pix_quota_total END,
+        ai_free_until = COALESCE(ai_free_until, '${sevenDaysIso}'),
+        ai_cycle_started_at = COALESCE(ai_cycle_started_at, '${nowIso}')
+    WHERE billing_mode = 'FIXED_PLAN'
+      AND plan_activated_at IS NULL;
+  `);
+
+  // 2. Tabela singleton platform_monetization_settings
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS platform_monetization_settings (
+      id                             TEXT PRIMARY KEY,
+      trial_duration_hours           REAL NOT NULL DEFAULT 2 CHECK (trial_duration_hours > 0),
+      trial_max_clients              INTEGER NOT NULL DEFAULT 5 CHECK (trial_max_clients >= 1),
+      trial_ai_demo_limit            INTEGER NOT NULL DEFAULT 3 CHECK (trial_ai_demo_limit >= 0),
+      base_plan_price_brl            REAL NOT NULL DEFAULT 100 CHECK (base_plan_price_brl >= 0),
+      base_plan_max_clients          INTEGER NOT NULL DEFAULT 100 CHECK (base_plan_max_clients >= 1),
+      extra_100_clients_price_brl    REAL NOT NULL DEFAULT 50 CHECK (extra_100_clients_price_brl >= 0),
+      single_change_price_brl        REAL NOT NULL DEFAULT 20 CHECK (single_change_price_brl >= 0),
+      pack_3_changes_price_brl       REAL NOT NULL DEFAULT 50 CHECK (pack_3_changes_price_brl >= 0),
+      pack_6_changes_price_brl       REAL NOT NULL DEFAULT 90 CHECK (pack_6_changes_price_brl >= 0),
+      ai_free_days                   INTEGER NOT NULL DEFAULT 7 CHECK (ai_free_days >= 0),
+      ai_monthly_price_brl           REAL NOT NULL DEFAULT 50 CHECK (ai_monthly_price_brl >= 0),
+      ai_free_period_cap             INTEGER NOT NULL DEFAULT 150 CHECK (ai_free_period_cap >= 1),
+      ai_monthly_cap                 INTEGER NOT NULL DEFAULT 300 CHECK (ai_monthly_cap >= 1),
+      charge_first_pix_activation    INTEGER NOT NULL DEFAULT 0,
+      free_tv_messages_enabled       INTEGER NOT NULL DEFAULT 1,
+      free_remote_lock_enabled       INTEGER NOT NULL DEFAULT 1,
+      free_cleaner_enabled           INTEGER NOT NULL DEFAULT 1,
+      master_pix_key                 TEXT NOT NULL DEFAULT '',
+      master_pix_key_type            TEXT NOT NULL DEFAULT 'PHONE'
+                                     CHECK (master_pix_key_type IN ('PHONE', 'CPF', 'CNPJ', 'EMAIL', 'RANDOM')),
+      master_pix_merchant_name       TEXT NOT NULL DEFAULT 'NEWLAUNCHER MASTER',
+      master_pix_merchant_city       TEXT NOT NULL DEFAULT 'SAO PAULO',
+      master_pix_webhook_token       TEXT NOT NULL DEFAULT '',
+      ai_provider                    TEXT NOT NULL DEFAULT 'openai'
+                                     CHECK (ai_provider IN ('openai', 'openrouter')),
+      ai_model                       TEXT NOT NULL DEFAULT 'gpt-6-luna',
+      ai_api_key_enc                 TEXT,
+      ai_api_key_mask                TEXT,
+      ai_estimated_brl_per_1k_tokens REAL NOT NULL DEFAULT 0.02 CHECK (ai_estimated_brl_per_1k_tokens >= 0),
+      created_at                     TEXT NOT NULL,
+      updated_at                     TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO platform_monetization_settings (id, created_at, updated_at)
+    VALUES ('default', '${nowIso}', '${nowIso}');
+  `);
+
+  // 3. Tabela reseller_upgrade_orders
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS reseller_upgrade_orders (
+      id                   TEXT PRIMARY KEY,
+      tenant_id            TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+      created_by_user_id   TEXT REFERENCES users(id) ON DELETE SET NULL,
+      item_code            TEXT NOT NULL
+                           CHECK (item_code IN (
+                             'ACTIVATE_PLAN_100',
+                             'CHANGE_CREDITS_1',
+                             'CHANGE_CREDITS_3',
+                             'CHANGE_CREDITS_6',
+                             'AI_30_DAYS',
+                             'EXTRA_100_CLIENTS'
+                           )),
+      item_label           TEXT NOT NULL,
+      base_amount_brl      REAL NOT NULL CHECK (base_amount_brl >= 0),
+      unique_cents         INTEGER NOT NULL CHECK (unique_cents BETWEEN 1 AND 99),
+      amount_brl           REAL NOT NULL CHECK (amount_brl >= 0),
+      txid                 TEXT NOT NULL UNIQUE,
+      pix_key              TEXT NOT NULL,
+      brcode_payload       TEXT NOT NULL,
+      status               TEXT NOT NULL DEFAULT 'PENDING'
+                           CHECK (status IN ('PENDING', 'PAID', 'EXPIRED', 'CANCELLED')),
+      payment_source       TEXT
+                           CHECK (payment_source IS NULL OR payment_source IN ('WEBHOOK', 'MANUAL_MASTER')),
+      payer_name           TEXT,
+      confirmed_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      expires_at           TEXT NOT NULL,
+      paid_at              TEXT,
+      created_at           TEXT NOT NULL,
+      updated_at           TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_reseller_upgrade_orders_tenant_status
+      ON reseller_upgrade_orders (tenant_id, status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_reseller_upgrade_orders_status_amount
+      ON reseller_upgrade_orders (status, amount_brl, expires_at);
+    CREATE INDEX IF NOT EXISTS idx_reseller_upgrade_orders_txid
+      ON reseller_upgrade_orders (txid);
+  `);
+
+  // 4. Tabela reseller_quota_ledger
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS reseller_quota_ledger (
+      id                 TEXT PRIMARY KEY,
+      tenant_id          TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+      actor_user_id      TEXT REFERENCES users(id) ON DELETE SET NULL,
+      event_type         TEXT NOT NULL,
+      resource_type      TEXT NOT NULL,
+      delta_credits      INTEGER NOT NULL DEFAULT 0,
+      credits_after      INTEGER NOT NULL DEFAULT 0 CHECK (credits_after >= 0),
+      reference_order_id TEXT REFERENCES reseller_upgrade_orders(id) ON DELETE SET NULL,
+      notes              TEXT,
+      metadata_json      TEXT NOT NULL DEFAULT '{}',
+      created_at         TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_reseller_quota_ledger_tenant_created
+      ON reseller_quota_ledger (tenant_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_reseller_quota_ledger_tenant_event
+      ON reseller_quota_ledger (tenant_id, event_type, created_at DESC);
+  `);
+
+  // 5. Tabela ai_usage_logs
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_usage_logs (
+      id                 TEXT PRIMARY KEY,
+      tenant_id          TEXT REFERENCES tenants(id) ON DELETE SET NULL,
+      actor_user_id      TEXT REFERENCES users(id) ON DELETE SET NULL,
+      provider           TEXT NOT NULL,
+      model              TEXT NOT NULL,
+      input_mode         TEXT NOT NULL
+                         CHECK (input_mode IN ('PHOTO', 'VOICE_TEXT', 'AUDIO_TRANSCRIBE', 'TEST_CONNECTION')),
+      extracted_count    INTEGER NOT NULL DEFAULT 0 CHECK (extracted_count >= 0),
+      prompt_tokens      INTEGER NOT NULL DEFAULT 0 CHECK (prompt_tokens >= 0),
+      completion_tokens  INTEGER NOT NULL DEFAULT 0 CHECK (completion_tokens >= 0),
+      total_tokens       INTEGER NOT NULL DEFAULT 0 CHECK (total_tokens >= 0),
+      estimated_cost_brl REAL NOT NULL DEFAULT 0 CHECK (estimated_cost_brl >= 0),
+      success            INTEGER NOT NULL DEFAULT 1,
+      error_message      TEXT,
+      created_at         TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_tenant_created
+      ON ai_usage_logs (tenant_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_mode_created
+      ON ai_usage_logs (input_mode, created_at DESC);
+  `);
 }

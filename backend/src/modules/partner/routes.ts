@@ -7,7 +7,7 @@ import {
   randomId,
   toIsoStringSafe,
 } from '../../shared/crypto.js';
-import { BadRequestError, NotFoundError } from '../../shared/errors.js';
+import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors.js';
 import {
   optionalBoolean,
   optionalNumber,
@@ -19,13 +19,20 @@ import {
 import { findTenantResourceOr404, requirePartner } from '../auth/guard.js';
 import { getCleanSummaryMapForDevices } from '../cleaner/service.js';
 import {
+  assertAiAccessAllowed,
+  getPartnerQuotaSummary,
+  recordAiCustomerRegistrationsInTx,
+} from '../commercial/monetization.js';
+import {
   allocateUniquePixCentCode,
   assertFixedPlanHasClientSlot,
+  assertTenantPlanActive,
   computeCustomerEffectivePixAmount,
   computeDueStatus,
   computeNextDueDate,
   deleteDeviceSafely,
   ensureCustomerPixCentCode,
+  getTenantPlanSummary,
   parseTenantPixConfig,
   reconcileStaleDevicesOffline,
   setDeviceLauncherLock,
@@ -287,6 +294,205 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       ctx.res,
       201,
       created ? formatCustomerForPartner(created, app.config.passwordPepper, [], pixOpts) : { id },
+    );
+  });
+
+  // ===========================================================================
+  // [v4.0] POST /api/v1/partner/customers/bulk — Importação Atômica em Lote (IA / Planilha)
+  // ===========================================================================
+  router.post('/api/v1/partner/customers/bulk', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const rawList = ctx.body.customers;
+    if (!Array.isArray(rawList) || rawList.length === 0) {
+      throw new BadRequestError(
+        "O campo obrigatório 'customers' deve ser um array com pelo menos 1 cliente.",
+        'VALIDATION_ERROR',
+      );
+    }
+    if (rawList.length > 100) {
+      throw new BadRequestError(
+        'O limite máximo por importação em lote é de 100 clientes por vez.',
+        'BULK_LIMIT_EXCEEDED',
+      );
+    }
+
+    const source = (optionalString(ctx.body, 'source') ?? 'AI_BATCH').toUpperCase();
+    const isAiSource = source.startsWith('AI');
+    const pixOpts = await loadTenantPixOpts(partner.tenantId);
+
+    // Pré-valida todos os itens antes de abrir transação
+    const preparedItems = rawList.map((raw, idx) => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new BadRequestError(`Item #${idx + 1} do lote é inválido.`);
+      }
+      const item = raw as Record<string, unknown>;
+      const name = (
+        optionalString(item, 'full_name') ??
+        optionalString(item, 'name') ??
+        ''
+      ).trim();
+      if (!name) {
+        throw new BadRequestError(`Cliente #${idx + 1} sem nome informado (full_name ou name).`);
+      }
+
+      const dueDayRaw =
+        optionalNumber(item, 'billing_due_day') ?? optionalNumber(item, 'due_day');
+      let billingDueDay: number | null = null;
+      if (dueDayRaw !== null) {
+        const dayInt = Math.floor(dueDayRaw);
+        if (dayInt < 1 || dayInt > 31) {
+          throw new BadRequestError(
+            `Dia de vencimento inválido (${dayInt}) para o cliente '${name}'. Use 1 a 31.`,
+          );
+        }
+        billingDueDay = dayInt;
+      }
+
+      const nextDueRaw = optionalString(item, 'next_due_date');
+      const nextDueDate = nextDueRaw
+        ? toIsoStringSafe(nextDueRaw)
+        : billingDueDay !== null
+          ? computeNextDueDate(billingDueDay)
+          : null;
+
+      let monthlyPriceBrl = optionalNumber(item, 'monthly_price_brl');
+      if (monthlyPriceBrl === null) {
+        const feeCents = optionalNumber(item, 'monthly_fee_cents');
+        if (feeCents !== null && feeCents >= 0) {
+          monthlyPriceBrl = Math.round(feeCents) / 100;
+        } else {
+          monthlyPriceBrl = pixOpts.defaultAmountBrl || 35;
+        }
+      }
+      if (monthlyPriceBrl < 0) {
+        throw new BadRequestError(`Valor mensal inválido para o cliente '${name}'.`);
+      }
+
+      const tvUsername =
+        optionalString(item, 'tv_username') ?? optionalString(item, 'app_username');
+      const tvPasswordPlain =
+        optionalString(item, 'tv_password') ?? optionalString(item, 'app_password');
+      const protectedDocPlain = optionalString(item, 'protected_doc');
+
+      return {
+        name,
+        phone: optionalString(item, 'phone'),
+        email: optionalString(item, 'email'),
+        notes: optionalString(item, 'notes'),
+        billingDueDay,
+        nextDueDate,
+        monthlyPriceBrl,
+        showDueDateOnTv: optionalBoolean(item, 'show_due_date_on_tv') ?? true,
+        autoLockOnOverdue: optionalBoolean(item, 'auto_lock_on_overdue') ?? false,
+        tvUsername,
+        tvPasswordEnc: tvPasswordPlain
+          ? encryptSensitive(tvPasswordPlain, app.config.passwordPepper)
+          : null,
+        protectedDocEnc: protectedDocPlain
+          ? encryptSensitive(protectedDocPlain, app.config.passwordPepper)
+          : null,
+      };
+    });
+
+    const createdRows = await app.db.transaction(async (tx) => {
+      // 1. Verifica plano ativo e teto de clientes (HTTP 403 TRIAL_EXPIRED / 409 PLAN_CLIENT_LIMIT_REACHED)
+      const planSummary = await assertTenantPlanActive(tx, partner.tenantId);
+      if (
+        (planSummary.billing_mode === 'FIXED_PLAN' || planSummary.billing_mode === 'TRIAL') &&
+        planSummary.active_clients_count + preparedItems.length > planSummary.max_clients
+      ) {
+        const msg =
+          planSummary.billing_mode === 'TRIAL'
+            ? `Este lote de ${preparedItems.length} cliente(s) ultrapassa o limite do Teste Grátis (${planSummary.active_clients_count}/${planSummary.max_clients} ativos). Ative o Plano Fixo R$ 100 para até 100 clientes.`
+            : `Este lote de ${preparedItems.length} cliente(s) ultrapassa o teto do seu plano (${planSummary.active_clients_count}/${planSummary.max_clients} ativos). Adquira +100 clientes por R$ 50 via PIX.`;
+        throw new ConflictError(msg, 'PLAN_CLIENT_LIMIT_REACHED', {
+          active_clients_count: planSummary.active_clients_count,
+          max_clients: planSummary.max_clients,
+          remaining_slots: planSummary.remaining_slots,
+          attempted_count: preparedItems.length,
+          billing_mode: planSummary.billing_mode,
+          recommended_item_code:
+            planSummary.billing_mode === 'TRIAL' ? 'ACTIVATE_PLAN_100' : 'EXTRA_100_CLIENTS',
+        });
+      }
+
+      // 2. Se origem IA, valida cota/degustação/trava da IA para o tamanho completo do lote!
+      if (isAiSource) {
+        await assertAiAccessAllowed(tx, partner.tenantId, {
+          requestedRegistrations: preparedItems.length,
+        });
+      }
+
+      // 3. Insere todos os clientes atomicamente com pix_cent_code único e senhas AES-256-GCM
+      const now = nowIso();
+      const inserted: Array<Record<string, unknown>> = [];
+      for (const item of preparedItems) {
+        const id = randomId();
+        const pixCentCode = await allocateUniquePixCentCode(tx, partner.tenantId, id);
+        await tx.execute(
+          `INSERT INTO customers (
+            id, tenant_id, name, phone, email, notes, status,
+            billing_due_day, next_due_date, monthly_price_brl, show_due_date_on_tv,
+            tv_username, tv_password_enc, protected_doc_enc, auto_lock_on_overdue,
+            pix_cent_code, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            partner.tenantId,
+            item.name,
+            item.phone,
+            item.email,
+            item.notes,
+            item.billingDueDay,
+            item.nextDueDate,
+            item.monthlyPriceBrl,
+            item.showDueDateOnTv,
+            item.tvUsername,
+            item.tvPasswordEnc,
+            item.protectedDocEnc,
+            item.autoLockOnOverdue,
+            pixCentCode,
+            now,
+            now,
+          ],
+        );
+        const row = await tx.queryOne<Record<string, unknown>>(
+          'SELECT * FROM customers WHERE id = ?',
+          [id],
+        );
+        if (row) inserted.push(row);
+      }
+
+      // 4. Contabiliza uso da IA (ai_total_registrations, ai_cycle_registrations_used, ai_demo_used)
+      if (isAiSource) {
+        await recordAiCustomerRegistrationsInTx(tx, {
+          tenantId: partner.tenantId,
+          actorUserId: partner.id,
+          count: inserted.length,
+          source,
+        });
+      }
+
+      return inserted;
+    });
+
+    const formatted = createdRows.map((row) =>
+      formatCustomerForPartner(row, app.config.passwordPepper, [], pixOpts),
+    );
+    const quotas = await getPartnerQuotaSummary(app.db, partner.tenantId);
+    const planSummary = await getTenantPlanSummary(app.db, partner.tenantId);
+
+    sendJson(
+      ctx.res,
+      201,
+      {
+        imported_count: formatted.length,
+        source,
+        customers: formatted,
+        quotas,
+        plan_summary: planSummary,
+      },
+      { total: formatted.length },
     );
   });
 

@@ -26,6 +26,10 @@ import {
   type MiniRouter,
 } from '../../shared/http.js';
 import {
+  getPartnerQuotaSummary,
+  getPlatformMonetizationSettings,
+} from '../commercial/monetization.js';
+import {
   getTenantPlanSummary,
   TRIAL_DURATION_HOURS,
   TRIAL_MAX_CLIENTS,
@@ -100,12 +104,20 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
         slug = `${baseSlug}-${crypto.randomBytes(2).toString('hex')}`;
       }
 
+      const settings = await getPlatformMonetizationSettings(app.db);
+      const effectiveTrialHours = settings.trial_duration_hours || TRIAL_DURATION_HOURS;
+      const effectiveTrialMaxClients = settings.trial_max_clients || TRIAL_MAX_CLIENTS;
+      const effectiveTrialPlanName =
+        effectiveTrialHours === TRIAL_DURATION_HOURS && effectiveTrialMaxClients === TRIAL_MAX_CLIENTS
+          ? TRIAL_PLAN_NAME
+          : `Teste Grátis ${effectiveTrialHours}h (até ${effectiveTrialMaxClients} clientes)`;
+
       const tenantId = randomId();
       const profileId = randomId();
       const ownerUserId = randomId();
       const now = nowIso();
       const planExpiresAt = new Date(
-        Date.now() + TRIAL_DURATION_HOURS * 3600_000,
+        Date.now() + effectiveTrialHours * 3600_000,
       ).toISOString();
 
       const access = signJwt(
@@ -135,13 +147,28 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
       );
 
       await app.db.transaction(async (tx) => {
+        // Blindagem #1: Trial NUNCA recebe 7d IA nem cotas de produção (free_*_quota_total = 0, ai_free_until = NULL)
         await tx.execute(
           `INSERT INTO tenants (
             id, slug, name, status, plan_type,
             billing_mode, plan_name, plan_price_brl, max_clients, plan_expires_at, pix_config_json,
+            plan_activated_at, change_credits,
+            free_image_quota_total, free_image_quota_used,
+            free_app_quota_total, free_app_quota_used,
+            free_pix_quota_total, free_pix_quota_used,
+            ai_free_until, ai_paid_until, ai_demo_used,
             created_at, updated_at
-          ) VALUES (?, ?, ?, 'ACTIVE', 'TRIAL', 'TRIAL', ?, 0, ?, ?, '{}', ?, ?)`,
-          [tenantId, slug, name, TRIAL_PLAN_NAME, TRIAL_MAX_CLIENTS, planExpiresAt, now, now],
+          ) VALUES (?, ?, ?, 'ACTIVE', 'TRIAL', 'TRIAL', ?, 0, ?, ?, '{}', NULL, 0, 0, 0, 0, 0, 0, 0, NULL, NULL, 0, ?, ?)`,
+          [
+            tenantId,
+            slug,
+            name,
+            effectiveTrialPlanName,
+            effectiveTrialMaxClients,
+            planExpiresAt,
+            now,
+            now,
+          ],
         );
 
         await tx.execute(
@@ -211,6 +238,7 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
       });
 
       const planSummary = await getTenantPlanSummary(app.db, tenantId);
+      const quotas = await getPartnerQuotaSummary(app.db, tenantId, { settings });
       return {
         mfa_required: false,
         access_token: access.token,
@@ -229,12 +257,13 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
           slug,
           name,
           billing_mode: 'TRIAL' as const,
-          plan_name: TRIAL_PLAN_NAME,
+          plan_name: effectiveTrialPlanName,
           plan_price_brl: 0,
-          max_clients: TRIAL_MAX_CLIENTS,
+          max_clients: effectiveTrialMaxClients,
           plan_expires_at: planExpiresAt,
         },
         plan_summary: planSummary,
+        quotas,
       };
     });
 

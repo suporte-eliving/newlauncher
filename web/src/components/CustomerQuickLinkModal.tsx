@@ -66,7 +66,6 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
     (directApkUrl || '').trim() ||
     (quickInstallCode ? `https://nossacidade.site/b/${quickInstallCode}` : 'https://nossacidade.site/tv');
   const resolvedPendriveApkUrl = (shortApkUrl || '').trim() || 'https://nossacidade.site/tv';
-  const displayShortPage = quickInstallUrl.replace(/^https?:\/\//i, '');
   const displayShortDirect = resolvedDirectApkUrl.replace(/^https?:\/\//i, '');
 
   const whatsappMessage = [

@@ -40,9 +40,9 @@ import {
   reconcileStaleDevicesOffline,
   setDeviceLauncherLock,
 } from '../commercial/service.js';
-import { assertEndpointHostNotStaticallyBlocked } from '../vpn/isp-intelligence.js';
+import { validateRemoteApkUrl } from '../vpn/isp-intelligence.js';
 
-const DEFAULT_LAUNCHER_APK_PATH = '/downloads/newlauncher-tv-v4.1.0-release.apk';
+const DEFAULT_LAUNCHER_APK_PATH = '/downloads/newlauncher-tv-v4.3.0-release.apk';
 const ANDROID_PACKAGE_NAME_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
 
 function sanitizePackageList(raw: unknown, fieldName: string): string[] {
@@ -65,46 +65,6 @@ function sanitizePackageList(raw: unknown, fieldName: string): string[] {
     if (clean) unique.add(clean);
   }
   return Array.from(unique);
-}
-
-function validateRemoteApkUrl(rawUrl: string): string {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) {
-    throw new BadRequestError('A URL do APK não pode ser vazia.', 'INVALID_APK_URL');
-  }
-  if (/[\s\\]/.test(trimmed) || /[\u0000-\u001f\u007f]/.test(trimmed)) {
-    throw new BadRequestError(
-      'A URL do APK contém espaços ou caracteres de controle não permitidos.',
-      'INVALID_APK_URL',
-    );
-  }
-  if (!/^https?:\/\//i.test(trimmed)) {
-    throw new BadRequestError(
-      'Protocolo inválido na URL do APK. Utilize apenas http:// ou https://.',
-      'INVALID_APK_URL_PROTOCOL',
-    );
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new BadRequestError('URL do APK malformada ou inválida.', 'INVALID_APK_URL');
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new BadRequestError(
-      'Protocolo inválido na URL do APK. Utilize apenas http:// ou https://.',
-      'INVALID_APK_URL_PROTOCOL',
-    );
-  }
-  if (parsed.username || parsed.password) {
-    throw new BadRequestError(
-      'Credenciais embutidas na URL do APK não são permitidas.',
-      'INVALID_APK_URL',
-    );
-  }
-  // Reaproveita validação anti-SSRF oficial (bloqueia localhost, 127.x, 10.x, 172.16-31.x, 192.168.x, 169.254.x, ::1, fc00::/7)
-  assertEndpointHostNotStaticallyBlocked(parsed);
-  return parsed.toString();
 }
 
 export function resolvePartnerQuickLinkOptions(app: AppContext): {
@@ -1394,6 +1354,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       deviceId,
       actorUserId: partner.id,
       ipAddress: ctx.ip,
+      skipApkUrlSsrfCheck: updateLauncherSelf || Boolean(applicationId),
       body: {
         command_type: 'INSTALL_APK_REMOTE',
         payload: commandPayload,

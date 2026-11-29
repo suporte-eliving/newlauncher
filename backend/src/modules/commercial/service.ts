@@ -4,7 +4,23 @@ import { recordAuditLog, upsertGroupedAlert } from '../../shared/audit.js';
 import type { AppContext } from '../../shared/context.js';
 import { randomId, sha256Hex, toEpochMsSafe, toIsoStringSafe } from '../../shared/crypto.js';
 import { ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors.js';
-import { generatePixBrCode } from '../../shared/pix-brcode.js';
+import {
+  generatePixBrCode,
+  isFakeQrContent,
+  isRealPixKey,
+  isRealWhatsapp,
+  normalizeRealPixKey,
+  normalizeRealWhatsapp,
+  pickRealWhatsapp,
+} from '../../shared/pix-brcode.js';
+
+export {
+  isRealPixKey,
+  isRealWhatsapp,
+  normalizeRealPixKey,
+  normalizeRealWhatsapp,
+  pickRealWhatsapp,
+};
 import type { ParsedBankPixNotification } from '../../shared/pix-notification-parser.js';
 import { issueSignedRemoteCommand } from '../commands/routes.js';
 
@@ -275,9 +291,8 @@ export function computeDueStatus(
 }
 
 export function buildWhatsAppUrl(phone: string | null | undefined): string | null {
-  if (!phone) return null;
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length < 8) return null;
+  if (!isRealWhatsapp(phone)) return null;
+  const digits = String(phone).replace(/\D/g, '');
   const withCountry = digits.length <= 11 && !digits.startsWith('55') ? `55${digits}` : digits;
   return `https://wa.me/${withCountry}`;
 }
@@ -292,9 +307,12 @@ export function parseTenantPixConfig(
     ? keyTypeRaw
     : 'PHONE') as TenantPixConfig['pix_key_type'];
 
+  const realPixKey = normalizeRealPixKey(obj.pix_key) ?? '';
+  const realWhatsapp = pickRealWhatsapp(obj.support_whatsapp, fallback.whatsapp) ?? '';
+
   return {
-    enabled: asBool(obj.enabled),
-    pix_key: typeof obj.pix_key === 'string' ? obj.pix_key.trim() : '',
+    enabled: asBool(obj.enabled) && Boolean(realPixKey),
+    pix_key: realPixKey,
     pix_key_type: pixKeyType,
     merchant_name:
       typeof obj.merchant_name === 'string' && obj.merchant_name.trim()
@@ -306,10 +324,7 @@ export function parseTenantPixConfig(
         : 'SAO PAULO',
     default_amount_brl: asNumber(obj.default_amount_brl, 35),
     show_pix_on_tv: obj.show_pix_on_tv !== undefined ? asBool(obj.show_pix_on_tv) : true,
-    support_whatsapp:
-      typeof obj.support_whatsapp === 'string' && obj.support_whatsapp.trim()
-        ? obj.support_whatsapp.trim()
-        : fallback.whatsapp ?? '',
+    support_whatsapp: realWhatsapp,
     webhook_token:
       typeof obj.webhook_token === 'string' && obj.webhook_token.trim()
         ? obj.webhook_token.trim()
@@ -585,21 +600,23 @@ export function resolveCarouselSlidesForDevice(params: {
       : params.pixConfig.default_amount_brl;
 
   let pixBrCode: string | null = null;
-  if (params.pixConfig.enabled && params.pixConfig.pix_key) {
+  const realPixKey = normalizeRealPixKey(params.pixConfig.pix_key);
+  if (params.pixConfig.enabled && realPixKey) {
     try {
       pixBrCode = generatePixBrCode({
-        pixKey: params.pixConfig.pix_key,
+        pixKey: realPixKey,
         merchantName: params.pixConfig.merchant_name || params.brandName,
         merchantCity: params.pixConfig.merchant_city || 'SAO PAULO',
         amountBrl: amount,
-        txid: params.txid || 'NEWLAUNCHER',
+        txid: params.txid || 'RENOVACAOTV',
       });
     } catch {
       pixBrCode = null;
     }
   }
 
-  const waUrl = buildWhatsAppUrl(params.supportWhatsapp || params.pixConfig.support_whatsapp);
+  const realWhatsapp = pickRealWhatsapp(params.supportWhatsapp, params.pixConfig.support_whatsapp);
+  const waUrl = buildWhatsAppUrl(realWhatsapp);
   const rawList = Array.isArray(params.configuredSlides) ? params.configuredSlides : [];
 
   if (rawList.length > 0) {
@@ -612,11 +629,17 @@ export function resolveCarouselSlidesForDevice(params: {
       const type: CarouselSlide['type'] =
         typeRaw === 'PIX' || typeRaw === 'WHATSAPP' ? typeRaw : 'BANNER';
 
+      // Nunca enviar slide PIX sem Chave PIX real ativa ou slide WHATSAPP sem WhatsApp real
       if (type === 'PIX' && (!pixBrCode || !params.pixConfig.show_pix_on_tv)) {
         continue;
       }
+      if (type === 'WHATSAPP' && !waUrl) {
+        continue;
+      }
 
-      let qrContent = typeof item.qr_content === 'string' && item.qr_content.trim() ? item.qr_content.trim() : null;
+      const rawQr =
+        typeof item.qr_content === 'string' && item.qr_content.trim() ? item.qr_content.trim() : null;
+      let qrContent = rawQr && !isFakeQrContent(rawQr) ? rawQr : null;
       if (type === 'PIX') {
         qrContent = pixBrCode;
       } else if (type === 'WHATSAPP') {
@@ -647,28 +670,28 @@ export function resolveCarouselSlidesForDevice(params: {
     }
   }
 
-  // Fallback automático inteligente: gera slides limpos prontos para a TV
+  // Fallback automático inteligente: gera apenas slides com dados reais prontos para a TV
   const defaults: CarouselSlide[] = [];
-  if (waUrl) {
+  if (waUrl && realWhatsapp) {
     defaults.push({
       id: 'default-whatsapp',
       type: 'WHATSAPP',
       badge: 'ATENDIMENTO',
       title: `Fale com ${params.brandName}`,
-      subtitle: params.supportWhatsapp || params.pixConfig.support_whatsapp || 'Suporte pelo WhatsApp',
+      subtitle: realWhatsapp,
       image_url: null,
       qr_content: waUrl,
       duration_sec: 8,
       enabled: true,
     });
   }
-  if (pixBrCode && params.pixConfig.show_pix_on_tv) {
+  if (pixBrCode && realPixKey && params.pixConfig.show_pix_on_tv) {
     defaults.push({
       id: 'default-pix',
       type: 'PIX',
       badge: 'PAGAMENTO PIX',
       title: `Renove por R$ ${amount.toFixed(2).replace('.', ',')}`,
-      subtitle: `Chave PIX: ${params.pixConfig.pix_key}`,
+      subtitle: `Chave PIX: ${realPixKey}`,
       image_url: null,
       qr_content: pixBrCode,
       duration_sec: 10,

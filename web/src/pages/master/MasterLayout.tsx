@@ -1,7 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Activity,
+  AlertTriangle,
   AppWindow,
+  ArrowRight,
   BellRing,
   Coins,
   DownloadCloud,
@@ -20,7 +23,20 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
+import { apiClient } from '../../api/client';
 import { AppShell, type NavItemConfig } from '../../components/AppShell';
+import type { MonetizationSettings } from '../../types/api';
+
+const PLACEHOLDER_PIX_DIGITS = new Set(['5511999990000', '11999990000', '999990000']);
+
+export function isMasterPixKeyPending(rawKey?: string | null): boolean {
+  const trimmed = (rawKey || '').trim();
+  if (!trimmed) return true;
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits && PLACEHOLDER_PIX_DIGITS.has(digits)) return true;
+  if (trimmed.toUpperCase() === 'NEWLAUNCHER') return true;
+  return false;
+}
 
 export const MASTER_NAV_ITEMS: NavItemConfig[] = [
   { to: '/master', label: 'Visão Geral', icon: <LayoutDashboard size={17} />, group: 'Operação', end: true },
@@ -46,13 +62,93 @@ export const MASTER_NAV_ITEMS: NavItemConfig[] = [
   { to: '/master/settings', label: 'Configurações', icon: <Settings size={17} />, group: 'Governança' },
 ];
 
-export const MasterLayout: React.FC = () => (
-  <AppShell
-    panelTitle="NewLauncher Master"
-    panelSubtitle="Operação Global • Super Admin"
-    badgeText="Ambiente Master (Auditoria Obrigatória)"
-    navItems={MASTER_NAV_ITEMS}
-  />
-);
+export const MasterLayout: React.FC = () => {
+  const navigate = useNavigate();
+  const [monetization, setMonetization] = useState<MonetizationSettings | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadMonetization = async () => {
+      try {
+        const cfg = await apiClient.getMasterMonetizationSettings();
+        if (!cancelled) {
+          setMonetization(cfg);
+        }
+      } catch {
+        // Silencioso em erro para não bloquear a navegação do Master
+      }
+    };
+
+    void loadMonetization();
+
+    const handleUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<MonetizationSettings | undefined>).detail;
+      if (detail && !cancelled) {
+        setMonetization(detail);
+      } else {
+        void loadMonetization();
+      }
+    };
+
+    window.addEventListener('nl:master-monetization-updated', handleUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('nl:master-monetization-updated', handleUpdated);
+    };
+  }, []);
+
+  const pixPending = monetization ? isMasterPixKeyPending(monetization.master_pix_key) : false;
+  const aiPending = monetization ? !monetization.ai_api_key_configured : false;
+  const hasPendingSetup = pixPending || aiPending;
+
+  const pendingDescription =
+    pixPending && aiPending
+      ? 'configure sua Chave PIX Master e sua Chave IA GPT-6 Luna'
+      : pixPending
+        ? 'configure sua Chave PIX Master para receber dos revendedores'
+        : 'configure sua Chave IA GPT-6 Luna (OpenAI ou OpenRouter)';
+
+  const topBanner = hasPendingSetup ? (
+    <div
+      className="nl-banner nl-banner-warning"
+      role="status"
+      data-testid="master-setup-pending-banner"
+      style={{
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: 12,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 280px' }}>
+        <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0, color: '#fbbf24' }} />
+        <span>
+          <strong>Configuração pendente para vender:</strong> {pendingDescription}
+        </span>
+      </div>
+
+      <button
+        type="button"
+        className="nl-btn nl-btn-warning"
+        style={{ minHeight: 44 }}
+        onClick={() => navigate('/master/monetization')}
+      >
+        Configurar Agora
+        <ArrowRight size={15} aria-hidden="true" />
+      </button>
+    </div>
+  ) : null;
+
+  return (
+    <AppShell
+      panelTitle="NewLauncher Master"
+      panelSubtitle="Operação Global • Super Admin"
+      badgeText="Ambiente Master (Auditoria Obrigatória)"
+      navItems={MASTER_NAV_ITEMS}
+      topBanner={topBanner}
+    />
+  );
+};
 
 export { Activity };

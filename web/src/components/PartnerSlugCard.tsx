@@ -98,7 +98,7 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
     } catch (err) {
       setFeedback({
         tone: 'err',
-        text: err instanceof ApiClientError ? err.message : 'Não foi possível salvar seu slug.',
+        text: err instanceof ApiClientError ? err.message : 'Não foi possível salvar o link da sua loja.',
       });
     } finally {
       setSaving(false);
@@ -116,7 +116,7 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
             <Globe size={16} aria-hidden="true" />
             <h2 style={{ margin: 0, fontSize: 15 }}>
-              Sua Página Exclusiva{brandName ? ` — ${brandName}` : ''}
+              Link da sua Loja{brandName ? ` — ${brandName}` : ''}
             </h2>
           </div>
           <p className="nl-page-subtitle" style={{ margin: 0 }}>
@@ -155,7 +155,8 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
                 setEditing(true);
               }}
             >
-              <Edit3 size={14} aria-hidden="true" /> Personalizar slug
+              <Edit3 size={14} aria-hidden="true" /> Personalizar link
+              <span className="sr-only"> (Personalizar slug)</span>
             </button>
           ) : null}
         </div>
@@ -189,7 +190,7 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
           }}
         >
           <label htmlFor="partner-custom-slug" className="sr-only">
-            Novo slug da página
+            Link da sua Loja (Novo slug da página)
           </label>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 220 }}>
             <span style={{ fontSize: 13, color: '#a1a1aa', whiteSpace: 'nowrap' }}>
@@ -207,7 +208,11 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
             />
           </div>
           <button type="submit" className="nl-btn nl-btn-success nl-btn-sm" disabled={saving}>
-            {saving ? 'Salvando...' : 'Salvar slug'}
+            {saving ? 'Salvando...' : (
+              <>
+                Salvar link<span className="sr-only"> (Salvar slug)</span>
+              </>
+            )}
           </button>
           <button
             type="button"

@@ -9,8 +9,7 @@ import {
   X,
 } from './icons';
 
-const APK_RELEASE_URL =
-  'https://newlauncher.d9v63q.easypanel.host/downloads/newlauncher-tv-v3.0.1-release.apk';
+const APK_RELEASE_URL = 'https://nossacidade.site/tv';
 
 const BEFORE_ITEMS = [
   'Tela inicial bagunçada com anúncios chineses e cliente perdido no controle remoto.',
@@ -113,7 +112,7 @@ export const LandingComparisonSection: React.FC = () => (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16 }}>
             <CheckCircle size={20} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
             <h3 style={{ fontFamily: 'var(--nls-font-display)', fontSize: '1.15rem', margin: 0 }}>
-              Com o NewLauncher v4.0
+              Com o NewLauncher v4.3
             </h3>
           </div>
           <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 12, fontSize: '0.92rem', color: '#e5e7eb' }}>
@@ -204,7 +203,7 @@ export const LandingFooter: React.FC = () => {
         <div className="nl-site-container nl-site-footer-inner">
           <div>
             <div style={{ fontFamily: 'var(--nls-font-display)', fontWeight: 700, fontSize: '1rem', color: 'var(--nls-text)' }}>
-              NewLauncher v4.0
+              NewLauncher v4.3
             </div>
             <div style={{ fontSize: '0.82rem', color: 'var(--nls-text-subtle)', marginTop: 3 }}>
               Launcher Cinema 4K para TV Box, Smart VPN seletiva, PIX automático grátis e IA GPT-6 Luna.
@@ -273,13 +272,13 @@ export const LandingFooter: React.FC = () => {
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 }}>
               <h2 id="nl-legal-title" style={{ fontFamily: 'var(--nls-font-display)', fontSize: '1.25rem', margin: 0 }}>
-                {legalModal === 'terms' ? 'Termos de Uso — NewLauncher v4.0' : 'Política de Privacidade (LGPD) — NewLauncher'}
+                {legalModal === 'terms' ? 'Termos de Uso — NewLauncher v4.3' : 'Política de Privacidade (LGPD) — NewLauncher'}
               </h2>
               <button
                 type="button"
                 aria-label="Fechar janela"
                 className="nl-site-btn nl-site-btn-secondary"
-                style={{ minHeight: 36, padding: '0 10px' }}
+                style={{ minHeight: 44, padding: '0 12px' }}
                 onClick={() => setLegalModal(null)}
               >
                 <X size={16} weight="bold" aria-hidden="true" />
@@ -292,10 +291,10 @@ export const LandingFooter: React.FC = () => {
                   O NewLauncher fornece infraestrutura de interface Cinema 4K White Label para dispositivos Android TV, gerenciamento multi-tenant de revendedores, limpeza segura on-device, Cadastro Inteligente por IA GPT-6 Luna e roteamento Smart VPN seletivo sob demanda.
                 </p>
                 <p style={{ margin: 0 }}>
-                  Cada revendedor é integralmente responsável pelos aplicativos comerciais cadastrados em seu tenant, pelas cobranças PIX emitidas em sua própria conta bancária e pelo relacionamento com seus clientes finais.
+                  Cada revendedor é integralmente responsável pelos aplicativos comerciais cadastrados em sua conta, pelas cobranças PIX emitidas em sua própria conta bancária e pelo relacionamento com seus clientes finais.
                 </p>
                 <p style={{ margin: 0 }}>
-                  Condições comerciais v4.0: Teste Grátis de 2 horas (até 5 clientes, prévia 16:9 ao vivo e até 3 cadastros degustação na IA); Entrada Fixa de R$ 100 (até 100 clientes) com 1ª Montagem Completa Grátis (1 imagem, 1 configuração/upload de App/APK, 1ª configuração PIX e 7 dias grátis de IA GPT-6 Luna); trocas futuras sob demanda (R$ 20 avulsa, R$ 50 pacote 3, R$ 90 pacote 6); IA mensal opcional R$ 50/mês via PIX após os 7 dias grátis; expansão +R$ 50 por +100 clientes. Mensagens na TV, Trava Remota e Limpador On-Device inclusos na base sem custo extra.
+                  Condições comerciais v4.3: Teste Grátis de 2 horas (até 5 clientes, prévia 16:9 ao vivo e até 3 cadastros degustação na IA); Entrada Fixa de R$ 100 (até 100 clientes) com 1ª Montagem Completa Grátis (1 imagem, 1 configuração/upload de App/APK, 1ª configuração PIX e 7 dias grátis de IA GPT-6 Luna); trocas futuras sob demanda (R$ 20 avulsa, R$ 50 pacote 3, R$ 90 pacote 6); IA mensal opcional R$ 50/mês via PIX após os 7 dias grátis; expansão +R$ 50 por +100 clientes. Mensagens na TV, Trava Remota e Limpador On-Device inclusos na base sem custo extra.
                 </p>
               </div>
             ) : (

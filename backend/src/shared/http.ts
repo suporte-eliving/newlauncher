@@ -246,10 +246,10 @@ function isLocalOrPrivateProxySocket(ip: string): boolean {
 
 export function extractClientIp(req: http.IncomingMessage, trustProxyHops = 0): string {
   const remoteIp = normalizeIpCandidate(req.socket.remoteAddress) ?? '127.0.0.1';
-  const canTrustCloudflareHeaders = trustProxyHops > 0 || isLocalOrPrivateProxySocket(remoteIp);
+  const canTrustProxyHeaders = trustProxyHops > 0 || isLocalOrPrivateProxySocket(remoteIp);
 
-  if (canTrustCloudflareHeaders) {
-    // Prioridade máxima: IP real da casa do cliente entregue pela Cloudflare (evita gravar edge 172.69.x.x)
+  if (canTrustProxyHeaders) {
+    // Prioridade 1: IP real entregue pela Cloudflare (evita gravar edge 172.69.x.x)
     const cfConnectingIp = normalizeIpCandidate(req.headers['cf-connecting-ip']);
     if (cfConnectingIp) {
       return cfConnectingIp;
@@ -258,22 +258,21 @@ export function extractClientIp(req: http.IncomingMessage, trustProxyHops = 0): 
     if (trueClientIp) {
       return trueClientIp;
     }
-  }
 
-  if (trustProxyHops > 0) {
+    // Prioridade 2: primeiro IP válido de X-Forwarded-For (IP de origem do cliente atrás do proxy)
     const fwd = req.headers['x-forwarded-for'];
-    if (typeof fwd === 'string' && fwd.trim()) {
-      const parts = fwd
+    const fwdRaw = Array.isArray(fwd) ? fwd.join(',') : fwd;
+    if (typeof fwdRaw === 'string' && fwdRaw.trim()) {
+      const parts = fwdRaw
         .split(',')
         .map((s) => normalizeIpCandidate(s))
         .filter((ip): ip is string => Boolean(ip));
-      if (parts.length > 0) {
-        const idx = Math.max(0, parts.length - trustProxyHops);
-        if (parts[idx]) {
-          return parts[idx]!;
-        }
+      if (parts.length > 0 && parts[0]) {
+        return parts[0];
       }
     }
+
+    // Prioridade 3: X-Real-IP quando enviado por proxy reverso confiável
     const realIp = normalizeIpCandidate(req.headers['x-real-ip']);
     if (realIp) {
       return realIp;

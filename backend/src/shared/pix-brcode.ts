@@ -12,6 +12,134 @@ export interface PixBrCodeInput {
   description?: string | null;
 }
 
+const FAKE_WHATSAPP_DIGITS = new Set([
+  '5511999990000',
+  '11999990000',
+  '999990000',
+  '00000000',
+  '000000000',
+  '0000000000',
+  '00000000000',
+  '5500000000000',
+]);
+
+const FAKE_PIX_KEY_LITERALS = new Set([
+  'NEWLAUNCHER',
+  'NEWLAUNCHER MASTER',
+  'NEWLAUNCHER OFICIAL',
+  'MANUAL',
+  'WEBHOOK',
+  'WEBHOOK_BANK',
+  'EXEMPLO',
+  'TESTE',
+  'SUA_CHAVE_PIX',
+  'CHAVE_PIX',
+  'PLACEHOLDER',
+  'NONE',
+  'NULL',
+  'UNDEFINED',
+]);
+
+/**
+ * Valida se um número de WhatsApp é real e foi efetivamente preenchido pelo revendedor.
+ * Rejeita vazio, e-mails, textos e placeholders de exemplo como +5511999990000 / (11) 99999-0000.
+ */
+export function isRealWhatsapp(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  // E-mails ou strings com letras não são números de WhatsApp válidos
+  if (/[a-zA-Z@]/.test(trimmed)) return false;
+
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length < 8 || digits.length > 15) return false;
+  if (FAKE_WHATSAPP_DIGITS.has(digits)) return false;
+  if (/^(\d)\1{7,}$/.test(digits)) return false;
+
+  // Normaliza removendo DDI 55 quando presente para capturar variações de placeholder
+  const localDigits = digits.length >= 12 && digits.startsWith('55') ? digits.slice(2) : digits;
+  if (FAKE_WHATSAPP_DIGITS.has(localDigits)) return false;
+  if (/^(\d)\1{7,}$/.test(localDigits)) return false;
+
+  return true;
+}
+
+export function normalizeRealWhatsapp(raw: unknown): string | null {
+  if (!isRealWhatsapp(raw)) return null;
+  return String(raw).trim();
+}
+
+export function pickRealWhatsapp(...candidates: unknown[]): string | null {
+  for (const candidate of candidates) {
+    const normalized = normalizeRealWhatsapp(candidate);
+    if (normalized) return normalized;
+  }
+  return null;
+}
+
+/**
+ * Valida se uma Chave PIX é real e configurada (rejeita vazio, placeholders literais como
+ * 'NEWLAUNCHER' e telefones falsos como '+5511999990000' / '(11) 99999-0000').
+ */
+export function isRealPixKey(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (trimmed.length < 5) return false;
+
+  const upper = trimmed.toUpperCase();
+  if (FAKE_PIX_KEY_LITERALS.has(upper)) return false;
+
+  // Se não contém letras nem '@', trata como telefone/CPF/CNPJ numérico e bloqueia placeholders
+  if (!/[a-zA-Z@]/.test(trimmed)) {
+    const digits = trimmed.replace(/\D/g, '');
+    if (digits.length < 8) return false;
+    if (FAKE_WHATSAPP_DIGITS.has(digits)) return false;
+    if (/^(\d)\1{7,}$/.test(digits)) return false;
+    const localDigits = digits.length >= 12 && digits.startsWith('55') ? digits.slice(2) : digits;
+    if (FAKE_WHATSAPP_DIGITS.has(localDigits)) return false;
+    if (/^(\d)\1{7,}$/.test(localDigits)) return false;
+  }
+
+  return true;
+}
+
+export function normalizeRealPixKey(raw: unknown): string | null {
+  if (!isRealPixKey(raw)) return null;
+  return String(raw).trim();
+}
+
+/**
+ * Detecta conteúdos de QR Code falsos/placeholder (ex.: wa.me/5511999990000 ou BR Code com chave NEWLAUNCHER/+5511999990000).
+ */
+export function isFakeQrContent(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+
+  if (
+    lower.includes('wa.me/5511999990000') ||
+    lower.includes('wa.me/11999990000') ||
+    lower.includes('phone=5511999990000') ||
+    lower.includes('phone=11999990000')
+  ) {
+    return true;
+  }
+
+  const upper = trimmed.toUpperCase();
+  if (
+    upper.includes('BR.GOV.BCB.PIX') &&
+    (upper.includes('0111NEWLAUNCHER') ||
+      upper.includes('0114+5511999990000') ||
+      upper.includes('01135511999990000') ||
+      upper.includes('011111999990000'))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 function stripAccentsAndClean(input: string, maxLen: number, fallback: string): string {
   const clean = input
     .normalize('NFD')
@@ -68,8 +196,8 @@ export function verifyPixBrCodeCrc(brcode: string): boolean {
 
 export function generatePixBrCode(input: PixBrCodeInput): string {
   const key = input.pixKey.trim();
-  if (!key) {
-    throw new Error('Chave PIX obrigatória para gerar BR Code.');
+  if (!isRealPixKey(key)) {
+    throw new Error('Chave PIX real obrigatória para gerar BR Code.');
   }
 
   const merchantName = stripAccentsAndClean(input.merchantName || 'NEWLAUNCHER', 25, 'NEWLAUNCHER');

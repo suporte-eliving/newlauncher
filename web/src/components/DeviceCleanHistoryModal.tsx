@@ -37,12 +37,12 @@ interface DeviceCleanHistoryModalProps {
 function formatModeLabel(mode: CleanExecutionMode): string {
   switch (mode) {
     case 'DEVICE_OWNER_SILENT':
-      return 'Device Owner (Silencioso)';
+      return 'Modo Automático Total (Sem Clique na TV)';
     case 'GUIDED_USER_UNINSTALL':
       return 'Remoção Guiada na TV';
     case 'CACHE_AND_PROCESS_ONLY':
     default:
-      return 'Cache e Processos';
+      return 'Limpeza Rápida de Memória';
   }
 }
 
@@ -105,7 +105,7 @@ export const DeviceCleanHistoryModal: React.FC<DeviceCleanHistoryModalProps> = (
       open={Boolean(device)}
       size="lg"
       title={`Histórico de Limpeza & Proteção — ${device?.alias || device?.model || ''}`}
-      subtitle={`Aparelho: ${device?.id || ''} • Whitelist absoluta preserva App TV, YouTube, Netflix e sistema anti-brick.`}
+      subtitle="Proteção ativa: preserva sempre seu App de TV, YouTube, Netflix e o sistema da TV Box."
       onClose={onClose}
     >
       {device ? (
@@ -196,12 +196,12 @@ export const DeviceCleanHistoryModal: React.FC<DeviceCleanHistoryModalProps> = (
                     <div className="nl-banner nl-banner-danger" role="alert">
                       <ShieldAlert size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
                       <div>
-                        <strong>Droppers de Firmware Detectados em /system ({latest.system_dropper_packages.length}):</strong>
+                        <strong>Aplicativos de Fábrica com Risco Detectados ({latest.system_dropper_packages.length}):</strong>
                         <div className="nl-mono" style={{ marginTop: 4 }}>
                           {latest.system_dropper_packages.join(', ')}
                         </div>
                         <div className="nl-helper" style={{ color: '#fecaca', marginTop: 4 }}>
-                          Sem root automático (política anti-brick): apps gravados na partição /system exigem neutralização via Installer/Device Owner ou recuperação oficial da ROM.
+                          Por segurança da TV Box, aplicativos gravados de fábrica no sistema exigem atualização pelo computador ou assistência técnica.
                         </div>
                       </div>
                     </div>
@@ -233,7 +233,7 @@ export const DeviceCleanHistoryModal: React.FC<DeviceCleanHistoryModalProps> = (
                             </StatusBadge>
                           ))
                         ) : (
-                          <span className="nl-helper">TV, YouTube, Netflix e sistema protegidos pela whitelist.</span>
+                          <span className="nl-helper">App de TV, YouTube, Netflix e sistema protegidos automaticamente.</span>
                         )}
                       </div>
                     </div>
@@ -261,7 +261,7 @@ export const DeviceCleanHistoryModal: React.FC<DeviceCleanHistoryModalProps> = (
               {data.history.length === 0 ? (
                 <EmptyState
                   title="Nenhuma limpeza registrada neste aparelho"
-                  description="Clique em 'Limpar TV Agora' para enviar o comando remoto RUN_DEVICE_CLEAN (assinado com HMAC) ou aguarde o cliente usar o cartão 'Limpar TV' na tela inicial."
+                  description="Clique em 'Limpar TV Agora' para enviar uma limpeza à distância ou aguarde o cliente usar o botão 'Limpar TV' na tela inicial."
                 />
               ) : (
                 <section aria-label="Linha do tempo de limpezas">

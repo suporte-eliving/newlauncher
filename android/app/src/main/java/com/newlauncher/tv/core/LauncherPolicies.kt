@@ -60,6 +60,11 @@ object AutoOpenTvPolicy {
 
     fun clampDelaySec(rawDelaySec: Int): Int = rawDelaySec.coerceIn(MIN_DELAY_SEC, MAX_DELAY_SEC)
 
+    fun formatCountdownBanner(secondsRemaining: Int): String {
+        val sec = secondsRemaining.coerceAtLeast(1)
+        return "Abrindo sua TV em ${sec}s... (aperte Voltar ou Menu para ficar)"
+    }
+
     fun shouldStartAutoOpenCountdown(
         isEnrolled: Boolean,
         isLocked: Boolean,
@@ -328,31 +333,238 @@ object DateFormatterPtBr {
     }
 }
 
+data class SupportDisplayState(
+    val hasRealWhatsapp: Boolean,
+    val headlineContact: String,
+    val qrPayload: String,
+    val extraGuidance: String
+)
+
+object SupportContactResolver {
+    const val NOT_CONFIGURED_TITLE = "WhatsApp ainda não cadastrado"
+    const val NOT_CONFIGURED_BODY =
+        "Seu revendedor ainda não cadastrou um número de WhatsApp neste aparelho."
+
+    fun resolve(supportContact: String?): SupportDisplayState {
+        val qrUrl = PhoneAndQrHelper.resolveWhatsappQrUrl(supportContact)
+        val formatted = PhoneAndQrHelper.formatBrazilianPhone(supportContact)
+        if (qrUrl.isNotBlank()) {
+            return SupportDisplayState(
+                hasRealWhatsapp = true,
+                headlineContact = formatted.ifBlank { "Atendimento pelo WhatsApp" },
+                qrPayload = qrUrl,
+                extraGuidance = "Aponte a câmera do celular para falar no WhatsApp."
+            )
+        }
+        if (formatted.isNotBlank()) {
+            return SupportDisplayState(
+                hasRealWhatsapp = false,
+                headlineContact = formatted,
+                qrPayload = "",
+                extraGuidance = ""
+            )
+        }
+        return SupportDisplayState(
+            hasRealWhatsapp = false,
+            headlineContact = NOT_CONFIGURED_TITLE,
+            qrPayload = "",
+            extraGuidance = NOT_CONFIGURED_BODY
+        )
+    }
+}
+
 object PhoneAndQrHelper {
+    private val PLACEHOLDER_LOCAL_PHONES = setOf(
+        "11999990000",
+        "11900000000",
+        "11000000000",
+        "0000000000",
+        "00000000000",
+        "11999999999",
+        "99999999999",
+        "1234567890",
+        "12345678901"
+    )
+
+    private val PLACEHOLDER_TEXT_TOKENS = listOf(
+        "5511999990000",
+        "11999990000",
+        "99999-0000",
+        "999990000",
+        "00000-0000",
+        "placeholder",
+        "seu-numero",
+        "seunumero",
+        "seu_numero",
+        "example.com",
+        "exemplo.com",
+        "newlauncher.local"
+    )
+
     fun extractDigits(raw: String?): String = raw.orEmpty().filter { it.isDigit() }
+
+    fun isPlaceholderWhatsapp(raw: String?): Boolean {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        val lower = trimmed.lowercase(Locale.US)
+        if (PLACEHOLDER_TEXT_TOKENS.any { lower.contains(it) }) return true
+
+        val digits = extractDigits(trimmed)
+        if (digits.isNotEmpty()) {
+            val local = if (digits.startsWith("55") && digits.length in 12..13) digits.substring(2) else digits
+            if (local in PLACEHOLDER_LOCAL_PHONES) return true
+            if (local.length in 10..11) {
+                val ddd = local.substring(0, 2)
+                val subscriber = local.substring(2)
+                if (ddd == "00") return true
+                if (subscriber.isNotEmpty() && subscriber.all { it == subscriber[0] }) return true
+                if (subscriber == "999990000" || subscriber == "99990000") return true
+            }
+        }
+        return false
+    }
+
+    fun containsPlaceholderPhoneOrKey(raw: String?): Boolean {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        val lower = trimmed.lowercase(Locale.US)
+        if (PLACEHOLDER_TEXT_TOKENS.any { lower.contains(it) }) return true
+        val digits = extractDigits(trimmed)
+        if (digits.contains("5511999990000") || digits.contains("11999990000")) return true
+        return false
+    }
 
     fun formatBrazilianPhone(raw: String?): String {
         val t = raw?.trim().orEmpty()
-        if (t.isEmpty()) return ""
+        if (t.isEmpty() || t.equals("null", ignoreCase = true) || t == "-" || t.equals("n/a", ignoreCase = true)) {
+            return ""
+        }
+        if (isPlaceholderWhatsapp(t)) return ""
         val digits = extractDigits(t)
         val local = if (digits.startsWith("55") && digits.length in 12..13) digits.substring(2) else digits
-        return when (local.length) {
-            11 -> "(${local.substring(0, 2)}) ${local.substring(2, 7)}-${local.substring(7)}"
-            10 -> "(${local.substring(0, 2)}) ${local.substring(2, 6)}-${local.substring(6)}"
+        return when {
+            local.length == 11 -> "(${local.substring(0, 2)}) ${local.substring(2, 7)}-${local.substring(7)}"
+            local.length == 10 -> "(${local.substring(0, 2)}) ${local.substring(2, 6)}-${local.substring(6)}"
+            t.startsWith("https://", ignoreCase = true) || t.startsWith("http://", ignoreCase = true) -> ""
             else -> t
         }
     }
 
-    fun resolveQrPayload(supportContact: String?, fallback: String = "NewLauncher TV"): String {
-        val trimmed = supportContact?.trim().orEmpty()
-        if (trimmed.startsWith("https://", ignoreCase = true)) return trimmed
+    fun resolveWhatsappQrUrl(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.equals("null", ignoreCase = true)) return ""
+        if (isPlaceholderWhatsapp(trimmed)) return ""
+        if (trimmed.contains("@")) return ""
+        if (trimmed.startsWith("https://wa.me/", ignoreCase = true) ||
+            trimmed.startsWith("https://api.whatsapp.com/", ignoreCase = true)
+        ) {
+            val digits = extractDigits(trimmed)
+            return if (digits.length >= 10 && !isPlaceholderWhatsapp(digits)) trimmed else ""
+        }
+        if (trimmed.startsWith("https://", ignoreCase = true)) {
+            return if (trimmed.length > 12) trimmed else ""
+        }
         val digits = extractDigits(trimmed)
         return when {
             digits.length in 10..11 -> "https://wa.me/55$digits"
             digits.startsWith("55") && digits.length in 12..13 -> "https://wa.me/$digits"
-            trimmed.isNotEmpty() -> trimmed.take(90)
-            else -> fallback
+            else -> ""
         }
+    }
+
+    fun hasRealWhatsapp(raw: String?): Boolean = resolveWhatsappQrUrl(raw).isNotBlank()
+
+    /**
+     * Resolve payload de QR Code de atendimento SEM jamais inventar QR falso com texto genérico
+     * ou telefone placeholder (`+5511999990000`).
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun resolveQrPayload(supportContact: String?, fallback: String = ""): String {
+        return resolveWhatsappQrUrl(supportContact)
+    }
+
+    fun isPlaceholderPixKey(rawKey: String?): Boolean {
+        val k = rawKey?.trim().orEmpty()
+        if (k.isEmpty() || k.equals("null", ignoreCase = true)) return true
+        if (isPlaceholderWhatsapp(k)) return true
+        val lower = k.lowercase(Locale.US)
+        if (lower.contains("newlauncher") ||
+            lower.contains("placeholder") ||
+            lower.contains("exemplo") ||
+            lower.contains("example.com") ||
+            lower.contains("sua-chave") ||
+            lower.contains("suachave") ||
+            lower.contains("chave-pix") ||
+            lower.contains("chave_pix")
+        ) {
+            return true
+        }
+        val stripped = k.replace(Regex("[.\\-/+()\\s]"), "")
+        val digits = extractDigits(k)
+        if (stripped.isNotEmpty() && digits.length == stripped.length) {
+            if (digits.length < 10) return true
+            if (digits.all { it == digits[0] }) return true
+            if (digits == "12345678900" || digits == "12345678909" || digits == "12345678901") return true
+        }
+        return false
+    }
+
+    fun sanitizePixKey(rawKey: String?): String {
+        return if (isPlaceholderPixKey(rawKey)) "" else rawKey!!.trim()
+    }
+
+    private fun parseEmvTlv(payload: String): Map<String, String> {
+        val result = LinkedHashMap<String, String>()
+        var idx = 0
+        while (idx + 4 <= payload.length) {
+            val tag = payload.substring(idx, idx + 2)
+            val len = payload.substring(idx + 2, idx + 4).toIntOrNull() ?: break
+            val valueStart = idx + 4
+            val valueEnd = valueStart + len
+            if (len < 0 || valueEnd > payload.length) break
+            result[tag] = payload.substring(valueStart, valueEnd)
+            idx = valueEnd
+        }
+        return result
+    }
+
+    /**
+     * Valida se o código PIX (EMVCo) é real e possui chave PIX real (nunca placeholder `+5511999990000`
+     * nem `NEWLAUNCHER` como placeholder sem chave real).
+     */
+    fun isValidRealPixBrcode(brcode: String?, declaredPixKey: String = ""): Boolean {
+        val raw = brcode?.trim().orEmpty()
+        if (raw.length < 40 || !raw.startsWith("000201")) return false
+        if (!raw.contains("BR.GOV.BCB.PIX", ignoreCase = true)) return false
+        if (!raw.contains("6304")) return false
+        if (containsPlaceholderPhoneOrKey(raw)) return false
+        if (declaredPixKey.isNotBlank() && isPlaceholderPixKey(declaredPixKey)) return false
+
+        val fields = parseEmvTlv(raw)
+        val mai = fields["26"].orEmpty()
+        if (mai.isEmpty()) return false
+        val maiFields = parseEmvTlv(mai)
+        val gui = maiFields["00"].orEmpty()
+        if (!gui.equals("BR.GOV.BCB.PIX", ignoreCase = true)) return false
+
+        val embeddedKey = maiFields["01"].orEmpty().trim()
+        if (embeddedKey.isEmpty() || isPlaceholderPixKey(embeddedKey)) return false
+
+        if (raw.contains("NEWLAUNCHER", ignoreCase = true)) {
+            // Rejeita BRCode contendo NEWLAUNCHER como placeholder sem chave real declarada
+            if (declaredPixKey.isBlank() || isPlaceholderPixKey(declaredPixKey)) return false
+        }
+        return true
+    }
+
+    fun sanitizePixBrcode(
+        primaryBrcode: String?,
+        fallbackBrcode: String = "",
+        declaredPixKey: String = ""
+    ): String {
+        if (isValidRealPixBrcode(primaryBrcode, declaredPixKey)) return primaryBrcode!!.trim()
+        if (isValidRealPixBrcode(fallbackBrcode, declaredPixKey)) return fallbackBrcode.trim()
+        return ""
     }
 }
 

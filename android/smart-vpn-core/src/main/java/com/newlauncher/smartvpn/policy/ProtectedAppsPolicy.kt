@@ -1,5 +1,7 @@
 package com.newlauncher.smartvpn.policy
 
+import java.util.Collections
+
 /**
  * Política Imutável Anti-VPN-Global do NewLauncher v2.0 (Seção 5 / contracts/security-policy.json).
  *
@@ -24,69 +26,73 @@ object ProtectedAppsPolicy {
      * Espelha integralmente `never_route_through_vpn_packages` + `firmware_protected_anti_brick_packages`
      * de `contracts/security-policy.json`.
      */
-    val NEVER_ROUTE_THROUGH_VPN_PACKAGES: Set<String> = linkedSetOf(
-        // Streaming comercial de terceiros
-        "com.netflix.mediaclient",
-        "com.netflix.ninja",
-        "com.amazon.avod.thirdpartyclient",
-        "com.amazon.amazonvideo.livingroom",
-        "com.google.android.youtube",
-        "com.google.android.youtube.tv",
-        "com.google.android.youtube.tvkids",
-        "com.google.android.apps.youtube.kids",
-        "com.liskovsoft.smarttubetv",
-        "com.liskovsoft.smarttubetv.beta",
-        "com.disney.disneyplus",
-        "com.wbd.stream",
-        "com.hbo.hbonow",
-        "com.globo.globotv",
-        "com.spotify.tv.android",
-        "com.spotify.music",
-        // Navegadores
-        "com.android.chrome",
-        "org.mozilla.firefox",
-        "com.opera.browser",
-        "acr.browser.barebones",
-        // Loja e Google Play Services / Framework
-        "com.android.vending",
-        "com.google.android.gms",
-        "com.google.android.gsf",
-        "com.google.android.gsf.login",
-        // Sistema Android e componentes críticos anti-brick
-        "android",
-        "com.android.systemui",
-        "com.android.settings",
-        "com.android.tv.settings",
-        "com.android.vpndialogs",
-        "com.android.packageinstaller",
-        "com.google.android.packageinstaller",
-        "com.android.providers.downloads",
-        "com.android.providers.settings",
-        "com.android.providers.media",
-        "com.android.webview",
-        "com.google.android.webview",
-        "com.android.inputmethod.latin",
-        "com.droidlogic.mboxlauncher",
-        // Próprio NewLauncher / TVGuard, updates, banners e API
-        "com.newlauncher.tv",
-        "com.newlauncher.tv.debug",
-        "com.newlauncher.updater",
-        "com.newlauncher.banners",
-        "com.tvguard.launcher",
-        "com.tvguard.launcher.debug",
-        "com.tvguard.vpn"
+    val NEVER_ROUTE_THROUGH_VPN_PACKAGES: Set<String> = Collections.unmodifiableSet(
+        linkedSetOf(
+            // Streaming comercial de terceiros
+            "com.netflix.mediaclient",
+            "com.netflix.ninja",
+            "com.amazon.avod.thirdpartyclient",
+            "com.amazon.amazonvideo.livingroom",
+            "com.google.android.youtube",
+            "com.google.android.youtube.tv",
+            "com.google.android.youtube.tvkids",
+            "com.google.android.apps.youtube.kids",
+            "com.liskovsoft.smarttubetv",
+            "com.liskovsoft.smarttubetv.beta",
+            "com.disney.disneyplus",
+            "com.wbd.stream",
+            "com.hbo.hbonow",
+            "com.globo.globotv",
+            "com.spotify.tv.android",
+            "com.spotify.music",
+            // Navegadores
+            "com.android.chrome",
+            "org.mozilla.firefox",
+            "com.opera.browser",
+            "acr.browser.barebones",
+            // Loja e Google Play Services / Framework
+            "com.android.vending",
+            "com.google.android.gms",
+            "com.google.android.gsf",
+            "com.google.android.gsf.login",
+            // Sistema Android e componentes críticos anti-brick
+            "android",
+            "com.android.systemui",
+            "com.android.settings",
+            "com.android.tv.settings",
+            "com.android.vpndialogs",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.android.providers.downloads",
+            "com.android.providers.settings",
+            "com.android.providers.media",
+            "com.android.webview",
+            "com.google.android.webview",
+            "com.android.inputmethod.latin",
+            "com.droidlogic.mboxlauncher",
+            // Próprio NewLauncher / TVGuard, updates, banners e API
+            "com.newlauncher.tv",
+            "com.newlauncher.tv.debug",
+            "com.newlauncher.updater",
+            "com.newlauncher.banners",
+            "com.tvguard.launcher",
+            "com.tvguard.launcher.debug",
+            "com.tvguard.vpn"
+        )
     )
 
     /**
      * Prefixos imutáveis de pacotes proibidos na VPN.
      * Espelha `never_route_prefixes` de `contracts/security-policy.json` + namespace interno NewLauncher.
      */
-    val NEVER_ROUTE_PREFIXES: Set<String> = linkedSetOf(
-        "com.android.",
-        "com.google.android.",
-        "android.",
-        "com.newlauncher.",
-        "com.tvguard."
+    val NEVER_ROUTE_PREFIXES: Set<String> = Collections.unmodifiableSet(
+        linkedSetOf(
+            "com.android.",
+            "com.google.android.",
+            "android.",
+            "com.newlauncher.",
+            "com.tvguard."
+        )
     )
 
     /**

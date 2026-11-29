@@ -16,9 +16,132 @@ import {
 import { ApiClientError, apiClient } from '../api/client';
 import { QrCodeSvg } from '../components/QrCodeSvg';
 import { TvLauncherPreview16x9 } from '../components/TvLauncherPreview16x9';
-import type { PublicCustomerInstallInfo, PublicResellerPortal } from '../types/api';
+import type {
+  CarouselSlide,
+  PublicCustomerInstallInfo,
+  PublicResellerPortal,
+} from '../types/api';
 import { CustomerInstallPage } from './CustomerInstallPage';
 import { NotFoundPage } from './landing/NotFoundPage';
+
+const PLACEHOLDER_PHONE_DIGITS = new Set([
+  '5511999990000',
+  '11999990000',
+  '999990000',
+]);
+
+function isPlaceholderWhatsapp(raw?: string | null): boolean {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return true;
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length < 10) return true;
+  if (PLACEHOLDER_PHONE_DIGITS.has(digits)) return true;
+  if (/^(\d)\1+$/.test(digits)) return true;
+  return false;
+}
+
+function resolveRealWhatsappUrl(
+  whatsappUrl?: string | null,
+  supportWhatsapp?: string | null,
+): string | null {
+  const rawUrl = (whatsappUrl || '').trim();
+  if (!rawUrl) return null;
+  if (supportWhatsapp && isPlaceholderWhatsapp(supportWhatsapp)) return null;
+  const baseUrl = rawUrl.split('?')[0] || rawUrl;
+  const phoneParamMatch = rawUrl.match(/[?&]phone=([^&]+)/i);
+  const candidate = phoneParamMatch ? decodeURIComponent(phoneParamMatch[1]) : baseUrl;
+  if (isPlaceholderWhatsapp(candidate)) return null;
+  return rawUrl;
+}
+
+function isRealPortalPix(pix?: PublicResellerPortal['pix']): boolean {
+  if (!pix || !pix.enabled) return false;
+  const payload = (pix.brcode_payload || '').trim();
+  if (!payload) return false;
+  const merchantUpper = (pix.merchant_name || '').trim().toUpperCase();
+  if (merchantUpper === 'NEWLAUNCHER' || merchantUpper === 'NEWLAUNCHER MASTER') {
+    return false;
+  }
+  const payloadUpper = payload.toUpperCase();
+  if (
+    payload.includes('5511999990000') ||
+    payloadUpper.includes('5911NEWLAUNCHER') ||
+    payloadUpper.includes('NEWLAUNCHER MASTER')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function buildSanitizedPortalSlides(
+  portal: PublicResellerPortal,
+  realSupportWhatsapp: string | null,
+  realWhatsappUrl: string | null,
+  hasRealPix: boolean,
+  realPixBrcode: string | null,
+): CarouselSlide[] {
+  const rawSlides = Array.isArray(portal.carousel_slides) ? portal.carousel_slides : [];
+  const filtered = rawSlides.filter((slide) => {
+    if (slide.enabled === false) return false;
+    const content = `${slide.qr_content || ''} ${slide.subtitle || ''} ${slide.title || ''}`;
+    if (content.includes('5511999990000') || content.includes('99999-0000') || content.includes('999990000')) {
+      return false;
+    }
+    if (slide.type === 'WHATSAPP' && !realWhatsappUrl && !realSupportWhatsapp) {
+      return false;
+    }
+    if (slide.type === 'PIX') {
+      if (!hasRealPix) return false;
+      const upper = content.toUpperCase();
+      if (upper.includes('5911NEWLAUNCHER') || upper.includes('NEWLAUNCHER MASTER')) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  if (filtered.length > 0) {
+    return filtered;
+  }
+
+  const cleanSlides: CarouselSlide[] = [];
+  if (realWhatsappUrl && realSupportWhatsapp) {
+    cleanSlides.push({
+      id: 'portal-slide-whatsapp',
+      type: 'WHATSAPP',
+      badge: 'ATENDIMENTO',
+      title: 'Suporte pelo WhatsApp',
+      subtitle: realSupportWhatsapp,
+      qr_content: realWhatsappUrl,
+      duration_sec: 8,
+      enabled: true,
+    });
+  }
+  if (hasRealPix && realPixBrcode && portal.show_pix_on_tv !== false) {
+    cleanSlides.push({
+      id: 'portal-slide-pix',
+      type: 'PIX',
+      badge: 'PAGAMENTO PIX',
+      title: 'Renove sua TV pelo PIX',
+      subtitle: 'Aponte a câmera do app do banco',
+      qr_content: realPixBrcode,
+      duration_sec: 8,
+      enabled: true,
+    });
+  }
+  cleanSlides.push({
+    id: 'portal-slide-banner',
+    type: 'BANNER',
+    badge: 'PORTAL OFICIAL',
+    title: portal.banner_title?.trim() || portal.display_brand,
+    subtitle:
+      portal.banner_subtitle?.trim() || 'Qualidade e estabilidade na sua Smart TV',
+    image_url: portal.banner_image_url || null,
+    duration_sec: 8,
+    enabled: true,
+  });
+  return cleanSlides;
+}
 
 const RESERVED_CLIENT_SLUGS = new Set([
   'login',
@@ -125,7 +248,8 @@ export const ResellerPublicPage: React.FC = () => {
   }, [portal]);
 
   const handleCopyPix = async () => {
-    const payload = portal?.pix?.brcode_payload;
+    if (!isRealPortalPix(portal?.pix)) return;
+    const payload = portal?.pix?.brcode_payload?.trim();
     if (!payload) return;
     try {
       await navigator.clipboard.writeText(payload);
@@ -181,6 +305,19 @@ export const ResellerPublicPage: React.FC = () => {
 
   const primary = portal.theme?.primaryColor || '#0C5CAB';
   const accent = portal.theme?.accentColor || '#10b981';
+  const realSupportWhatsapp = isPlaceholderWhatsapp(portal.support_whatsapp)
+    ? null
+    : portal.support_whatsapp?.trim() || null;
+  const realWhatsappUrl = resolveRealWhatsappUrl(portal.whatsapp_url, portal.support_whatsapp);
+  const hasRealPix = isRealPortalPix(portal.pix);
+  const realPixBrcode = hasRealPix ? portal.pix?.brcode_payload?.trim() || null : null;
+  const sanitizedSlides = buildSanitizedPortalSlides(
+    portal,
+    realSupportWhatsapp,
+    realWhatsappUrl,
+    hasRealPix,
+    realPixBrcode,
+  );
 
   return (
     <div
@@ -189,14 +326,14 @@ export const ResellerPublicPage: React.FC = () => {
         minHeight: '100vh',
         background: `radial-gradient(circle at 18% 0%, ${primary}2b 0%, rgba(9,9,11,0.96) 46%, #050507 100%)`,
         color: '#f4f4f5',
-        overflowX: 'hidden',
+        overflowX: 'clip',
       }}
     >
       {/* Top Header White-Label */}
       <header
         style={{
           borderBottom: '1px solid rgba(255,255,255,0.1)',
-          background: 'rgba(9,9,11,0.78)',
+          background: 'rgba(9,9,11,0.82)',
           backdropFilter: 'blur(12px)',
           position: 'sticky',
           top: 0,
@@ -221,8 +358,8 @@ export const ResellerPublicPage: React.FC = () => {
                 src={portal.logo_url}
                 alt={`Logo ${portal.display_brand}`}
                 style={{
-                  width: 36,
-                  height: 36,
+                  width: 38,
+                  height: 38,
                   borderRadius: 10,
                   objectFit: 'contain',
                   background: 'rgba(255,255,255,0.06)',
@@ -233,8 +370,8 @@ export const ResellerPublicPage: React.FC = () => {
             ) : (
               <div
                 style={{
-                  width: 36,
-                  height: 36,
+                  width: 38,
+                  height: 38,
                   borderRadius: 10,
                   background: `linear-gradient(135deg, ${primary}, ${accent})`,
                   display: 'grid',
@@ -257,21 +394,22 @@ export const ResellerPublicPage: React.FC = () => {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            {portal.whatsapp_url ? (
+            {realWhatsappUrl ? (
               <a
-                href={portal.whatsapp_url}
+                href={realWhatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="nl-btn nl-btn-success nl-btn-sm"
-                style={{ textDecoration: 'none' }}
+                data-testid="reseller-header-whatsapp-btn"
+                className="nl-btn nl-btn-success"
+                style={{ textDecoration: 'none', minHeight: 44 }}
               >
                 <MessageCircle size={15} aria-hidden="true" /> Atendimento WhatsApp
               </a>
             ) : null}
             <Link
               to={`/login?slug=${encodeURIComponent(portal.slug)}`}
-              className="nl-btn nl-btn-secondary nl-btn-sm"
-              style={{ textDecoration: 'none' }}
+              className="nl-btn nl-btn-secondary"
+              style={{ textDecoration: 'none', minHeight: 44 }}
             >
               <LogIn size={15} aria-hidden="true" /> Área do Revendedor
             </Link>
@@ -284,7 +422,7 @@ export const ResellerPublicPage: React.FC = () => {
         <section
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(290px, 100%), 1fr))',
             gap: 28,
             alignItems: 'center',
             marginBottom: 36,
@@ -322,7 +460,7 @@ export const ResellerPublicPage: React.FC = () => {
 
             <p style={{ margin: '0 0 22px', color: '#a1a1aa', fontSize: 15, lineHeight: 1.6 }}>
               {portal.banner_subtitle ||
-                'Baixe o aplicativo oficial para sua TV Box Android, ative com seu código de 8 dígitos e aproveite Smart VPN seletiva sem travamentos.'}
+                'Baixe o aplicativo oficial para sua TV Box Android, ative com seu código e aproveite Smart VPN seletiva sem travamentos.'}
             </p>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
@@ -333,18 +471,20 @@ export const ResellerPublicPage: React.FC = () => {
                   background: primary,
                   borderColor: primary,
                   textDecoration: 'none',
+                  minHeight: 46,
                 }}
               >
                 <Download size={16} aria-hidden="true" /> Baixar App da TV (.APK)
               </a>
 
-              {portal.whatsapp_url ? (
+              {realWhatsappUrl ? (
                 <a
-                  href={portal.whatsapp_url}
+                  href={realWhatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  data-testid="reseller-hero-whatsapp-btn"
                   className="nl-btn nl-btn-secondary"
-                  style={{ textDecoration: 'none' }}
+                  style={{ textDecoration: 'none', minHeight: 46 }}
                 >
                   <MessageCircle size={16} aria-hidden="true" /> Falar no WhatsApp{' '}
                   <ExternalLink size={13} aria-hidden="true" />
@@ -359,6 +499,7 @@ export const ResellerPublicPage: React.FC = () => {
               padding: 12,
               background: 'rgba(24,24,27,0.72)',
               border: '1px solid rgba(255,255,255,0.12)',
+              minWidth: 0,
             }}
           >
             <TvLauncherPreview16x9
@@ -370,26 +511,26 @@ export const ResellerPublicPage: React.FC = () => {
                 logo_url: portal.logo_url,
                 banner_image_url: portal.banner_image_url,
                 background_url: portal.background_url,
-                support_whatsapp: portal.support_whatsapp,
-                carousel_slides: portal.carousel_slides,
+                support_whatsapp: realSupportWhatsapp ?? undefined,
+                carousel_slides: sanitizedSlides,
                 front_shortcuts: portal.front_shortcuts,
                 show_due_date_on_tv: portal.show_due_date_on_tv,
-                show_pix_on_tv: portal.show_pix_on_tv,
+                show_pix_on_tv: hasRealPix && portal.show_pix_on_tv !== false,
                 theme: {
                   primaryColor: primary,
                   accentColor: accent,
                   backgroundColor: portal.theme?.backgroundColor || '#09090b',
-                  carousel_slides: portal.carousel_slides,
+                  carousel_slides: sanitizedSlides,
                   front_shortcuts: portal.front_shortcuts,
-                  support_whatsapp: portal.support_whatsapp ?? undefined,
+                  support_whatsapp: realSupportWhatsapp ?? undefined,
                   show_due_date_on_tv: portal.show_due_date_on_tv,
-                  show_pix_on_tv: portal.show_pix_on_tv,
+                  show_pix_on_tv: hasRealPix && portal.show_pix_on_tv !== false,
                 },
               }}
               resolvedLogoUrl={portal.logo_url}
               resolvedBannerUrl={portal.banner_image_url}
               resolvedBackgroundUrl={portal.background_url}
-              samplePixBrcode={portal.pix?.brcode_payload}
+              samplePixBrcode={realPixBrcode}
               deviceStatus="ONLINE"
               vpnStatus="OFF"
               directOk
@@ -398,11 +539,11 @@ export const ResellerPublicPage: React.FC = () => {
           </div>
         </section>
 
-        {/* Guia de Ativação 3 Passos + PIX Rápido (se habilitado pelo revendedor) */}
+        {/* Guia de Ativação 3 Passos + PIX Rápido (somente se PIX real estiver habilitado) */}
         <section
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))',
             gap: 20,
           }}
         >
@@ -436,7 +577,7 @@ export const ResellerPublicPage: React.FC = () => {
                 usando o botão acima ou pelo app Downloader.
               </li>
               <li>
-                <strong>Digite o código de ativação</strong> que você recebeu no WhatsApp de{' '}
+                <strong>Digite o código de ativação</strong> que você recebeu da equipe{' '}
                 {portal.display_brand}.
               </li>
               <li>
@@ -465,7 +606,7 @@ export const ResellerPublicPage: React.FC = () => {
             </div>
           </div>
 
-          {portal.pix?.enabled && portal.pix.brcode_payload ? (
+          {hasRealPix && realPixBrcode && portal.pix ? (
             <div
               data-testid="reseller-public-pix-card"
               style={{
@@ -508,7 +649,7 @@ export const ResellerPublicPage: React.FC = () => {
                     display: 'inline-flex',
                   }}
                 >
-                  <QrCodeSvg value={portal.pix.brcode_payload} size={136} />
+                  <QrCodeSvg value={realPixBrcode} size={136} />
                 </div>
 
                 <div style={{ flex: 1, minWidth: 180, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -518,6 +659,7 @@ export const ResellerPublicPage: React.FC = () => {
                   <button
                     type="button"
                     className="nl-btn nl-btn-success"
+                    style={{ minHeight: 46 }}
                     onClick={() => void handleCopyPix()}
                   >
                     {copiedPix ? (

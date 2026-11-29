@@ -39,7 +39,7 @@ export const ProfitCalculatorPricing: React.FC = () => {
         <div className="nl-site-section-head">
           <span className="nl-site-kicker">
             <CurrencyCircleDollar size={14} weight="bold" aria-hidden="true" />
-            Proposta Comercial Oficial v4.0
+            Proposta Comercial Oficial v4.3
           </span>
           <h2 id="preco-titulo" className="nl-site-h2">
             Entrada fixa de R$ 100 para até 100 clientes com 1ª montagem completa grátis
@@ -50,7 +50,7 @@ export const ProfitCalculatorPricing: React.FC = () => {
         </div>
 
         <div className="nl-site-pricing-layout">
-          {/* Calculadora Interativa de Lucro v4.0 */}
+          {/* Calculadora Interativa de Lucro v4.3 */}
           <div className="nl-site-surface" data-testid="landing-profit-calculator">
             <div style={{ display: 'flex', flexDirection: 'column', gap: 20, height: '100%', justifyContent: 'space-between' }}>
               <div>
@@ -202,7 +202,7 @@ export const ProfitCalculatorPricing: React.FC = () => {
             </div>
           </div>
 
-          {/* 2 Planos Principais v4.0 */}
+          {/* 2 Planos Principais v4.3 */}
           <div className="nl-site-plans-pair">
             <article className="nl-site-plan-card" data-testid="plan-card-trial">
               <div>
@@ -289,7 +289,7 @@ export const ProfitCalculatorPricing: React.FC = () => {
           </div>
         </div>
 
-        {/* Tabela Transparente v4.0: Trocas Sob Demanda + IA Mensal Opcional + Expansão +100 Clientes */}
+        {/* Tabela Transparente v4.3: Trocas Sob Demanda + IA Mensal Opcional + Expansão +100 Clientes */}
         <div className="nl-site-pricing-addons" data-testid="landing-v4-pricing-addons">
           <article className="nl-site-surface">
             <span className="nl-site-kicker">

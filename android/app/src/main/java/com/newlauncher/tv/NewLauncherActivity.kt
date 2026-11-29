@@ -448,9 +448,10 @@ class NewLauncherActivity : AppCompatActivity() {
             userReturnedFromTvAppThisSession = true
             cancelAutoOpenTvCountdown()
         }
-        // Economia Máxima Smart VPN: ao voltar do app de TV pelo botão VOLTAR, encerra túnel seletivo imediatamente!
+        // Economia Máxima Smart VPN: ao voltar para a tela inicial (Voltar, Home ou recriação em 1GB RAM), encerra túnel imediatamente!
         runtime.ioExecutor.execute {
-            if (returningFromExternalTvApp) {
+            val snap = runtime.engine.snapshotFlow.value
+            if (returningFromExternalTvApp || snap.vpnActive || snap.activeTvPackage != null) {
                 runtime.engine.onTvAppClosed(null)
             }
             runtime.engine.onSafeTransitionPointReached()
@@ -598,7 +599,8 @@ class NewLauncherActivity : AppCompatActivity() {
                     }
                 }
                 KeyEvent.KEYCODE_BACK,
-                KeyEvent.KEYCODE_ESCAPE -> {
+                KeyEvent.KEYCODE_ESCAPE,
+                KeyEvent.KEYCODE_MENU -> {
                     if (isAutoOpenCountdownActive) {
                         cancelAutoOpenTvCountdown(markCancelledByUser = true)
                         return true
@@ -620,6 +622,10 @@ class NewLauncherActivity : AppCompatActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_MENU && isAutoOpenCountdownActive) {
+            cancelAutoOpenTvCountdown(markCancelledByUser = true)
+            return true
+        }
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (isAutoOpenCountdownActive) {
                 cancelAutoOpenTvCountdown(markCancelledByUser = true)
@@ -1008,24 +1014,44 @@ class NewLauncherActivity : AppCompatActivity() {
             val rawFooterText = when (slide.type) {
                 CarouselSlideType.PIX -> {
                     val amount = CommercialV3Parser.formatCurrencyBrl(currentCommercialV3.pixPayment.amountBrl)
+                    val safePixKey = PhoneAndQrHelper.sanitizePixKey(currentCommercialV3.pixPayment.pixKey)
                     when {
-                        amount.isNotBlank() && currentCommercialV3.pixPayment.pixKey.isNotBlank() ->
-                            "$amount · PIX ${currentCommercialV3.pixPayment.pixKey}"
-                        currentCommercialV3.pixPayment.pixKey.isNotBlank() ->
-                            "PIX: ${currentCommercialV3.pixPayment.pixKey}"
+                        amount.isNotBlank() && safePixKey.isNotBlank() ->
+                            "$amount · PIX $safePixKey"
+                        safePixKey.isNotBlank() ->
+                            "PIX: $safePixKey"
                         amount.isNotBlank() -> "Valor: $amount"
                         else -> "Clique OK para ampliar"
                     }
                 }
                 CarouselSlideType.WHATSAPP -> {
                     val phoneFormatted = PhoneAndQrHelper.formatBrazilianPhone(currentProfile.supportContact)
-                    phoneFormatted.ifBlank { "Suporte autorizado" }
+                    phoneFormatted.ifBlank { "" }
                 }
                 CarouselSlideType.BANNER -> {
                     if (effectiveCarouselSlides.size >= 2) LauncherCopyDeduplicator.SIDE_FOOTER_NEXT_SLIDE else ""
                 }
             }
-            val qrPayload = slide.qrContent.trim()
+            val qrPayload = when (slide.type) {
+                CarouselSlideType.PIX -> PhoneAndQrHelper.sanitizePixBrcode(
+                    primaryBrcode = slide.qrContent,
+                    fallbackBrcode = if (currentCommercialV3.pixPayment.enabled) currentCommercialV3.pixPayment.brcodePayload else "",
+                    declaredPixKey = currentCommercialV3.pixPayment.pixKey
+                )
+                CarouselSlideType.WHATSAPP -> CommercialV3Parser.sanitizeWhatsappQr(
+                    slide.qrContent,
+                    currentProfile.supportContact,
+                    ""
+                )
+                CarouselSlideType.BANNER -> {
+                    val rawQr = slide.qrContent.trim()
+                    when {
+                        rawQr.isEmpty() -> ""
+                        PhoneAndQrHelper.isValidRealPixBrcode(rawQr, currentCommercialV3.pixPayment.pixKey) -> rawQr
+                        else -> PhoneAndQrHelper.resolveWhatsappQrUrl(rawQr)
+                    }
+                }
+            }
             val footerText = LauncherCopyDeduplicator.resolveSideFooterText(
                 slideSubtitle = slide.subtitle,
                 rawFooter = rawFooterText,
@@ -1198,21 +1224,31 @@ class NewLauncherActivity : AppCompatActivity() {
             binding.tvLockTitle.text = getString(R.string.lock_title_default)
             binding.tvLockMessage.text = lock.message.ifBlank { getString(R.string.lock_message_default) }
 
-            val rawWa = lock.supportWhatsapp.ifBlank { currentProfile.supportContact }
+            val rawWa = lock.supportWhatsapp.takeUnless {
+                it.isBlank() || PhoneAndQrHelper.isPlaceholderWhatsapp(it)
+            } ?: currentProfile.supportContact
             val formattedWa = PhoneAndQrHelper.formatBrazilianPhone(rawWa)
-            if (formattedWa.isNotBlank()) {
+            val realWaQr = CommercialV3Parser.sanitizeWhatsappQr("", rawWa, "")
+            if (formattedWa.isNotBlank() && realWaQr.isNotBlank()) {
                 binding.tvLockWhatsapp.text = "WhatsApp: $formattedWa"
+                binding.tvLockWhatsapp.visibility = View.VISIBLE
+            } else if (formattedWa.isNotBlank()) {
+                binding.tvLockWhatsapp.text = "Atendimento: $formattedWa"
                 binding.tvLockWhatsapp.visibility = View.VISIBLE
             } else {
                 binding.tvLockWhatsapp.visibility = View.GONE
             }
 
-            val brcode = lock.pixBrcode.ifBlank { currentCommercialV3.pixPayment.brcodePayload }
-            val qrPayload = if (brcode.isNotBlank()) {
-                brcode
-            } else {
-                CommercialV3Parser.sanitizeWhatsappQr("", rawWa, currentProfile.displayBrand)
-            }
+            val safeKeyTxt = PhoneAndQrHelper.sanitizePixKey(lock.pixKey)
+                .ifBlank { PhoneAndQrHelper.sanitizePixKey(currentCommercialV3.pixPayment.pixKey) }
+            val safePixBrcode = PhoneAndQrHelper.sanitizePixBrcode(
+                primaryBrcode = lock.pixBrcode,
+                fallbackBrcode = if (currentCommercialV3.pixPayment.enabled) currentCommercialV3.pixPayment.brcodePayload else "",
+                declaredPixKey = safeKeyTxt
+            )
+            binding.boxLockAutoUnlock.visibility = if (safePixBrcode.isNotBlank()) View.VISIBLE else View.GONE
+
+            val qrPayload = safePixBrcode.ifBlank { realWaQr }
 
             if (qrPayload.isNotBlank()) {
                 binding.boxLockQrSection.visibility = View.VISIBLE
@@ -1220,15 +1256,14 @@ class NewLauncherActivity : AppCompatActivity() {
                     lastLockQrPayload = qrPayload
                     binding.ivLockQr.setImageBitmap(QrBitmapRenderer.render(qrPayload, 380))
                 }
-                if (brcode.isNotBlank()) {
+                if (safePixBrcode.isNotBlank()) {
                     val amountTxt = CommercialV3Parser.formatCurrencyBrl(
                         lock.amountBrl.takeIf { it > 0.0 } ?: currentCommercialV3.pixPayment.amountBrl
                     )
-                    val keyTxt = lock.pixKey.ifBlank { currentCommercialV3.pixPayment.pixKey }
                     binding.tvLockQrCaption.text = buildString {
                         append(getString(R.string.lock_qr_pix_caption))
                         if (amountTxt.isNotBlank()) append("\n").append(amountTxt)
-                        if (keyTxt.isNotBlank()) append(" · ").append(keyTxt)
+                        if (safeKeyTxt.isNotBlank()) append(" · ").append(safeKeyTxt)
                     }
                 } else {
                     binding.tvLockQrCaption.text = getString(R.string.lock_qr_whatsapp_caption)
@@ -1265,8 +1300,17 @@ class NewLauncherActivity : AppCompatActivity() {
                 if (!runtime.commercialV3Flow.value.launcherLock.locked) {
                     applyLauncherLockState(runtime.commercialV3Flow.value.launcherLock)
                 } else {
+                    val hasRealWa = PhoneAndQrHelper.hasRealWhatsapp(
+                        runtime.commercialV3Flow.value.launcherLock.supportWhatsapp.takeUnless {
+                            it.isBlank() || PhoneAndQrHelper.isPlaceholderWhatsapp(it)
+                        } ?: currentProfile.supportContact
+                    )
                     binding.tvLockStatus.text = if (ok) {
-                        "Pagamento ainda não confirmado. Aguarde alguns segundos ou fale no WhatsApp."
+                        if (hasRealWa) {
+                            "Pagamento ainda não confirmado. Aguarde alguns segundos ou fale no WhatsApp."
+                        } else {
+                            "Pagamento ainda não confirmado. Aguarde alguns segundos ou fale com seu revendedor."
+                        }
                     } else {
                         "Sem comunicação com o servidor. Verifique seu Wi-Fi no botão ao lado."
                     }
@@ -1804,8 +1848,7 @@ class NewLauncherActivity : AppCompatActivity() {
     }
 
     private fun updateAutoOpenCountdownBanner(secondsRemaining: Int) {
-        val sec = secondsRemaining.coerceAtLeast(1)
-        binding.tvAutoOpenCountdown.text = "Entrando na TV em ${sec}s… (aperte Setas ou Voltar para ficar)"
+        binding.tvAutoOpenCountdown.text = AutoOpenTvPolicy.formatCountdownBanner(secondsRemaining)
         binding.tvAutoOpenCountdown.visibility = View.VISIBLE
     }
 
@@ -1860,9 +1903,15 @@ class NewLauncherActivity : AppCompatActivity() {
             return
         }
 
+        val hasRealWa = PhoneAndQrHelper.hasRealWhatsapp(currentProfile.supportContact)
+        val fallbackMsg = if (hasRealWa) {
+            "Fale com seu revendedor no WhatsApp para liberar o aplicativo da TV."
+        } else {
+            "Fale com seu revendedor para liberar o aplicativo da TV."
+        }
         val fallbackDialog = AlertDialog.Builder(this)
             .setTitle("Aplicativo de TV ainda não configurado")
-            .setMessage("Fale com seu revendedor no WhatsApp para liberar o aplicativo da TV.")
+            .setMessage(fallbackMsg)
             .setPositiveButton("Suporte") { _, _ -> showSupportDialog() }
             .setNeutralButton("Mais Apps") { _, _ -> showMoreAppsDialog() }
             .setNegativeButton("Fechar", null)
@@ -1988,7 +2037,7 @@ class NewLauncherActivity : AppCompatActivity() {
             openManagedDownloadDialog(
                 update = availableUpd,
                 isFirstInstall = false,
-                appDisplayName = availableUpd.packageName,
+                appDisplayName = resolveFriendlyAppDisplayName(availableUpd.packageName),
                 autoStartDownload = true
             )
             return true
@@ -2004,12 +2053,26 @@ class NewLauncherActivity : AppCompatActivity() {
         return false
     }
 
+    private fun resolveFriendlyAppDisplayName(packageName: String): String {
+        val pkg = packageName.trim()
+        if (pkg.equals(this.packageName, ignoreCase = true)) {
+            return currentProfile.displayBrand.ifBlank { getString(R.string.app_name) }
+        }
+        installedApps.firstOrNull { it.packageName.equals(pkg, ignoreCase = true) }?.label
+            ?.takeIf { it.isNotBlank() }?.let { return it }
+        currentCommercialV3.primaryTvAppDownload
+            ?.takeIf { it.packageName.equals(pkg, ignoreCase = true) }
+            ?.displayName()
+            ?.takeIf { it.isNotBlank() }?.let { return it }
+        return "Aplicativo de TV"
+    }
+
     private fun showUpdateDialog() {
         val upd = currentUpdate ?: return
         openManagedDownloadDialog(
             update = upd,
             isFirstInstall = false,
-            appDisplayName = upd.packageName,
+            appDisplayName = resolveFriendlyAppDisplayName(upd.packageName),
             autoStartDownload = false
         )
     }
@@ -2096,10 +2159,10 @@ class NewLauncherActivity : AppCompatActivity() {
         val dialog = AlertDialog.Builder(this)
             .setTitle("Alerta de Segurança — App Suspeito")
             .setMessage(
-                "O Escudo em Tempo Real detectou um novo aplicativo suspeito instalado nesta TV Box:\n\n" +
-                    "${threat.label} (${threat.packageName})\n" +
+                "A proteção da TV detectou um novo aplicativo suspeito instalado neste aparelho:\n\n" +
+                    "${threat.label}\n" +
                     "Motivo: ${threat.reason}\n\n" +
-                    "O processo já foi encerrado para proteger sua TV Box. Aperte OK em \"Remover agora\" para apagar este app com segurança."
+                    "Ele já foi interrompido para proteger sua TV Box. Aperte OK em \"Remover agora\" para apagar este app com segurança."
             )
             .setPositiveButton("Remover agora") { _, _ ->
                 pendingRealtimeUninstallPackage = threat.packageName
@@ -2197,12 +2260,17 @@ class NewLauncherActivity : AppCompatActivity() {
         if (pkg.isEmpty()) return
         val confirm = AlertDialog.Builder(this)
             .setTitle("Desinstalar $displayName?")
-            .setMessage("O processo do aplicativo será encerrado e a desinstalação será aberta diretamente para remover $displayName ($pkg) com segurança.")
+            .setMessage("Deseja remover $displayName desta TV Box com segurança?")
             .setPositiveButton("Desinstalar agora") { _, _ ->
                 runtime.ioExecutor.execute {
-                    val (ok, msg) = runtime.packageController.uninstallSingleUserApp(pkg)
+                    val (ok, _) = runtime.packageController.uninstallSingleUserApp(pkg)
                     runOnUiThread {
-                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                        val feedback = if (ok) {
+                            "$displayName pronto para remoção."
+                        } else {
+                            "Não foi possível desinstalar $displayName."
+                        }
+                        Toast.makeText(this, feedback, Toast.LENGTH_LONG).show()
                         if (ok) reloadAppsAndFrontRow()
                     }
                 }

@@ -69,12 +69,12 @@ class DirectApkDownloader(
             conn = openDirectFollowingRedirects(
                 initialUrl = update.directDownloadUrl,
                 existingBytes = existingBytes
-            ) ?: return ApkDownloadOutcome(false, message = "URL de redirecionamento do APK inválida ou excedeu limite.")
+            ) ?: return ApkDownloadOutcome(false, message = "Não foi possível baixar o aplicativo agora. Tente novamente.")
 
             val code = conn.responseCode
             val resumeAccepted = code == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L
             if (code != HttpURLConnection.HTTP_OK && !resumeAccepted) {
-                return ApkDownloadOutcome(false, message = "Servidor retornou HTTP $code ao baixar aplicativo.")
+                return ApkDownloadOutcome(false, message = "Não foi possível baixar o aplicativo agora. Tente novamente em instantes.")
             }
 
             val contentLength = conn.contentLengthLong.takeIf { it > 0 } ?: -1L
@@ -111,7 +111,7 @@ class DirectApkDownloader(
 
             if (!isLikelyValidApkFile(partialFile)) {
                 partialFile.delete()
-                return ApkDownloadOutcome(false, message = "O arquivo baixado não é um instalador APK válido.")
+                return ApkDownloadOutcome(false, message = "O download veio incompleto. Tente baixar novamente.")
             }
 
             // Liberado para baixar e instalar qualquer versão de app sem exigir correspondência de certificado
@@ -141,8 +141,8 @@ class DirectApkDownloader(
 
             onProgress(100, "Pronto para instalar!")
             return ApkDownloadOutcome(true, finalFile, verificationMessage)
-        } catch (e: Exception) {
-            return ApkDownloadOutcome(false, message = "Falha no download direto: ${e.message}")
+        } catch (_: Exception) {
+            return ApkDownloadOutcome(false, message = "Não foi possível concluir o download. Verifique sua internet e tente novamente.")
         } finally {
             try {
                 conn?.disconnect()

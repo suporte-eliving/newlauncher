@@ -303,6 +303,7 @@ export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
 
   // POST /api/v1/infra/wg-agent/heartbeat (autenticado via X-VPN-Server-Key)
   router.post('/api/v1/infra/wg-agent/heartbeat', async (ctx) => {
+    app.rateLimiter.check(`wg-agent:${ctx.ip}`, 120, 60_000);
     const serverKey = String(ctx.headers['x-vpn-server-key'] ?? '').trim();
     if (!serverKey) {
       throw new UnauthorizedError('Cabeçalho X-VPN-Server-Key obrigatório para o wg-agent.');

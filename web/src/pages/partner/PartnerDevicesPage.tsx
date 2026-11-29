@@ -297,12 +297,12 @@ export const PartnerDevicesPage: React.FC = () => {
     setQuickCleanNotice(null);
     setError(null);
     try {
-      const res = await apiClient.sendPartnerDeviceCommand(device.id, {
+      await apiClient.sendPartnerDeviceCommand(device.id, {
         command_type: 'RUN_DEVICE_CLEAN',
         payload: { triggered_from: 'partner_quick_action' },
       });
       setQuickCleanNotice(
-        `Limpeza remota (RUN_DEVICE_CLEAN) enviada para "${device.alias || device.model}" (Nonce: ${res.nonce || res.id}). TV, YouTube e Netflix permanecem protegidos.`,
+        `Limpeza remota enviada para "${device.alias || device.model}"! App de TV, YouTube e Netflix permanecem protegidos.`,
       );
     } catch (err) {
       setError(
@@ -361,7 +361,7 @@ export const PartnerDevicesPage: React.FC = () => {
         payload,
       });
       setCmdFeedback(
-        `Comando "${commandType}" assinado e enfileirado (Nonce anti-replay: ${res.nonce || res.id}).`,
+        `Ação "${getCommandFriendlyName(commandType)}" enviada para a TV Box com sucesso!`,
       );
       await refreshRecentCommands(selectedDevice.id, {
         id: res.id || `cmd-${Date.now()}`,
@@ -515,7 +515,7 @@ export const PartnerDevicesPage: React.FC = () => {
             <input
               id="p-dev-search"
               className="nl-input"
-              placeholder="Alias, modelo, IP, pacote..."
+              placeholder="Nome da TV, cliente, modelo ou IP..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -921,7 +921,7 @@ export const PartnerDevicesPage: React.FC = () => {
             >
               <div className="nl-between" style={{ marginBottom: 8 }}>
                 <h3 style={{ margin: 0, fontSize: 15 }}>
-                  19 Comandos Remotos Assinados (Anti-Replay + Expiração)
+                  Ações Remotas Completas para esta TV Box
                 </h3>
                 <button
                   type="button"
@@ -992,10 +992,10 @@ export const PartnerDevicesPage: React.FC = () => {
                         <Send size={13} aria-hidden="true" />
                       )}
                       {cmdBusy === cmd.type
-                        ? 'Assinando...'
+                        ? 'Enviando...'
                         : cmd.interactiveAction
                           ? `Configurar ${cmd.label}`
-                          : `Executar ${cmd.type}`}
+                          : `Executar: ${cmd.label}`}
                     </button>
                   </div>
                 ))}

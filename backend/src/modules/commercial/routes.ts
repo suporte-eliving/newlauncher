@@ -12,7 +12,7 @@ import {
   sendJson,
   type MiniRouter,
 } from '../../shared/http.js';
-import { generatePixBrCode } from '../../shared/pix-brcode.js';
+import { generatePixBrCode, isRealPixKey, normalizeRealWhatsapp } from '../../shared/pix-brcode.js';
 import { parseBrazilianBankPixNotification } from '../../shared/pix-notification-parser.js';
 import {
   findTenantResourceOr404,
@@ -283,7 +283,7 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
     }
 
     let sampleBrcode: string | null = null;
-    if (cfg.pix_key) {
+    if (isRealPixKey(cfg.pix_key)) {
       try {
         sampleBrcode = generatePixBrCode({
           pixKey: cfg.pix_key,
@@ -336,8 +336,22 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
         ? String(ctx.body.pix_key ?? '').trim()
         : existing.pix_key;
 
+    if (pixKey && !isRealPixKey(pixKey)) {
+      throw new BadRequestError(
+        'Informe uma Chave PIX real (CPF, CNPJ, e-mail, telefone válido ou chave aleatória). Valores de exemplo não são permitidos.',
+        'INVALID_PIX_KEY',
+      );
+    }
+
+    const sanitizedWhatsapp =
+      ctx.body.support_whatsapp !== undefined
+        ? (normalizeRealWhatsapp(String(ctx.body.support_whatsapp ?? '').trim()) ?? '')
+        : existing.support_whatsapp;
+
     const nextCfg = {
-      enabled: optionalBoolean(ctx.body, 'enabled') ?? (Boolean(pixKey) ? true : existing.enabled),
+      enabled:
+        Boolean(pixKey) &&
+        (optionalBoolean(ctx.body, 'enabled') ?? (Boolean(pixKey) ? true : existing.enabled)),
       pix_key: pixKey,
       pix_key_type: pixKeyType,
       merchant_name: optionalString(ctx.body, 'merchant_name') ?? existing.merchant_name,
@@ -345,10 +359,7 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
       default_amount_brl:
         optionalNumber(ctx.body, 'default_amount_brl') ?? existing.default_amount_brl,
       show_pix_on_tv: optionalBoolean(ctx.body, 'show_pix_on_tv') ?? existing.show_pix_on_tv,
-      support_whatsapp:
-        ctx.body.support_whatsapp !== undefined
-          ? String(ctx.body.support_whatsapp ?? '').trim()
-          : existing.support_whatsapp,
+      support_whatsapp: sanitizedWhatsapp,
       webhook_token: optionalString(ctx.body, 'webhook_token') ?? existing.webhook_token,
       auto_unlock_on_payment:
         optionalBoolean(ctx.body, 'auto_unlock_on_payment') ?? existing.auto_unlock_on_payment,
@@ -397,7 +408,7 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
     });
 
     let sampleBrcode: string | null = null;
-    if (nextCfg.pix_key) {
+    if (isRealPixKey(nextCfg.pix_key)) {
       sampleBrcode = generatePixBrCode({
         pixKey: nextCfg.pix_key,
         merchantName: nextCfg.merchant_name,
@@ -492,9 +503,9 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
     });
 
     const pixKey = optionalString(ctx.body, 'pix_key') ?? pixCfg.pix_key;
-    if (!pixKey) {
+    if (!isRealPixKey(pixKey)) {
       throw new BadRequestError(
-        'Configure sua Chave PIX em PIX & Pagamentos antes de gerar cobranças.',
+        'Configure uma Chave PIX real em PIX & Pagamentos antes de gerar cobranças.',
         'PIX_KEY_NOT_CONFIGURED',
       );
     }

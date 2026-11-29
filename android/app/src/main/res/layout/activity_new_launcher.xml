@@ -375,7 +375,7 @@
                         android:textSize="@dimen/tv_countdown_text_size"
                         android:textStyle="bold"
                         android:visibility="gone"
-                        tools:text="Entrando na TV em 3s… (aperte Setas ou Voltar para ficar)"
+                        tools:text="Abrindo sua TV em 3s... (aperte Voltar ou Menu para ficar)"
                         tools:visibility="visible" />
                 </LinearLayout>
             </FrameLayout>
@@ -434,7 +434,7 @@
                         android:paddingTop="@dimen/ad_tag_padding_v"
                         android:paddingEnd="@dimen/ad_tag_padding_h"
                         android:paddingBottom="@dimen/ad_tag_padding_v"
-                        android:text="ATENDIMENTO"
+                        android:text="BOAS-VINDAS"
                         android:textColor="@color/gold_tag_text"
                         android:textSize="@dimen/ad_tag_text_size"
                         android:textStyle="bold"
@@ -467,7 +467,7 @@
                         android:shadowDx="0"
                         android:shadowDy="2"
                         android:shadowRadius="6"
-                        android:text="CENTRAL DO CLIENTE"
+                        android:text="@string/app_name"
                         android:textColor="@color/text_primary"
                         android:textSize="@dimen/ad_title_size"
                         android:textStyle="bold"
@@ -498,11 +498,11 @@
                             android:ellipsize="end"
                             android:lineSpacingExtra="3dp"
                             android:maxLines="4"
-                            android:text="Dúvidas, renovação ou suporte rápido pelo WhatsApp."
+                            android:text="Sua TV está pronta para assistir com qualidade e estabilidade."
                             android:textColor="@color/text_secondary"
                             android:textSize="@dimen/ad_subtitle_size" />
 
-                        <!-- Moldura branca pura #FFFFFF arredondada (16dp) com zona de silêncio >= 12dp -->
+                        <!-- Moldura branca pura #FFFFFF arredondada (16dp) com zona de silêncio >= 12dp (visível apenas com QR real) -->
                         <FrameLayout
                             android:id="@+id/boxSideQr"
                             android:layout_width="@dimen/ad_qr_box_size"
@@ -510,7 +510,8 @@
                             android:layout_marginStart="14dp"
                             android:background="@drawable/bg_qr_container"
                             android:elevation="6dp"
-                            android:padding="@dimen/ad_qr_padding">
+                            android:padding="@dimen/ad_qr_padding"
+                            android:visibility="gone">
 
                             <ImageView
                                 android:id="@+id/ivSideQr"

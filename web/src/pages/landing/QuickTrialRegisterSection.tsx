@@ -170,7 +170,7 @@ export const QuickTrialRegisterSection: React.FC = () => {
                 id="site-reg-whatsapp"
                 type="tel"
                 className="nl-site-input"
-                placeholder="(11) 99999-0000"
+                placeholder="(11) 98765-4321"
                 value={whatsapp}
                 onChange={(e) => setWhatsapp(e.target.value)}
               />

@@ -73,3 +73,13 @@ export class TooManyRequestsError extends AppError {
     super(429, 'RATE_LIMIT_EXCEEDED', message);
   }
 }
+
+export class ServiceUnavailableError extends AppError {
+  constructor(
+    message = 'Serviço temporariamente indisponível. Tente novamente em instantes.',
+    code = 'SERVICE_UNAVAILABLE',
+    details?: Record<string, unknown>,
+  ) {
+    super(503, code, message, details);
+  }
+}

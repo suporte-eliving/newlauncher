@@ -25,7 +25,7 @@ import com.newlauncher.tv.core.AvailableUpdate
 import com.newlauncher.tv.core.ClientStatusMapper
 import com.newlauncher.tv.core.HardwareMemoryParser
 import com.newlauncher.tv.core.LaunchableApp
-import com.newlauncher.tv.core.PhoneAndQrHelper
+import com.newlauncher.tv.core.SupportContactResolver
 import com.newlauncher.tv.core.WhiteLabelProfile
 import com.newlauncher.tv.databinding.DialogMoreAppsBinding
 import com.newlauncher.tv.databinding.DialogSupportTechBinding
@@ -84,7 +84,7 @@ class UpdateAvailableDialog(
             binding.btnUpdateNow.text = "Baixar e Instalar Agora"
             binding.btnUpdateLater.text = context.getString(R.string.update_later)
         } else {
-            val friendlyName = appDisplayName.trim().ifBlank { update.packageName }
+            val friendlyName = appDisplayName.trim().ifBlank { "Aplicativo de TV" }
             binding.tvUpdateTitle.text = context.getString(R.string.update_modal_title)
             binding.tvUpdateDetails.text =
                 "Versão ${update.versionName} ($friendlyName) disponível.\nO download é feito diretamente pela internet e liberado para instalação imediata."
@@ -124,9 +124,9 @@ class UpdateAvailableDialog(
         binding.pbUpdateDownload.visibility = View.VISIBLE
         binding.tvUpdateProgressStatus.visibility = View.VISIBLE
         binding.tvUpdateProgressStatus.text = if (isFirstInstall) {
-            "Baixando seu aplicativo de TV pela rede direta…"
+            "Baixando seu aplicativo de TV..."
         } else {
-            "Iniciando download direto…"
+            "Iniciando download..."
         }
 
         executor.execute {
@@ -161,9 +161,9 @@ class UpdateAvailableDialog(
                     if (!isShowing) return@post
                     binding.pbUpdateDownload.progress = 100
                     binding.tvUpdateProgressStatus.text = if (isDowngrade) {
-                        "Removendo versão anterior e instalando nova automaticamente…"
+                        "Substituindo versão anterior e instalando a nova..."
                     } else {
-                        "Instalando automaticamente (Modo Gerenciado)…"
+                        "Instalando automaticamente..."
                     }
                 }
                 if (isDowngrade && targetPkg.isNotBlank()) {
@@ -218,7 +218,7 @@ class UpdateAvailableDialog(
 
             mainHandler.post {
                 if (!isShowing) return@post
-                binding.tvUpdateProgressStatus.text = "Abrindo instalador oficial…"
+                binding.tvUpdateProgressStatus.text = "Abrindo instalador..."
                 val launched = downloader.launchOfficialInstaller(apkFile)
                 if (launched) {
                     installerLaunched = true
@@ -273,21 +273,28 @@ class SupportDialog(
         setCancelable(true)
         setCanceledOnTouchOutside(true)
 
-        val formattedContact = PhoneAndQrHelper.formatBrazilianPhone(profile.supportContact)
-            .ifBlank { "Fale com seu revendedor autorizado" }
-        binding.tvSupportContactBig.text = formattedContact
+        val supportState = SupportContactResolver.resolve(profile.supportContact)
+        binding.tvSupportContactBig.text = supportState.headlineContact
 
         val friendly = ClientStatusMapper.map(snapshot.state, profile.bannerSubtitle)
         binding.tvSupportFriendlyState.text = buildString {
             append("Status: ").append(friendly.headerPillLabel).append("\n")
             append(friendly.heroMessage)
+            if (supportState.extraGuidance.isNotBlank()) {
+                append("\n\n").append(supportState.extraGuidance)
+            }
             if (customSupportMessage.isNotBlank()) {
                 append("\n\nAviso do suporte: ").append(customSupportMessage)
             }
         }
 
-        val qrPayload = PhoneAndQrHelper.resolveQrPayload(profile.supportContact, "${profile.displayBrand} Suporte")
-        binding.ivSupportQrCode.setImageBitmap(QrBitmapRenderer.render(qrPayload, 320))
+        if (supportState.qrPayload.isNotBlank()) {
+            binding.boxSupportQrCode.visibility = View.VISIBLE
+            binding.ivSupportQrCode.setImageBitmap(QrBitmapRenderer.render(supportState.qrPayload, 320))
+        } else {
+            binding.boxSupportQrCode.visibility = View.GONE
+            binding.ivSupportQrCode.setImageDrawable(null)
+        }
         FocusHelper.attachFocusScale(binding.btnCloseSupportModal, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnTechDiagnosticsHold, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
         FocusHelper.attachPressFeedback(binding.btnCloseSupportModal)

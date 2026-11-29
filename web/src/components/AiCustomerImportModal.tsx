@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
   CheckCircle2,
   FileAudio,
@@ -77,6 +78,36 @@ export interface AiCustomerImportModalProps {
   quotas: PartnerQuotaSummary | null;
   onImported: (createdCount: number) => void;
   onRequestUpgrade: (itemCode: UpgradeItemCode, reason: string) => void;
+  onFallbackManual?: () => void;
+}
+
+function isAiNotConfiguredError(err: unknown): boolean {
+  if (err instanceof ApiClientError) {
+    const code = (err.code || '').toUpperCase();
+    if (
+      code === 'AI_NOT_CONFIGURED' ||
+      code === 'AI_PROVIDER_NOT_CONFIGURED' ||
+      code === 'AI_UNAVAILABLE' ||
+      err.status === 503
+    ) {
+      return true;
+    }
+    const msg = (err.message || '').toLowerCase();
+    if (
+      /chave\s*(de\s*)?api|api[_\s-]?key|openai|openrouter|ia\s*(ainda\s*)?n[ãa]o\s*(est[aá]\s*)?configurad/i.test(
+        msg,
+      )
+    ) {
+      return true;
+    }
+  }
+  if (err instanceof Error) {
+    const msg = (err.message || '').toLowerCase();
+    if (/chave\s*(de\s*)?api|api[_\s-]?key|openai|openrouter|ai_not_configured/i.test(msg)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
@@ -222,6 +253,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
   quotas,
   onImported,
   onRequestUpgrade,
+  onFallbackManual,
 }) => {
   const [mode, setMode] = useState<'PHOTO' | 'VOICE'>('PHOTO');
   const [promptHint, setPromptHint] = useState('');
@@ -245,6 +277,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
   const [rows, setRows] = useState<EditableAiCustomerRow[]>([]);
   const [usageSummary, setUsageSummary] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [aiUnavailable, setAiUnavailable] = useState(false);
 
   const speechSupported = useMemo(() => Boolean(getSpeechRecognitionCtor()), []);
   const aiQuota = quotas?.ai ?? null;
@@ -260,6 +293,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
       setRecordingFallback(false);
     } else {
       setError(null);
+      setAiUnavailable(false);
     }
   }, [open]);
 
@@ -288,7 +322,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setError(
-        'Seu navegador não suporta ditado ao vivo (Web Speech API). Use a opção de gravar ou enviar arquivo de áudio abaixo.',
+        'Seu navegador não suporta ditado ao vivo. Use a opção de gravar ou enviar arquivo de áudio abaixo.',
       );
       return;
     }
@@ -327,6 +361,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
     if (!file) return;
     setTranscribing(true);
     setError(null);
+    setAiUnavailable(false);
     try {
       const res = await apiClient.transcribeAudioWithAi(file);
       const text = (res.transcript_text || res.text || '').trim();
@@ -344,10 +379,15 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
         onRequestUpgrade(itemCode, err.message);
         return;
       }
+      if (isAiNotConfiguredError(err)) {
+        setAiUnavailable(true);
+        setError(null);
+        return;
+      }
       setError(
-        err instanceof ApiClientError
+        err instanceof ApiClientError && err.status < 500
           ? err.message
-          : 'Erro ao transcrever arquivo de áudio.',
+          : 'Não foi possível transcrever este áudio agora. Você pode digitar os dados ou cadastrar manualmente.',
       );
     } finally {
       setTranscribing(false);
@@ -400,6 +440,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
 
     setAnalyzing(true);
     setError(null);
+    setAiUnavailable(false);
     setUsageSummary(null);
     try {
       const res = await apiClient.parseCustomersWithAi(
@@ -425,7 +466,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
       setRows(res.customers.map(toEditableRow));
       if (res.usage?.total_tokens) {
         setUsageSummary(
-          `GPT-6 Luna identificou ${res.customers.length} cliente(s) (${res.usage.total_tokens} tokens). Revise abaixo antes de confirmar.`,
+          `GPT-6 Luna identificou ${res.customers.length} cliente(s). Revise abaixo antes de confirmar.`,
         );
       } else {
         setUsageSummary(
@@ -441,10 +482,15 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
         onRequestUpgrade(itemCode, err.message);
         return;
       }
+      if (isAiNotConfiguredError(err)) {
+        setAiUnavailable(true);
+        setError(null);
+        return;
+      }
       setError(
-        err instanceof ApiClientError
+        err instanceof ApiClientError && err.status < 500
           ? err.message
-          : 'Erro ao analisar clientes com GPT-6 Luna.',
+          : 'Não foi possível usar a IA agora. Você pode fechar esta janela e cadastrar o cliente manualmente.',
       );
     } finally {
       setAnalyzing(false);
@@ -585,6 +631,40 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                 {quotas?.is_trial ? 'Ativar Plano R$ 100 (+7d IA)' : 'Liberar +30 dias (R$ 50)'}
               </button>
             ) : null}
+          </div>
+        ) : null}
+
+        {aiUnavailable ? (
+          <div
+            className="nl-banner nl-banner-warning"
+            role="status"
+            aria-live="polite"
+            data-testid="ai-not-configured-card"
+            style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 12 }}
+          >
+            <div className="nl-row" style={{ gap: 10, alignItems: 'flex-start' }}>
+              <AlertTriangle size={19} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <strong>A Inteligência Artificial ainda está sendo ativada pelo administrador</strong>
+                <span>
+                  O cadastro por foto e voz (GPT-6 Luna) está em preparação na plataforma. Enquanto isso, você pode cadastrar seus clientes normalmente em poucos segundos pelo formulário rápido!
+                </span>
+              </div>
+            </div>
+            <div className="nl-row" style={{ justifyContent: 'flex-end', width: '100%' }}>
+              <button
+                type="button"
+                className="nl-btn nl-btn-primary"
+                style={{ minHeight: 44 }}
+                data-testid="ai-fallback-manual-btn"
+                onClick={() => {
+                  onClose();
+                  onFallbackManual?.();
+                }}
+              >
+                Fechar e Cadastrar Manualmente
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -735,7 +815,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                       onClick={() => void handleToggleFallbackRecord()}
                     >
                       <Mic size={14} aria-hidden="true" />
-                      {recordingFallback ? 'Parar e Transcrever' : 'Gravar Áudio (Fallback)'}
+                      {recordingFallback ? 'Parar e Transcrever' : 'Gravar Áudio'}
                     </button>
                   ) : null}
 
@@ -876,7 +956,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                         />
                       </div>
                       <div className="nl-field">
-                        <label htmlFor="ai-s-pass" className="nl-label">Senha do App TV (AES-256)</label>
+                        <label htmlFor="ai-s-pass" className="nl-label">Senha do App TV (Protegida)</label>
                         <input
                           id="ai-s-pass"
                           className="nl-input"

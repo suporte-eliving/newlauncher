@@ -131,7 +131,7 @@ describe('NewLauncher v4.1 — Easy UX (nossacidade.site/CODIGO, Tutorial Intera
       'href',
       'https://media.nossacidade.site/releases/newlauncher-tv-v4.1.0-release.apk',
     );
-    expect(downloadBtn).toHaveTextContent(/BAIXAR NEWLAUNCHER AGORA/i);
+    expect(downloadBtn).toHaveTextContent(/BAIXAR APP DA TV AGORA/i);
 
     expect(screen.getByTestId('customer-install-code')).toHaveTextContent('482915');
     expect(screen.getByText(/UniTV VIP/i)).toBeInTheDocument();

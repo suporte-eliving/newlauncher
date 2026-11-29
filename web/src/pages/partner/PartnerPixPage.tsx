@@ -23,6 +23,7 @@ import {
 import { HelpGuideButton } from '../../components/HelpGuideModal';
 import { emitQuotasUpdated } from '../../components/PartnerQuotaBar';
 import { QrCodeSvg } from '../../components/QrCodeSvg';
+import { isRealPix, isRealWhatsapp } from '../../components/TvLauncherPreview16x9';
 import { UpgradePixModal } from '../../components/UpgradePixModal';
 import {
   EmptyState,
@@ -155,6 +156,8 @@ export const PartnerPixPage: React.FC = () => {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const prevCountsRef = useRef<{ paid: number; pending: number } | null>(null);
+  const pixKeyInputRef = useRef<HTMLInputElement | null>(null);
+  const waInputRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -261,7 +264,7 @@ export const PartnerPixPage: React.FC = () => {
       });
       setConfig(updated);
       emitQuotasUpdated();
-      setFeedback('Configuração PIX salva! QR Code EMV e identificação automática atualizados.');
+      setFeedback('Configuração PIX salva! Seu QR Code PIX e a confirmação automática foram atualizados.');
     } catch (err) {
       if (isUpgradeRequiredError(err)) {
         setUpgradeModal({
@@ -364,6 +367,18 @@ export const PartnerPixPage: React.FC = () => {
   );
 
   const readyWebhookLink = buildWebhookLinkWithToken(config);
+  const hasRealSavedPix = isRealPix(config?.pix_key);
+  const hasRealSavedWhatsapp = isRealWhatsapp(config?.support_whatsapp);
+  const showSetupWarning = !loading && (!hasRealSavedPix || !hasRealSavedWhatsapp);
+  const hasValidSampleQr = Boolean(
+    config?.sample_brcode && !/NEWLAUNCHER/i.test(config.sample_brcode),
+  );
+
+  const focusPixOrWhatsappInput = () => {
+    const target = !hasRealSavedPix ? pixKeyInputRef.current : waInputRef.current;
+    target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    target?.focus();
+  };
 
   return (
     <>
@@ -379,6 +394,34 @@ export const PartnerPixPage: React.FC = () => {
           </>
         }
       />
+
+      {showSetupWarning ? (
+        <div
+          className="nl-banner nl-banner-warning"
+          role="status"
+          aria-live="polite"
+          data-testid="pix-setup-warning-banner"
+          style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}
+        >
+          <div className="nl-row" style={{ gap: 10, flex: '1 1 260px' }}>
+            <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span>
+              <strong>
+                Coloque seu WhatsApp e sua Chave PIX reais para ativar o QR Code na TV dos seus clientes
+              </strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            className="nl-btn nl-btn-primary"
+            style={{ minHeight: 44 }}
+            data-testid="pix-setup-warning-focus-btn"
+            onClick={focusPixOrWhatsappInput}
+          >
+            Configurar WhatsApp e PIX Agora
+          </button>
+        </div>
+      ) : null}
 
       {liveArrivalNotice ? (
         <div
@@ -476,7 +519,7 @@ export const PartnerPixPage: React.FC = () => {
                       {formatBRL(p.amount_brl)} • {p.payer_name || 'Pagador não informado'}
                     </div>
                     <div className="nl-helper">
-                      Recebido em {formatDateTime(p.created_at)} • TXID <span className="nl-mono">{p.txid}</span>
+                      Recebido em {formatDateTime(p.created_at)} • Cód. <span className="nl-mono">{p.txid}</span>
                     </div>
                   </div>
                   <div className="nl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -780,9 +823,10 @@ export const PartnerPixPage: React.FC = () => {
             <div className="nl-field">
               <label htmlFor="pix-wa" className="nl-label">WhatsApp de Atendimento</label>
               <input
+                ref={waInputRef}
                 id="pix-wa"
                 className="nl-input"
-                placeholder="(11) 99999-0000"
+                placeholder="Ex.: (11) 98765-4321"
                 value={supportWhatsapp}
                 onChange={(e) => setSupportWhatsapp(e.target.value)}
               />
@@ -808,9 +852,10 @@ export const PartnerPixPage: React.FC = () => {
           <div className="nl-field">
             <label htmlFor="pix-key" className="nl-label">Sua Chave PIX</label>
             <input
+              ref={pixKeyInputRef}
               id="pix-key"
               className="nl-input"
-              placeholder="Ex.: +5511999990000 ou seu@email.com"
+              placeholder="Ex.: seu@email.com, CPF ou celular com DDD"
               value={pixKey}
               onChange={(e) => setPixKey(e.target.value)}
             />
@@ -883,39 +928,39 @@ export const PartnerPixPage: React.FC = () => {
           </button>
         </form>
 
-        {/* Prévia ao vivo do QR Code PIX real + Webhook avançado / Gerar cobrança */}
+        {/* Prévia ao vivo do QR Code PIX real + Link automático avançado / Gerar cobrança */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <section className="nl-card" aria-label="Prévia do QR Code PIX real">
             <div className="nl-between" style={{ marginBottom: 12 }}>
               <h2 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
                 <QrCode size={17} aria-hidden="true" /> Prévia Real do QR Code PIX
               </h2>
-              <StatusBadge tone={config?.sample_brcode ? 'success' : 'neutral'}>
-                {config?.sample_brcode ? 'EMV CRC16 Válido' : 'Salve sua chave'}
+              <StatusBadge tone={hasValidSampleQr ? 'success' : 'neutral'}>
+                {hasValidSampleQr ? 'PIX Válido' : 'Salve sua chave'}
               </StatusBadge>
             </div>
 
             <div className="nl-row" style={{ alignItems: 'center', gap: 18 }}>
               <QrCodeSvg
-                value={config?.sample_brcode || ''}
+                value={hasValidSampleQr ? config?.sample_brcode || '' : ''}
                 size={156}
-                label="QR Code PIX EMV real para teste no app do banco"
+                label="QR Code PIX real para teste no app do banco"
               />
               <div style={{ flex: 1, minWidth: 180, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <p style={{ margin: 0, fontSize: 13.5 }}>
                   Aponte a câmera do aplicativo do seu banco agora mesmo para testar o QR Code que aparecerá na TV dos clientes.
                 </p>
-                {config?.sample_brcode ? (
+                {hasValidSampleQr && config?.sample_brcode ? (
                   <button
                     type="button"
                     className="nl-btn nl-btn-sm nl-btn-secondary"
-                    onClick={() => copyToClipboard(config.sample_brcode || '', 'PIX Copia-e-Cola')}
+                    onClick={() => copyToClipboard(config.sample_brcode || '', 'Código PIX Copia e Cola')}
                   >
-                    <Copy size={14} aria-hidden="true" /> Copiar PIX Copia-e-Cola
+                    <Copy size={14} aria-hidden="true" /> Copiar Código PIX Copia e Cola
                   </button>
                 ) : (
                   <span className="nl-helper">
-                    Informe sua chave PIX ao lado e clique em Salvar para gerar o BR Code EMV real.
+                    Informe sua chave PIX ao lado e clique em Salvar para gerar o Código PIX Copia e Cola real.
                   </span>
                 )}
               </div>
@@ -935,28 +980,28 @@ export const PartnerPixPage: React.FC = () => {
                   listStyle: 'none',
                 }}
               >
-                <ChevronDown size={16} aria-hidden="true" /> Webhook Avançado & Gerar Cobrança Manual (Opcional)
+                <ChevronDown size={16} aria-hidden="true" /> Avançado: Link Automático do Banco & Cobrança Manual (Opcional)
               </summary>
 
               <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <p className="nl-helper" style={{ margin: 0 }}>
-                  Se também usar gateway PIX (Mercado Pago, Efí, Asaas), você pode informar a URL e o cabeçalho abaixo:
+                  Se também usar conta comercial com baixa automática (Mercado Pago, Efí, Asaas), informe o link e a chave de segurança abaixo:
                 </p>
                 <div className="nl-field">
-                  <label htmlFor="pix-webhook-url" className="nl-label">URL Base do Webhook PIX</label>
+                  <label htmlFor="pix-webhook-url" className="nl-label">Link Automático do Banco</label>
                   <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
                     <input
                       id="pix-webhook-url"
                       readOnly
                       className="nl-input nl-mono"
-                      value={config?.webhook_url || 'Salve a configuração PIX para gerar a URL'}
+                      value={config?.webhook_url || 'Salve a configuração PIX para gerar o link automático'}
                     />
                     {config?.webhook_url ? (
                       <button
                         type="button"
                         className="nl-btn nl-btn-sm nl-btn-secondary"
-                        aria-label="Copiar URL do Webhook PIX"
-                        onClick={() => copyToClipboard(config.webhook_url || '', 'URL do Webhook')}
+                        aria-label="Copiar Link Automático do Banco"
+                        onClick={() => copyToClipboard(config.webhook_url || '', 'Link Automático do Banco')}
                       >
                         <Copy size={14} aria-hidden="true" />
                       </button>
@@ -966,7 +1011,7 @@ export const PartnerPixPage: React.FC = () => {
 
                 {config?.webhook_token ? (
                   <div className="nl-field">
-                    <label htmlFor="pix-webhook-token" className="nl-label">Token (`X-Pix-Webhook-Token`)</label>
+                    <label htmlFor="pix-webhook-token" className="nl-label">Chave de Segurança do Link Automático</label>
                     <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
                       <input
                         id="pix-webhook-token"
@@ -977,8 +1022,8 @@ export const PartnerPixPage: React.FC = () => {
                       <button
                         type="button"
                         className="nl-btn nl-btn-sm nl-btn-secondary"
-                        aria-label="Copiar Token do Webhook PIX"
-                        onClick={() => copyToClipboard(config.webhook_token || '', 'Token do Webhook')}
+                        aria-label="Copiar Chave de Segurança do Link Automático"
+                        onClick={() => copyToClipboard(config.webhook_token || '', 'Chave de Segurança')}
                       >
                         <Copy size={14} aria-hidden="true" />
                       </button>
@@ -1074,7 +1119,17 @@ export const PartnerPixPage: React.FC = () => {
                     </td>
                     <td><strong>{formatBRL(p.amount_brl)}</strong></td>
                     <td>{renderSourceBadge(p.source)}</td>
-                    <td><StatusBadge tone={getHealthTone(p.status === 'PAID' ? 'ACTIVE' : p.status)}>{p.status}</StatusBadge></td>
+                    <td>
+                      <StatusBadge tone={getHealthTone(p.status === 'PAID' ? 'ACTIVE' : p.status)}>
+                        {p.status === 'PAID'
+                          ? 'Pago'
+                          : p.status === 'PENDING'
+                            ? 'Pendente'
+                            : p.status === 'CANCELLED'
+                              ? 'Cancelado'
+                              : p.status}
+                      </StatusBadge>
+                    </td>
                     <td>
                       {p.status === 'PENDING' ? (
                         <button

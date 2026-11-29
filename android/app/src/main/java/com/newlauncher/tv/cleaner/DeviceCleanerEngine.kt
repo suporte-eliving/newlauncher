@@ -322,7 +322,7 @@ class DeviceCleanerEngine(
         val scan = DeviceCleanerPolicy.scanInstalledPackages(packages, authorizedTv, policy)
         if (visualStepDelayMs > 0L) runCatching { Thread.sleep(visualStepDelayMs) }
 
-        onStageProgress?.invoke(3, 78, "Acelerando RAM e limpando lixo temporário…")
+        onStageProgress?.invoke(3, 78, "Acelerando a TV e limpando arquivos temporários...")
         val killedCount = killAllThirdPartyBackgroundProcesses(
             packages = packages,
             activeTvPackage = activeTvPkg,

@@ -182,8 +182,8 @@ export const LoginPage: React.FC = () => {
             type="button"
             role="tab"
             aria-selected={mode === 'login'}
-            className={`nl-btn nl-btn-sm ${mode === 'login' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
-            style={{ width: '100%' }}
+            className={`nl-btn ${mode === 'login' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+            style={{ width: '100%', minHeight: 44 }}
             onClick={() => switchMode('login')}
           >
             <Mail size={14} aria-hidden="true" /> Entrar
@@ -192,8 +192,8 @@ export const LoginPage: React.FC = () => {
             type="button"
             role="tab"
             aria-selected={mode === 'register'}
-            className={`nl-btn nl-btn-sm ${mode === 'register' ? 'nl-btn-success' : 'nl-btn-secondary'}`}
-            style={{ width: '100%' }}
+            className={`nl-btn ${mode === 'register' ? 'nl-btn-success' : 'nl-btn-secondary'}`}
+            style={{ width: '100%', minHeight: 44 }}
             onClick={() => switchMode('register')}
           >
             <Sparkles size={14} aria-hidden="true" /> Testar Grátis (2h)
@@ -206,7 +206,7 @@ export const LoginPage: React.FC = () => {
               <StatusBadge tone="primary">
                 <ShieldCheck size={12} aria-hidden="true" /> Master: MFA TOTP
               </StatusBadge>
-              <StatusBadge tone="success">Partner: Isolamento por Tenant</StatusBadge>
+              <StatusBadge tone="success">Revendedor: Conta Isolada</StatusBadge>
               {contextSlug ? (
                 <StatusBadge tone="primary">Portal: nossacidade.site/{contextSlug}</StatusBadge>
               ) : null}
@@ -351,7 +351,7 @@ export const LoginPage: React.FC = () => {
                 <label htmlFor="reg-slug" className="nl-label">
                   Seu endereço exclusivo (opcional)
                 </label>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 12.5, color: 'var(--nl-text-muted)', whiteSpace: 'nowrap' }}>
                     nossacidade.site/
                   </span>
@@ -359,6 +359,7 @@ export const LoginPage: React.FC = () => {
                     id="reg-slug"
                     type="text"
                     className="nl-input nl-mono"
+                    style={{ flex: '1 1 160px', minWidth: 0 }}
                     placeholder="minha-tv-brasil"
                     value={regSlug}
                     onChange={(e) => {
@@ -396,7 +397,7 @@ export const LoginPage: React.FC = () => {
                   id="reg-whatsapp"
                   type="tel"
                   className="nl-input"
-                  placeholder="(11) 99999-0000"
+                  placeholder="(11) 98765-4321"
                   value={regWhatsapp}
                   onChange={(e) => setRegWhatsapp(e.target.value)}
                 />

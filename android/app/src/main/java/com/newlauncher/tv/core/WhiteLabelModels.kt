@@ -263,6 +263,14 @@ object WhiteLabelConfigParser {
             fallbackDelaySec = fallback.autoOpenTvDelaySec
         )
 
+        val safeFallbackSupport = if (PhoneAndQrHelper.isPlaceholderWhatsapp(fallback.supportContact)) {
+            ""
+        } else {
+            fallback.supportContact
+        }
+        val rawSupport = cleanStr("support_contact", safeFallbackSupport)
+        val safeSupport = if (PhoneAndQrHelper.isPlaceholderWhatsapp(rawSupport)) "" else rawSupport
+
         return WhiteLabelProfile(
             profileId = cleanStr("id", fallback.profileId),
             name = cleanStr("name", fallback.name),
@@ -275,7 +283,7 @@ object WhiteLabelConfigParser {
             licensedExtraApps = extras,
             bannerTitle = cleanStr("banner_title", fallback.bannerTitle),
             bannerSubtitle = cleanStr("banner_subtitle", fallback.bannerSubtitle),
-            supportContact = cleanStr("support_contact", fallback.supportContact),
+            supportContact = safeSupport,
             bannerImageUrl = if (serverBaseUrl.isBlank()) rawBannerUrl.takeIf { it != "null" }.orEmpty()
             else resolveAssetUrl(rawBannerUrl, serverBaseUrl),
             promoBannerImageUrl = if (serverBaseUrl.isBlank()) rawPromoBannerUrl.takeIf { it != "null" }.orEmpty()

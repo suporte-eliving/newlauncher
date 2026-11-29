@@ -24,6 +24,7 @@ export function registerFileAndHealthRoutes(router: MiniRouter, app: AppContext)
 
   // GET /api/v1/files/:token (Download direto via URL temporária assinada — fora da VPN!)
   router.get('/api/v1/files/:token', async (ctx) => {
+    app.rateLimiter.check(`files:${ctx.ip}`, 240, 60_000);
     const token = ctx.params.token ?? '';
     const verified = app.storage.verifySignedToken(token);
     if (!verified) {

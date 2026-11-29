@@ -337,8 +337,8 @@ export const PartnerAppsPage: React.FC = () => {
 
       {!loading && apps.length === 0 ? (
         <EmptyState
-          title="Nenhum aplicativo enviado ainda"
-          description="Clique no botão abaixo e escolha o arquivo .apk do seu app de TV — sem precisar digitar pacote Android!"
+          title="Nenhum App de TV enviado ainda"
+          description="Clique no botão abaixo e escolha o arquivo .apk do seu App de TV — tudo é identificado automaticamente para suas TVs!"
           action={
             <button type="button" className="nl-btn nl-btn-primary" onClick={() => setQuickUploadOpen(true)}>
               <Plus size={16} aria-hidden="true" /> Adicionar Aplicativo (APK Direto)
@@ -353,9 +353,9 @@ export const PartnerAppsPage: React.FC = () => {
             <table className="nl-table">
               <thead>
                 <tr>
-                  <th>Aplicativo / Pacote</th>
-                  <th>Elegível VPN</th>
-                  <th>Última Versão / SHA-256 / ABIs</th>
+                  <th>App de TV</th>
+                  <th>Smart VPN / Servidor do App</th>
+                  <th>Versão Atual</th>
                   <th>Ações</th>
                 </tr>
               </thead>
@@ -370,12 +370,22 @@ export const PartnerAppsPage: React.FC = () => {
                     <tr key={app.id}>
                       <td>
                         <div style={{ fontWeight: 600 }}>{app.name}</div>
-                        <div className="nl-mono nl-helper">{app.package_name}</div>
+                        <details style={{ marginTop: 4 }}>
+                          <summary
+                            className="nl-helper"
+                            style={{ cursor: 'pointer', fontSize: 11.5 }}
+                          >
+                            Avançado
+                          </summary>
+                          <div className="nl-mono nl-helper" style={{ marginTop: 2 }}>
+                            {app.package_name}
+                          </div>
+                        </details>
                       </td>
                       <td>
                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
                           <StatusBadge tone={app.default_vpn_eligible ? 'primary' : 'neutral'}>
-                            {app.default_vpn_eligible ? 'Elegível (mediante licença)' : 'Direto'}
+                            {app.default_vpn_eligible ? 'Smart VPN Ativa' : 'Conexão Direta'}
                           </StatusBadge>
                           {endpoints.length > 0 ? (
                             <div
@@ -409,15 +419,25 @@ export const PartnerAppsPage: React.FC = () => {
                         {latest ? (
                           <div style={{ fontSize: 12 }}>
                             <div>
-                              <strong>v{latest.version_name}</strong> ({latest.version_code}) • {latest.channel} • {formatBytes(latest.size_bytes)}
+                              <strong>v{latest.version_name}</strong> • {formatBytes(latest.size_bytes)}
                             </div>
-                            <div className="nl-mono nl-helper">SHA-256: {latest.file_sha256 || '—'}</div>
-                            <div className="nl-helper">
-                              ABIs: {abis.length ? abis.join(', ') : '—'} • Risco: {String(risk.risk_level || risk.level || 'Verificado')}
-                            </div>
+                            <details style={{ marginTop: 4 }}>
+                              <summary
+                                className="nl-helper"
+                                style={{ cursor: 'pointer', fontSize: 11.5 }}
+                              >
+                                Detalhes técnicos
+                              </summary>
+                              <div className="nl-mono nl-helper" style={{ marginTop: 2 }}>
+                                Verificação: {latest.file_sha256 || '—'}
+                              </div>
+                              <div className="nl-helper">
+                                Arquiteturas: {abis.length ? abis.join(', ') : '—'} • Segurança: {String(risk.risk_level || risk.level || 'Verificado')}
+                              </div>
+                            </details>
                           </div>
                         ) : (
-                          <span className="nl-helper">Nenhum APK enviado</span>
+                          <span className="nl-helper">Nenhum arquivo enviado</span>
                         )}
                       </td>
                       <td>
@@ -491,7 +511,7 @@ export const PartnerAppsPage: React.FC = () => {
                 ))}
               </select>
             </div>
-            <button type="submit" className="nl-btn nl-btn-primary" disabled={saving}>Agendar Update</button>
+            <button type="submit" className="nl-btn nl-btn-primary" disabled={saving}>Enviar Atualização</button>
           </form>
         </section>
 
@@ -562,22 +582,22 @@ export const PartnerAppsPage: React.FC = () => {
           </div>
           <div className="nl-grid-2">
             <div className="nl-field">
-              <label htmlFor="p-apk-vc" className="nl-label">Version Code</label>
+              <label htmlFor="p-apk-vc" className="nl-label">Número da Versão</label>
               <input id="p-apk-vc" type="number" min={1} required className="nl-input" value={versionCode} onChange={(e) => setVersionCode(e.target.value)} />
             </div>
             <div className="nl-field">
-              <label htmlFor="p-apk-vn" className="nl-label">Version Name</label>
+              <label htmlFor="p-apk-vn" className="nl-label">Nome da Versão</label>
               <input id="p-apk-vn" required className="nl-input" value={versionName} onChange={(e) => setVersionName(e.target.value)} />
             </div>
             <div className="nl-field">
-              <label htmlFor="p-apk-ch" className="nl-label">Canal</label>
+              <label htmlFor="p-apk-ch" className="nl-label">Destino</label>
               <select id="p-apk-ch" className="nl-select" value={channel} onChange={(e) => setChannel(e.target.value as 'TEST' | 'PRODUCTION')}>
-                <option value="TEST">TEST</option>
-                <option value="PRODUCTION">PRODUCTION</option>
+                <option value="TEST">Teste</option>
+                <option value="PRODUCTION">Produção (Todas as TVs)</option>
               </select>
             </div>
             <div className="nl-field">
-              <label htmlFor="p-apk-roll" className="nl-label">Rollout (%)</label>
+              <label htmlFor="p-apk-roll" className="nl-label">Liberar para (% das TVs)</label>
               <input id="p-apk-roll" type="number" min={1} max={100} required className="nl-input" value={rolloutPercent} onChange={(e) => setRolloutPercent(e.target.value)} />
             </div>
           </div>
@@ -812,7 +832,7 @@ export const PartnerInstallationsPage: React.FC = () => {
         setSelectedCustomer(c[0].id);
       }
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Erro ao listar jobs de instalação.');
+      setError(err instanceof ApiClientError ? err.message : 'Não foi possível listar as instalações.');
     } finally {
       setLoading(false);
     }
@@ -832,15 +852,15 @@ export const PartnerInstallationsPage: React.FC = () => {
       });
       setTokenInfo(res);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Erro ao gerar enrollment_token.');
+      setError(err instanceof ApiClientError ? err.message : 'Não foi possível gerar o código de ativação.');
     }
   };
 
   return (
     <>
       <PageHeader
-        title="Instalações (NewLauncher Installer Windows)"
-        subtitle="Gere sessões temporárias sem código na TV e acompanhe o progresso real das instalações em bancada."
+        title="Instalar na TV Box"
+        subtitle="Gere o código rápido para ativar na própria TV Box ou acompanhe instalações feitas pelo computador."
         actions={
           <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
             <RefreshCw size={15} aria-hidden="true" /> Atualizar
@@ -881,8 +901,8 @@ export const PartnerInstallationsPage: React.FC = () => {
 
       {!loading && jobs.length === 0 ? (
         <EmptyState
-          title="Nenhum job de instalação encontrado"
-          description="Quando um técnico iniciar o NewLauncher Installer Windows, todas as 15 etapas e o modo Clean aparecerão aqui."
+          title="Nenhuma instalação pelo computador ainda"
+          description="Quando você usar o instalador no Windows, o progresso de cada etapa aparecerá aqui em tempo real."
         />
       ) : null}
 
@@ -892,8 +912,8 @@ export const PartnerInstallationsPage: React.FC = () => {
             <table className="nl-table">
               <thead>
                 <tr>
-                  <th>IP Alvo / ID</th>
-                  <th>Modo Clean</th>
+                  <th>Endereço / ID</th>
+                  <th>Modo de Limpeza</th>
                   <th>Etapa Atual</th>
                   <th>Progresso</th>
                   <th>Status</th>
@@ -1064,28 +1084,28 @@ export const PartnerSupportPage: React.FC = () => {
 
         <section className="nl-card">
           <div className="nl-between" style={{ marginBottom: 10 }}>
-            <h2 style={{ margin: 0, fontSize: 16 }}>MFA TOTP da Conta</h2>
+            <h2 style={{ margin: 0, fontSize: 16 }}>Verificação em 2 Etapas (Segurança Extra)</h2>
             <StatusBadge tone={user?.mfa_enabled ? 'success' : 'neutral'}>
               {user?.mfa_enabled ? 'Ativo' : 'Opcional / Desativado'}
             </StatusBadge>
           </div>
-          <p className="nl-helper">Conta autenticada: <strong>{user?.email}</strong></p>
+          <p className="nl-helper">Conta conectada: <strong>{user?.email}</strong></p>
           {!mfaSetup ? (
             <button type="button" className="nl-btn nl-btn-primary" style={{ marginTop: 12 }} onClick={() => void startMfa()}>
-              <ShieldCheck size={15} aria-hidden="true" /> Ativar MFA TOTP
+              <ShieldCheck size={15} aria-hidden="true" /> Ativar Verificação em 2 Etapas
             </button>
           ) : (
             <form onSubmit={verifyMfa} style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
               <div className="nl-banner nl-banner-info">
                 <div>
-                  <div className="nl-mono">Segredo: {mfaSetup.secret}</div>
+                  <div className="nl-mono">Chave secreta: {mfaSetup.secret}</div>
                   <div className="nl-mono" style={{ fontSize: 11, marginTop: 4 }}>
                     {mfaSetup.otpauth_uri || mfaSetup.otpauth_url}
                   </div>
                 </div>
               </div>
               <input
-                aria-label="Código TOTP de 6 dígitos"
+                aria-label="Código de 6 dígitos do aplicativo autenticador"
                 className="nl-input nl-mono"
                 maxLength={6}
                 placeholder="000000"

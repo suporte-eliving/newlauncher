@@ -184,7 +184,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
             Tour interativo ao vivo
           </span>
           <h2 id="painel-titulo" className="nl-site-h2">
-            Veja o Painel do Revendedor v4.0 por dentro antes mesmo de criar conta
+            Veja o Painel do Revendedor v4.3 por dentro antes mesmo de criar conta
           </h2>
           <p className="nl-site-sub">
             Clique nas abas e teste cobrança PIX, Cadastro por IA GPT-6 Luna (foto em lote e voz), extração de APK e controle remoto de TVs.
@@ -200,7 +200,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                 <span className="nl-site-tour-dot" />
               </span>
               <span className="nl-site-mono" style={{ fontSize: '0.76rem', color: 'var(--nls-text-muted)' }}>
-                NewLauncher Partner v4.0 • Tenant Isolado
+                NewLauncher Partner v4.3 • Sua Conta Isolada
               </span>
             </div>
 

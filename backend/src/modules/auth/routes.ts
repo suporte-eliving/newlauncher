@@ -29,6 +29,7 @@ import {
   getPartnerQuotaSummary,
   getPlatformMonetizationSettings,
 } from '../commercial/monetization.js';
+import { normalizeRealWhatsapp } from '../../shared/pix-brcode.js';
 import {
   buildSafeAutoTenantSlug,
   validateCustomTenantSlug,
@@ -72,7 +73,9 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
     const brandName = optionalString(ctx.body, 'brand_name') ?? name;
     const email = requireString(ctx.body, 'email', 'e-mail').toLowerCase();
     const password = requireString(ctx.body, 'password', 'senha');
-    const whatsapp = optionalString(ctx.body, 'whatsapp') ?? optionalString(ctx.body, 'support_whatsapp');
+    const whatsapp = normalizeRealWhatsapp(
+      optionalString(ctx.body, 'whatsapp') ?? optionalString(ctx.body, 'support_whatsapp'),
+    );
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       throw new BadRequestError('Informe um endereço de e-mail válido.');
@@ -207,14 +210,14 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
             display_brand, primary_button_label, tv_app_package, show_common_apps_section,
             common_apps_json, theme_json, layout_json, banner_title, banner_subtitle,
             support_contact, is_active, created_at, updated_at
-          ) VALUES (?, ?, 'TENANT_DEFAULT', NULL, 'Perfil Padrão', 1, NULL, ?, 'Assistir TV', NULL, ?, '["com.google.android.youtube.tv","com.netflix.ninja"]', '{"primary":"#0C5CAB","primaryColor":"#0C5CAB","background":"#09090b","backgroundColor":"#09090b","accent":"#10b981","accentColor":"#10b981"}', '{"heroRatio":"16:9","mode":"hero-cards"}', ?, 'Suporte oficial disponível', ?, ?, ?, ?)`,
+          ) VALUES (?, ?, 'TENANT_DEFAULT', NULL, 'Perfil Padrão', 1, NULL, ?, 'Assistir TV', NULL, ?, '["com.google.android.youtube.tv","com.netflix.ninja"]', '{"primary":"#0C5CAB","primaryColor":"#0C5CAB","background":"#09090b","backgroundColor":"#09090b","accent":"#10b981","accentColor":"#10b981","auto_open_tv_on_start":true,"auto_open_tv_on_boot":true,"auto_open_tv_delay_sec":3}', '{"heroRatio":"16:9","mode":"hero-cards","auto_open_tv_on_start":true,"auto_open_tv_on_boot":true,"auto_open_tv_delay_sec":3}', ?, 'Suporte oficial disponível', ?, ?, ?, ?)`,
           [
             randomId(),
             tenantId,
             brandName,
             true,
             `Bem-vindo à ${brandName}`,
-            whatsapp ?? email,
+            whatsapp,
             true,
             now,
             now,
@@ -486,6 +489,7 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
 
   // POST /api/v1/auth/refresh (rotação + revogação do jti anterior + detecção de reuso)
   router.post('/api/v1/auth/refresh', async (ctx) => {
+    app.rateLimiter.check(`refresh:${ctx.ip}`, 60, 60_000);
     const refreshToken = requireString(ctx.body, 'refresh_token', 'refresh_token');
     const payload = verifyJwt(refreshToken, app.config.jwtRefreshSecret);
     if (!payload || payload.typ !== 'refresh' || !payload.sub) {

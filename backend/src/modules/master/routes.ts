@@ -11,6 +11,7 @@ import {
   sendJson,
   type MiniRouter,
 } from '../../shared/http.js';
+import { normalizeRealWhatsapp } from '../../shared/pix-brcode.js';
 import {
   buildSafeAutoTenantSlug,
   validateCustomTenantSlug,
@@ -161,7 +162,7 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
     const initialCredits = Math.max(0, Math.floor(optionalNumber(ctx.body, 'initial_credits') ?? 0));
     const defaultGrace = optionalNumber(ctx.body, 'default_offline_grace_hours') ?? 72;
     const planType = optionalString(ctx.body, 'plan_type') ?? (isTrial ? 'TRIAL' : 'PRO');
-    const supportWhatsapp = optionalString(ctx.body, 'support_whatsapp');
+    const supportWhatsapp = normalizeRealWhatsapp(optionalString(ctx.body, 'support_whatsapp'));
     const supportEmail = optionalString(ctx.body, 'support_email') ?? ownerEmail;
     const justification =
       optionalString(ctx.body, 'justification') ??
@@ -258,8 +259,8 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
           display_brand, primary_button_label, tv_app_package, show_common_apps_section,
           common_apps_json, theme_json, layout_json, banner_title, banner_subtitle,
           support_contact, is_active, created_at, updated_at
-        ) VALUES (?, ?, 'TENANT_DEFAULT', NULL, 'Perfil Padrão', 1, NULL, ?, 'Assistir TV', NULL, ?, '["com.google.android.youtube.tv","com.netflix.ninja"]', '{"primary":"#0C5CAB","primaryColor":"#0C5CAB","background":"#09090b","backgroundColor":"#09090b","accent":"#10b981","accentColor":"#10b981"}', '{"heroRatio":"16:9","mode":"hero-cards"}', ?, 'Suporte oficial disponível', ?, ?, ?, ?)`,
-        [randomId(), tenantId, brandName, true, `Bem-vindo à ${brandName}`, supportWhatsapp ?? supportEmail, true, now, now],
+        ) VALUES (?, ?, 'TENANT_DEFAULT', NULL, 'Perfil Padrão', 1, NULL, ?, 'Assistir TV', NULL, ?, '["com.google.android.youtube.tv","com.netflix.ninja"]', '{"primary":"#0C5CAB","primaryColor":"#0C5CAB","background":"#09090b","backgroundColor":"#09090b","accent":"#10b981","accentColor":"#10b981","auto_open_tv_on_start":true,"auto_open_tv_on_boot":true,"auto_open_tv_delay_sec":3}', '{"heroRatio":"16:9","mode":"hero-cards","auto_open_tv_on_start":true,"auto_open_tv_on_boot":true,"auto_open_tv_delay_sec":3}', ?, 'Suporte oficial disponível', ?, ?, ?, ?)`,
+        [randomId(), tenantId, brandName, true, `Bem-vindo à ${brandName}`, supportWhatsapp, true, now, now],
       );
     });
 
@@ -365,7 +366,10 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
     const brandName = optionalString(ctx.body, 'brand_name');
     const unitPriceCents = optionalNumber(ctx.body, 'unit_price_cents');
     const defaultGrace = optionalNumber(ctx.body, 'default_offline_grace_hours');
-    const supportWhatsapp = optionalString(ctx.body, 'support_whatsapp');
+    const supportWhatsapp =
+      ctx.body.support_whatsapp !== undefined
+        ? normalizeRealWhatsapp(optionalString(ctx.body, 'support_whatsapp'))
+        : null;
     const supportEmail = optionalString(ctx.body, 'support_email');
 
     if (status && !['PENDING', 'ACTIVE', 'SUSPENDED', 'ARCHIVED'].includes(status)) {
@@ -511,7 +515,9 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
   // ===========================================================================
   // [v4.0] MONETIZAÇÃO MASTER, PIX MASTER, PEDIDOS UPGRADE & AÇÕES DE COTA
   // ===========================================================================
-  router.get('/api/v1/master/monetization/settings', async (ctx) => {
+  const getMasterMonetizationSettingsHandler = async (
+    ctx: Parameters<Parameters<MiniRouter['get']>[1]>[0],
+  ) => {
     await requireMaster(app, ctx);
     const settings = await getPlatformMonetizationSettings(app.db);
     const aiMetrics = await getMasterAiMetrics(app);
@@ -520,7 +526,10 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       ai_metrics: aiMetrics,
       metrics: aiMetrics,
     });
-  });
+  };
+
+  router.get('/api/v1/master/monetization', getMasterMonetizationSettingsHandler);
+  router.get('/api/v1/master/monetization/settings', getMasterMonetizationSettingsHandler);
 
   router.put('/api/v1/master/monetization/settings', async (ctx) => {
     const master = await requireMaster(app, ctx);

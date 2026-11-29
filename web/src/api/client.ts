@@ -41,6 +41,7 @@ import type {
   MfaSetupResponse,
   MonetizationSettings,
   PartnerAiQuotaStatus,
+  PartnerOnboardingChecklist,
   PartnerOverview,
   PartnerQuotaSummary,
   PartnerSlugInfo,
@@ -1050,7 +1051,7 @@ class NewLauncherApiClient {
       });
     } catch {
       throw new ApiClientError(
-        'Não foi possível conectar ao servidor da API NewLauncher. Verifique se o backend está online.',
+        'Não foi possível conectar ao servidor agora. Verifique sua internet e tente novamente.',
         0,
         'NETWORK_UNREACHABLE',
       );
@@ -1087,7 +1088,9 @@ class NewLauncherApiClient {
                     ? 'Conta temporariamente bloqueada após múltiplas tentativas inválidas.'
                     : response.status === 429
                       ? 'Muitas tentativas seguidas. Aguarde alguns instantes antes de tentar novamente.'
-                      : `Erro na API (HTTP ${response.status}).`;
+                      : response.status === 503
+                        ? 'Este recurso está temporariamente sendo ativado ou em manutenção. Tente novamente em instantes.'
+                        : 'Não foi possível concluir esta ação agora. Tente novamente em alguns instantes.';
 
       throw new ApiClientError(
         errObj?.message || fallbackMessage,
@@ -1557,6 +1560,35 @@ class NewLauncherApiClient {
     const measuredTx = asNum(bandwidth.measured_vpn_tx_bytes ?? raw.measured_vpn_tx_bytes, 0);
     const directFallback = Math.max(0, online + playing - vpnActive);
 
+    const rawChecklist = asRecord(raw.onboarding_checklist);
+    const onboardingChecklist: PartnerOnboardingChecklist | undefined =
+      Object.keys(rawChecklist).length > 0
+        ? (() => {
+            const hasTvApp = rawChecklist.has_tv_app === true || rawChecklist.has_tv_app === 1;
+            const hasRealWhatsappAndPix =
+              rawChecklist.has_real_whatsapp_and_pix === true ||
+              rawChecklist.has_real_whatsapp_and_pix === 1;
+            const hasFirstCustomer =
+              rawChecklist.has_first_customer === true || rawChecklist.has_first_customer === 1;
+            const totalSteps = asNum(rawChecklist.total_steps, 3);
+            const computedCompleted =
+              (hasTvApp ? 1 : 0) + (hasRealWhatsappAndPix ? 1 : 0) + (hasFirstCustomer ? 1 : 0);
+            const completedCount = asNum(rawChecklist.completed_count, computedCompleted);
+            const allCompleted =
+              rawChecklist.all_completed === true ||
+              rawChecklist.all_completed === 1 ||
+              (hasTvApp && hasRealWhatsappAndPix && hasFirstCustomer);
+            return {
+              has_tv_app: hasTvApp,
+              has_real_whatsapp_and_pix: hasRealWhatsappAndPix,
+              has_first_customer: hasFirstCustomer,
+              completed_count: completedCount,
+              total_steps: totalSteps,
+              all_completed: allCompleted,
+            };
+          })()
+        : undefined;
+
     return {
       tenant_id: String(raw.tenant_id ?? ''),
       tenant_slug: typeof raw.tenant_slug === 'string' ? raw.tenant_slug : null,
@@ -1588,6 +1620,7 @@ class NewLauncherApiClient {
       installation_failures: asNum(raw.installation_failures, 0),
       alerts_open: asNum(raw.open_alerts ?? raw.alerts_open, 0),
       plan_summary: normalizePlanSummary(raw.plan_summary, asNum(raw.customers_total, 0)),
+      onboarding_checklist: onboardingChecklist,
     };
   }
 
@@ -2573,9 +2606,9 @@ class NewLauncherApiClient {
           ? raw.whatsapp_url.trim()
           : null,
       download_apk_url: String(
-        raw.download_apk_url ?? '/downloads/newlauncher-tv-v3.0.1-release.apk',
+        raw.download_apk_url ?? '/downloads/newlauncher-tv-v4.3.0-release.apk',
       ),
-      apk_version_name: String(raw.apk_version_name ?? '4.1.0'),
+      apk_version_name: String(raw.apk_version_name ?? '4.3.0'),
       tv_app_name:
         typeof raw.tv_app_name === 'string' && raw.tv_app_name.trim()
           ? raw.tv_app_name.trim()
@@ -2604,7 +2637,7 @@ class NewLauncherApiClient {
       brand_name: String(raw.brand_name ?? raw.display_brand ?? 'NewLauncher'),
       display_brand: String(raw.display_brand ?? raw.brand_name ?? 'NewLauncher'),
       primary_button_label: String(raw.primary_button_label ?? 'Assistir TV'),
-      download_apk_url: String(raw.download_apk_url ?? '/downloads/newlauncher-tv-v3.0.1-release.apk'),
+      download_apk_url: String(raw.download_apk_url ?? '/downloads/newlauncher-tv-v4.3.0-release.apk'),
       logo_url: resolveSignedUrl(raw.logo_url),
       banner_image_url: resolveSignedUrl(raw.banner_image_url),
       background_url: resolveSignedUrl(raw.background_url),

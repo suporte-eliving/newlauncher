@@ -181,7 +181,7 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
     <Modal
       open={open}
       title="Adicionar Aplicativo (APK Direto)"
-      subtitle="Escolha o arquivo .apk e dê um nome simples — pacote Android, versão e SHA-256 são detectados automaticamente."
+      subtitle="Escolha o arquivo do seu App de TV (.apk) e dê um nome simples — versão e dados técnicos são identificados automaticamente."
       onClose={onClose}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -233,8 +233,8 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
               </strong>
               <div className="nl-helper">
                 {apkFile
-                  ? `${(apkFile.size / (1024 * 1024)).toFixed(2)} MB • Pacote e versão extraídos automaticamente`
-                  : 'Aceita qualquer APK comercial (.apk) até 100 MB'}
+                  ? `${(apkFile.size / (1024 * 1024)).toFixed(2)} MB • App de TV e versão identificados automaticamente`
+                  : 'Aceita qualquer App de TV (.apk) até 100 MB'}
               </div>
             </div>
             <label className="nl-btn nl-btn-secondary nl-btn-sm" style={{ cursor: 'pointer' }}>
@@ -358,7 +358,7 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
                 listStyle: 'none',
               }}
             >
-              <ChevronDown size={15} aria-hidden="true" /> Avançado: cadastrar só pelo nome do pacote sem enviar APK
+              <ChevronDown size={15} aria-hidden="true" /> Avançado: cadastrar App de TV manualmente sem enviar arquivo
             </summary>
 
             <form
@@ -382,11 +382,11 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
               </div>
               <div className="nl-grid-2">
                 <div className="nl-field">
-                  <label htmlFor="adv-app-name" className="nl-label">Nome exibido</label>
+                  <label htmlFor="adv-app-name" className="nl-label">Nome exibido do App de TV</label>
                   <input id="adv-app-name" required className="nl-input" value={advName} onChange={(e) => setAdvName(e.target.value)} />
                 </div>
                 <div className="nl-field">
-                  <label htmlFor="adv-app-pkg" className="nl-label">Pacote Android</label>
+                  <label htmlFor="adv-app-pkg" className="nl-label">Identificador técnico do App de TV</label>
                   <input id="adv-app-pkg" required className="nl-input nl-mono" placeholder="com.global.unitviptv" value={advPackage} onChange={(e) => setAdvPackage(e.target.value)} />
                 </div>
               </div>
@@ -428,7 +428,7 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
                   className="nl-btn nl-btn-sm nl-btn-secondary"
                   disabled={saving || Boolean(advVpnValidation && !advVpnValidation.allowed)}
                 >
-                  Cadastrar Apenas Pacote
+                  Cadastrar App de TV
                 </button>
               </div>
             </form>

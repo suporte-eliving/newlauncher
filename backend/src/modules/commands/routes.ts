@@ -20,6 +20,7 @@ import {
   type MiniRouter,
 } from '../../shared/http.js';
 import { findTenantResourceOr404, requireMaster, requirePartner } from '../auth/guard.js';
+import { validateRemoteApkUrl } from '../vpn/isp-intelligence.js';
 
 export async function issueSignedRemoteCommand(
   app: AppContext,
@@ -29,6 +30,7 @@ export async function issueSignedRemoteCommand(
     actorUserId: string;
     ipAddress: string;
     body: Record<string, unknown>;
+    skipApkUrlSsrfCheck?: boolean;
   },
 ): Promise<Record<string, unknown>> {
   const commandType = requireString(params.body, 'command_type', 'command_type').toUpperCase();
@@ -49,7 +51,18 @@ export async function issueSignedRemoteCommand(
   }
 
   const payloadObj =
-    params.body.payload && typeof params.body.payload === 'object' ? params.body.payload : {};
+    params.body.payload && typeof params.body.payload === 'object'
+      ? { ...(params.body.payload as Record<string, unknown>) }
+      : {};
+
+  // Proteção anti-SSRF também quando INSTALL_APK_REMOTE é enviado diretamente via /commands
+  if (commandType === 'INSTALL_APK_REMOTE' && !params.skipApkUrlSsrfCheck) {
+    const rawApkUrl = typeof payloadObj.apk_url === 'string' ? payloadObj.apk_url : '';
+    if (rawApkUrl.trim()) {
+      payloadObj.apk_url = validateRemoteApkUrl(rawApkUrl);
+    }
+  }
+
   const payloadJson = JSON.stringify(payloadObj);
   const ttlSeconds = Math.min(
     24 * 3600,

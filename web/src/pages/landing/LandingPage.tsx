@@ -236,14 +236,14 @@ export const LandingPage: React.FC = () => {
       ) : null}
 
       <main id="conteudo-principal" tabIndex={-1}>
-        {/* 1. Hero Assimétrico 50/50 + Simulador Cinema 4K v4.0 */}
+        {/* 1. Hero Assimétrico 50/50 + Simulador Cinema 4K v4.3 */}
         <section id="topo" className="nl-site-hero" aria-labelledby="hero-headline">
           <div className="nl-site-hero-backdrop" aria-hidden="true" />
           <div className="nl-site-container nl-site-hero-grid">
             <div>
               <div className="nl-site-eyebrow">
                 <span className="nl-site-pulse-dot" aria-hidden="true" />
-                NewLauncher v4.0 • Cinema 4K &amp; IA GPT-6 Luna
+                NewLauncher v4.3 • Cinema 4K &amp; IA GPT-6 Luna
               </div>
 
               <h1 id="hero-headline" className="nl-site-h1">
@@ -317,7 +317,7 @@ export const LandingPage: React.FC = () => {
         {/* 6. Como começar em 3 Passos (#como-funciona) */}
         <LandingStepsSection />
 
-        {/* 7. Calculadora Interativa de Lucro + Tabela Comercial Oficial v4.0 (#preco) */}
+        {/* 7. Calculadora Interativa de Lucro + Tabela Comercial Oficial v4.3 (#preco) */}
         <ProfitCalculatorPricing />
 
         {/* 8. FAQ Editorial Side-by-Side (#duvidas) */}

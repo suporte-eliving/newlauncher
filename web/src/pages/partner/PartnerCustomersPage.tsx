@@ -372,6 +372,24 @@ export const PartnerCustomersPage: React.FC = () => {
     }
   };
 
+  const handleQuickCleanCustomerDevice = async (deviceId: string, customerName: string) => {
+    setBusyAction(`clean-${deviceId}`);
+    setError(null);
+    try {
+      await apiClient.sendPartnerDeviceCommand(deviceId, {
+        command_type: 'RUN_DEVICE_CLEAN',
+        payload: { triggered_from: 'partner_customer_quick_action' },
+      });
+      setFeedback(
+        `Limpeza remota enviada para a TV Box de "${customerName}"! App de TV, YouTube e Netflix permanecem protegidos.`,
+      );
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao enviar limpeza para a TV Box.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleSendMessage = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!messageModal) return;
@@ -849,6 +867,21 @@ export const PartnerCustomersPage: React.FC = () => {
                           {primaryDevice ? (
                             <button
                               type="button"
+                              className="nl-btn nl-btn-sm nl-btn-clean"
+                              data-testid={`customer-clean-tv-btn-${c.id}`}
+                              disabled={busyAction === `clean-${primaryDevice.id}`}
+                              onClick={() =>
+                                void handleQuickCleanCustomerDevice(primaryDevice.id, c.name)
+                              }
+                            >
+                              <Sparkles size={13} aria-hidden="true" />{' '}
+                              {busyAction === `clean-${primaryDevice.id}` ? 'Limpando...' : 'Limpar TV'}
+                            </button>
+                          ) : null}
+
+                          {primaryDevice ? (
+                            <button
+                              type="button"
                               className="nl-btn nl-btn-sm nl-btn-secondary"
                               onClick={() => {
                                 setMsgTitle(MESSAGE_TEMPLATES[0].title);
@@ -943,7 +976,7 @@ export const PartnerCustomersPage: React.FC = () => {
               </div>
               <div className="nl-field">
                 <label htmlFor="c-phone" className="nl-label">Telefone / WhatsApp (opcional)</label>
-                <input id="c-phone" className="nl-input" placeholder="(11) 99999-0000" value={phone} onChange={(e) => setPhone(e.target.value)} />
+                <input id="c-phone" className="nl-input" placeholder="Ex.: (11) 98765-4321" value={phone} onChange={(e) => setPhone(e.target.value)} />
               </div>
             </div>
             <div className="nl-field">
@@ -1117,7 +1150,7 @@ export const PartnerCustomersPage: React.FC = () => {
       <Modal
         open={Boolean(lockTarget)}
         title={`Travar TV Box — ${lockTarget?.customerName ?? ''}`}
-        subtitle="Bloqueia a tela inicial exibindo aviso, QR Code PIX e WhatsApp (Wi-Fi continua acessível contra brick)."
+        subtitle="Bloqueia a tela inicial exibindo aviso, QR Code PIX e WhatsApp (o Wi-Fi continua funcionando normalmente)."
         onClose={() => setLockTarget(null)}
       >
         <form onSubmit={handleConfirmLock} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -1255,6 +1288,7 @@ export const PartnerCustomersPage: React.FC = () => {
         open={aiModalOpen}
         onClose={() => setAiModalOpen(false)}
         quotas={quotas}
+        onFallbackManual={() => openNewCustomer()}
         onImported={(count) => {
           setFeedback(
             count === 1

@@ -70,13 +70,15 @@
                     android:textSize="@dimen/dialog_body_size" />
             </LinearLayout>
 
-            <!-- Moldura branca pura #FFFFFF com zona de silêncio >= 12dp -->
+            <!-- Moldura branca pura #FFFFFF com zona de silêncio >= 12dp (visível apenas quando há WhatsApp real) -->
             <FrameLayout
+                android:id="@+id/boxSupportQrCode"
                 android:layout_width="160dp"
                 android:layout_height="160dp"
                 android:background="@drawable/bg_qr_container"
                 android:elevation="6dp"
-                android:padding="12dp">
+                android:padding="12dp"
+                android:visibility="gone">
 
                 <ImageView
                     android:id="@+id/ivSupportQrCode"

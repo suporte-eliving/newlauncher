@@ -137,13 +137,13 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
             tone={device.device_owner_active ? 'success' : 'neutral'}
             title={
               device.device_owner_active
-                ? 'Modo Automático Total (Device Owner ativo nesta TV Box)'
+                ? 'Modo Automático Total (executa comandos sem precisar clicar na TV)'
                 : 'Modo Padrão (a TV Box exibirá confirmação simples na tela)'
             }
           >
             <ShieldCheck size={11} aria-hidden="true" />
             {device.device_owner_active
-              ? 'Modo Automático Total (Device Owner)'
+              ? 'Modo Automático Total (Sem Clique na TV)'
               : 'Modo Padrão (confirmação na tela)'}
           </StatusBadge>
         ) : null}

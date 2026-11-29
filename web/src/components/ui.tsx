@@ -170,7 +170,7 @@ export const ErrorBanner: React.FC<{
   <div className="nl-banner nl-banner-danger" role="alert" aria-live="assertive">
     <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
     <div style={{ flex: 1 }}>
-      <strong>Falha ao comunicar com a API</strong>
+      <strong>Não foi possível concluir agora</strong>
       <div style={{ marginTop: 2 }}>{message}</div>
     </div>
     {onRetry ? (
@@ -195,7 +195,7 @@ export const EmptyState: React.FC<{
 );
 
 export const LoadingBlock: React.FC<{ label?: string }> = ({
-  label = 'Carregando dados reais da API...',
+  label = 'Carregando informações...',
 }) => (
   <div className="nl-card" role="status" aria-live="polite" aria-busy="true">
     <p style={{ margin: 0, color: 'var(--nl-text-muted)' }}>{label}</p>

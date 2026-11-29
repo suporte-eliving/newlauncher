@@ -376,7 +376,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
         >
           <ShieldCheck size={12} aria-hidden="true" />
           {device.device_owner_active
-            ? 'Modo Automático Total (Device Owner)'
+            ? 'Modo Automático Total (Sem Clique na TV)'
             : 'Modo Padrão (confirmação na tela)'}
         </StatusBadge>
       </div>
@@ -663,7 +663,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
                     <option value="">Selecione um aplicativo...</option>
                     {apps.map((app) => (
                       <option key={app.id} value={app.id}>
-                        {app.name} ({app.package_name})
+                        {app.name}
                       </option>
                     ))}
                   </select>
@@ -711,32 +711,49 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
                   onChange={(e) => setCustomApkUrl(e.target.value)}
                 />
               </div>
-              <div className="nl-grid-2">
-                <div className="nl-field">
-                  <label htmlFor={`${idPrefix}-apk-app-name`} className="nl-label">
-                    Nome do app (opcional)
-                  </label>
-                  <input
-                    id={`${idPrefix}-apk-app-name`}
-                    className="nl-input"
-                    placeholder="Ex.: UniTV VIP"
-                    value={customAppName}
-                    onChange={(e) => setCustomAppName(e.target.value)}
-                  />
-                </div>
-                <div className="nl-field">
+              <div className="nl-field">
+                <label htmlFor={`${idPrefix}-apk-app-name`} className="nl-label">
+                  Nome do app (opcional)
+                </label>
+                <input
+                  id={`${idPrefix}-apk-app-name`}
+                  className="nl-input"
+                  placeholder="Ex.: UniTV VIP"
+                  value={customAppName}
+                  onChange={(e) => setCustomAppName(e.target.value)}
+                />
+              </div>
+              <details
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--nl-border)',
+                  background: 'rgba(255, 255, 255, 0.02)',
+                }}
+              >
+                <summary
+                  style={{
+                    cursor: 'pointer',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: 'var(--nl-text-muted)',
+                  }}
+                >
+                  Avançado (identificador do App de TV — opcional)
+                </summary>
+                <div className="nl-field" style={{ marginTop: 10 }}>
                   <label htmlFor={`${idPrefix}-apk-pkg-name`} className="nl-label">
-                    Pacote Android (opcional)
+                    Identificador técnico do App de TV (opcional)
                   </label>
                   <input
                     id={`${idPrefix}-apk-pkg-name`}
-                    className="nl-input"
+                    className="nl-input nl-mono"
                     placeholder="Ex.: com.unitv.player"
                     value={customPackageName}
                     onChange={(e) => setCustomPackageName(e.target.value)}
                   />
                 </div>
-              </div>
+              </details>
             </div>
           )}
 

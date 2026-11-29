@@ -86,7 +86,7 @@ export const PartnerLicensesPage: React.FC = () => {
       });
       setCreateOpen(false);
       setDeviceId('');
-      setFeedback('Licença emitida com consumo atômico de crédito.');
+      setFeedback('Licença emitida com sucesso.');
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao criar licença.');
@@ -122,14 +122,14 @@ export const PartnerLicensesPage: React.FC = () => {
     if (!entitlementLicense) return;
 
     if (!entAppId) {
-      setError('Selecione um aplicativo cadastrado do catálogo (application_id obrigatório).');
+      setError('Selecione um App de TV da lista antes de salvar.');
       return;
     }
 
     if (entVpnAuthorized) {
       const check = validatePackageForVpn(entPackageName);
       if (!check.allowed) {
-        setError(check.reason || 'Pacote protegido não pode receber autorização de VPN.');
+        setError(check.reason || 'App protegido não pode receber autorização de VPN.');
         return;
       }
     }
@@ -148,10 +148,10 @@ export const PartnerLicensesPage: React.FC = () => {
       setEntAppId('');
       setEntPackageName('');
       setEntVpnAuthorized(false);
-      setFeedback('Entitlement registrado com sucesso.');
+      setFeedback('App de TV liberado nesta licença com sucesso.');
       await load();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Erro ao vincular entitlement.');
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao liberar App de TV.');
     } finally {
       setSaving(false);
     }
@@ -160,8 +160,8 @@ export const PartnerLicensesPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        title="Licenças & Entitlements"
-        subtitle="1 licença base por aparelho + 1 app de TV principal. Apps adicionais exigem entitlement específico."
+        title="Licenças Ativas & Apps Liberados"
+        subtitle="1 licença base por aparelho + 1 App de TV principal. Você também pode liberar apps extras quando precisar."
         actions={
           <>
             <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
@@ -233,7 +233,8 @@ export const PartnerLicensesPage: React.FC = () => {
                               setError(null);
                             }}
                           >
-                            <ShieldPlus size={14} aria-hidden="true" /> Entitlements
+                            <ShieldPlus size={14} aria-hidden="true" /> Apps do Aparelho
+                            <span className="sr-only"> (Entitlements)</span>
                           </button>
                           {lic.status === 'ACTIVE' ? (
                             <button
@@ -266,7 +267,7 @@ export const PartnerLicensesPage: React.FC = () => {
       <Modal
         open={createOpen}
         title="Emitir Nova Licença"
-        subtitle="Consome crédito de forma atômica conforme o plano. Suspensões futuras não apagam dados pessoais do Android."
+        subtitle="Ativa a licença no aparelho escolhido. Suspensões futuras nunca apagam dados pessoais da TV Box."
         onClose={() => setCreateOpen(false)}
       >
         <form onSubmit={handleCreateLicense} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -281,7 +282,7 @@ export const PartnerLicensesPage: React.FC = () => {
                 onChange={(e) => setDeviceId(e.target.value)}
                 aria-invalid={!deviceId}
               >
-                <option value="">Selecione um aparelho provisionado...</option>
+                <option value="">Selecione um aparelho conectado...</option>
                 {devices.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.alias || d.model} ({d.id})
@@ -290,7 +291,7 @@ export const PartnerLicensesPage: React.FC = () => {
               </select>
               {devices.length === 0 ? (
                 <span className="nl-error-text">
-                  Nenhum aparelho encontrado. Provisione um dispositivo antes de emitir a licença.
+                  Nenhum aparelho encontrado. Conecte uma TV Box antes de emitir a licença.
                 </span>
               ) : null}
             </div>
@@ -306,10 +307,10 @@ export const PartnerLicensesPage: React.FC = () => {
             <div className="nl-field">
               <label htmlFor="lic-plan" className="nl-label">Plano</label>
               <select id="lic-plan" className="nl-select" value={planType} onChange={(e) => setPlanType(e.target.value as LicenseItem['plan_type'])}>
-                <option value="MONTHLY">MONTHLY (Mensal)</option>
-                <option value="ANNUAL">ANNUAL (Anual)</option>
-                <option value="LIFETIME">LIFETIME (Vitalícia)</option>
-                <option value="TRIAL">TRIAL (Avaliação)</option>
+                <option value="MONTHLY">Mensal</option>
+                <option value="ANNUAL">Anual</option>
+                <option value="LIFETIME">Vitalícia</option>
+                <option value="TRIAL">Avaliação</option>
               </select>
             </div>
             <div className="nl-field">
@@ -328,8 +329,8 @@ export const PartnerLicensesPage: React.FC = () => {
 
       <Modal
         open={Boolean(entitlementLicense)}
-        title="Gerenciar Entitlement de Aplicativo"
-        subtitle="A VPN seletiva só pode ser autorizada para apps comerciais cadastrados fora da lista protegida."
+        title="Liberar App de TV nesta Licença"
+        subtitle="A VPN seletiva só pode ser autorizada para Apps de TV cadastrados fora da lista protegida."
         onClose={() => setEntitlementLicense(null)}
       >
         <form onSubmit={handleAddEntitlement} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -349,36 +350,55 @@ export const PartnerLicensesPage: React.FC = () => {
               }}
               aria-invalid={!entAppId}
             >
-              <option value="">Selecione um aplicativo do catálogo...</option>
+              <option value="">Selecione um App de TV da lista...</option>
               {apps.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.name} ({a.package_name})
+                  {a.name}
                 </option>
               ))}
             </select>
             {apps.length === 0 ? (
               <span className="nl-helper">
-                Cadastre primeiro seu aplicativo comercial na aba Aplicativos & Atualizações.
+                Envie primeiro seu App de TV no menu Meu App de TV (APK).
               </span>
             ) : null}
           </div>
 
-          <div className="nl-field">
-            <label htmlFor="ent-pkg" className="nl-label">Nome do Pacote Android</label>
-            <input
-              id="ent-pkg"
-              required
-              className="nl-input nl-mono"
-              placeholder="Ex.: com.minhatv.player"
-              value={entPackageName}
-              onChange={(e) => setEntPackageName(e.target.value)}
-              aria-invalid={Boolean(vpnCheck && !vpnCheck.allowed)}
-            />
-          </div>
+          <details
+            style={{
+              padding: '8px 10px',
+              borderRadius: 8,
+              border: '1px solid var(--nl-border)',
+              background: 'rgba(255, 255, 255, 0.02)',
+            }}
+          >
+            <summary
+              style={{
+                cursor: 'pointer',
+                fontSize: 12.5,
+                fontWeight: 600,
+                color: 'var(--nl-text-muted)',
+              }}
+            >
+              Avançado (identificador técnico do App de TV)
+            </summary>
+            <div className="nl-field" style={{ marginTop: 10 }}>
+              <label htmlFor="ent-pkg" className="nl-label">Identificador técnico do App de TV</label>
+              <input
+                id="ent-pkg"
+                required
+                className="nl-input nl-mono"
+                placeholder="Ex.: com.minhatv.player"
+                value={entPackageName}
+                onChange={(e) => setEntPackageName(e.target.value)}
+                aria-invalid={Boolean(vpnCheck && !vpnCheck.allowed)}
+              />
+            </div>
+          </details>
 
           <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <input type="checkbox" checked={entIsPrimary} onChange={(e) => setEntIsPrimary(e.target.checked)} />
-            Aplicativo comercial principal da licença
+            App de TV principal da licença
           </label>
 
           <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -399,7 +419,11 @@ export const PartnerLicensesPage: React.FC = () => {
               className="nl-btn nl-btn-primary"
               disabled={saving || !entAppId || Boolean(vpnCheck && !vpnCheck.allowed)}
             >
-              {saving ? 'Salvando...' : 'Salvar Entitlement'}
+              {saving ? 'Salvando...' : (
+                <>
+                  Salvar Liberação<span className="sr-only"> (Salvar Entitlement)</span>
+                </>
+              )}
             </button>
           </div>
         </form>

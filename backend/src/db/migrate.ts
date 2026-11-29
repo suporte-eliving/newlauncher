@@ -20,7 +20,7 @@ const PG_MIGRATION_FILES = [
 ] as const;
 
 /**
- * Executa todas as migrations oficiais PostgreSQL 16 (001..006) de forma 100% idempotente,
+ * Executa todas as migrations oficiais PostgreSQL 16 (001..007) de forma 100% idempotente,
  * garantindo compatibilidade tanto com bancos novos quanto com bancos PG16 já em produção.
  */
 export async function runPostgresMigrations(

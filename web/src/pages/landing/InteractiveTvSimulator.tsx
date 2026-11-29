@@ -650,8 +650,8 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                     </div>
                     <div className="nl-site-tv-side-sub">
                       {carouselMode === 'pix'
-                        ? 'Aponte o celular para renovar'
-                        : '(11) 99999-0001 · Suporte direto'}
+                        ? 'QR demonstrativo · Aponte o celular'
+                        : 'Exemplo demonstração · Suporte direto'}
                     </div>
                   </button>
 
@@ -1045,7 +1045,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
       <div className="nl-site-sim-caption">
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <QrCode size={14} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
-          Clique em Assistir TV, YouTube, Limpar TV ou no QR Code dentro da tela para testar ao vivo.
+          Simulador interativo (dados demonstrativos): clique em Assistir TV, YouTube, Limpar TV ou no QR Code para testar ao vivo.
         </span>
       </div>
     </div>

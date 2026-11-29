@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Compass, House, SignIn } from './icons';
+import { Compass, Home, LogIn } from 'lucide-react';
 import '../../styles/landing.css';
 
 export const NotFoundPage: React.FC = () => (
@@ -20,7 +20,7 @@ export const NotFoundPage: React.FC = () => (
           marginBottom: 16,
         }}
       >
-        <Compass size={26} weight="duotone" aria-hidden="true" />
+        <Compass size={26} aria-hidden="true" />
       </div>
 
       <div className="nl-site-mono" style={{ fontSize: '0.84rem', color: '#6ee7b7', fontWeight: 700, marginBottom: 6 }}>
@@ -44,11 +44,11 @@ export const NotFoundPage: React.FC = () => (
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
         <Link to="/" className="nl-site-btn nl-site-btn-primary">
-          <House size={16} weight="bold" aria-hidden="true" />
+          <Home size={16} aria-hidden="true" />
           Voltar para a Página Inicial
         </Link>
         <Link to="/login" className="nl-site-btn nl-site-btn-secondary">
-          <SignIn size={16} weight="bold" aria-hidden="true" />
+          <LogIn size={16} aria-hidden="true" />
           Ir para o Login
         </Link>
       </div>

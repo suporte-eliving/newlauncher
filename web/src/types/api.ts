@@ -146,6 +146,15 @@ export interface UpdateResellerPayload {
   justification?: string;
 }
 
+export interface PartnerOnboardingChecklist {
+  has_tv_app: boolean;
+  has_real_whatsapp_and_pix: boolean;
+  has_first_customer: boolean;
+  completed_count: number;
+  total_steps: number;
+  all_completed: boolean;
+}
+
 export interface PartnerOverview {
   tenant_id: string;
   tenant_slug?: string | null;
@@ -171,6 +180,7 @@ export interface PartnerOverview {
   installation_failures: number;
   alerts_open: number;
   plan_summary?: PlanSummary;
+  onboarding_checklist?: PartnerOnboardingChecklist;
 }
 
 export interface ResellerItem {
@@ -945,8 +955,8 @@ export const REMOTE_COMMANDS_16: readonly RemoteCommandDefinition[] = [
   },
   {
     type: 'RUN_NETWORK_DIAGNOSTIC',
-    label: 'Executar Diagnóstico de Rede',
-    description: 'Roda checagem leve de DNS, internet direta e latência do endpoint de TV (LGPD sanitizado).',
+    label: 'Testar Conexão da TV',
+    description: 'Verifica rapidamente se a internet da TV Box está alcançando o servidor do App de TV.',
   },
   {
     type: 'CHECK_DIRECT_ROUTE',

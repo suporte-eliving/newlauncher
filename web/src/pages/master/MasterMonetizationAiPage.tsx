@@ -34,6 +34,7 @@ import type {
   ResellerUpgradeOrder,
 } from '../../types/api';
 import { formatDateTime } from '../../utils/format';
+import { isMasterPixKeyPending } from './MasterLayout';
 
 function formatBRL(val: number): string {
   return Number(val || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -83,8 +84,8 @@ export const MasterMonetizationAiPage: React.FC = () => {
   // PIX Master
   const [masterPixKeyType, setMasterPixKeyType] = useState<PixKeyType>('PHONE');
   const [masterPixKey, setMasterPixKey] = useState('');
-  const [masterPixMerchantName, setMasterPixMerchantName] = useState('NEWLAUNCHER');
-  const [masterPixMerchantCity, setMasterPixMerchantCity] = useState('SAO PAULO');
+  const [masterPixMerchantName, setMasterPixMerchantName] = useState('');
+  const [masterPixMerchantCity, setMasterPixMerchantCity] = useState('');
 
   // Preços Dinâmicos & Flags
   const [trialDurationHours, setTrialDurationHours] = useState('2');
@@ -113,8 +114,9 @@ export const MasterMonetizationAiPage: React.FC = () => {
 
     setMasterPixKeyType(s.master_pix_key_type || 'PHONE');
     setMasterPixKey(s.master_pix_key || '');
-    setMasterPixMerchantName(s.master_pix_merchant_name || 'NEWLAUNCHER');
-    setMasterPixMerchantCity(s.master_pix_merchant_city || 'SAO PAULO');
+    const rawMerchant = (s.master_pix_merchant_name || '').trim();
+    setMasterPixMerchantName(rawMerchant.toUpperCase() === 'NEWLAUNCHER' ? '' : rawMerchant);
+    setMasterPixMerchantCity(s.master_pix_merchant_city || '');
 
     setTrialDurationHours(String(s.trial_duration_hours));
     setTrialMaxClients(String(s.trial_max_clients));
@@ -190,7 +192,7 @@ export const MasterMonetizationAiPage: React.FC = () => {
         ),
         master_pix_key_type: masterPixKeyType,
         master_pix_key: masterPixKey.trim(),
-        master_pix_merchant_name: masterPixMerchantName.trim() || 'NEWLAUNCHER',
+        master_pix_merchant_name: masterPixMerchantName.trim(),
         master_pix_merchant_city: masterPixMerchantCity.trim() || 'SAO PAULO',
         trial_duration_hours: Math.max(1, Number(trialDurationHours) || 2),
         trial_max_clients: Math.max(1, Number(trialMaxClients) || 5),
@@ -210,6 +212,7 @@ export const MasterMonetizationAiPage: React.FC = () => {
       setSettings(updated);
       hydrateForm(updated);
       setNewAiApiKey('');
+      window.dispatchEvent(new CustomEvent('nl:master-monetization-updated', { detail: updated }));
       setFeedback('Configurações de Monetização, PIX Master e IA GPT-6 Luna salvas com criptografia AES-256!');
     } catch (err) {
       setError(
@@ -313,6 +316,43 @@ export const MasterMonetizationAiPage: React.FC = () => {
       ) : null}
       {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
       {loading && !settings ? <LoadingBlock /> : null}
+
+      {settings && (isMasterPixKeyPending(settings.master_pix_key) || !settings.ai_api_key_configured) ? (
+        <section
+          className="nl-card"
+          data-testid="master-quick-setup-checklist"
+          style={{
+            borderColor: 'rgba(245, 158, 11, 0.42)',
+            background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.08), rgba(16, 185, 129, 0.06))',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div className="nl-between">
+            <strong style={{ fontSize: 15 }}>Checklist de Setup em 1 Minuto (Pronto para Vender)</strong>
+            <StatusBadge tone="warning">Ação recomendada</StatusBadge>
+          </div>
+          <div className="nl-grid-3" style={{ fontSize: 13 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <StatusBadge tone={!isMasterPixKeyPending(settings.master_pix_key) ? 'success' : 'warning'}>
+                {!isMasterPixKeyPending(settings.master_pix_key) ? 'OK' : '1'}
+              </StatusBadge>
+              <span>Informe sua Chave PIX Master, Nome e Cidade do recebedor</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <StatusBadge tone={settings.ai_api_key_configured ? 'success' : 'warning'}>
+                {settings.ai_api_key_configured ? 'OK' : '2'}
+              </StatusBadge>
+              <span>Cole sua Chave API GPT-6 Luna e clique em Testar Conexão</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <StatusBadge tone="primary">3</StatusBadge>
+              <span>Salve os preços dinâmicos e confirme pedidos PIX em 1 clique</span>
+            </div>
+          </div>
+        </section>
+      ) : null}
 
       {/* Painel de Métricas da IA */}
       <section aria-label="Métricas de uso da IA GPT-6 Luna" data-testid="master-ai-metrics-grid">
@@ -500,8 +540,8 @@ export const MasterMonetizationAiPage: React.FC = () => {
                 <QrCode size={17} aria-hidden="true" style={{ color: '#34d399' }} />
                 Chave PIX Master & Webhook Automático
               </h2>
-              <StatusBadge tone={masterPixKey ? 'success' : 'warning'}>
-                {masterPixKey ? 'PIX Master Ativo' : 'Configure sua chave'}
+              <StatusBadge tone={!isMasterPixKeyPending(masterPixKey) ? 'success' : 'warning'}>
+                {!isMasterPixKeyPending(masterPixKey) ? 'PIX Master Ativo' : 'Configure sua chave'}
               </StatusBadge>
             </div>
 
@@ -526,7 +566,7 @@ export const MasterMonetizationAiPage: React.FC = () => {
                 <input
                   id="m-pix-key"
                   className="nl-input"
-                  placeholder="Ex.: +5511999990000 ou financeiro@suaempresa.com"
+                  placeholder="Ex.: financeiro@suaempresa.com.br ou CNPJ/Celular"
                   value={masterPixKey}
                   onChange={(e) => setMasterPixKey(e.target.value)}
                 />
@@ -536,6 +576,7 @@ export const MasterMonetizationAiPage: React.FC = () => {
                 <input
                   id="m-pix-merchant"
                   className="nl-input"
+                  placeholder="Ex.: NOME DA SUA EMPRESA"
                   value={masterPixMerchantName}
                   onChange={(e) => setMasterPixMerchantName(e.target.value)}
                 />
@@ -545,6 +586,7 @@ export const MasterMonetizationAiPage: React.FC = () => {
                 <input
                   id="m-pix-city"
                   className="nl-input"
+                  placeholder="Ex.: SAO PAULO"
                   value={masterPixMerchantCity}
                   onChange={(e) => setMasterPixMerchantCity(e.target.value)}
                 />
@@ -606,7 +648,7 @@ export const MasterMonetizationAiPage: React.FC = () => {
           <div className="nl-between">
             <h2 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
               <Coins size={17} aria-hidden="true" style={{ color: '#fbbf24' }} />
-              Preços Dinâmicos & Flags Comerciais v4.0
+              Preços Dinâmicos & Flags Comerciais v4.3
             </h2>
             <StatusBadge tone="primary">Editável em tempo real</StatusBadge>
           </div>

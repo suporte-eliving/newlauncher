@@ -2320,8 +2320,8 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
       'short_code deve seguir formato numérico rápido de 6 dígitos sem letras (ex.: 482915)',
     );
     assert.ok(
-      tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v3.0.1-release.apk'),
-      'download_apk_url deve apontar para o APK v3.0.1',
+      tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.3.0-release.apk'),
+      'download_apk_url deve apontar para o APK v4.3.0',
     );
 
     // 14b) POST /api/v1/device/enroll aceita short_code numérico com espaços via activation_code e retorna signing_keys isoladas!

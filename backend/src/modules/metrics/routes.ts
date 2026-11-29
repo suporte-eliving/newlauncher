@@ -1,9 +1,15 @@
-import { asNumber } from '../../db/types.js';
+import { asNumber, parseJsonSafe } from '../../db/types.js';
 import type { AppContext } from '../../shared/context.js';
 import { UnauthorizedError } from '../../shared/errors.js';
 import { sendJson, type MiniRouter } from '../../shared/http.js';
+import { isRealPixKey, pickRealWhatsapp } from '../../shared/pix-brcode.js';
 import { requireMaster, requirePartner } from '../auth/guard.js';
-import { getTenantPlanSummary, reconcileStaleDevicesOffline } from '../commercial/service.js';
+import { getPlatformMonetizationSettings } from '../commercial/monetization.js';
+import {
+  getTenantPlanSummary,
+  parseTenantPixConfig,
+  reconcileStaleDevicesOffline,
+} from '../commercial/service.js';
 
 function escapePromLabel(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
@@ -111,9 +117,14 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
     const failedInstalls = asNumber(ops?.failed_installations, 0);
     const openAlerts = asNumber(ops?.open_alerts, 0);
     const criticalAlerts = asNumber(ops?.critical_alerts, 0);
+    const monetizationSettings = await getPlatformMonetizationSettings(app.db);
+    const masterPixConfigured = isRealPixKey(monetizationSettings.master_pix_key);
+    const aiApiKeyConfigured = Boolean(monetizationSettings.ai_api_key_enc);
 
     sendJson(ctx.res, 200, {
       // [B-04] Campos planos na raiz para consumo direto no frontend
+      master_pix_configured: masterPixConfigured,
+      ai_api_key_configured: aiApiKeyConfigured,
       devices_total: devicesTotal,
       devices_online: devicesOnline,
       devices_playing: devicesPlaying,
@@ -274,8 +285,12 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
     const partner = await requirePartner(app, ctx);
     await reconcileStaleDevicesOffline(app.db, undefined, partner.tenantId);
 
-    const tenantRow = await app.db.queryOne<{ slug: string }>(
-      'SELECT slug FROM tenants WHERE id = ?',
+    const tenantRow = await app.db.queryOne<{
+      slug: string;
+      name: string;
+      pix_config_json: string | null;
+    }>(
+      'SELECT slug, name, pix_config_json FROM tenants WHERE id = ?',
       [partner.tenantId],
     );
     const tenantSlug = tenantRow?.slug ?? '';
@@ -284,11 +299,12 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
 
     const profile = await app.db.queryOne<{
       brand_name: string;
+      support_whatsapp: string | null;
       credit_balance: number;
       unit_price_cents: number;
       default_offline_grace_hours: number;
     }>(
-      'SELECT brand_name, credit_balance, unit_price_cents, default_offline_grace_hours FROM reseller_profiles WHERE tenant_id = ?',
+      'SELECT brand_name, support_whatsapp, credit_balance, unit_price_cents, default_offline_grace_hours FROM reseller_profiles WHERE tenant_id = ?',
       [partner.tenantId],
     );
 
@@ -363,6 +379,51 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
     const failedInstalls = asNumber(ops?.failed_installations, 0);
     const planSummary = await getTenantPlanSummary(app.db, partner.tenantId);
 
+    // Checklist "Comece em 3 Passos" calculado em tempo real (applications, pix_configs/launcher_profiles e customers)
+    const tvAppCountRow = await app.db.queryOne<{ total: number }>(
+      `SELECT COUNT(*) AS total
+       FROM applications
+       WHERE tenant_id = ? AND category = 'COMMERCIAL_TV' AND status = 'ACTIVE'`,
+      [partner.tenantId],
+    );
+    const activeLauncherProfile = await app.db.queryOne<{
+      theme_json: string | null;
+      support_contact: string | null;
+    }>(
+      `SELECT theme_json, support_contact
+       FROM launcher_profiles
+       WHERE tenant_id = ? AND scope = 'TENANT_DEFAULT' AND is_active = ?
+       ORDER BY version DESC LIMIT 1`,
+      [partner.tenantId, true],
+    );
+    const activeTheme = parseJsonSafe<Record<string, unknown>>(activeLauncherProfile?.theme_json, {});
+    const pixConfig = parseTenantPixConfig(tenantRow?.pix_config_json, {
+      brandName: profile?.brand_name ?? tenantRow?.name,
+      whatsapp: profile?.support_whatsapp,
+    });
+    const realWhatsapp = pickRealWhatsapp(
+      activeTheme.support_whatsapp,
+      pixConfig.support_whatsapp,
+      profile?.support_whatsapp,
+      activeLauncherProfile?.support_contact,
+    );
+    const hasTvApp = asNumber(tvAppCountRow?.total, 0) > 0;
+    const hasRealWhatsappAndPix = Boolean(
+      realWhatsapp && pixConfig.enabled && isRealPixKey(pixConfig.pix_key),
+    );
+    const customersTotal = asNumber(customers?.total, 0);
+    const hasFirstCustomer = customersTotal > 0;
+    const checklistCompletedCount =
+      (hasTvApp ? 1 : 0) + (hasRealWhatsappAndPix ? 1 : 0) + (hasFirstCustomer ? 1 : 0);
+    const onboardingChecklist = {
+      has_tv_app: hasTvApp,
+      has_real_whatsapp_and_pix: hasRealWhatsappAndPix,
+      has_first_customer: hasFirstCustomer,
+      completed_count: checklistCompletedCount,
+      total_steps: 3,
+      all_completed: checklistCompletedCount === 3,
+    };
+
     sendJson(ctx.res, 200, {
       tenant_id: partner.tenantId,
       tenant_slug: tenantSlug,
@@ -370,8 +431,9 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
       brand_name: profile?.brand_name ?? '',
       credit_balance: asNumber(profile?.credit_balance, 0),
       unit_price_cents: asNumber(profile?.unit_price_cents, 1500),
-      customers_total: asNumber(customers?.total, 0),
+      customers_total: customersTotal,
       plan_summary: planSummary,
+      onboarding_checklist: onboardingChecklist,
       // [B-04] Campos planos na raiz
       devices_total: devicesTotal,
       devices_online: devicesOnline,

@@ -116,7 +116,7 @@
             android:paddingTop="5dp"
             android:paddingEnd="12dp"
             android:paddingBottom="5dp"
-            android:text="✓ TV"
+            android:text="TV"
             android:textColor="@color/emerald_bright"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -131,7 +131,7 @@
             android:paddingTop="5dp"
             android:paddingEnd="12dp"
             android:paddingBottom="5dp"
-            android:text="✓ YouTube"
+            android:text="YouTube"
             android:textColor="@color/emerald_bright"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -146,7 +146,7 @@
             android:paddingTop="5dp"
             android:paddingEnd="12dp"
             android:paddingBottom="5dp"
-            android:text="✓ Netflix"
+            android:text="Netflix"
             android:textColor="@color/emerald_bright"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -160,7 +160,7 @@
             android:paddingTop="5dp"
             android:paddingEnd="12dp"
             android:paddingBottom="5dp"
-            android:text="✓ Sistema"
+            android:text="Sistema"
             android:textColor="@color/emerald_bright"
             android:textSize="13sp"
             android:textStyle="bold" />

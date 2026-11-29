@@ -1,5 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
@@ -28,6 +30,8 @@ import {
   buildDefaultCarouselSlides,
   buildWhatsappQrUrl,
   canonicalizeFrontShortcut,
+  isRealPix,
+  isRealWhatsapp,
 } from '../../components/TvLauncherPreview16x9';
 import { UpgradePixModal } from '../../components/UpgradePixModal';
 import {
@@ -113,11 +117,27 @@ const FRONT_APP_CATALOG: readonly FrontShortcutItem[] = [
   },
 ];
 
+function formatProfileScopeLabel(scopeValue?: string): string {
+  if (scopeValue === 'GROUP') return 'Grupo específico';
+  if (scopeValue === 'DEVICE') return '1 TV Box';
+  return 'Todas as suas TVs';
+}
+
+function formatSlideTypeLabel(slideType: CarouselSlideType): string {
+  if (slideType === 'PIX') return 'PIX';
+  if (slideType === 'WHATSAPP') return 'WhatsApp';
+  return 'Banner';
+}
+
 export const PartnerWhiteLabelPage: React.FC = () => {
+  const inRouter = useInRouterContext();
+  const waInputRef = useRef<HTMLInputElement | null>(null);
   const [profiles, setProfiles] = useState<LauncherProfile[]>([]);
   const [devices, setDevices] = useState<DeviceItem[]>([]);
   const [apps, setApps] = useState<ApplicationItem[]>([]);
   const [samplePixBrcode, setSamplePixBrcode] = useState<string | null>(null);
+  const [savedPixKey, setSavedPixKey] = useState<string>('');
+  const [savedPixWhatsapp, setSavedPixWhatsapp] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingKind, setUploadingKind] = useState<string | null>(null);
@@ -152,7 +172,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
   const [customTvPackageMode, setCustomTvPackageMode] = useState(false);
   const [bannerTitle, setBannerTitle] = useState('Indique um Amigo');
   const [bannerSubtitle, setBannerSubtitle] = useState('Qualidade e estabilidade na sua Smart TV');
-  const [supportWhatsapp, setSupportWhatsapp] = useState('(11) 99999-0000');
+  const [supportWhatsapp, setSupportWhatsapp] = useState('');
   const [showDueDateOnTv, setShowDueDateOnTv] = useState(true);
   const [showPixOnTv, setShowPixOnTv] = useState(true);
   const [announcement, setAnnouncement] = useState('');
@@ -167,12 +187,12 @@ export const PartnerWhiteLabelPage: React.FC = () => {
   const [autoOpenTvOnStart, setAutoOpenTvOnStart] = useState(true);
   const [autoOpenTvDelaySec, setAutoOpenTvDelaySec] = useState<number>(3);
 
-  // Apps da Frente clicáveis + Carrossel de 1 a 5 slides (já semi-preenchido com 3 slides!)
+  // Apps da Frente clicáveis + Carrossel de 1 a 5 slides (sem telefone/PIX falsos)
   const [frontShortcuts, setFrontShortcuts] = useState<FrontShortcutItem[]>(() => [
     ...DEFAULT_FRONT_SHORTCUTS,
   ]);
   const [carouselSlides, setCarouselSlides] = useState<CarouselSlide[]>(() =>
-    buildDefaultCarouselSlides({ whatsapp: '(11) 99999-0000', showPix: true }),
+    buildDefaultCarouselSlides({ whatsapp: '', showPix: true }),
   );
 
   // Tema visual
@@ -194,21 +214,23 @@ export const PartnerWhiteLabelPage: React.FC = () => {
   const [bgAssetId, setBgAssetId] = useState<string | null>(null);
   const [bgUrl, setBgUrl] = useState<string | null>(null);
 
-  const hydrateFromProfile = useCallback((p: LauncherProfile, brcode?: string | null) => {
-    const theme = parseJsonSafe<LauncherThemeConfig>(p.theme ?? p.theme_json, {});
-    const layout = parseJsonSafe<LauncherLayoutConfig>(p.layout ?? p.layout_json, {});
+  const hydrateFromProfile = useCallback(
+    (p: LauncherProfile, brcode?: string | null, pixWhatsapp?: string | null) => {
+      const theme = parseJsonSafe<LauncherThemeConfig>(p.theme ?? p.theme_json, {});
+      const layout = parseJsonSafe<LauncherLayoutConfig>(p.layout ?? p.layout_json, {});
 
-    setEditingId(p.id);
-    setProfileName(p.name || 'Perfil White Label');
-    setScope(p.scope || 'TENANT_DEFAULT');
-    setTargetId(p.target_id || '');
-    setDisplayBrand(p.display_brand || '');
-    setPrimaryButtonLabel(p.primary_button_label || 'Assistir TV');
-    setTvAppPackage(p.tv_app_package || '');
-    setBannerTitle(p.banner_title || 'Indique um Amigo');
-    setBannerSubtitle(p.banner_subtitle || 'Qualidade e estabilidade na sua Smart TV');
-    const wa = p.support_whatsapp || theme.support_whatsapp || p.support_contact || '(11) 99999-0000';
-    setSupportWhatsapp(wa);
+      setEditingId(p.id);
+      setProfileName(p.name || 'Tema Padrão da TV');
+      setScope(p.scope || 'TENANT_DEFAULT');
+      setTargetId(p.target_id || '');
+      setDisplayBrand(p.display_brand || '');
+      setPrimaryButtonLabel(p.primary_button_label || 'Assistir TV');
+      setTvAppPackage(p.tv_app_package || '');
+      setBannerTitle(p.banner_title || 'Indique um Amigo');
+      setBannerSubtitle(p.banner_subtitle || 'Qualidade e estabilidade na sua Smart TV');
+      const rawWa = p.support_whatsapp || theme.support_whatsapp || p.support_contact || pixWhatsapp || '';
+      const wa = isRealWhatsapp(rawWa) ? rawWa.trim() : '';
+      setSupportWhatsapp(wa);
     setShowDueDateOnTv(
       p.show_due_date_on_tv !== undefined
         ? p.show_due_date_on_tv
@@ -304,11 +326,13 @@ export const PartnerWhiteLabelPage: React.FC = () => {
       setProfiles(profs);
       setDevices(devs);
       setApps(appList);
-      setSamplePixBrcode(pixCfg?.sample_brcode ?? null);
+      setSamplePixBrcode(isRealPix(pixCfg?.sample_brcode) ? pixCfg?.sample_brcode ?? null : null);
+      setSavedPixKey(pixCfg?.pix_key ?? '');
+      setSavedPixWhatsapp(pixCfg?.support_whatsapp ?? '');
       if (quotaRes) setQuotas(quotaRes);
       const active = profs.find((p) => p.is_active) ?? profs[0];
       if (active) {
-        hydrateFromProfile(active, pixCfg?.sample_brcode ?? null);
+        hydrateFromProfile(active, pixCfg?.sample_brcode ?? null, pixCfg?.support_whatsapp ?? null);
       }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao carregar perfis White Label.');
@@ -418,9 +442,9 @@ export const PartnerWhiteLabelPage: React.FC = () => {
         setBgAssetId(res.id);
         setBgUrl(resolvedUrl);
       }
-      setFeedback(`Asset ${kind} enviado em armazenamento privado com URL temporária assinada.`);
+      setFeedback('Imagem enviada com sucesso! Clique em Publicar nas TVs quando quiser aplicar.');
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : `Falha ao enviar imagem (${kind}).`);
+      setError(err instanceof ApiClientError ? err.message : 'Falha ao enviar imagem. Tente novamente.');
     } finally {
       setUploadingKind(null);
     }
@@ -433,7 +457,12 @@ export const PartnerWhiteLabelPage: React.FC = () => {
           return { ...slide, qr_content: buildWhatsappQrUrl(supportWhatsapp) };
         }
         if (slide.type === 'PIX') {
-          return { ...slide, qr_content: samplePixBrcode || slide.qr_content || null };
+          const validPixQr = isRealPix(samplePixBrcode)
+            ? samplePixBrcode
+            : isRealPix(slide.qr_content)
+              ? slide.qr_content
+              : null;
+          return { ...slide, qr_content: validPixQr };
         }
         return slide;
       }),
@@ -637,10 +666,14 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     return base;
   }, [apps]);
 
+  const hasRealWhatsappConfigured = isRealWhatsapp(supportWhatsapp || savedPixWhatsapp);
+  const hasRealPixConfigured = isRealPix(savedPixKey) || isRealPix(samplePixBrcode);
+  const showPixWhatsappWarning = !loading && (!hasRealWhatsappConfigured || !hasRealPixConfigured);
+
   return (
     <>
       <PageHeader
-        title="Editor Visual White Label (Prévia 16:9 ao Vivo)"
+        title="Visual da Minha TV (Prévia 16:9 ao Vivo)"
         subtitle="Tudo semi-preenchido e visual: escolha os apps da frente, personalize o carrossel lateral com QR Code WhatsApp/PIX e visualize a TV em tempo real."
         actions={
           <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
@@ -648,6 +681,48 @@ export const PartnerWhiteLabelPage: React.FC = () => {
           </button>
         }
       />
+
+      {showPixWhatsappWarning ? (
+        <div
+          className="nl-banner nl-banner-warning"
+          role="status"
+          aria-live="polite"
+          data-testid="whitelabel-pix-wa-warning"
+          style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}
+        >
+          <div className="nl-row" style={{ gap: 10, flex: '1 1 260px' }}>
+            <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span>
+              <strong>
+                Coloque seu WhatsApp e sua Chave PIX reais para ativar o QR Code na TV dos seus clientes
+              </strong>
+            </span>
+          </div>
+          {inRouter ? (
+            <Link
+              to="/partner/pix"
+              className="nl-btn nl-btn-primary"
+              style={{ minHeight: 44, textDecoration: 'none' }}
+              data-testid="whitelabel-configure-pix-wa-btn"
+            >
+              Configurar WhatsApp e PIX Agora
+            </Link>
+          ) : (
+            <button
+              type="button"
+              className="nl-btn nl-btn-primary"
+              style={{ minHeight: 44 }}
+              data-testid="whitelabel-configure-pix-wa-btn"
+              onClick={() => {
+                waInputRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+                waInputRef.current?.focus();
+              }}
+            >
+              Configurar WhatsApp e PIX Agora
+            </button>
+          )}
+        </div>
+      ) : null}
 
       {feedback ? <div className="nl-banner nl-banner-success" role="status">{feedback}</div> : null}
       {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
@@ -674,7 +749,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
                 >
                   <Lock size={13} aria-hidden="true" /> Trava PIX
                 </button>
-                <StatusBadge tone="primary">Escopo: {scope}</StatusBadge>
+                <StatusBadge tone="primary">{formatProfileScopeLabel(scope)}</StatusBadge>
               </div>
             </div>
             <TvLauncherPreview16x9
@@ -769,14 +844,14 @@ export const PartnerWhiteLabelPage: React.FC = () => {
                         </StatusBadge>
                       </div>
                       <div className="nl-helper">
-                        Escopo: {p.scope} {p.target_id ? `(${p.target_id})` : ''} • {formatDateTime(p.updated_at || p.created_at)}
+                        {formatProfileScopeLabel(p.scope)} {p.target_id ? `(${p.target_id})` : ''} • {formatDateTime(p.updated_at || p.created_at)}
                       </div>
                     </div>
                     <div className="nl-row" style={{ gap: 6 }}>
                       <button
                         type="button"
                         className="nl-btn nl-btn-sm nl-btn-secondary"
-                        onClick={() => hydrateFromProfile(p, samplePixBrcode)}
+                        onClick={() => hydrateFromProfile(p, samplePixBrcode, savedPixWhatsapp)}
                       >
                         Carregar
                       </button>
@@ -835,7 +910,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
                       {opt.label}
                     </option>
                   ))}
-                  <option value="__custom__">Outro pacote manualmente...</option>
+                  <option value="__custom__">Outro App de TV manualmente...</option>
                 </select>
               ) : (
                 <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
@@ -859,9 +934,10 @@ export const PartnerWhiteLabelPage: React.FC = () => {
             <div className="nl-field">
               <label htmlFor="wl-wa" className="nl-label">WhatsApp de Atendimento</label>
               <input
+                ref={waInputRef}
                 id="wl-wa"
                 className="nl-input"
-                placeholder="(11) 99999-0000"
+                placeholder="Ex.: (11) 98765-4321"
                 value={supportWhatsapp}
                 onChange={(e) => setSupportWhatsapp(e.target.value)}
               />
@@ -1313,7 +1389,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
                   <div className="nl-between">
                     <div className="nl-row" style={{ gap: 8 }}>
                       <StatusBadge tone={slide.type === 'PIX' ? 'success' : slide.type === 'WHATSAPP' ? 'primary' : 'warning'}>
-                        Slide {idx + 1} • {slide.type}
+                        Slide {idx + 1} • {formatSlideTypeLabel(slide.type)}
                       </StatusBadge>
                       <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
                         <input
@@ -1481,7 +1557,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
                 <select id="wl-icons" className="nl-select" value={iconStyle} onChange={(e) => setIconStyle(e.target.value as 'rounded' | 'sharp' | 'glass')}>
                   <option value="rounded">Arredondado moderno</option>
                   <option value="glass">Glass amplo</option>
-                  <option value="sharp">Reto técnico</option>
+                  <option value="sharp">Reto moderno</option>
                 </select>
               </div>
             </div>

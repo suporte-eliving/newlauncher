@@ -292,7 +292,7 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
                   {formatBRL(activeOrder.amount_brl)}
                 </div>
                 <div className="nl-helper" style={{ color: '#d1fae5' }}>
-                  TXID: <span className="nl-mono">{activeOrder.txid}</span>
+                  Código do pedido: <span className="nl-mono">{activeOrder.txid}</span>
                 </div>
               </div>
 
@@ -376,7 +376,7 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
             <div className="nl-banner nl-banner-info">
               <ShieldCheck size={17} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
               <span>
-                Mensagens na TV, Trava Remota e Limpador On-Device continuam incluídos sem custo
+                Mensagens na TV, Trava Remota e Limpar TV continuam incluídos sem custo
                 adicional. Você pode testar alterações na prévia 16:9 quantas vezes quiser antes de
                 publicar.
               </span>

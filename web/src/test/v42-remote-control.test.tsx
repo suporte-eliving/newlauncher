@@ -131,9 +131,9 @@ describe('v4.2 — Controle Total à Distância (Purge Apps, Instalar APK, Envia
 
     const { container } = render(<PartnerDevicesPage />);
 
-    // Card Smx68 aparece com badge de Device Owner e bloco Controle Total à Distância
+    // Card Smx68 aparece com badge de Modo Automático Total e bloco Controle Total à Distância
     expect(await screen.findByRole('heading', { name: 'Smx68' })).toBeInTheDocument();
-    expect(screen.getByText(/Modo Automático Total \(Device Owner\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Modo Automático Total \(Sem Clique na TV\)/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Sem cliente vinculado/i).length).toBeGreaterThanOrEqual(1);
 
     // 1. Vincular Fabio em 1 clique direto no card
@@ -496,7 +496,7 @@ describe('v4.2 — Controle Total à Distância (Purge Apps, Instalar APK, Envia
     await user.click(screen.getByTestId('customer-remote-control-btn-cust-fabio'));
     const remotePanel = await screen.findByTestId('remote-total-control-panel');
     expect(remotePanel).toHaveTextContent(/Controle Total à Distância \(Sem Mexer na TV\)/i);
-    expect(await within(remotePanel).findByText(/Modo Automático Total \(Device Owner\)/i)).toBeInTheDocument();
+    expect(await within(remotePanel).findByText(/Modo Automático Total \(Sem Clique na TV\)/i)).toBeInTheDocument();
     expect(EMOJI_REGEX.test(custRender.container.textContent || '')).toBe(false);
   }, 20_000);
 });

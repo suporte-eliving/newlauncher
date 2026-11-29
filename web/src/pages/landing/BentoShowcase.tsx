@@ -105,7 +105,7 @@ export const BentoShowcase: React.FC = memo(() => {
         <div className="nl-site-section-head">
           <span className="nl-site-kicker">
             <SlidersHorizontal size={14} weight="bold" aria-hidden="true" />
-            Novidades v4.0 feitas para revendedores
+            Novidades v4.3 feitas para revendedores
           </span>
           <h2 id="recursos-titulo" className="nl-site-h2">
             Cada recurso resolve uma dor real de quem opera TV Box todo dia
@@ -115,7 +115,7 @@ export const BentoShowcase: React.FC = memo(() => {
           </p>
         </div>
 
-        {/* Destaque v4.0: Cadastro Inteligente por IA GPT-6 Luna (Foto em lote & Voz) */}
+        {/* Destaque v4.3: Cadastro Inteligente por IA GPT-6 Luna (Foto em lote & Voz) */}
         <motion.article
           className="nl-site-bento-card nl-site-bento-ai-hero"
           data-testid="bento-ai-gpt6-luna"
@@ -125,7 +125,7 @@ export const BentoShowcase: React.FC = memo(() => {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <span className="nl-site-kicker" style={{ marginBottom: 0 }}>
               <Sparkle size={14} weight="bold" aria-hidden="true" />
-              Destaque v4.0 • IA GPT-6 Luna
+              Destaque v4.3 • IA GPT-6 Luna
             </span>
             <h3 className="nl-site-bento-title" style={{ fontSize: 'clamp(1.25rem, 2.2vw, 1.65rem)', margin: 0 }}>
               Cadastro Inteligente por IA: Foto em lote e Cadastro por Voz
@@ -522,7 +522,7 @@ export const BentoShowcase: React.FC = memo(() => {
             <div>
               <h3 className="nl-site-bento-title">Ativação em 30s — Sem PC ou Com PC</h3>
               <p className="nl-site-bento-desc">
-                Instale o APK Cinema 4K v4.0 e digite o código de 8 dígitos na própria TV Box — ou use o NewLauncher Installer Windows via Wi-Fi para configurar em lote.
+                Instale o APK Cinema 4K v4.3 e digite o código curto na própria TV Box — ou use o NewLauncher Installer Windows via Wi-Fi para configurar em lote.
               </p>
             </div>
           </motion.article>

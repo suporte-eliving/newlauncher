@@ -12,6 +12,11 @@ import {
 } from '../../shared/slug.js';
 import { requirePartner, requirePartnerOwner } from '../auth/guard.js';
 import {
+  generatePixBrCode,
+  isRealPixKey,
+  pickRealWhatsapp,
+} from '../../shared/pix-brcode.js';
+import {
   buildWhatsAppUrl,
   parseTenantPixConfig,
   resolveCarouselSlidesForDevice,
@@ -167,12 +172,11 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
         (resellerProfile?.brand_name?.trim()) ||
         tenant.name;
 
-      const supportWhatsapp =
-        (typeof themeRaw.support_whatsapp === 'string' && themeRaw.support_whatsapp.trim()) ||
-        (typeof launcherProfile?.support_contact === 'string' &&
-          launcherProfile.support_contact.trim()) ||
-        resellerProfile?.support_whatsapp ||
-        null;
+      const supportWhatsapp = pickRealWhatsapp(
+        themeRaw.support_whatsapp,
+        launcherProfile?.support_contact,
+        resellerProfile?.support_whatsapp,
+      );
 
       const pixCfg = parseTenantPixConfig(tenant.pix_config_json, {
         brandName: displayBrand,
@@ -191,11 +195,13 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
         txid: `PORTAL${tenant.slug.replace(/[^a-z0-9]/gi, '').slice(0, 12).toUpperCase()}`,
       });
 
+      const effectiveSupportWhatsapp = pickRealWhatsapp(supportWhatsapp, pixCfg.support_whatsapp);
+      const effectiveSampleBrcode = pixCfg.enabled && pixBrCode ? pixBrCode : null;
       const frontShortcuts = resolveFrontShortcutsForDevice(themeRaw.front_shortcuts);
       const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
       const downloadApkUrl =
         app.config.launcherApkDownloadUrl ??
-        `${basePublicUrl}/downloads/newlauncher-tv-v3.0.1-release.apk`;
+        `${basePublicUrl}/downloads/newlauncher-tv-v4.3.0-release.apk`;
 
       return {
         slug: tenant.slug,
@@ -213,8 +219,9 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
           (typeof launcherProfile?.banner_subtitle === 'string' &&
             launcherProfile.banner_subtitle.trim()) ||
           'TV Box Cinema 4K com Smart VPN seletiva e atendimento rápido.',
-        support_whatsapp: supportWhatsapp,
-        whatsapp_url: buildWhatsAppUrl(supportWhatsapp),
+        support_whatsapp: effectiveSupportWhatsapp,
+        whatsapp_url: buildWhatsAppUrl(effectiveSupportWhatsapp),
+        sample_brcode: effectiveSampleBrcode,
         download_apk_url: downloadApkUrl,
         logo_url: logoUrl,
         banner_image_url: bannerImageUrl,
@@ -235,10 +242,11 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
         front_shortcuts: frontShortcuts,
         // Apenas dados públicos seguros de pagamento PIX (NUNCA expõe webhook_token!)
         pix: {
-          enabled: Boolean(pixCfg.enabled && pixBrCode),
+          enabled: Boolean(effectiveSampleBrcode),
           merchant_name: pixCfg.merchant_name,
           default_amount_brl: pixCfg.default_amount_brl,
-          brcode_payload: pixCfg.enabled ? pixBrCode : null,
+          brcode_payload: effectiveSampleBrcode,
+          sample_brcode: effectiveSampleBrcode,
         },
       };
     });
@@ -270,6 +278,7 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
       let tenantId: string | null = null;
       let tenantSlug: string | null = null;
       let tenantName: string | null = null;
+      let tenantPixConfigJson: string | null = null;
       let explicitProfileId: string | null = null;
       let explicitTvAppId: string | null = null;
 
@@ -280,9 +289,10 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
         tenant_id: string;
         tenant_slug: string;
         tenant_name: string;
+        pix_config_json: string | null;
       }>(
         `SELECT c.name AS customer_name, c.quick_install_code,
-                t.id AS tenant_id, t.slug AS tenant_slug, t.name AS tenant_name
+                t.id AS tenant_id, t.slug AS tenant_slug, t.name AS tenant_name, t.pix_config_json
          FROM customers c
          JOIN tenants t ON t.id = c.tenant_id
          WHERE c.quick_install_code = ? AND c.status = 'ACTIVE' AND t.status = 'ACTIVE'
@@ -296,6 +306,7 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
         tenantId = customerMatch.tenant_id;
         tenantSlug = customerMatch.tenant_slug;
         tenantName = customerMatch.tenant_name;
+        tenantPixConfigJson = customerMatch.pix_config_json;
       } else {
         // 2. Fallback por short_code de enrollment_tokens PENDING e não expirado
         const shortHash = sha256Hex(normalized);
@@ -307,10 +318,11 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
           tenant_id: string;
           tenant_slug: string;
           tenant_name: string;
+          pix_config_json: string | null;
         }>(
           `SELECT et.expires_at, et.profile_id, et.tv_app_id,
                   c.name AS customer_name,
-                  t.id AS tenant_id, t.slug AS tenant_slug, t.name AS tenant_name
+                  t.id AS tenant_id, t.slug AS tenant_slug, t.name AS tenant_name, t.pix_config_json
            FROM enrollment_tokens et
            JOIN customers c ON c.id = et.customer_id
            JOIN tenants t ON t.id = et.tenant_id
@@ -334,6 +346,7 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
         tenantId = tokenMatch.tenant_id;
         tenantSlug = tokenMatch.tenant_slug;
         tenantName = tokenMatch.tenant_name;
+        tenantPixConfigJson = tokenMatch.pix_config_json;
         explicitProfileId = tokenMatch.profile_id;
         explicitTvAppId = tokenMatch.tv_app_id;
       }
@@ -399,12 +412,32 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
         tenantName ||
         'NewLauncher';
 
-      const supportWhatsapp =
-        (typeof themeRaw.support_whatsapp === 'string' && themeRaw.support_whatsapp.trim()) ||
-        (typeof launcherProfile?.support_contact === 'string' &&
-          launcherProfile.support_contact.trim()) ||
-        resellerProfile?.support_whatsapp ||
-        null;
+      const pixCfg = parseTenantPixConfig(tenantPixConfigJson, {
+        brandName: displayBrand,
+        whatsapp: resellerProfile?.support_whatsapp,
+      });
+
+      const supportWhatsapp = pickRealWhatsapp(
+        themeRaw.support_whatsapp,
+        pixCfg.support_whatsapp,
+        launcherProfile?.support_contact,
+        resellerProfile?.support_whatsapp,
+      );
+
+      let sampleBrcode: string | null = null;
+      if (pixCfg.enabled && isRealPixKey(pixCfg.pix_key)) {
+        try {
+          sampleBrcode = generatePixBrCode({
+            pixKey: pixCfg.pix_key,
+            merchantName: pixCfg.merchant_name || displayBrand,
+            merchantCity: pixCfg.merchant_city || 'SAO PAULO',
+            amountBrl: pixCfg.default_amount_brl,
+            txid: `INST${tenantSlug.replace(/[^a-z0-9]/gi, '').slice(0, 12).toUpperCase()}`,
+          });
+        } catch {
+          sampleBrcode = null;
+        }
+      }
 
       // Resolve nome do App de TV e se já existe APK ativo publicado pelo revendedor
       let resolvedTvApp: { id: string; name: string } | null = null;
@@ -463,9 +496,9 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
       const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
       const downloadApkUrl =
         app.config.launcherApkDownloadUrl ??
-        `${basePublicUrl}/downloads/newlauncher-tv-v4.1.0-release.apk`;
+        `${basePublicUrl}/downloads/newlauncher-tv-v4.3.0-release.apk`;
       const versionMatch = downloadApkUrl.match(/v(\d+\.\d+(?:\.\d+)?)/i);
-      const apkVersionName = versionMatch?.[1] ?? '4.1.0';
+      const apkVersionName = versionMatch?.[1] ?? '4.3.0';
 
       return {
         code: matchedCode,
@@ -478,6 +511,7 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
         logo_url: logoUrl,
         support_whatsapp: supportWhatsapp,
         whatsapp_url: buildWhatsAppUrl(supportWhatsapp),
+        sample_brcode: sampleBrcode,
         download_apk_url: downloadApkUrl,
         apk_version_name: apkVersionName,
         tv_app_name: resolvedTvApp?.name ?? null,
@@ -506,7 +540,7 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
     const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
     return (
       app.config.launcherApkDownloadUrl ??
-      `${basePublicUrl}/downloads/newlauncher-tv-v4.1.0-release.apk`
+      `${basePublicUrl}/downloads/newlauncher-tv-v4.3.0-release.apk`
     );
   };
 

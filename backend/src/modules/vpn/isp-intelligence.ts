@@ -296,6 +296,50 @@ export function assertEndpointHostNotStaticallyBlocked(url: URL): void {
 }
 
 /**
+ * Valida URL de APK remoto (instalação remota / comando INSTALL_APK_REMOTE):
+ * exige http:// ou https://, bloqueia credenciais embutidas, caracteres de controle e
+ * aplica proteção anti-SSRF contra localhost, loopback, redes privadas, link-local e IPv6 interno.
+ */
+export function validateRemoteApkUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    throw new BadRequestError('A URL do APK não pode ser vazia.', 'INVALID_APK_URL');
+  }
+  if (/[\s\\]/.test(trimmed) || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new BadRequestError(
+      'A URL do APK contém espaços ou caracteres de controle não permitidos.',
+      'INVALID_APK_URL',
+    );
+  }
+  if (!/^https?:\/\//i.test(trimmed)) {
+    throw new BadRequestError(
+      'Protocolo inválido na URL do APK. Utilize apenas http:// ou https://.',
+      'INVALID_APK_URL_PROTOCOL',
+    );
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new BadRequestError('URL do APK malformada ou inválida.', 'INVALID_APK_URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new BadRequestError(
+      'Protocolo inválido na URL do APK. Utilize apenas http:// ou https://.',
+      'INVALID_APK_URL_PROTOCOL',
+    );
+  }
+  if (parsed.username || parsed.password) {
+    throw new BadRequestError(
+      'Credenciais embutidas na URL do APK não são permitidas.',
+      'INVALID_APK_URL',
+    );
+  }
+  assertEndpointHostNotStaticallyBlocked(parsed);
+  return parsed.toString();
+}
+
+/**
  * Normaliza e valida uma entrada de `diagnostic_endpoints` (array de strings ou texto
  * separado por vírgula/ponto-e-vírgula/quebra de linha), limitando ao máximo de 5 URLs/hosts limpos
  * e bloqueando endereços internos/SSRF literais já no cadastro.

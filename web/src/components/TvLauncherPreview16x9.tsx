@@ -32,8 +32,25 @@ export const DEFAULT_TV_BACKGROUND_URL = '/tv-defaults/bg_tv_cinema_default.webp
 export const DEFAULT_TV_HERO_BANNER_URL = '/tv-defaults/banner_tv_hero_default.webp?v=43';
 export const DEFAULT_TV_PROMO_BANNER_URL = '/tv-defaults/banner_promo_default.webp';
 
-const FALLBACK_PIX_EMV =
-  '00020126360014BR.GOV.BCB.PIX0114+55119999900005204000053039865802BR5911NEWLAUNCHER6009SAO PAULO62070503***6304B13F';
+const FAKE_PLACEHOLDER_PHONE_DIGITS = new Set(['11999990000', '5511999990000']);
+
+export function isRealWhatsapp(raw?: string | null): boolean {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length < 10) return false;
+  if (FAKE_PLACEHOLDER_PHONE_DIGITS.has(digits)) return false;
+  return true;
+}
+
+export function isRealPix(raw?: string | null): boolean {
+  const clean = String(raw || '').trim();
+  if (!clean) return false;
+  const upper = clean.toUpperCase();
+  if (upper === 'NEWLAUNCHER' || upper.includes('NEWLAUNCHER')) return false;
+  if (clean.includes('5511999990000') || clean.includes('11999990000')) return false;
+  const digits = clean.replace(/\D/g, '');
+  if (digits && FAKE_PLACEHOLDER_PHONE_DIGITS.has(digits)) return false;
+  return true;
+}
 
 export const DEFAULT_FRONT_SHORTCUTS: readonly FrontShortcutItem[] = [
   {
@@ -105,9 +122,9 @@ export function canonicalizeFrontShortcut(item: FrontShortcutItem): FrontShortcu
   return item;
 }
 
-export function buildWhatsappQrUrl(rawPhone?: string | null): string {
-  const digits = (rawPhone || '').replace(/\D/g, '');
-  if (!digits) return 'https://wa.me/5511999990000';
+export function buildWhatsappQrUrl(rawPhone?: string | null): string | null {
+  if (!isRealWhatsapp(rawPhone)) return null;
+  const digits = String(rawPhone || '').replace(/\D/g, '');
   const normalized = digits.startsWith('55') ? digits : `55${digits}`;
   return `https://wa.me/${normalized}`;
 }
@@ -118,17 +135,20 @@ export function buildDefaultCarouselSlides(options: {
   bannerTitle?: string | null;
   bannerSubtitle?: string | null;
   bannerImageUrl?: string | null;
+  brandName?: string | null;
   showPix?: boolean;
 }): CarouselSlide[] {
-  const waDigits = (options.whatsapp || '').trim() || '(11) 99999-0000';
+  const waReal = isRealWhatsapp(options.whatsapp);
+  const waSubtitle = waReal ? String(options.whatsapp).trim() : '';
+  const pixReal = isRealPix(options.pixSampleBrcode);
   const slides: CarouselSlide[] = [
     {
       id: 'slide-whatsapp',
       type: 'WHATSAPP',
       badge: 'ATENDIMENTO',
       title: 'Suporte pelo WhatsApp',
-      subtitle: waDigits,
-      qr_content: buildWhatsappQrUrl(options.whatsapp),
+      subtitle: waSubtitle,
+      qr_content: waReal ? buildWhatsappQrUrl(options.whatsapp) : null,
       duration_sec: 8,
       enabled: true,
     },
@@ -138,7 +158,7 @@ export function buildDefaultCarouselSlides(options: {
       badge: 'PAGAMENTO PIX',
       title: 'Renove sua TV pelo PIX',
       subtitle: 'Aponte a câmera do app do banco',
-      qr_content: options.pixSampleBrcode || FALLBACK_PIX_EMV,
+      qr_content: pixReal ? String(options.pixSampleBrcode).trim() : null,
       duration_sec: 8,
       enabled: options.showPix !== false,
     },
@@ -146,7 +166,7 @@ export function buildDefaultCarouselSlides(options: {
       id: 'slide-banner',
       type: 'BANNER',
       badge: 'NOVIDADES',
-      title: options.bannerTitle?.trim() || 'Indique um Amigo',
+      title: options.bannerTitle?.trim() || options.brandName?.trim() || 'Indique um Amigo',
       subtitle: options.bannerSubtitle?.trim() || 'Qualidade e estabilidade na sua Smart TV',
       image_url: options.bannerImageUrl || null,
       duration_sec: 8,
@@ -317,11 +337,13 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
 
   const brandName = profile?.display_brand?.trim() || 'NewLauncher TV';
   const buttonLabel = profile?.primary_button_label?.trim() || 'Assistir TV';
-  const supportWhatsapp =
+  const rawSupportWhatsapp =
     profile?.support_whatsapp?.trim() ||
     theme.support_whatsapp?.trim() ||
     profile?.support_contact?.trim() ||
     '';
+  const supportWhatsapp = isRealWhatsapp(rawSupportWhatsapp) ? rawSupportWhatsapp : '';
+  const realPixBrcode = isRealPix(samplePixBrcode) ? String(samplePixBrcode).trim() : null;
   const showDueDate =
     profile?.show_due_date_on_tv !== undefined
       ? profile.show_due_date_on_tv
@@ -370,22 +392,67 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
         ? rawSlides
         : buildDefaultCarouselSlides({
             whatsapp: supportWhatsapp,
-            pixSampleBrcode: samplePixBrcode,
+            pixSampleBrcode: realPixBrcode,
             bannerTitle: profile?.banner_title,
             bannerSubtitle: profile?.banner_subtitle,
             bannerImageUrl: resolvedBannerUrl || profile?.banner_image_url,
+            brandName,
             showPix,
           });
     const enabled = base.filter((s) => s.enabled !== false);
-    return enabled.length > 0 ? enabled : base.slice(0, 1);
+    const sanitized: CarouselSlide[] = [];
+    for (const slide of enabled) {
+      if (slide.type === 'WHATSAPP') {
+        const candidateWaQr =
+          buildWhatsappQrUrl(supportWhatsapp) ||
+          (slide.qr_content &&
+          !/5511999990000|11999990000/.test(slide.qr_content) &&
+          slide.qr_content.trim()
+            ? slide.qr_content.trim()
+            : null);
+        if (!candidateWaQr) continue;
+        const safeSub = isRealWhatsapp(slide.subtitle)
+          ? slide.subtitle
+          : supportWhatsapp || '';
+        sanitized.push({ ...slide, subtitle: safeSub, qr_content: candidateWaQr });
+        continue;
+      }
+      if (slide.type === 'PIX') {
+        const candidatePixQr =
+          realPixBrcode || (isRealPix(slide.qr_content) ? String(slide.qr_content).trim() : null);
+        if (!candidatePixQr) continue;
+        sanitized.push({ ...slide, qr_content: candidatePixQr });
+        continue;
+      }
+      const safeBannerQr =
+        slide.qr_content && !/5511999990000|11999990000|NEWLAUNCHER/i.test(slide.qr_content)
+          ? slide.qr_content
+          : null;
+      sanitized.push({ ...slide, qr_content: safeBannerQr });
+    }
+    if (sanitized.length > 0) return sanitized;
+    return [
+      {
+        id: 'slide-welcome-brand',
+        type: 'BANNER',
+        badge: 'BOAS-VINDAS',
+        title: brandName,
+        subtitle: 'Configure seu WhatsApp e sua Chave PIX para ativar o QR Code na TV',
+        image_url: resolvedBannerUrl || profile?.banner_image_url || null,
+        qr_content: null,
+        duration_sec: 8,
+        enabled: true,
+      },
+    ];
   }, [
     rawSlides,
     supportWhatsapp,
-    samplePixBrcode,
+    realPixBrcode,
     profile?.banner_title,
     profile?.banner_subtitle,
     profile?.banner_image_url,
     resolvedBannerUrl,
+    brandName,
     showPix,
   ]);
 
@@ -449,10 +516,19 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
 
   const slideQrValue =
     currentSlide?.type === 'PIX'
-      ? currentSlide.qr_content || samplePixBrcode || FALLBACK_PIX_EMV
+      ? (isRealPix(currentSlide.qr_content) ? String(currentSlide.qr_content).trim() : null) ||
+        realPixBrcode
       : currentSlide?.type === 'WHATSAPP'
-        ? currentSlide.qr_content || buildWhatsappQrUrl(supportWhatsapp)
-        : currentSlide?.qr_content || null;
+        ? (currentSlide.qr_content &&
+          !/5511999990000|11999990000/.test(currentSlide.qr_content)
+            ? currentSlide.qr_content
+            : null) || buildWhatsappQrUrl(supportWhatsapp)
+        : currentSlide?.qr_content &&
+            !/5511999990000|11999990000|NEWLAUNCHER/i.test(currentSlide.qr_content)
+          ? currentSlide.qr_content
+          : null;
+
+  const lockQrValue = realPixBrcode || buildWhatsappQrUrl(supportWhatsapp);
 
   const stageGridTemplate =
     layoutMode === 'compact'
@@ -615,16 +691,39 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
               </div>
             </div>
 
-            <div
-              className={`nl-tv-qr-frame nl-tv-lock-qr ${compact ? 'nl-tv-qr-frame-compact' : ''}`}
-              data-testid="tv-lock-qr-frame"
-            >
-              <QrCodeSvg
-                value={samplePixBrcode || FALLBACK_PIX_EMV}
-                size={compact ? 48 : 108}
-                label="QR Code PIX na tela de trava da Smart TV"
-              />
-            </div>
+            {lockQrValue ? (
+              <div
+                className={`nl-tv-qr-frame nl-tv-lock-qr ${compact ? 'nl-tv-qr-frame-compact' : ''}`}
+                data-testid="tv-lock-qr-frame"
+              >
+                <QrCodeSvg
+                  value={lockQrValue}
+                  size={compact ? 48 : 108}
+                  label={
+                    realPixBrcode
+                      ? 'QR Code PIX na tela de trava da Smart TV'
+                      : 'QR Code WhatsApp de atendimento na tela de trava da Smart TV'
+                  }
+                />
+              </div>
+            ) : (
+              <div
+                data-testid="tv-lock-qr-unconfigured"
+                style={{
+                  padding: compact ? 8 : 14,
+                  borderRadius: 12,
+                  border: '1px dashed rgba(251, 191, 36, 0.5)',
+                  background: 'rgba(245, 158, 11, 0.12)',
+                  color: '#fde68a',
+                  fontSize: compact ? 9 : 12,
+                  lineHeight: 1.4,
+                  textAlign: 'center',
+                  maxWidth: compact ? 110 : 180,
+                }}
+              >
+                Configure seu WhatsApp e sua Chave PIX para ativar o QR Code na TV
+              </div>
+            )}
           </div>
         ) : (
           <>

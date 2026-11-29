@@ -15,13 +15,13 @@
 
     <string name="front_youtube_title">YouTube</string>
     <string name="front_youtube_subtitle">Internet direta</string>
-    <string name="front_outside_vpn">Fora da VPN</string>
+    <string name="front_outside_vpn">Internet direta</string>
     <string name="front_authorized_app">App autorizado</string>
     <string name="front_cleaner_title">Limpar TV</string>
     <string name="front_cleaner_subtitle_default">Limpar agora</string>
     <string name="front_cleaner_subtitle_clean">Protegida</string>
     <string name="front_more_apps_title">Mais Apps</string>
-    <string name="front_more_apps_subtitle">Fora da VPN</string>
+    <string name="front_more_apps_subtitle">Todos os apps</string>
 
     <string name="cleaner_modal_title">Limpar e Proteger TV</string>
     <string name="cleaner_action_start">Limpar TV Agora</string>

@@ -17,6 +17,23 @@ import {
   previewWhiteLabelPublishCost,
 } from '../commercial/monetization.js';
 import { canonicalizeFrontShortcutsList } from '../commercial/service.js';
+import {
+  isFakeQrContent,
+  normalizeRealWhatsapp,
+  pickRealWhatsapp,
+} from '../../shared/pix-brcode.js';
+
+function sanitizeStoredCarouselSlides(raw: unknown): unknown[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 5).map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    const obj = item as Record<string, unknown>;
+    if (isFakeQrContent(obj.qr_content)) {
+      return { ...obj, qr_content: null };
+    }
+    return obj;
+  });
+}
 
 const VALID_SCOPES = ['TENANT_DEFAULT', 'GROUP', 'DEVICE'] as const;
 const VALID_ASSET_KINDS = ['LOGO', 'BANNER', 'BACKGROUND', 'ICON'] as const;
@@ -44,6 +61,11 @@ function normalizeThemeObject(raw: unknown): Record<string, unknown> {
   const background = obj.backgroundColor ?? obj.background;
   const accent = obj.accentColor ?? obj.accent;
 
+  const rawOnStart =
+    obj.auto_open_tv_on_start !== undefined
+      ? obj.auto_open_tv_on_start
+      : obj.auto_open_tv_on_boot;
+
   return {
     ...obj,
     ...(primary !== undefined ? { primary, primaryColor: primary } : {}),
@@ -58,8 +80,11 @@ function normalizeThemeObject(raw: unknown): Record<string, unknown> {
     ...(obj.cleaner_auto_boost_on_boot !== undefined
       ? { cleaner_auto_boost_on_boot: asBool(obj.cleaner_auto_boost_on_boot) }
       : {}),
-    ...(obj.auto_open_tv_on_start !== undefined
-      ? { auto_open_tv_on_start: asBool(obj.auto_open_tv_on_start) }
+    ...(rawOnStart !== undefined
+      ? {
+          auto_open_tv_on_start: asBool(rawOnStart),
+          auto_open_tv_on_boot: asBool(rawOnStart),
+        }
       : {}),
     ...(obj.auto_open_tv_delay_sec !== undefined
       ? { auto_open_tv_delay_sec: normalizeAutoOpenTvDelaySec(obj.auto_open_tv_delay_sec) }
@@ -75,10 +100,18 @@ function normalizeLayoutObject(raw: unknown): Record<string, unknown> {
         ? (raw as Record<string, unknown>)
         : {};
 
+  const rawOnStart =
+    obj.auto_open_tv_on_start !== undefined
+      ? obj.auto_open_tv_on_start
+      : obj.auto_open_tv_on_boot;
+
   return {
     ...obj,
-    ...(obj.auto_open_tv_on_start !== undefined
-      ? { auto_open_tv_on_start: asBool(obj.auto_open_tv_on_start) }
+    ...(rawOnStart !== undefined
+      ? {
+          auto_open_tv_on_start: asBool(rawOnStart),
+          auto_open_tv_on_boot: asBool(rawOnStart),
+        }
       : {}),
     ...(obj.auto_open_tv_delay_sec !== undefined
       ? { auto_open_tv_delay_sec: normalizeAutoOpenTvDelaySec(obj.auto_open_tv_delay_sec) }
@@ -92,23 +125,33 @@ function resolveAutoOpenSettings(
   body?: Record<string, unknown>,
   previousTheme?: Record<string, unknown>,
   previousLayout?: Record<string, unknown>,
-): { auto_open_tv_on_start: boolean; auto_open_tv_delay_sec: number } {
+): { auto_open_tv_on_start: boolean; auto_open_tv_on_boot: boolean; auto_open_tv_delay_sec: number } {
   const bodyOnStart =
     body && body.auto_open_tv_on_start !== undefined
       ? optionalBoolean(body, 'auto_open_tv_on_start')
-      : null;
+      : body && body.auto_open_tv_on_boot !== undefined
+        ? optionalBoolean(body, 'auto_open_tv_on_boot')
+        : null;
   const autoOpenTvOnStart =
     bodyOnStart !== null
       ? bodyOnStart
       : themeObj.auto_open_tv_on_start !== undefined
         ? asBool(themeObj.auto_open_tv_on_start)
-        : layoutObj.auto_open_tv_on_start !== undefined
-          ? asBool(layoutObj.auto_open_tv_on_start)
-          : previousTheme?.auto_open_tv_on_start !== undefined
-            ? asBool(previousTheme.auto_open_tv_on_start)
-            : previousLayout?.auto_open_tv_on_start !== undefined
-              ? asBool(previousLayout.auto_open_tv_on_start)
-              : DEFAULT_AUTO_OPEN_TV_ON_START;
+        : themeObj.auto_open_tv_on_boot !== undefined
+          ? asBool(themeObj.auto_open_tv_on_boot)
+          : layoutObj.auto_open_tv_on_start !== undefined
+            ? asBool(layoutObj.auto_open_tv_on_start)
+            : layoutObj.auto_open_tv_on_boot !== undefined
+              ? asBool(layoutObj.auto_open_tv_on_boot)
+              : previousTheme?.auto_open_tv_on_start !== undefined
+                ? asBool(previousTheme.auto_open_tv_on_start)
+                : previousTheme?.auto_open_tv_on_boot !== undefined
+                  ? asBool(previousTheme.auto_open_tv_on_boot)
+                  : previousLayout?.auto_open_tv_on_start !== undefined
+                    ? asBool(previousLayout.auto_open_tv_on_start)
+                    : previousLayout?.auto_open_tv_on_boot !== undefined
+                      ? asBool(previousLayout.auto_open_tv_on_boot)
+                      : DEFAULT_AUTO_OPEN_TV_ON_START;
 
   const rawDelay =
     body && body.auto_open_tv_delay_sec !== undefined
@@ -125,6 +168,7 @@ function resolveAutoOpenSettings(
 
   return {
     auto_open_tv_on_start: autoOpenTvOnStart,
+    auto_open_tv_on_boot: autoOpenTvOnStart,
     auto_open_tv_delay_sec: autoOpenTvDelaySec,
   };
 }
@@ -147,16 +191,20 @@ function mergeCommercialFieldsIntoTheme(
   previousLayout?: Record<string, unknown>,
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...themeObj };
+  if (Array.isArray(merged.carousel_slides)) {
+    merged.carousel_slides = sanitizeStoredCarouselSlides(merged.carousel_slides);
+  }
+  if (merged.support_whatsapp !== undefined) {
+    merged.support_whatsapp = normalizeRealWhatsapp(merged.support_whatsapp) ?? '';
+  }
   if (body.carousel_slides !== undefined) {
-    merged.carousel_slides = Array.isArray(body.carousel_slides)
-      ? body.carousel_slides.slice(0, 5)
-      : [];
+    merged.carousel_slides = sanitizeStoredCarouselSlides(body.carousel_slides);
   }
   if (body.front_shortcuts !== undefined) {
     merged.front_shortcuts = canonicalizeFrontShortcutsList(body.front_shortcuts);
   }
   if (body.support_whatsapp !== undefined) {
-    merged.support_whatsapp = optionalString(body, 'support_whatsapp') ?? '';
+    merged.support_whatsapp = normalizeRealWhatsapp(optionalString(body, 'support_whatsapp')) ?? '';
   }
   if (body.show_pix_on_tv !== undefined) {
     merged.show_pix_on_tv = optionalBoolean(body, 'show_pix_on_tv') ?? true;
@@ -184,6 +232,7 @@ function mergeCommercialFieldsIntoTheme(
     previousLayout,
   );
   merged.auto_open_tv_on_start = autoOpen.auto_open_tv_on_start;
+  merged.auto_open_tv_on_boot = autoOpen.auto_open_tv_on_boot;
   merged.auto_open_tv_delay_sec = autoOpen.auto_open_tv_delay_sec;
   return merged;
 }
@@ -211,20 +260,31 @@ async function formatProfileRowWithSignedAssets(
   const rawTheme = normalizeThemeObject(row.theme_json);
   const rawLayout = normalizeLayoutObject(row.layout_json);
   const autoOpen = resolveAutoOpenSettings(rawTheme, rawLayout);
+  const sanitizedSlides = Array.isArray(rawTheme.carousel_slides)
+    ? sanitizeStoredCarouselSlides(rawTheme.carousel_slides)
+    : undefined;
+  const sanitizedSupportWhatsapp = pickRealWhatsapp(rawTheme.support_whatsapp, row.support_contact);
   const theme: Record<string, unknown> = {
     ...rawTheme,
+    ...(sanitizedSlides !== undefined ? { carousel_slides: sanitizedSlides } : {}),
+    ...(rawTheme.support_whatsapp !== undefined
+      ? { support_whatsapp: sanitizedSupportWhatsapp ?? '' }
+      : {}),
     auto_open_tv_on_start: autoOpen.auto_open_tv_on_start,
+    auto_open_tv_on_boot: autoOpen.auto_open_tv_on_boot,
     auto_open_tv_delay_sec: autoOpen.auto_open_tv_delay_sec,
   };
   const layout: Record<string, unknown> = {
     ...rawLayout,
     auto_open_tv_on_start: autoOpen.auto_open_tv_on_start,
+    auto_open_tv_on_boot: autoOpen.auto_open_tv_on_boot,
     auto_open_tv_delay_sec: autoOpen.auto_open_tv_delay_sec,
   };
   const commonApps = parseJsonSafe<string[]>(row.common_apps_json, []);
 
   return {
     ...row,
+    support_contact: sanitizedSupportWhatsapp,
     show_common_apps_section: asBool(row.show_common_apps_section),
     is_active: asBool(row.is_active),
     common_apps: commonApps,
@@ -237,10 +297,7 @@ async function formatProfileRowWithSignedAssets(
     front_shortcuts: Array.isArray(theme.front_shortcuts)
       ? canonicalizeFrontShortcutsList(theme.front_shortcuts)
       : [],
-    support_whatsapp:
-      typeof theme.support_whatsapp === 'string' && theme.support_whatsapp
-        ? theme.support_whatsapp
-        : (row.support_contact as string | null) ?? null,
+    support_whatsapp: sanitizedSupportWhatsapp,
     show_pix_on_tv: theme.show_pix_on_tv !== undefined ? asBool(theme.show_pix_on_tv) : true,
     show_due_date_on_tv:
       theme.show_due_date_on_tv !== undefined ? asBool(theme.show_due_date_on_tv) : true,
@@ -257,6 +314,7 @@ async function formatProfileRowWithSignedAssets(
         ? asBool(theme.cleaner_auto_boost_on_boot)
         : true,
     auto_open_tv_on_start: autoOpen.auto_open_tv_on_start,
+    auto_open_tv_on_boot: autoOpen.auto_open_tv_on_boot,
     auto_open_tv_delay_sec: autoOpen.auto_open_tv_delay_sec,
     logo_url: await signAsset(row.logo_asset_id),
     banner_image_url: await signAsset(row.banner_image_asset_id),
@@ -988,10 +1046,12 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
     const primaryButtonLabel =
       optionalString(ctx.body, 'primary_button_label') ??
       String(current?.primary_button_label ?? 'Assistir TV');
+    const realWhatsappInput = normalizeRealWhatsapp(optionalString(ctx.body, 'support_whatsapp'));
     const supportContact =
-      optionalString(ctx.body, 'support_whatsapp') ??
-      optionalString(ctx.body, 'support_contact') ??
-      ((current?.support_contact as string | null) ?? null);
+      ctx.body.support_whatsapp !== undefined
+        ? realWhatsappInput
+        : optionalString(ctx.body, 'support_contact') ??
+          ((current?.support_contact as string | null) ?? null);
 
     const maxRow = await app.db.queryOne<{ max_ver: number | null }>(
       `SELECT MAX(version) AS max_ver FROM launcher_profiles
@@ -1063,10 +1123,10 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
         ],
       );
 
-      if (optionalString(ctx.body, 'support_whatsapp')) {
+      if (ctx.body.support_whatsapp !== undefined) {
         await tx.execute(
           'UPDATE reseller_profiles SET support_whatsapp = ?, updated_at = ? WHERE tenant_id = ?',
-          [optionalString(ctx.body, 'support_whatsapp'), now, partner.tenantId],
+          [realWhatsappInput, now, partner.tenantId],
         );
       }
 

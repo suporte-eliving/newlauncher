@@ -23,7 +23,7 @@ import {
   NotFoundError,
   PaymentRequiredError,
 } from '../../shared/errors.js';
-import { generatePixBrCode } from '../../shared/pix-brcode.js';
+import { generatePixBrCode, isRealPixKey } from '../../shared/pix-brcode.js';
 import type { ParsedBankPixNotification } from '../../shared/pix-notification-parser.js';
 import {
   canonicalizeFrontShortcutsList,
@@ -312,8 +312,9 @@ export function formatSettingsForMasterApi(
   const webhookUrl = `${basePublicUrl}/api/v1/webhooks/pix-master`;
   const webhookUrlWithToken = `${webhookUrl}?token=${encodeURIComponent(settings.master_pix_webhook_token)}`;
 
+  const masterPixConfigured = isRealPixKey(settings.master_pix_key);
   let sampleBrcode: string | null = null;
-  if (settings.master_pix_key) {
+  if (masterPixConfigured) {
     try {
       sampleBrcode = generatePixBrCode({
         pixKey: settings.master_pix_key,
@@ -346,7 +347,8 @@ export function formatSettingsForMasterApi(
     free_tv_messages_enabled: settings.free_tv_messages_enabled,
     free_remote_lock_enabled: settings.free_remote_lock_enabled,
     free_cleaner_enabled: settings.free_cleaner_enabled,
-    master_pix_key: settings.master_pix_key,
+    master_pix_configured: masterPixConfigured,
+    master_pix_key: masterPixConfigured ? settings.master_pix_key : '',
     master_pix_key_type: settings.master_pix_key_type,
     master_pix_merchant_name: settings.master_pix_merchant_name,
     master_pix_merchant_city: settings.master_pix_merchant_city,
@@ -435,6 +437,12 @@ export async function updatePlatformMonetizationSettings(
 
   const masterPixKey =
     body.master_pix_key !== undefined ? String(body.master_pix_key ?? '').trim() : current.master_pix_key;
+  if (masterPixKey && !isRealPixKey(masterPixKey)) {
+    throw new BadRequestError(
+      'Informe uma Chave PIX Master real (CPF, CNPJ, e-mail, telefone válido ou chave aleatória). Valores de exemplo não são permitidos.',
+      'INVALID_PIX_KEY',
+    );
+  }
 
   const keyTypeRaw =
     body.master_pix_key_type !== undefined
@@ -584,7 +592,7 @@ export async function updatePlatformMonetizationSettings(
       ai_model: updated.ai_model,
       ai_api_key_configured: Boolean(updated.ai_api_key_enc),
       ai_api_key_mask: updated.ai_api_key_mask,
-      master_pix_key_configured: Boolean(updated.master_pix_key),
+      master_pix_key_configured: isRealPixKey(updated.master_pix_key),
     },
   });
 
@@ -935,7 +943,7 @@ export async function getPartnerQuotaSummary(
       charge_first_pix_activation: settings.charge_first_pix_activation,
     },
     packages,
-    master_pix_configured: Boolean(settings.master_pix_key),
+    master_pix_configured: isRealPixKey(settings.master_pix_key),
   };
 
   if (options.includeHistory) {
@@ -1715,7 +1723,7 @@ export async function createResellerUpgradeOrder(
   },
 ): Promise<{ order: Record<string, unknown>; quotas: PartnerQuotaSummary }> {
   const settings = await getPlatformMonetizationSettings(app.db);
-  if (!settings.master_pix_key) {
+  if (!isRealPixKey(settings.master_pix_key)) {
     throw new BadRequestError(
       'O administrador ainda não configurou a chave PIX Master. Solicite a liberação ao suporte.',
       'MASTER_PIX_NOT_CONFIGURED',

@@ -1,7 +1,7 @@
 import { asBool, asNumber, nowIso } from '../../db/types.js';
 import type { AppContext } from '../../shared/context.js';
 import { decryptSensitive, randomId, toIsoStringSafe } from '../../shared/crypto.js';
-import { BadRequestError, UnprocessableError } from '../../shared/errors.js';
+import { BadRequestError, ServiceUnavailableError, UnprocessableError } from '../../shared/errors.js';
 import {
   assertAiAccessAllowed,
   getPartnerQuotaSummary,
@@ -109,14 +109,20 @@ async function logAiUsage(
   );
 }
 
+const AI_NOT_CONFIGURED_PARTNER_MESSAGE =
+  'A IA GPT-6 Luna ainda está sendo ativada pelo administrador. Enquanto isso, você pode cadastrar seus clientes manualmente em 1 clique.';
+
 function resolveDecryptedApiKey(
   app: AppContext,
   settings: PlatformMonetizationSettings,
+  audience: 'partner' | 'master' = 'partner',
 ): string {
   const plain = decryptSensitive(settings.ai_api_key_enc, app.config.passwordPepper);
   if (!plain || !plain.trim()) {
-    throw new UnprocessableError(
-      'A chave de API da IA GPT-6 Luna ainda não está configurada. Configure no Painel Master em Monetização & IA.',
+    throw new ServiceUnavailableError(
+      audience === 'master'
+        ? 'A chave de API da IA GPT-6 Luna ainda não está configurada. Informe a chave no Painel Master em Monetização & IA.'
+        : AI_NOT_CONFIGURED_PARTNER_MESSAGE,
       'AI_NOT_CONFIGURED',
     );
   }
@@ -406,10 +412,18 @@ export async function parseCustomersWithAi(
     );
   }
 
-  const json = (await resp.json()) as {
+  let json: {
     choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string }> } }>;
     usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
   };
+  try {
+    json = (await resp.json()) as typeof json;
+  } catch {
+    throw new UnprocessableError(
+      'A resposta do provedor de IA GPT-6 Luna veio em formato inválido. Tente novamente em instantes.',
+      'AI_INVALID_JSON_RESPONSE',
+    );
+  }
 
   const rawMsgContent = json.choices?.[0]?.message?.content;
   const contentStr =
@@ -504,14 +518,14 @@ export async function transcribeAudioWithAi(
     throw new BadRequestError('Arquivo de áudio vazio ou acima do limite máximo de 25 MB.');
   }
 
+  const apiKey = resolveDecryptedApiKey(app, settings, 'partner');
+
   if (settings.ai_provider === 'openrouter') {
     throw new UnprocessableError(
       'O provedor OpenRouter não possui endpoint nativo de transcrição de arquivos de áudio. Utilize o microfone ao vivo gratuito do navegador (Web Speech API) ou configure o provedor OpenAI no Painel Master para transcrever áudios do WhatsApp.',
       'OPENROUTER_AUDIO_UNSUPPORTED',
     );
   }
-
-  const apiKey = resolveDecryptedApiKey(app, settings);
   const fetchFn = getFetchImpl(app);
   const modelsToTry = ['gpt-4o-mini-transcribe', 'whisper-1'] as const;
 
@@ -633,7 +647,7 @@ export async function testAiConnection(
   const apiKey =
     params.overrideApiKey && params.overrideApiKey.trim()
       ? params.overrideApiKey.trim()
-      : resolveDecryptedApiKey(app, settings);
+      : resolveDecryptedApiKey(app, settings, 'master');
 
   const fetchFn = getFetchImpl(app);
   const endpoint = getChatEndpoint(provider);

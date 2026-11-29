@@ -100,10 +100,14 @@ class DirectMessageDialog(
         ): DirectMessageDialog {
             val isPix = msg.qrMode == "PIX"
             val qrPayload = if (msg.showQr) {
-                when {
-                    msg.qrContent.isNotBlank() -> msg.qrContent
-                    isPix && pix.brcodePayload.isNotBlank() -> pix.brcodePayload
-                    else -> CommercialV3Parser.sanitizeWhatsappQr("", profile.supportContact, profile.displayBrand)
+                if (isPix) {
+                    PhoneAndQrHelper.sanitizePixBrcode(
+                        primaryBrcode = msg.qrContent,
+                        fallbackBrcode = if (pix.enabled) pix.brcodePayload else "",
+                        declaredPixKey = pix.pixKey
+                    )
+                } else {
+                    CommercialV3Parser.sanitizeWhatsappQr(msg.qrContent, profile.supportContact, "")
                 }
             } else {
                 ""
@@ -114,10 +118,11 @@ class DirectMessageDialog(
                 else -> "Aponte a câmera para falar no WhatsApp"
             }
             val phone = PhoneAndQrHelper.formatBrazilianPhone(profile.supportContact)
+            val safePixKey = PhoneAndQrHelper.sanitizePixKey(pix.pixKey)
             val extra = when {
-                isPix && pix.pixKey.isNotBlank() -> {
+                isPix && safePixKey.isNotBlank() -> {
                     val v = CommercialV3Parser.formatCurrencyBrl(pix.amountBrl)
-                    if (v.isNotBlank()) "Chave PIX: ${pix.pixKey}  ·  $v" else "Chave PIX: ${pix.pixKey}"
+                    if (v.isNotBlank()) "Chave PIX: $safePixKey  ·  $v" else "Chave PIX: $safePixKey"
                 }
                 phone.isNotBlank() -> "Atendimento: $phone"
                 else -> ""
@@ -146,7 +151,12 @@ class DirectMessageDialog(
             hasMultipleSlides: Boolean,
             onNextSlide: () -> Unit
         ): DirectMessageDialog {
-            val brcode = brcodeOverride.ifBlank { pix.brcodePayload }
+            val brcode = PhoneAndQrHelper.sanitizePixBrcode(
+                primaryBrcode = brcodeOverride,
+                fallbackBrcode = if (pix.enabled) pix.brcodePayload else "",
+                declaredPixKey = pix.pixKey
+            )
+            val safePixKey = PhoneAndQrHelper.sanitizePixKey(pix.pixKey)
             val amountLabel = CommercialV3Parser.formatCurrencyBrl(pix.amountBrl)
             val body = buildString {
                 if (subtitle.isNotBlank()) append(subtitle).append("\n\n")
@@ -161,9 +171,9 @@ class DirectMessageDialog(
                 badge = "PAGAMENTO PIX",
                 title = title.ifBlank { "Renove pelo PIX" },
                 body = body.ifBlank { "Escaneie o QR Code ao lado com o aplicativo do seu banco." },
-                extraHighlight = if (pix.pixKey.isNotBlank()) "Chave PIX: ${pix.pixKey}" else "",
+                extraHighlight = if (safePixKey.isNotBlank()) "Chave PIX: $safePixKey" else "",
                 qrPayload = brcode,
-                qrCaption = "Escaneie com o app do seu banco (BR Code oficial)",
+                qrCaption = "Aponte a câmera do aplicativo do seu banco para pagar",
                 isPixBadge = true,
                 primaryButtonText = context.getString(R.string.close),
                 secondaryButtonText = if (hasMultipleSlides) "Próximo aviso" else null,

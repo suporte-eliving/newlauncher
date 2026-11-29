@@ -4,8 +4,7 @@ import type { CustomerItem, EnrollmentTokenResponse } from '../types/api';
 import { formatDateTime } from '../utils/format';
 import { Modal, StatusBadge } from './ui';
 
-export const DEFAULT_APK_DOWNLOAD_URL =
-  'https://newlauncher.d9v63q.easypanel.host/downloads/newlauncher-tv-v3.0.1-release.apk';
+export const DEFAULT_APK_DOWNLOAD_URL = 'https://nossacidade.site/tv';
 
 interface EnrollmentTokenDetailsProps {
   tokenInfo: EnrollmentTokenResponse;

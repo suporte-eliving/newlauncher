@@ -333,6 +333,7 @@ describe('4. Preview 16:9 v3.0 (Vencimento, Carrossel QR Real, Apps da Frente) e
         cleanHealthStatus="CLEAN"
         interactiveCarousel
         dueDateLabel="Vencimento: Dia 10"
+        samplePixBrcode="00020126360014BR.GOV.BCB.PIX0114+55119888877775204000053039865802BR5915VISIONTV BRASIL6009SAO PAULO62070503***6304ABCD"
       />,
     );
 
@@ -915,7 +916,7 @@ describe('8. v3.0.1 Go-Live: Código Curto de 8 Dígitos (short_code) e Link de 
     );
     expect(screen.getByTestId('enrollment-apk-link')).toHaveAttribute(
       'href',
-      'https://newlauncher.d9v63q.easypanel.host/downloads/newlauncher-tv-v3.0.1-release.apk',
+      'https://nossacidade.site/tv',
     );
   });
 });

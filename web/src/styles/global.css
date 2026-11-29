@@ -10,6 +10,8 @@ body,
   margin: 0;
   padding: 0;
   min-height: 100%;
+  max-width: 100%;
+  overflow-x: clip;
   background-color: var(--nl-bg);
   color: var(--nl-text);
   font-family: var(--nl-font-sans);
@@ -39,6 +41,10 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .nl-tv-pulse-dot {
+    animation: none !important;
   }
 }
 
@@ -76,6 +82,8 @@ body {
   display: grid;
   grid-template-columns: 264px 1fr;
   min-height: 100vh;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 .nl-sidebar {
@@ -153,11 +161,6 @@ body {
   transform: scale(0.97);
 }
 
-.nl-nav-link:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--nl-text);
-}
-
 .nl-nav-link.active {
   background: var(--nl-primary-soft);
   color: #ffffff;
@@ -168,6 +171,8 @@ body {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 .nl-topbar {
@@ -203,6 +208,9 @@ body {
   border-radius: var(--nl-radius-lg);
   padding: var(--nl-space-5);
   box-shadow: var(--nl-shadow-card);
+  transition:
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .nl-card-header {
@@ -315,7 +323,9 @@ body {
     transform 180ms cubic-bezier(0.23, 1, 0.32, 1),
     opacity 180ms cubic-bezier(0.23, 1, 0.32, 1),
     background-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
-    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
   text-decoration: none;
   white-space: nowrap;
 }
@@ -330,11 +340,6 @@ body {
   border-color: rgba(16, 185, 129, 0.5);
 }
 
-.nl-btn-clean:hover:not(:disabled) {
-  background: linear-gradient(135deg, rgba(6, 182, 212, 0.34), rgba(16, 185, 129, 0.36));
-  color: #ecfdf5;
-}
-
 .nl-btn-sm {
   min-height: 36px;
   padding: 0 12px;
@@ -347,28 +352,16 @@ body {
   border-color: rgba(255, 255, 255, 0.12);
 }
 
-.nl-btn-primary:hover:not(:disabled) {
-  background: var(--nl-primary-hover);
-}
-
 .nl-btn-secondary {
   background: rgba(255, 255, 255, 0.06);
   color: var(--nl-text);
   border-color: var(--nl-border-strong);
 }
 
-.nl-btn-secondary:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.11);
-}
-
 .nl-btn-success {
   background: rgba(16, 185, 129, 0.18);
   color: #6ee7b7;
   border-color: rgba(16, 185, 129, 0.45);
-}
-
-.nl-btn-success:hover:not(:disabled) {
-  background: rgba(16, 185, 129, 0.28);
 }
 
 .nl-btn-warning {
@@ -381,10 +374,6 @@ body {
   background: rgba(239, 68, 68, 0.18);
   color: #fca5a5;
   border-color: rgba(239, 68, 68, 0.45);
-}
-
-.nl-btn-danger:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.28);
 }
 
 .nl-btn:disabled {
@@ -460,6 +449,10 @@ body {
   border-radius: var(--nl-radius-md);
   font-family: inherit;
   font-size: var(--nl-text-sm);
+  transition:
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .nl-textarea {
@@ -555,10 +548,6 @@ body {
   border-bottom: none;
 }
 
-.nl-table tbody tr:hover {
-  background: rgba(255, 255, 255, 0.025);
-}
-
 /* Mono code */
 .nl-mono {
   font-family: var(--nl-font-mono);
@@ -589,6 +578,7 @@ body {
   display: grid;
   place-items: center;
   padding: 16px;
+  transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .nl-modal {
@@ -600,6 +590,9 @@ body {
   border-radius: var(--nl-radius-lg);
   padding: var(--nl-space-6);
   box-shadow: var(--nl-shadow-modal);
+  transition:
+    transform 200ms cubic-bezier(0.23, 1, 0.32, 1),
+    opacity 200ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .nl-modal-lg {
@@ -619,7 +612,7 @@ body {
   height: 100%;
   border-radius: var(--nl-radius-pill);
   background: var(--nl-primary);
-  transition: width 0.25s ease;
+  transition: width 250ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 /* Prévia 16:9 Smart TV Cinema 4K & Obsidian Glass v4.3 */
@@ -1007,7 +1000,7 @@ body {
 .nl-tv-carousel-dot {
   height: 5px;
   border-radius: 999px;
-  transition: width 180ms ease;
+  transition: width 180ms cubic-bezier(0.23, 1, 0.32, 1);
   flex-shrink: 0;
 }
 
@@ -1715,16 +1708,11 @@ body {
     border-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.nl-tv-tile:hover {
-  transform: translateY(-1px);
-  border-color: rgba(255, 255, 255, 0.24);
-}
-
 .nl-tv-tile:active {
   transform: scale(0.97);
 }
 
-/* Barra de Cotas Partner v4.0 */
+/* Barra de Cotas Partner v4.3 */
 .nl-quota-bar {
   display: flex;
   align-items: center;
@@ -1768,10 +1756,6 @@ body {
   box-shadow: 0 6px 18px rgba(13, 148, 136, 0.28);
 }
 
-.nl-btn-ai:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-
 .nl-package-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1791,14 +1775,14 @@ body {
   gap: 6px;
   font-family: inherit;
   transition:
-    border-color 180ms ease,
-    background-color 180ms ease,
-    transform 180ms ease;
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.nl-package-card:hover {
-  border-color: rgba(56, 189, 248, 0.45);
-  background: rgba(255, 255, 255, 0.05);
+.nl-package-card:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .nl-package-card.selected {
@@ -1907,7 +1891,7 @@ body {
 }
 
 .nl-remote-action-btn:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 
 .nl-remote-action-title {
@@ -1932,7 +1916,6 @@ body {
   color: #fecaca;
 }
 
-.nl-remote-btn-danger:hover:not(:disabled),
 .nl-remote-btn-danger.active {
   background: rgba(239, 68, 68, 0.28);
   border-color: rgba(248, 113, 113, 0.85);
@@ -1945,7 +1928,6 @@ body {
   color: #e0f2fe;
 }
 
-.nl-remote-btn-install:hover:not(:disabled),
 .nl-remote-btn-install.active {
   background: linear-gradient(135deg, rgba(12, 92, 171, 0.42), rgba(16, 185, 129, 0.34));
   border-color: rgba(56, 189, 248, 0.85);
@@ -1958,7 +1940,6 @@ body {
   color: #fef3c7;
 }
 
-.nl-remote-btn-credentials:hover:not(:disabled),
 .nl-remote-btn-credentials.active {
   background: linear-gradient(135deg, rgba(245, 158, 11, 0.32), rgba(16, 185, 129, 0.28));
   border-color: rgba(251, 191, 36, 0.88);
@@ -1993,7 +1974,7 @@ body {
 
 .nl-remote-card-actions .nl-btn {
   width: 100%;
-  min-height: 40px;
+  min-height: 44px;
   padding: 6px 8px;
   font-size: 12px;
   white-space: normal;
@@ -2004,11 +1985,83 @@ body {
   transition:
     transform 180ms cubic-bezier(0.23, 1, 0.32, 1),
     opacity 180ms cubic-bezier(0.23, 1, 0.32, 1),
-    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1);
+    border-color 180ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.nl-card-interactive:hover {
-  border-color: rgba(255, 255, 255, 0.18);
+/* Hover states protegidos contra toque em dispositivos mobile */
+@media (hover: hover) and (pointer: fine) {
+  .nl-nav-link:hover {
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--nl-text);
+  }
+
+  .nl-btn-clean:hover:not(:disabled) {
+    background: linear-gradient(135deg, rgba(6, 182, 212, 0.34), rgba(16, 185, 129, 0.36));
+    color: #ecfdf5;
+  }
+
+  .nl-btn-primary:hover:not(:disabled) {
+    background: var(--nl-primary-hover);
+  }
+
+  .nl-btn-secondary:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.11);
+  }
+
+  .nl-btn-success:hover:not(:disabled) {
+    background: rgba(16, 185, 129, 0.28);
+  }
+
+  .nl-btn-warning:hover:not(:disabled) {
+    background: rgba(245, 158, 11, 0.28);
+  }
+
+  .nl-btn-danger:hover:not(:disabled) {
+    background: rgba(239, 68, 68, 0.28);
+  }
+
+  .nl-btn-ai:hover:not(:disabled) {
+    box-shadow: 0 10px 24px rgba(13, 148, 136, 0.38);
+    transform: translateY(-1px);
+  }
+
+  .nl-table tbody tr:hover {
+    background: rgba(255, 255, 255, 0.025);
+  }
+
+  .nl-tv-tile:hover {
+    transform: translateY(-1px);
+    border-color: rgba(255, 255, 255, 0.24);
+  }
+
+  .nl-package-card:hover {
+    border-color: rgba(56, 189, 248, 0.45);
+    background: rgba(255, 255, 255, 0.05);
+  }
+
+  .nl-remote-btn-danger:hover:not(:disabled) {
+    background: rgba(239, 68, 68, 0.28);
+    border-color: rgba(248, 113, 113, 0.85);
+    box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.4);
+  }
+
+  .nl-remote-btn-install:hover:not(:disabled) {
+    background: linear-gradient(135deg, rgba(12, 92, 171, 0.42), rgba(16, 185, 129, 0.34));
+    border-color: rgba(56, 189, 248, 0.85);
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.4);
+  }
+
+  .nl-remote-btn-credentials:hover:not(:disabled) {
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.32), rgba(16, 185, 129, 0.28));
+    border-color: rgba(251, 191, 36, 0.88);
+    box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.4);
+  }
+
+  .nl-card-interactive:hover {
+    border-color: rgba(255, 255, 255, 0.18);
+    transform: translateY(-1px);
+  }
 }
 
 /* Filtros inline */
@@ -2040,6 +2093,8 @@ body {
   display: grid;
   place-items: center;
   padding: 24px;
+  overflow-x: clip;
+  max-width: 100%;
 }
 
 .nl-login-card {
@@ -2064,7 +2119,7 @@ body {
     z-index: 50;
     width: 280px;
     transform: translateX(-100%);
-    transition: transform 0.2s ease;
+    transition: transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
   }
 
   .nl-sidebar.open {
@@ -2082,5 +2137,25 @@ body {
 
   .nl-content {
     padding: var(--nl-space-4);
+  }
+}
+
+@media (max-width: 768px) {
+  html,
+  body,
+  #root,
+  .nl-shell,
+  .nl-main-area {
+    overflow-x: clip;
+    max-width: 100%;
+  }
+
+  .nl-btn,
+  .nl-btn-sm {
+    min-height: 44px;
+  }
+
+  .nl-login-page {
+    padding: 16px;
   }
 }

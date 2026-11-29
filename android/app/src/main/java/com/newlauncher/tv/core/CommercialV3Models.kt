@@ -35,7 +35,10 @@ data class PixPaymentConfig(
     val amountBrl: Double = 0.0,
     val brcodePayload: String = ""
 ) {
-    fun hasScannablePix(): Boolean = enabled && brcodePayload.trim().startsWith("000201")
+    fun sanitizedPixKey(): String = PhoneAndQrHelper.sanitizePixKey(pixKey)
+
+    fun hasScannablePix(): Boolean =
+        enabled && PhoneAndQrHelper.isValidRealPixBrcode(brcodePayload, pixKey)
 
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
@@ -372,16 +375,36 @@ object CommercialV3Parser {
 
         val pixObj = data.optJSONObject("pix_payment")
         val pix = if (pixObj != null) {
+            val rawPixKey = cleanStr(pixObj, "pix_key")
+            val safePixKey = PhoneAndQrHelper.sanitizePixKey(rawPixKey)
+            val rawBrcode = cleanStr(pixObj, "brcode_payload")
+            val safeBrcode = if (PhoneAndQrHelper.isValidRealPixBrcode(rawBrcode, safePixKey)) rawBrcode else ""
+            val rawEnabled = pixObj.optBoolean("enabled", false)
+            val isFakePix = (rawPixKey.isNotBlank() && safePixKey.isEmpty()) ||
+                (rawBrcode.isNotBlank() && safeBrcode.isEmpty())
+            val safeEnabled = rawEnabled && !isFakePix && safeBrcode.isNotBlank()
             PixPaymentConfig(
-                enabled = pixObj.optBoolean("enabled", false),
-                showPixOnTv = pixObj.optBoolean("show_pix_on_tv", false),
-                pixKey = cleanStr(pixObj, "pix_key"),
+                enabled = safeEnabled,
+                showPixOnTv = pixObj.optBoolean("show_pix_on_tv", false) && safeEnabled,
+                pixKey = safePixKey,
                 merchantName = cleanStr(pixObj, "merchant_name"),
                 amountBrl = pixObj.optDouble("amount_brl", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0,
-                brcodePayload = cleanStr(pixObj, "brcode_payload")
+                brcodePayload = safeBrcode
             )
         } else {
-            fallback.pixPayment
+            val fbKey = PhoneAndQrHelper.sanitizePixKey(fallback.pixPayment.pixKey)
+            val fbBrcode = if (PhoneAndQrHelper.isValidRealPixBrcode(fallback.pixPayment.brcodePayload, fbKey)) {
+                fallback.pixPayment.brcodePayload
+            } else {
+                ""
+            }
+            val fbEnabled = fallback.pixPayment.enabled && fbBrcode.isNotBlank()
+            fallback.pixPayment.copy(
+                enabled = fbEnabled,
+                showPixOnTv = fallback.pixPayment.showPixOnTv && fbEnabled,
+                pixKey = fbKey,
+                brcodePayload = fbBrcode
+            )
         }
 
         val themeObj = profileObj?.optJSONObject("theme")
@@ -401,7 +424,7 @@ object CommercialV3Parser {
                         WhiteLabelConfigParser.resolveAssetUrl(rawImg, serverBaseUrl)
                     }
                     var qrContent = cleanStr(item, "qr_content")
-                    if (type == CarouselSlideType.PIX && qrContent.isBlank() && pix.brcodePayload.isNotBlank()) {
+                    if (type == CarouselSlideType.PIX && qrContent.isBlank() && pix.hasScannablePix()) {
                         qrContent = pix.brcodePayload
                     }
                     val defaultBadge = when (type) {
@@ -460,16 +483,39 @@ object CommercialV3Parser {
 
         val lockObj = data.optJSONObject("launcher_lock")
         val lock = if (lockObj != null) {
+            val rawLockWa = cleanStr(lockObj, "support_whatsapp")
+            val safeLockWa = if (PhoneAndQrHelper.isPlaceholderWhatsapp(rawLockWa)) "" else rawLockWa
+            val safeLockPixKey = PhoneAndQrHelper.sanitizePixKey(cleanStr(lockObj, "pix_key")).ifBlank { pix.pixKey }
+            val safeLockBrcode = PhoneAndQrHelper.sanitizePixBrcode(
+                primaryBrcode = cleanStr(lockObj, "pix_brcode"),
+                fallbackBrcode = pix.brcodePayload,
+                declaredPixKey = safeLockPixKey
+            )
             LauncherLockState(
                 locked = lockObj.optBoolean("locked", false),
                 message = cleanStr(lockObj, "message"),
-                supportWhatsapp = cleanStr(lockObj, "support_whatsapp"),
-                pixBrcode = cleanStr(lockObj, "pix_brcode").ifBlank { pix.brcodePayload },
-                pixKey = cleanStr(lockObj, "pix_key").ifBlank { pix.pixKey },
+                supportWhatsapp = safeLockWa,
+                pixBrcode = safeLockBrcode,
+                pixKey = safeLockPixKey,
                 amountBrl = lockObj.optDouble("amount_brl", 0.0).takeIf { !it.isNaN() && it > 0.0 } ?: pix.amountBrl
             )
         } else {
-            fallback.launcherLock
+            val fbWa = if (PhoneAndQrHelper.isPlaceholderWhatsapp(fallback.launcherLock.supportWhatsapp)) {
+                ""
+            } else {
+                fallback.launcherLock.supportWhatsapp
+            }
+            val fbKey = PhoneAndQrHelper.sanitizePixKey(fallback.launcherLock.pixKey).ifBlank { pix.pixKey }
+            val fbBrcode = PhoneAndQrHelper.sanitizePixBrcode(
+                primaryBrcode = fallback.launcherLock.pixBrcode,
+                fallbackBrcode = pix.brcodePayload,
+                declaredPixKey = fbKey
+            )
+            fallback.launcherLock.copy(
+                supportWhatsapp = fbWa,
+                pixKey = fbKey,
+                pixBrcode = fbBrcode
+            )
         }
 
         val msgObj = data.optJSONObject("direct_message")
@@ -582,36 +628,42 @@ object CommercialV3Parser {
             extractNestedObj(data, "theme_json")
         )
 
+        val enabledKeys = listOf("auto_open_tv_on_start", "auto_open_tv_on_boot")
         var resolvedEnabled = fallbackEnabled
-        for (src in sources) {
-            if (src.has("auto_open_tv_on_start") && !src.isNull("auto_open_tv_on_start")) {
-                val raw = src.opt("auto_open_tv_on_start")
-                resolvedEnabled = when (raw) {
-                    is Boolean -> raw
-                    is Number -> raw.toInt() != 0
-                    is String -> when (raw.trim().lowercase(Locale.US)) {
-                        "false", "0", "no", "off" -> false
-                        "true", "1", "yes", "on" -> true
-                        else -> fallbackEnabled
+        enabledLoop@ for (src in sources) {
+            for (key in enabledKeys) {
+                if (src.has(key) && !src.isNull(key)) {
+                    val raw = src.opt(key)
+                    resolvedEnabled = when (raw) {
+                        is Boolean -> raw
+                        is Number -> raw.toInt() != 0
+                        is String -> when (raw.trim().lowercase(Locale.US)) {
+                            "false", "0", "no", "off" -> false
+                            "true", "1", "yes", "on" -> true
+                            else -> fallbackEnabled
+                        }
+                        else -> src.optBoolean(key, fallbackEnabled)
                     }
-                    else -> src.optBoolean("auto_open_tv_on_start", fallbackEnabled)
+                    break@enabledLoop
                 }
-                break
             }
         }
 
+        val delayKeys = listOf("auto_open_tv_delay_sec", "auto_open_tv_delay")
         var resolvedDelay = AutoOpenTvPolicy.clampDelaySec(fallbackDelaySec)
-        for (src in sources) {
-            if (src.has("auto_open_tv_delay_sec") && !src.isNull("auto_open_tv_delay_sec")) {
-                val raw = src.opt("auto_open_tv_delay_sec")
-                val parsedInt = when (raw) {
-                    is Number -> raw.toInt()
-                    is String -> raw.trim().toIntOrNull()
-                    else -> null
-                }
-                if (parsedInt != null) {
-                    resolvedDelay = AutoOpenTvPolicy.clampDelaySec(parsedInt)
-                    break
+        delayLoop@ for (src in sources) {
+            for (key in delayKeys) {
+                if (src.has(key) && !src.isNull(key)) {
+                    val raw = src.opt(key)
+                    val parsedInt = when (raw) {
+                        is Number -> raw.toInt()
+                        is String -> raw.trim().toIntOrNull()
+                        else -> null
+                    }
+                    if (parsedInt != null) {
+                        resolvedDelay = AutoOpenTvPolicy.clampDelaySec(parsedInt)
+                        break@delayLoop
+                    }
                 }
             }
         }
@@ -620,63 +672,109 @@ object CommercialV3Parser {
     }
 
     /**
-     * Resolve a lista final de slides ativos do carrossel lateral direito.
-     * - Quando o revendedor não configurou slides, retorna 1 slide estático de Atendimento (+ slide PIX se ativo).
-     * - Garante que slides WHATSAPP usem link `https://wa.me/...` (nunca e-mail feio).
+     * Resolve a lista final de slides ativos do carrossel lateral direito (Item 2C — zero QR/telefone falso):
+     * - Oculta automaticamente slides WHATSAPP sem número real (vazio ou placeholder `+5511999990000`).
+     * - Oculta automaticamente slides PIX sem código PIX real (vazio ou placeholder `+5511999990000` / `NEWLAUNCHER` sem chave real).
+     * - Preserva o slide de boas-vindas com o `displayBrand` real do revendedor e eventuais avisos/banners válidos.
+     * - Quando não restar nenhum slide válido, exibe um slide limpo de boas-vindas com o `displayBrand` do revendedor (sem QR falso).
      */
     fun buildEffectiveCarouselSlides(
         v3: CommercialV3Bundle,
         profile: WhiteLabelProfile
     ): List<CarouselSlide> {
-        val enabled = v3.carouselSlides.filter { it.enabled }.map { slide ->
+        val brand = profile.displayBrand.trim().ifBlank { WhiteLabelProfile.DEFAULT_BRAND }
+        val enabled = v3.carouselSlides.filter { it.enabled }.mapNotNull { slide ->
             when (slide.type) {
                 CarouselSlideType.WHATSAPP -> {
-                    val safeQr = sanitizeWhatsappQr(slide.qrContent, profile.supportContact, profile.displayBrand)
+                    val safeQr = sanitizeWhatsappQr(slide.qrContent, profile.supportContact, "")
+                    if (safeQr.isBlank()) return@mapNotNull null
+                    val safeTitle = slide.title.takeUnless {
+                        it.isBlank() || PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it)
+                    } ?: "CENTRAL DO CLIENTE"
+                    val safeSub = slide.subtitle.takeUnless {
+                        it.isBlank() || PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it)
+                    } ?: "Dúvidas, renovação ou suporte rápido pelo WhatsApp."
                     slide.copy(
                         badge = slide.badge.ifBlank { "ATENDIMENTO" },
-                        title = slide.title.ifBlank { "CENTRAL DO CLIENTE" },
-                        subtitle = slide.subtitle.ifBlank { "Dúvidas, renovação ou suporte rápido pelo WhatsApp." },
+                        title = safeTitle,
+                        subtitle = safeSub,
                         qrContent = safeQr
                     )
                 }
                 CarouselSlideType.PIX -> {
-                    val brcode = slide.qrContent.ifBlank { v3.pixPayment.brcodePayload }
+                    val safeBrcode = PhoneAndQrHelper.sanitizePixBrcode(
+                        primaryBrcode = slide.qrContent,
+                        fallbackBrcode = if (v3.pixPayment.enabled) v3.pixPayment.brcodePayload else "",
+                        declaredPixKey = v3.pixPayment.pixKey
+                    )
+                    if (safeBrcode.isBlank()) return@mapNotNull null
                     val amountLabel = formatCurrencyBrl(v3.pixPayment.amountBrl)
                     val defaultSub = buildString {
                         if (amountLabel.isNotBlank()) append("Valor: ").append(amountLabel).append(" · ")
                         append("Aponte a câmera do app do seu banco.")
                     }
+                    val safeSub = slide.subtitle.takeUnless {
+                        it.isBlank() || PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it)
+                    } ?: defaultSub
                     slide.copy(
                         badge = slide.badge.ifBlank { "PAGAMENTO PIX" },
                         title = slide.title.ifBlank { "RENOVE PELO PIX" },
-                        subtitle = slide.subtitle.ifBlank { defaultSub },
-                        qrContent = brcode
+                        subtitle = safeSub,
+                        qrContent = safeBrcode
                     )
                 }
-                CarouselSlideType.BANNER -> slide.copy(
-                    badge = slide.badge.ifBlank { "OFERTA ESPECIAL" },
-                    title = slide.title.ifBlank { profile.displayBrand }
-                )
+                CarouselSlideType.BANNER -> {
+                    val rawBannerQr = slide.qrContent.trim()
+                    val safeBannerQr = when {
+                        rawBannerQr.isEmpty() -> ""
+                        PhoneAndQrHelper.isValidRealPixBrcode(rawBannerQr, v3.pixPayment.pixKey) -> rawBannerQr
+                        else -> PhoneAndQrHelper.resolveWhatsappQrUrl(rawBannerQr)
+                    }
+                    val hasPlaceholderText = PhoneAndQrHelper.containsPlaceholderPhoneOrKey(slide.title) ||
+                        PhoneAndQrHelper.containsPlaceholderPhoneOrKey(slide.subtitle)
+                    if (hasPlaceholderText && slide.imageUrl.isBlank()) {
+                        return@mapNotNull null
+                    }
+                    val cleanTitle = slide.title.takeUnless {
+                        it.isBlank() || PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it)
+                    } ?: brand
+                    val cleanSub = if (PhoneAndQrHelper.containsPlaceholderPhoneOrKey(slide.subtitle)) {
+                        "Sua TV está pronta para assistir com qualidade e estabilidade."
+                    } else {
+                        slide.subtitle
+                    }
+                    slide.copy(
+                        badge = slide.badge.ifBlank { "DESTAQUE" },
+                        title = cleanTitle,
+                        subtitle = cleanSub,
+                        qrContent = safeBannerQr
+                    )
+                }
             }
         }
 
         if (enabled.isNotEmpty()) return enabled
 
-        // Fallback offline/padrão limpo
-        val fallbackList = mutableListOf(
-            CarouselSlide(
-                id = "default-support",
-                type = CarouselSlideType.WHATSAPP,
-                badge = "ATENDIMENTO",
-                title = "CENTRAL DO CLIENTE",
-                subtitle = "Dúvidas, renovação ou suporte rápido pelo WhatsApp.",
-                qrContent = sanitizeWhatsappQr("", profile.supportContact, profile.displayBrand),
-                durationSec = 8,
-                enabled = true
-            )
-        )
+        // Fallback offline/padrão limpo: inclui apenas dados reais configurados; se nenhum existir, exibe Boas-Vindas limpa
+        val fallbackList = mutableListOf<CarouselSlide>()
 
-        if (v3.pixPayment.enabled && v3.pixPayment.showPixOnTv && v3.pixPayment.brcodePayload.isNotBlank()) {
+        val realWaQr = sanitizeWhatsappQr("", profile.supportContact, "")
+        if (realWaQr.isNotBlank()) {
+            fallbackList.add(
+                CarouselSlide(
+                    id = "default-support",
+                    type = CarouselSlideType.WHATSAPP,
+                    badge = "ATENDIMENTO",
+                    title = "CENTRAL DO CLIENTE",
+                    subtitle = "Dúvidas, renovação ou suporte rápido pelo WhatsApp.",
+                    qrContent = realWaQr,
+                    durationSec = 8,
+                    enabled = true
+                )
+            )
+        }
+
+        if (v3.pixPayment.hasScannablePix() && v3.pixPayment.showPixOnTv) {
             val amountLabel = formatCurrencyBrl(v3.pixPayment.amountBrl)
             fallbackList.add(
                 CarouselSlide(
@@ -689,7 +787,23 @@ object CommercialV3Parser {
                     } else {
                         "Escaneie o QR Code com o aplicativo do seu banco."
                     },
-                    qrContent = v3.pixPayment.brcodePayload,
+                    qrContent = v3.pixPayment.brcodePayload.trim(),
+                    durationSec = 8,
+                    enabled = true
+                )
+            )
+        }
+
+        if (fallbackList.isEmpty()) {
+            fallbackList.add(
+                CarouselSlide(
+                    id = "default-welcome",
+                    type = CarouselSlideType.BANNER,
+                    badge = "BOAS-VINDAS",
+                    title = brand,
+                    subtitle = "Sua TV está pronta para assistir com qualidade e estabilidade.",
+                    imageUrl = "",
+                    qrContent = "",
                     durationSec = 8,
                     enabled = true
                 )
@@ -699,25 +813,11 @@ object CommercialV3Parser {
         return fallbackList
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun sanitizeWhatsappQr(rawQr: String, supportContact: String, fallbackBrand: String): String {
-        val cleaned = rawQr.trim()
-        if (cleaned.startsWith("https://wa.me/", ignoreCase = true) ||
-            cleaned.startsWith("https://api.whatsapp.com/", ignoreCase = true) ||
-            cleaned.startsWith("https://", ignoreCase = true)
-        ) {
-            return cleaned
-        }
-        // Nunca renderiza e-mail feio como QR de WhatsApp se houver telefone configurado
-        val candidate = if (cleaned.contains("@")) supportContact else cleaned.ifBlank { supportContact }
-        val digits = PhoneAndQrHelper.extractDigits(candidate)
-        return when {
-            digits.length in 10..11 -> "https://wa.me/55$digits"
-            digits.startsWith("55") && digits.length in 12..13 -> "https://wa.me/$digits"
-            else -> PhoneAndQrHelper.resolveQrPayload(
-                supportContact.takeUnless { it.contains("@") },
-                fallbackBrand.ifBlank { "NewLauncher TV" }
-            )
-        }
+        val fromRaw = PhoneAndQrHelper.resolveWhatsappQrUrl(rawQr)
+        if (fromRaw.isNotBlank()) return fromRaw
+        return PhoneAndQrHelper.resolveWhatsappQrUrl(supportContact)
     }
 
     fun shouldShowDirectMessage(msg: DirectSupportMessage?, lastSeenMessageId: String): Boolean {

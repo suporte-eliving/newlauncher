@@ -161,7 +161,8 @@ const TourModalContent: React.FC<
                   fontSize: 12.5,
                   fontWeight: 700,
                   cursor: 'pointer',
-                  transition: 'all 160ms ease',
+                  transition:
+                    'background-color 160ms ease, border-color 160ms ease, color 160ms ease, padding 160ms ease',
                 }}
               >
                 <span

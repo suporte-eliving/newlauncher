@@ -1,19 +1,24 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AppWindow,
   ArrowRight,
+  CheckCircle2,
   Coins,
   Palette,
   Plus,
   QrCode,
   RefreshCw,
   Tv,
+  Upload,
   Users,
 } from 'lucide-react';
-import { apiClient, ApiClientError } from '../../api/client';
+import { apiClient, ApiClientError, suggestUpgradeItemFromError } from '../../api/client';
 import { HelpGuideButton } from '../../components/HelpGuideModal';
 import { PartnerSlugCard } from '../../components/PartnerSlugCard';
+import { QuickApkUploadModal } from '../../components/QuickApkUploadModal';
+import { isRealPix, isRealWhatsapp } from '../../components/TvLauncherPreview16x9';
+import { UpgradePixModal } from '../../components/UpgradePixModal';
 import {
   BandwidthSavingsPanel,
   EmptyState,
@@ -24,53 +29,65 @@ import {
   ProtectedAppsRuleBanner,
   StatusBadge,
 } from '../../components/ui';
-import type { CreditTransaction, PartnerOverview } from '../../types/api';
+import type {
+  ApplicationItem,
+  CreditTransaction,
+  PartnerOnboardingChecklist,
+  PartnerOverview,
+  PartnerQuotaSummary,
+  PixConfig,
+  UpgradeItemCode,
+} from '../../types/api';
 import { formatDateTime, generateIdempotencyKey } from '../../utils/format';
 
-const QUICKSTART_STEPS = [
-  {
-    number: '1',
-    title: '1. Coloque seu App de TV',
-    description: 'Suba o APK dos seus canais. Quando o cliente clicar em TV, baixa sozinho.',
-    to: '/partner/apps',
-    cta: 'Enviar meu App',
-    accent: 'rgba(12, 92, 171, 0.45)',
-    badgeBg: 'rgba(12, 92, 171, 0.25)',
-    icon: <AppWindow size={18} aria-hidden="true" />,
-  },
-  {
-    number: '2',
-    title: '2. Deixe a TV com a sua cara',
-    description: 'Coloque sua logo, cor e ative o Limpar TV automático.',
-    to: '/partner/whitelabel',
-    cta: 'Personalizar TV',
-    accent: 'rgba(168, 85, 247, 0.45)',
-    badgeBg: 'rgba(168, 85, 247, 0.22)',
-    icon: <Palette size={18} aria-hidden="true" />,
-  },
-  {
-    number: '3',
-    title: '3. Cadastre o cliente e mande o link',
-    description: 'Gera nossacidade.site/CODIGO na hora para mandar no WhatsApp.',
-    to: '/partner/customers',
-    cta: 'Adicionar Cliente',
-    accent: 'rgba(16, 185, 129, 0.45)',
-    badgeBg: 'rgba(16, 185, 129, 0.22)',
-    icon: <Users size={18} aria-hidden="true" />,
-  },
-];
+function formatCreditTxType(type: CreditTransaction['type']): string {
+  switch (type) {
+    case 'PURCHASE':
+      return 'Compra';
+    case 'GRANT':
+      return 'Bônus';
+    case 'CONSUME_LICENSE':
+      return 'Licença';
+    case 'CONSUME_EXTRA_APP':
+      return 'App Extra';
+    case 'REFUND':
+      return 'Estorno';
+    case 'ADJUST':
+      return 'Ajuste';
+    default:
+      return type;
+  }
+}
 
 export const PartnerOverviewPage: React.FC = () => {
   const [overview, setOverview] = useState<PartnerOverview | null>(null);
+  const [apps, setApps] = useState<ApplicationItem[]>([]);
+  const [pixConfig, setPixConfig] = useState<PixConfig | null>(null);
+  const [quotas, setQuotas] = useState<PartnerQuotaSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [quickUploadOpen, setQuickUploadOpen] = useState(false);
+  const [upgradeModal, setUpgradeModal] = useState<{
+    open: boolean;
+    reason?: string;
+    defaultItemCode: UpgradeItemCode;
+  }>({ open: false, defaultItemCode: 'CHANGE_CREDITS_1' });
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await apiClient.getPartnerOverview();
+      const [data, appList, pixCfg, quotaInfo] = await Promise.all([
+        apiClient.getPartnerOverview(),
+        apiClient.getPartnerApplications().catch(() => []),
+        apiClient.getPartnerPixConfig().catch(() => null),
+        apiClient.getPartnerQuotas().catch(() => null),
+      ]);
       setOverview(data);
+      setApps(appList);
+      setPixConfig(pixCfg);
+      if (quotaInfo) setQuotas(quotaInfo);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao carregar resumo da revenda.');
     } finally {
@@ -81,6 +98,107 @@ export const PartnerOverviewPage: React.FC = () => {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const checklist = useMemo<PartnerOnboardingChecklist>(() => {
+    if (overview?.onboarding_checklist) {
+      const oc = overview.onboarding_checklist;
+      const totalSteps = oc.total_steps || 3;
+      const completedCount =
+        typeof oc.completed_count === 'number'
+          ? oc.completed_count
+          : (oc.has_tv_app ? 1 : 0) +
+            (oc.has_real_whatsapp_and_pix ? 1 : 0) +
+            (oc.has_first_customer ? 1 : 0);
+      const allCompleted =
+        Boolean(oc.all_completed) ||
+        (Boolean(oc.has_tv_app) &&
+          Boolean(oc.has_real_whatsapp_and_pix) &&
+          Boolean(oc.has_first_customer));
+      return {
+        has_tv_app: Boolean(oc.has_tv_app),
+        has_real_whatsapp_and_pix: Boolean(oc.has_real_whatsapp_and_pix),
+        has_first_customer: Boolean(oc.has_first_customer),
+        completed_count: completedCount,
+        total_steps: totalSteps,
+        all_completed: allCompleted,
+      };
+    }
+
+    const hasTvApp = apps.length > 0;
+    const hasRealWaAndPix = Boolean(
+      pixConfig &&
+        typeof pixConfig === 'object' &&
+        !Array.isArray(pixConfig) &&
+        isRealPix(pixConfig.pix_key) &&
+        isRealWhatsapp(pixConfig.support_whatsapp),
+    );
+    const hasFirstCustomer = (overview?.customers_total ?? 0) > 0;
+    const completedCount =
+      (hasTvApp ? 1 : 0) + (hasRealWaAndPix ? 1 : 0) + (hasFirstCustomer ? 1 : 0);
+
+    return {
+      has_tv_app: hasTvApp,
+      has_real_whatsapp_and_pix: hasRealWaAndPix,
+      has_first_customer: hasFirstCustomer,
+      completed_count: completedCount,
+      total_steps: 3,
+      all_completed: hasTvApp && hasRealWaAndPix && hasFirstCustomer,
+    };
+  }, [overview, apps, pixConfig]);
+
+  const checklistPercent = Math.min(
+    100,
+    Math.round((checklist.completed_count / Math.max(1, checklist.total_steps)) * 100),
+  );
+  const showChecklist = Boolean(overview) && !checklist.all_completed;
+
+  const onboardingSteps = [
+    {
+      key: 'tv-app',
+      done: checklist.has_tv_app,
+      title: 'Passo 1: Envie seu App de TV (1 clique)',
+      description:
+        '1. Coloque seu App de TV: suba o arquivo dos seus canais uma única vez. Quando o cliente clicar em TV, baixa sozinho.',
+      accent: 'rgba(12, 92, 171, 0.48)',
+      badgeBg: 'rgba(12, 92, 171, 0.25)',
+      icon: <AppWindow size={18} aria-hidden="true" />,
+      actionType: 'modal' as const,
+      cta: 'Enviar App de TV Agora',
+      doneCta: 'Enviar outro App',
+      testId: 'onboarding-step-1-btn',
+    },
+    {
+      key: 'pix-wa',
+      done: checklist.has_real_whatsapp_and_pix,
+      title: 'Passo 2: Coloque seu WhatsApp e Chave PIX reais',
+      description:
+        '2. Deixe a TV com a sua cara: salve seu WhatsApp e sua Chave PIX para ativar o QR Code real na TV dos seus clientes.',
+      accent: 'rgba(168, 85, 247, 0.45)',
+      badgeBg: 'rgba(168, 85, 247, 0.22)',
+      icon: <QrCode size={18} aria-hidden="true" />,
+      actionType: 'link' as const,
+      to: '/partner/pix',
+      cta: 'Configurar WhatsApp e PIX',
+      doneCta: 'Ver PIX e WhatsApp',
+      testId: 'onboarding-step-2-btn',
+    },
+    {
+      key: 'first-customer',
+      done: checklist.has_first_customer,
+      title:
+        'Passo 3: Cadastre seu 1º cliente (por Foto, Voz ou Manual) e envie o link no WhatsApp',
+      description:
+        '3. Cadastre o cliente e mande o link: gera nossacidade.site/CODIGO na hora para mandar no WhatsApp.',
+      accent: 'rgba(16, 185, 129, 0.45)',
+      badgeBg: 'rgba(16, 185, 129, 0.22)',
+      icon: <Users size={18} aria-hidden="true" />,
+      actionType: 'link' as const,
+      to: '/partner/customers',
+      cta: 'Cadastrar 1º Cliente',
+      doneCta: 'Abrir Meus Clientes',
+      testId: 'onboarding-step-3-btn',
+    },
+  ];
 
   return (
     <>
@@ -134,76 +252,137 @@ export const PartnerOverviewPage: React.FC = () => {
         }
       />
 
-      <section
-        className="nl-card"
-        data-testid="partner-quickstart-card"
-        aria-label="Comece em 3 Passos Simples"
-        style={{
-          borderColor: 'rgba(56, 189, 248, 0.35)',
-          background:
-            'linear-gradient(135deg, rgba(12, 92, 171, 0.14), rgba(16, 185, 129, 0.08))',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 14,
-        }}
-      >
-        <div className="nl-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: 17 }}>Comece em 3 Passos Simples</h2>
-            <p className="nl-page-subtitle" style={{ marginTop: 3 }}>
-              Siga a ordem abaixo para configurar sua revenda e entregar sua TV em poucos minutos.
-            </p>
-          </div>
-          <StatusBadge tone="success">Guia Rápido</StatusBadge>
+      {feedback ? (
+        <div className="nl-banner nl-banner-success" role="status" aria-live="polite">
+          {feedback}
         </div>
+      ) : null}
 
-        <div className="nl-grid-3">
-          {QUICKSTART_STEPS.map((step) => (
-            <article
-              key={step.number}
+      {showChecklist ? (
+        <section
+          className="nl-card"
+          data-testid="partner-quickstart-card"
+          aria-label="Comece em 3 Passos"
+          style={{
+            borderColor: 'rgba(56, 189, 248, 0.35)',
+            background:
+              'linear-gradient(135deg, rgba(12, 92, 171, 0.14), rgba(16, 185, 129, 0.08))',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 14,
+          }}
+        >
+          <div className="nl-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 17 }}>Comece em 3 Passos Simples</h2>
+              <p className="nl-page-subtitle" style={{ marginTop: 3 }}>
+                Conclua os 3 passos abaixo para deixar sua TV pronta para vender. Este guia desaparece automaticamente quando terminar.
+              </p>
+            </div>
+            <StatusBadge tone="primary">
+              <span data-testid="onboarding-checklist-progress">
+                {checklist.completed_count} de {checklist.total_steps} concluídos
+              </span>
+            </StatusBadge>
+          </div>
+
+          <div
+            className="nl-progress-track"
+            role="progressbar"
+            aria-label="Progresso de configuração inicial"
+            aria-valuemin={0}
+            aria-valuemax={checklist.total_steps}
+            aria-valuenow={checklist.completed_count}
+          >
+            <div
+              className="nl-progress-fill"
               style={{
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                gap: 12,
-                padding: 16,
-                borderRadius: 12,
-                background: 'rgba(9, 9, 11, 0.62)',
-                border: `1px solid ${step.accent}`,
+                width: `${checklistPercent}%`,
+                background: 'linear-gradient(90deg, #0C5CAB, #10b981)',
               }}
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div className="nl-row" style={{ gap: 10 }}>
-                  <span
-                    style={{
-                      width: 32,
-                      height: 32,
-                      borderRadius: 8,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      background: step.badgeBg,
-                      color: '#f8fafc',
-                      flexShrink: 0,
-                    }}
-                  >
-                    {step.icon}
-                  </span>
-                  <h3 style={{ margin: 0, fontSize: 15, lineHeight: 1.3 }}>{step.title}</h3>
+            />
+          </div>
+
+          <div className="nl-grid-3">
+            {onboardingSteps.map((step) => (
+              <article
+                key={step.key}
+                data-testid={`onboarding-step-${step.key}`}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  padding: 16,
+                  borderRadius: 12,
+                  background: step.done ? 'rgba(16, 185, 129, 0.10)' : 'rgba(9, 9, 11, 0.62)',
+                  border: step.done
+                    ? '1px solid rgba(52, 211, 153, 0.50)'
+                    : `1px solid ${step.accent}`,
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="nl-between" style={{ gap: 8, alignItems: 'flex-start' }}>
+                    <div className="nl-row" style={{ gap: 10, alignItems: 'flex-start' }}>
+                      <span
+                        style={{
+                          width: 34,
+                          height: 34,
+                          borderRadius: 8,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          background: step.done ? 'rgba(16, 185, 129, 0.28)' : step.badgeBg,
+                          color: '#f8fafc',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {step.done ? <CheckCircle2 size={18} aria-hidden="true" /> : step.icon}
+                      </span>
+                      <h3 style={{ margin: 0, fontSize: 14.5, lineHeight: 1.35 }}>{step.title}</h3>
+                    </div>
+                  </div>
+                  {step.done ? (
+                    <div>
+                      <StatusBadge tone="success">
+                        <CheckCircle2 size={12} aria-hidden="true" /> Concluído
+                      </StatusBadge>
+                    </div>
+                  ) : null}
+                  <p style={{ margin: 0, fontSize: 13, color: 'var(--nl-text-muted)', lineHeight: 1.45 }}>
+                    {step.description}
+                  </p>
                 </div>
-                <p style={{ margin: 0, fontSize: 13.5, color: 'var(--nl-text-muted)', lineHeight: 1.45 }}>
-                  {step.description}
-                </p>
-              </div>
-              <div>
-                <Link to={step.to} className="nl-btn nl-btn-sm nl-btn-primary" style={{ width: '100%' }}>
-                  {step.cta} <ArrowRight size={14} aria-hidden="true" />
-                </Link>
-              </div>
-            </article>
-          ))}
-        </div>
-      </section>
+
+                <div>
+                  {step.actionType === 'modal' ? (
+                    <button
+                      type="button"
+                      data-testid={step.testId}
+                      className={`nl-btn ${step.done ? 'nl-btn-secondary' : 'nl-btn-primary'}`}
+                      style={{ width: '100%', minHeight: 44 }}
+                      onClick={() => setQuickUploadOpen(true)}
+                    >
+                      <Upload size={15} aria-hidden="true" />
+                      {step.done ? step.doneCta : step.cta}
+                    </button>
+                  ) : (
+                    <Link
+                      to={step.to}
+                      data-testid={step.testId}
+                      className={`nl-btn ${step.done ? 'nl-btn-secondary' : 'nl-btn-primary'}`}
+                      style={{ width: '100%', minHeight: 44, textDecoration: 'none' }}
+                    >
+                      {step.done ? step.doneCta : step.cta}
+                      <ArrowRight size={15} aria-hidden="true" />
+                    </Link>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       <ProtectedAppsRuleBanner />
 
@@ -350,6 +529,36 @@ export const PartnerOverviewPage: React.FC = () => {
           />
         </>
       ) : null}
+
+      <QuickApkUploadModal
+        open={quickUploadOpen}
+        scope="partner"
+        onClose={() => setQuickUploadOpen(false)}
+        onSuccess={(msg) => {
+          setFeedback(msg);
+          void load();
+        }}
+        onUpgradeRequired={(err) => {
+          setUpgradeModal({
+            open: true,
+            reason: err.message,
+            defaultItemCode: suggestUpgradeItemFromError(err),
+          });
+        }}
+      />
+
+      <UpgradePixModal
+        open={upgradeModal.open}
+        onClose={() => setUpgradeModal((prev) => ({ ...prev, open: false }))}
+        quotas={quotas}
+        blockedFeature="Envio de App de TV"
+        blockedReason={upgradeModal.reason}
+        defaultItemCode={upgradeModal.defaultItemCode}
+        onOrderPaid={(nextQuotas) => {
+          if (nextQuotas) setQuotas(nextQuotas);
+          void load();
+        }}
+      />
     </>
   );
 };
@@ -396,7 +605,7 @@ export const PartnerCreditsPage: React.FC = () => {
       const tx = await apiClient.purchasePartnerCredits({
         amount: Number(amount),
         idempotency_key: idempotencyKey.trim(),
-        notes: notes.trim() || 'Recarga solicitada pelo painel Partner',
+        notes: notes.trim() || 'Recarga solicitada pelo painel da revenda',
       });
       setFeedback(`Recarga concluída! Novo saldo: ${tx.balance_after} créditos.`);
       setIdempotencyKey(generateIdempotencyKey('purchase'));
@@ -463,7 +672,7 @@ export const PartnerCreditsPage: React.FC = () => {
           {transactions.length === 0 ? (
             <EmptyState
               title="Sem movimentações de crédito"
-              description="Compras, concessões do Master e consumos de licenças aparecerão neste extrato auditável."
+              description="Compras, bônus recebidos e usos em licenças aparecerão neste extrato."
             />
           ) : (
             <div className="nl-table-wrap">
@@ -481,7 +690,7 @@ export const PartnerCreditsPage: React.FC = () => {
                   {transactions.map((tx) => (
                     <tr key={tx.id}>
                       <td>{formatDateTime(tx.created_at)}</td>
-                      <td><StatusBadge tone="primary">{tx.type}</StatusBadge></td>
+                      <td><StatusBadge tone="primary">{formatCreditTxType(tx.type)}</StatusBadge></td>
                       <td style={{ color: tx.amount >= 0 ? 'var(--nl-success)' : 'var(--nl-warning)', fontWeight: 700 }}>
                         {tx.amount >= 0 ? `+${tx.amount}` : tx.amount}
                       </td>

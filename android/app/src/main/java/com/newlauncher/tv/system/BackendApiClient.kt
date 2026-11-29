@@ -48,7 +48,7 @@ class BackendApiClient(
     fun enrollDevice(serverUrl: String, enrollmentToken: String): EnrollmentOutcome {
         val base = serverUrl.trim().removeSuffix("/")
         if (base.isBlank() || enrollmentToken.isBlank()) {
-            return EnrollmentOutcome(false, message = "server_url ou enrollment_token ausentes.")
+            return EnrollmentOutcome(false, message = "Digite o código de 6 números para ativar sua TV.")
         }
 
         val wgKeys = store.getOrCreateWireGuardKeyPair()
@@ -96,7 +96,13 @@ class BackendApiClient(
         return response.fold(
             onSuccess = { resp ->
                 if (resp.statusCode !in 200..299) {
-                    EnrollmentOutcome(false, message = "HTTP ${resp.statusCode}: ${resp.body.take(180)}")
+                    val friendlyErr = when (resp.statusCode) {
+                        400, 401, 403, 404 -> "Código inválido ou expirado. Confira os 6 números com seu revendedor."
+                        409 -> "Este código já foi usado. Peça um novo código ao seu revendedor."
+                        429 -> "Muitas tentativas seguidas. Aguarde alguns segundos e tente novamente."
+                        else -> "Servidor temporariamente indisponível. Tente novamente em instantes."
+                    }
+                    EnrollmentOutcome(false, message = friendlyErr)
                 } else {
                     try {
                         val root = JSONObject(resp.body)
@@ -106,7 +112,7 @@ class BackendApiClient(
                         val tenantId = data.optString("tenant_id", "").trim()
                             .ifEmpty { data.optJSONObject("vpn_policy")?.optString("tenant_id", "").orEmpty().trim() }
                         if (deviceId.isEmpty() || deviceToken.isEmpty()) {
-                            return EnrollmentOutcome(false, message = "Resposta /device/enroll sem device_id/device_token.")
+                            return EnrollmentOutcome(false, message = "Não foi possível concluir a ativação. Tente novamente ou fale com seu revendedor.")
                         }
                         store.saveEnrollmentCredentials(base, deviceId, tenantId, deviceToken)
                         val signingKeys = CommercialV3Parser.parseSigningKeys(data)
@@ -120,14 +126,14 @@ class BackendApiClient(
                             fallbackProfile = store.loadProfileOffline()
                         )
                         store.saveProfileOffline(bundle.profile)
-                        EnrollmentOutcome(true, deviceId = deviceId, message = "Provisionado com sucesso.", bundle = bundle)
-                    } catch (e: Exception) {
-                        EnrollmentOutcome(false, message = "Erro ao interpretar /device/enroll: ${e.message}")
+                        EnrollmentOutcome(true, deviceId = deviceId, message = "TV ativada com sucesso!", bundle = bundle)
+                    } catch (_: Exception) {
+                        EnrollmentOutcome(false, message = "Não foi possível concluir a ativação. Tente novamente em instantes.")
                     }
                 }
             },
-            onFailure = { err ->
-                EnrollmentOutcome(false, message = "Falha de rede no enrollment: ${err.message}")
+            onFailure = {
+                EnrollmentOutcome(false, message = "Sem conexão com a internet. Verifique o Wi-Fi ou cabo de rede e tente novamente.")
             }
         )
     }

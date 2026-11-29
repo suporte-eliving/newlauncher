@@ -224,7 +224,7 @@ describe('NewLauncher v4.0 — Site Comercial (Landing Page) e Simulador Cinema 
       expect(EMOJI_REGEX.test(content), `Emoji encontrado em ${fileName}`).toBe(false);
     }
 
-    // Valida index.html sem emojis e JSON-LD com ofertas v4.0 exatas
+    // Valida index.html sem emojis e JSON-LD com ofertas v4.3 exatas
     const html = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
     expect(EMOJI_REGEX.test(html)).toBe(false);
 
@@ -232,7 +232,7 @@ describe('NewLauncher v4.0 — Site Comercial (Landing Page) e Simulador Cinema 
     expect(jsonLdMatch).not.toBeNull();
     const parsed = JSON.parse(jsonLdMatch![1]);
     const appNode = parsed['@graph'].find((n: { '@type': string }) => n['@type'] === 'SoftwareApplication');
-    expect(appNode.softwareVersion).toBe('4.0');
+    expect(appNode.softwareVersion).toBe('4.3.0');
 
     const prices = appNode.offers.map((o: { price: string }) => o.price);
     expect(prices).toEqual(expect.arrayContaining(['0', '100', '20', '50', '90']));

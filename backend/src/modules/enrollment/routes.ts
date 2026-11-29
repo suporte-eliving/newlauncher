@@ -33,6 +33,7 @@ import {
   sendJson,
   type MiniRouter,
 } from '../../shared/http.js';
+import { isFakeQrContent, pickRealWhatsapp } from '../../shared/pix-brcode.js';
 import { authenticateDevice, findTenantResourceOr404, requirePartner } from '../auth/guard.js';
 import { ensureCustomerQuickInstallCode } from '../partner/routes.js';
 import {
@@ -230,9 +231,13 @@ async function resolveDeviceLauncherProfile(
   const autoOpenTvOnStart =
     rawTheme.auto_open_tv_on_start !== undefined
       ? asBool(rawTheme.auto_open_tv_on_start)
-      : rawLayout.auto_open_tv_on_start !== undefined
-        ? asBool(rawLayout.auto_open_tv_on_start)
-        : true;
+      : rawTheme.auto_open_tv_on_boot !== undefined
+        ? asBool(rawTheme.auto_open_tv_on_boot)
+        : rawLayout.auto_open_tv_on_start !== undefined
+          ? asBool(rawLayout.auto_open_tv_on_start)
+          : rawLayout.auto_open_tv_on_boot !== undefined
+            ? asBool(rawLayout.auto_open_tv_on_boot)
+            : true;
   const rawAutoOpenDelay =
     rawTheme.auto_open_tv_delay_sec !== undefined
       ? rawTheme.auto_open_tv_delay_sec
@@ -245,14 +250,32 @@ async function resolveDeviceLauncherProfile(
     ? Math.min(10, Math.max(0, Math.round(parsedDelay)))
     : 3;
 
+  const sanitizedSupportContact = pickRealWhatsapp(profile.support_contact, rawTheme.support_whatsapp);
+  const sanitizedRawSlides = Array.isArray(rawTheme.carousel_slides)
+    ? rawTheme.carousel_slides.map((item) => {
+        if (!item || typeof item !== 'object') return item;
+        const obj = item as Record<string, unknown>;
+        if (isFakeQrContent(obj.qr_content)) {
+          return { ...obj, qr_content: null };
+        }
+        return obj;
+      })
+    : undefined;
+
   const theme = {
     ...rawTheme,
+    ...(sanitizedRawSlides !== undefined ? { carousel_slides: sanitizedRawSlides } : {}),
+    ...(rawTheme.support_whatsapp !== undefined
+      ? { support_whatsapp: sanitizedSupportContact ?? '' }
+      : {}),
     auto_open_tv_on_start: autoOpenTvOnStart,
+    auto_open_tv_on_boot: autoOpenTvOnStart,
     auto_open_tv_delay_sec: autoOpenTvDelaySec,
   };
   const layout = {
     ...rawLayout,
     auto_open_tv_on_start: autoOpenTvOnStart,
+    auto_open_tv_on_boot: autoOpenTvOnStart,
     auto_open_tv_delay_sec: autoOpenTvDelaySec,
   };
 
@@ -269,10 +292,11 @@ async function resolveDeviceLauncherProfile(
     theme,
     layout,
     auto_open_tv_on_start: autoOpenTvOnStart,
+    auto_open_tv_on_boot: autoOpenTvOnStart,
     auto_open_tv_delay_sec: autoOpenTvDelaySec,
     banner_title: profile.banner_title,
     banner_subtitle: profile.banner_subtitle,
-    support_contact: profile.support_contact,
+    support_contact: sanitizedSupportContact,
     banner_image_url: await signAsset(profile.banner_image_asset_id),
     logo_url: await signAsset(profile.logo_asset_id),
     background_url: await signAsset(profile.background_asset_id),
@@ -403,7 +427,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     );
     const downloadApkUrl =
       app.config.launcherApkDownloadUrl ??
-      `${basePublicUrl}/downloads/newlauncher-tv-v3.0.1-release.apk`;
+      `${basePublicUrl}/downloads/newlauncher-tv-v4.3.0-release.apk`;
 
     sendJson(ctx.res, 201, {
       id,
@@ -648,8 +672,8 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         // Carrega app de TV associado (se informado no token)
         if (tokenRow.tv_app_id) {
           tvApp = await tx.queryOne<TvAppRow>(
-            'SELECT id, name, package_name, default_vpn_eligible, technical_profile_json FROM applications WHERE id = ?',
-            [tokenRow.tv_app_id],
+            'SELECT id, name, package_name, default_vpn_eligible, technical_profile_json FROM applications WHERE id = ? AND (tenant_id = ? OR tenant_id IS NULL)',
+            [tokenRow.tv_app_id, tenantId],
           );
           if (tvApp) {
             tvAppLatestVer = await tx.queryOne<{ id: string; version_name: string; cert_sha256: string }>(
@@ -659,6 +683,72 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
               [tvApp.id],
             );
           }
+        }
+      }
+
+      // Garante vínculo imediato do App de TV tanto em quick_install_code quanto em enrollment_token sem tv_app_id explícito
+      if (!tvApp) {
+        if (!fallbackTvAppPackage) {
+          const activeProfile = profileId
+            ? await tx.queryOne<{ id: string; tv_app_package: string | null }>(
+                'SELECT id, tv_app_package FROM launcher_profiles WHERE id = ? AND tenant_id = ? LIMIT 1',
+                [profileId, tenantId],
+              )
+            : await tx.queryOne<{ id: string; tv_app_package: string | null }>(
+                `SELECT id, tv_app_package FROM launcher_profiles
+                 WHERE tenant_id = ? AND scope = 'TENANT_DEFAULT' AND is_active = ?
+                 ORDER BY version DESC LIMIT 1`,
+                [tenantId, true],
+              );
+          if (!profileId && activeProfile?.id) {
+            profileId = activeProfile.id;
+          }
+          fallbackTvAppPackage =
+            typeof activeProfile?.tv_app_package === 'string' && activeProfile.tv_app_package.trim()
+              ? activeProfile.tv_app_package.trim()
+              : null;
+        }
+
+        if (fallbackTvAppPackage) {
+          tvApp = await tx.queryOne<TvAppRow>(
+            `SELECT id, name, package_name, default_vpn_eligible, technical_profile_json
+             FROM applications
+             WHERE tenant_id = ? AND LOWER(package_name) = LOWER(?) AND status = 'ACTIVE'
+             ORDER BY updated_at DESC LIMIT 1`,
+            [tenantId, fallbackTvAppPackage],
+          );
+        }
+        if (!tvApp) {
+          tvApp = await tx.queryOne<TvAppRow>(
+            `SELECT a.id, a.name, a.package_name, a.default_vpn_eligible, a.technical_profile_json
+             FROM applications a
+             WHERE a.tenant_id = ? AND a.category = 'COMMERCIAL_TV' AND a.status = 'ACTIVE'
+               AND EXISTS (
+                 SELECT 1 FROM application_versions av
+                 WHERE av.application_id = a.id AND av.status = 'ACTIVE'
+               )
+             ORDER BY a.updated_at DESC, a.created_at DESC
+             LIMIT 1`,
+            [tenantId],
+          );
+        }
+        if (!tvApp) {
+          tvApp = await tx.queryOne<TvAppRow>(
+            `SELECT id, name, package_name, default_vpn_eligible, technical_profile_json
+             FROM applications
+             WHERE tenant_id = ? AND category = 'COMMERCIAL_TV' AND status = 'ACTIVE'
+             ORDER BY updated_at DESC, created_at DESC
+             LIMIT 1`,
+            [tenantId],
+          );
+        }
+        if (tvApp) {
+          tvAppLatestVer = await tx.queryOne<{ id: string; version_name: string; cert_sha256: string }>(
+            `SELECT id, version_name, cert_sha256 FROM application_versions
+             WHERE application_id = ? AND status = 'ACTIVE'
+             ORDER BY version_code DESC LIMIT 1`,
+            [tvApp.id],
+          );
         }
       }
 
@@ -682,7 +772,11 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         optionalString(ctx.body, 'tv_app_package') ?? optionalString(hardware, 'tv_app_package');
       const initialVpnStatus = !hasVpnService || !supportsPerAppVpn ? 'UNSUPPORTED' : 'OFF';
 
-      // 1. Cria dispositivo com NewLauncher Device ID UUID e grava IP público da instalação
+      const resolvedTvAppPackage =
+        tvApp?.package_name ?? fallbackTvAppPackage ?? reportedTvAppPackage ?? null;
+      const resolvedPublicIp = ctx.ip || null;
+
+      // 1. Cria dispositivo com NewLauncher Device ID UUID e grava vínculo imediato + IP público da instalação
       await tx.execute(
         `INSERT INTO devices (
           id, tenant_id, customer_id, alias, model, manufacturer, android_version, api_level,
@@ -707,10 +801,10 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           optionalNumber(hardware, 'storage_free_mb'),
           optionalString(hardware, 'resolution'),
           optionalString(hardware, 'local_ip'),
-          ctx.ip || null,
+          resolvedPublicIp,
           optionalString(hardware, 'current_launcher'),
           optionalString(hardware, 'launcher_version') ?? '2.0.0',
-          tvApp?.package_name ?? fallbackTvAppPackage ?? reportedTvAppPackage,
+          resolvedTvAppPackage,
           tvAppLatestVer?.version_name ?? null,
           initialVpnStatus,
           true,
@@ -918,8 +1012,11 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
 
       return {
         tenantId,
+        customerId,
         profileId,
         deviceId,
+        tvAppPackage: resolvedTvAppPackage,
+        publicIp: resolvedPublicIp,
         deviceToken: signedDeviceJwt.token,
         signingKeys,
         vpnPolicy,
@@ -948,7 +1045,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       result.tenantId,
       result.deviceId,
       launcherProfile?.tv_app_package,
-      (result.assignedApps[0]?.package_name as string | undefined) ?? null,
+      (result.assignedApps[0]?.package_name as string | undefined) ?? result.tvAppPackage,
     );
     if (launcherProfile && primaryTvAppDownload) {
       launcherProfile.tv_app_package = primaryTvAppDownload.package_name;
@@ -957,6 +1054,9 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     sendJson(ctx.res, 201, {
       device_id: result.deviceId,
       tenant_id: result.tenantId,
+      customer_id: result.customerId,
+      tv_app_package: primaryTvAppDownload?.package_name ?? result.tvAppPackage,
+      public_ip: result.publicIp,
       device_token: result.deviceToken,
       signing_keys: result.signingKeys,
       launcher_profile: launcherProfile,
@@ -1147,12 +1247,12 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       due_tone: dueInfo.due_tone,
     };
 
-    const effectiveSupportWhatsapp =
-      (typeof themeObj.support_whatsapp === 'string' && themeObj.support_whatsapp.trim()) ||
-      pixConfig.support_whatsapp ||
-      resellerRow?.support_whatsapp ||
-      (typeof launcherProfile?.support_contact === 'string' ? launcherProfile.support_contact : '') ||
-      null;
+    const effectiveSupportWhatsapp = pickRealWhatsapp(
+      themeObj.support_whatsapp,
+      pixConfig.support_whatsapp,
+      resellerRow?.support_whatsapp,
+      launcherProfile?.support_contact,
+    );
 
     const profileShowPix =
       themeObj.show_pix_on_tv !== undefined ? asBool(themeObj.show_pix_on_tv) : pixConfig.show_pix_on_tv;
@@ -1170,8 +1270,18 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       supportWhatsapp: effectiveSupportWhatsapp,
       pixConfig: effectivePixConfig,
       customerAmountBrl: effectivePixAmount,
-      txid: customerRow ? `CLI${customerRow.id.replace(/-/g, '').slice(0, 18).toUpperCase()}` : 'NEWLAUNCHER',
+      txid: customerRow ? `CLI${customerRow.id.replace(/-/g, '').slice(0, 18).toUpperCase()}` : 'RENOVACAOTV',
     });
+
+    // Garante que launcher_profile também exponha apenas slides e WhatsApp reais (zero vazamento legado)
+    if (launcherProfile) {
+      launcherProfile.support_contact = effectiveSupportWhatsapp;
+      if (typeof launcherProfile.theme === 'object' && launcherProfile.theme) {
+        const lpTheme = launcherProfile.theme as Record<string, unknown>;
+        lpTheme.carousel_slides = carouselSlides;
+        lpTheme.support_whatsapp = effectiveSupportWhatsapp;
+      }
+    }
 
     const pixPayment = {
       enabled: effectivePixConfig.enabled && Boolean(pixBrCode),

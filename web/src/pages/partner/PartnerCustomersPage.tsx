@@ -15,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Unlock,
@@ -28,6 +29,7 @@ import {
 } from '../../api/client';
 import { AiCustomerImportModal } from '../../components/AiCustomerImportModal';
 import { CustomerQuickLinkModal } from '../../components/CustomerQuickLinkModal';
+import { DeviceRemoteControlPanel } from '../../components/DeviceRemoteControlPanel';
 import { EnrollmentActivationModal } from '../../components/EnrollmentActivationModal';
 import { HelpGuideButton } from '../../components/HelpGuideModal';
 import { emitQuotasUpdated, QUOTAS_UPDATED_EVENT } from '../../components/PartnerQuotaBar';
@@ -42,10 +44,14 @@ import {
   type BadgeTone,
 } from '../../components/ui';
 import type {
+  ApplicationItem,
+  CustomerDeviceSummary,
   CustomerItem,
+  DeviceItem,
   EnrollmentTokenResponse,
   PartnerQuotaSummary,
   PlanSummary,
+  RemoteCommandRecord,
   UpgradeItemCode,
 } from '../../types/api';
 
@@ -164,6 +170,14 @@ export const PartnerCustomersPage: React.FC = () => {
   // Modal Excluir Cliente
   const [deleteTarget, setDeleteTarget] = useState<CustomerItem | null>(null);
   const [deleteLockDevices, setDeleteLockDevices] = useState(false);
+
+  // Modal Controle Total à Distância da TV Box do Cliente (v4.2)
+  const [remoteTarget, setRemoteTarget] = useState<{
+    customer: CustomerItem;
+    device: DeviceItem;
+  } | null>(null);
+  const [remoteApps, setRemoteApps] = useState<ApplicationItem[]>([]);
+  const [remoteCommands, setRemoteCommands] = useState<RemoteCommandRecord[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -429,6 +443,52 @@ export const PartnerCustomersPage: React.FC = () => {
       void navigator.clipboard.writeText(text);
     }
     setFeedback(`${label} copiado para a área de transferência.`);
+  };
+
+  const openCustomerRemoteControl = async (
+    customer: CustomerItem,
+    summaryDevice: CustomerDeviceSummary,
+  ) => {
+    const baseDevice: DeviceItem = {
+      id: summaryDevice.id,
+      tenant_id: customer.tenant_id,
+      customer_id: customer.id,
+      customer_name: customer.name,
+      customer_tv_username: customer.tv_username ?? null,
+      alias: summaryDevice.alias ?? null,
+      model: summaryDevice.model,
+      local_ip: summaryDevice.local_ip ?? undefined,
+      online_status: summaryDevice.online_status,
+      vpn_status: 'OFF',
+      launcher_locked: summaryDevice.launcher_locked,
+      lock_message: summaryDevice.lock_message ?? null,
+    };
+    setRemoteTarget({ customer, device: baseDevice });
+    setRemoteCommands([]);
+
+    const [fullDevice, appList, cmds] = await Promise.all([
+      apiClient.getPartnerDevice(summaryDevice.id).catch(() => null),
+      apiClient.getPartnerApplications().catch(() => []),
+      apiClient.getPartnerDeviceCommands(summaryDevice.id).catch(() => []),
+    ]);
+    setRemoteApps(appList);
+    setRemoteCommands(cmds);
+    if (fullDevice && fullDevice.id) {
+      setRemoteTarget((prev) =>
+        prev && prev.device.id === summaryDevice.id
+          ? {
+              ...prev,
+              device: {
+                ...prev.device,
+                ...fullDevice,
+                customer_id: fullDevice.customer_id ?? customer.id,
+                customer_name: fullDevice.customer_name ?? customer.name,
+                customer_tv_username: fullDevice.customer_tv_username ?? customer.tv_username ?? null,
+              },
+            }
+          : prev,
+      );
+    }
   };
 
   return (
@@ -778,6 +838,17 @@ export const PartnerCustomersPage: React.FC = () => {
                           {primaryDevice ? (
                             <button
                               type="button"
+                              className="nl-btn nl-btn-sm nl-btn-ai"
+                              data-testid={`customer-remote-control-btn-${c.id}`}
+                              onClick={() => void openCustomerRemoteControl(c, primaryDevice)}
+                            >
+                              <SlidersHorizontal size={13} aria-hidden="true" /> Controle da TV
+                            </button>
+                          ) : null}
+
+                          {primaryDevice ? (
+                            <button
+                              type="button"
                               className="nl-btn nl-btn-sm nl-btn-secondary"
                               onClick={() => {
                                 setMsgTitle(MESSAGE_TEMPLATES[0].title);
@@ -1104,6 +1175,80 @@ export const PartnerCustomersPage: React.FC = () => {
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* Modal Controle Total à Distância da TV Box do Cliente (v4.2) */}
+      <Modal
+        open={Boolean(remoteTarget)}
+        size="lg"
+        title={`Controle da TV Box — ${remoteTarget?.customer.name ?? ''}`}
+        subtitle={`Aparelho: ${remoteTarget?.device.alias || remoteTarget?.device.model || ''}`}
+        onClose={() => setRemoteTarget(null)}
+      >
+        {remoteTarget ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <DeviceRemoteControlPanel
+              device={remoteTarget.device}
+              customers={customers}
+              apps={remoteApps}
+              showLinkCustomer
+              onDeviceUpdated={async (updated) => {
+                if (updated && updated.id) {
+                  setRemoteTarget((prev) =>
+                    prev ? { ...prev, device: { ...prev.device, ...updated } } : null,
+                  );
+                }
+                await load();
+              }}
+              onCommandSent={async ({ commandType, feedback: fb, response }) => {
+                setFeedback(fb);
+                const list = await apiClient
+                  .getPartnerDeviceCommands(remoteTarget.device.id)
+                  .catch(() => []);
+                if (list.length > 0) {
+                  setRemoteCommands(list);
+                } else {
+                  setRemoteCommands((prev) => [
+                    {
+                      id: String(response?.command_id || response?.id || `local-${Date.now()}`),
+                      device_id: remoteTarget.device.id,
+                      command_type: response?.command_type || commandType,
+                      nonce: response?.nonce,
+                      status: response?.status || 'PENDING',
+                      created_at: new Date().toISOString(),
+                    },
+                    ...prev,
+                  ]);
+                }
+              }}
+            />
+
+            {remoteCommands.length > 0 ? (
+              <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 12 }}>
+                <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>Comandos recentes desta TV Box</h3>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {remoteCommands.slice(0, 5).map((cmd) => (
+                    <div
+                      key={cmd.id}
+                      className="nl-between"
+                      style={{
+                        padding: '7px 10px',
+                        borderRadius: 8,
+                        border: '1px solid var(--nl-border)',
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <span className="nl-mono">{cmd.command_type}</span>
+                      <StatusBadge tone={cmd.status === 'EXECUTED' ? 'success' : 'warning'}>
+                        {cmd.status}
+                      </StatusBadge>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+          </div>
+        ) : null}
       </Modal>
 
       <AiCustomerImportModal

@@ -1117,11 +1117,14 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     assert.ok(promText.includes('newlauncher_security_events_total{event_type="PROTECTED_APP_VPN_BLOCKED"}'));
   });
 
-  it('9) Comandos remotos seguros (16 comandos, HMAC, anti-replay, expiração) + White Label (*_json, URLs assinadas, bloqueio SVG [A-03])', async () => {
-    assert.equal(PREDEFINED_REMOTE_COMMANDS.length, 16);
+  it('9) Comandos remotos seguros (19 comandos, HMAC, anti-replay, expiração) + White Label (*_json, URLs assinadas, bloqueio SVG [A-03])', async () => {
+    assert.equal(PREDEFINED_REMOTE_COMMANDS.length, 19);
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('RUN_DEVICE_CLEAN'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('LOCK_LAUNCHER'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('UNLOCK_LAUNCHER'));
+    assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('UNINSTALL_ALL_THIRD_PARTY_APPS'));
+    assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('INSTALL_APK_REMOTE'));
+    assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('DELIVER_APP_CREDENTIALS'));
 
     const cmdRes = await reqJson<{ id: string; nonce: string; signature: string; expires_at: string }>(
       baseUrl,

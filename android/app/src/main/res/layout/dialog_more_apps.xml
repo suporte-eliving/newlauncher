@@ -22,6 +22,21 @@
             android:textStyle="bold" />
 
         <Button
+            android:id="@+id/btnToggleUninstallMode"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/bg_dialog_button_selector"
+            android:focusable="true"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="Desinstalar App"
+            android:textAllCaps="false"
+            android:textColor="@color/amber_bright"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <Button
             android:id="@+id/btnCloseMoreApps"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
@@ -34,6 +49,15 @@
             android:textColor="@color/text_primary"
             android:textSize="14sp" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvMoreAppsHint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="Aperte OK para abrir · Segure OK (ou clique em Desinstalar App) para remover qualquer app travado."
+        android:textColor="@color/text_secondary"
+        android:textSize="13sp" />
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvMoreApps"

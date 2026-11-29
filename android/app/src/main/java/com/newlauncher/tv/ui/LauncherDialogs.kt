@@ -1,5 +1,6 @@
 package com.newlauncher.tv.ui
 
+import android.app.ActivityManager
 import android.app.Dialog
 import android.content.Context
 import android.os.Build
@@ -22,6 +23,7 @@ import com.newlauncher.tv.NewLauncherDeviceAdminReceiver
 import com.newlauncher.tv.R
 import com.newlauncher.tv.core.AvailableUpdate
 import com.newlauncher.tv.core.ClientStatusMapper
+import com.newlauncher.tv.core.HardwareMemoryParser
 import com.newlauncher.tv.core.LaunchableApp
 import com.newlauncher.tv.core.PhoneAndQrHelper
 import com.newlauncher.tv.core.WhiteLabelProfile
@@ -34,6 +36,7 @@ import com.newlauncher.tv.system.DirectApkDownloader
 import com.newlauncher.tv.system.NewLauncherAppRuntime
 import com.newlauncher.tv.system.PhysicalMedium
 import com.newlauncher.tv.system.QrBitmapRenderer
+import com.newlauncher.tv.system.SilentPackageController
 import com.newlauncher.tv.system.SystemSettingsNavigator
 import java.util.concurrent.Executors
 
@@ -48,6 +51,7 @@ class UpdateAvailableDialog(
     private val downloader: DirectApkDownloader,
     private val isFirstInstall: Boolean = false,
     private val appDisplayName: String = "",
+    private val packageController: SilentPackageController? = null,
     private val onInstallerLaunched: (() -> Unit)? = null,
     private val onCancelled: (() -> Unit)? = null
 ) : Dialog(context, R.style.Theme_NewLauncherDialog) {
@@ -110,7 +114,7 @@ class UpdateAvailableDialog(
         executor.execute {
             val outcome = downloader.downloadAndVerify(
                 update = update,
-                requireSha256 = !isFirstInstall
+                requireSha256 = !isFirstInstall && update.fileSha256.isNotBlank()
             ) { pct, statusText ->
                 mainHandler.post {
                     if (!isShowing) return@post
@@ -118,24 +122,57 @@ class UpdateAvailableDialog(
                     binding.tvUpdateProgressStatus.text = statusText
                 }
             }
-            mainHandler.post {
-                if (!isShowing) return@post
-                if (outcome.ok && outcome.apkFile != null) {
-                    binding.tvUpdateProgressStatus.text = "Abrindo instalador oficial…"
-                    val launched = downloader.launchOfficialInstaller(outcome.apkFile)
-                    if (launched) {
+            if (!outcome.ok || outcome.apkFile == null) {
+                mainHandler.post {
+                    if (!isShowing) return@post
+                    binding.btnUpdateNow.isEnabled = true
+                    binding.btnUpdateLater.isEnabled = true
+                    binding.tvUpdateProgressStatus.text = outcome.message
+                }
+                return@execute
+            }
+
+            val apkFile = outcome.apkFile
+            val controller = packageController ?: SilentPackageController(context, downloader)
+            if (NewLauncherDeviceAdminReceiver.isDeviceOwner(context)) {
+                mainHandler.post {
+                    if (!isShowing) return@post
+                    binding.pbUpdateDownload.progress = 100
+                    binding.tvUpdateProgressStatus.text = "Instalando automaticamente (Modo Gerenciado)…"
+                }
+                val installResult = controller.installApkFile(apkFile)
+                mainHandler.post {
+                    if (!isShowing) return@post
+                    if (installResult.success) {
                         installerLaunched = true
+                        Toast.makeText(
+                            context,
+                            if (installResult.silent) "Aplicativo instalado automaticamente!" else "Instalador aberto na tela.",
+                            Toast.LENGTH_LONG
+                        ).show()
                         onInstallerLaunched?.invoke()
                         dismiss()
                     } else {
                         binding.btnUpdateNow.isEnabled = true
                         binding.btnUpdateLater.isEnabled = true
-                        binding.tvUpdateProgressStatus.text = "Permita a instalação de aplicativos nas Configurações."
+                        binding.tvUpdateProgressStatus.text = installResult.message
                     }
+                }
+                return@execute
+            }
+
+            mainHandler.post {
+                if (!isShowing) return@post
+                binding.tvUpdateProgressStatus.text = "Abrindo instalador oficial…"
+                val launched = downloader.launchOfficialInstaller(apkFile)
+                if (launched) {
+                    installerLaunched = true
+                    onInstallerLaunched?.invoke()
+                    dismiss()
                 } else {
                     binding.btnUpdateNow.isEnabled = true
                     binding.btnUpdateLater.isEnabled = true
-                    binding.tvUpdateProgressStatus.text = outcome.message
+                    binding.tvUpdateProgressStatus.text = "Permita a instalação de aplicativos nas Configurações."
                 }
             }
         }
@@ -150,6 +187,8 @@ class SupportDialog(
     profile: WhiteLabelProfile,
     snapshot: SmartConnectionSnapshot,
     customSupportMessage: String,
+    private val hasSavedCredentials: Boolean = false,
+    private val onOpenSavedCredentials: (() -> Unit)? = null,
     private val onOpenTechDiagnostics: () -> Unit
 ) : Dialog(context, R.style.Theme_NewLauncherDialog) {
 
@@ -197,6 +236,19 @@ class SupportDialog(
         FocusHelper.attachFocusScale(binding.btnCloseSupportModal, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnTechDiagnosticsHold, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
         FocusHelper.attachPressFeedback(binding.btnCloseSupportModal)
+
+        if (hasSavedCredentials && onOpenSavedCredentials != null) {
+            binding.btnViewSavedCredentials.visibility = View.VISIBLE
+            FocusHelper.attachFocusScale(binding.btnViewSavedCredentials, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
+            FocusHelper.attachPressFeedback(binding.btnViewSavedCredentials)
+            binding.btnViewSavedCredentials.setOnClickListener {
+                dismiss()
+                onOpenSavedCredentials.invoke()
+            }
+        } else {
+            binding.btnViewSavedCredentials.visibility = View.GONE
+            binding.btnTechDiagnosticsHold.nextFocusLeftId = binding.btnTechDiagnosticsHold.id
+        }
 
         binding.btnTechDiagnosticsHold.setOnKeyListener { _, keyCode, event ->
             val isOk = keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
@@ -346,6 +398,19 @@ class TechDiagnosticsDialog(
         val dm = context.resources.displayMetrics
         val ownerMode = if (NewLauncherDeviceAdminReceiver.isDeviceOwner(context)) "Modo Gerenciado (Device Owner)" else "Modo Convencional"
         val cleanSum = runtime.cleanSummaryFlow.value
+        val ramReal = try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val mi = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(mi)
+            HardwareMemoryParser.resolveRealRamMb(
+                procMemInfo = HardwareMemoryParser.readProcMemInfoFromSystem(),
+                activityTotalMemBytes = mi.totalMem,
+                activityAvailMemBytes = mi.availMem,
+                has64BitAbi = Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
+            )
+        } catch (_: Exception) {
+            null
+        }
 
         binding.tvTechFullReport.text = buildString {
             append("Device ID: ").append(deviceId).append("\n")
@@ -362,7 +427,11 @@ class TechDiagnosticsDialog(
             append("Operação: ").append(ownerMode).append("\n")
             append("Hardware: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
                 .append(" | Android ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")")
-                .append(" | ").append(dm.widthPixels).append("×").append(dm.heightPixels).append("@").append(dm.densityDpi).append("dpi\n")
+                .append(" | ").append(dm.widthPixels).append("×").append(dm.heightPixels).append("@").append(dm.densityDpi).append("dpi")
+            if (ramReal != null && ramReal.totalMb > 0L) {
+                append(" | RAM: ").append(ramReal.totalMb).append(" MB (").append(ramReal.freeMb).append(" MB livres)")
+            }
+            append("\n")
             append("Versão: NewLauncher TV v").append(BuildConfig.VERSION_NAME)
         }
     }
@@ -370,13 +439,18 @@ class TechDiagnosticsDialog(
 
 /**
  * Grade de aplicativos comuns preservados (Mais Apps — nunca roteados pela VPN).
+ * Inclui Modo Desinstalação direto (`ACTION_DELETE` / `PackageInstaller`, pulando `com.android.settings`
+ * bugado em TV Boxes Rockchip) e long-press em qualquer app para destravar/desinstalar na hora.
  */
 class MoreAppsDialog(
     context: Context,
     apps: List<LaunchableApp>,
     iconCache: AppIconCache,
+    private val onUninstallApp: ((LaunchableApp) -> Unit)? = null,
     onLaunchApp: (LaunchableApp) -> Unit
 ) : Dialog(context, R.style.Theme_NewLauncherDialog) {
+
+    private var uninstallMode = false
 
     init {
         val binding = DialogMoreAppsBinding.inflate(LayoutInflater.from(context))
@@ -388,6 +462,29 @@ class MoreAppsDialog(
         val targetWidth = (context.resources.displayMetrics.widthPixels * 0.68f).toInt().coerceAtLeast(680)
         window?.setLayout(targetWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
 
+        fun updateUninstallModeUi() {
+            if (uninstallMode) {
+                binding.btnToggleUninstallMode.text = "Cancelar Desinstalação"
+                binding.tvMoreAppsHint.text = "MODO DESINSTALAÇÃO ATIVO: selecione o aplicativo abaixo e aperte OK para desinstalar na hora."
+                binding.tvMoreAppsHint.setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.amber_bright))
+            } else {
+                binding.btnToggleUninstallMode.text = "Desinstalar App"
+                binding.tvMoreAppsHint.text = "Aperte OK para abrir · Segure OK (ou clique em Desinstalar App) para remover qualquer app travado."
+                binding.tvMoreAppsHint.setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.text_secondary))
+            }
+        }
+
+        if (onUninstallApp == null) {
+            binding.btnToggleUninstallMode.visibility = View.GONE
+        } else {
+            binding.btnToggleUninstallMode.setOnClickListener {
+                uninstallMode = !uninstallMode
+                updateUninstallModeUi()
+            }
+            FocusHelper.attachFocusScale(binding.btnToggleUninstallMode, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
+            FocusHelper.attachPressFeedback(binding.btnToggleUninstallMode)
+        }
+
         binding.btnCloseMoreApps.setOnClickListener { dismiss() }
         FocusHelper.attachFocusScale(binding.btnCloseMoreApps, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
         FocusHelper.attachPressFeedback(binding.btnCloseMoreApps)
@@ -398,10 +495,27 @@ class MoreAppsDialog(
             binding.btnCloseMoreApps.requestFocus()
         } else {
             binding.rvMoreApps.layoutManager = GridLayoutManager(context, 4)
-            binding.rvMoreApps.adapter = MoreAppsAdapter(apps, iconCache) { app ->
-                dismiss()
-                onLaunchApp(app)
-            }
+            binding.rvMoreApps.adapter = MoreAppsAdapter(
+                items = apps,
+                iconCache = iconCache,
+                onClick = { app ->
+                    dismiss()
+                    if (uninstallMode && onUninstallApp != null) {
+                        onUninstallApp.invoke(app)
+                    } else {
+                        onLaunchApp(app)
+                    }
+                },
+                onLongClick = { app ->
+                    if (onUninstallApp != null) {
+                        dismiss()
+                        onUninstallApp.invoke(app)
+                        true
+                    } else {
+                        false
+                    }
+                }
+            )
             binding.rvMoreApps.post {
                 binding.rvMoreApps.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                     ?: binding.btnCloseMoreApps.requestFocus()
@@ -412,7 +526,8 @@ class MoreAppsDialog(
     private class MoreAppsAdapter(
         private val items: List<LaunchableApp>,
         private val iconCache: AppIconCache,
-        private val onClick: (LaunchableApp) -> Unit
+        private val onClick: (LaunchableApp) -> Unit,
+        private val onLongClick: (LaunchableApp) -> Boolean
     ) : RecyclerView.Adapter<MoreAppsAdapter.Holder>() {
 
         class Holder(view: View) : RecyclerView.ViewHolder(view) {
@@ -436,6 +551,7 @@ class MoreAppsDialog(
                 if (holder.itemView.tag == app.packageName && bmp != null) holder.icon.setImageBitmap(bmp)
             }
             holder.itemView.setOnClickListener { onClick(app) }
+            holder.itemView.setOnLongClickListener { onLongClick(app) }
         }
 
         override fun getItemCount(): Int = items.size

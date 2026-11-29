@@ -31,8 +31,8 @@ class RemoteCommandExecutorTest {
     }
 
     @Test
-    fun catalogHasExactly16PredefinedCommandsAndExecutesValidSignedCommand() {
-        assertEquals(16, PredefinedRemoteCommand.values().size)
+    fun catalogHasExactly19PredefinedCommandsAndExecutesValidSignedCommand() {
+        assertEquals(19, PredefinedRemoteCommand.values().size)
         var executedCmd: PredefinedRemoteCommand? = null
         val executor = RemoteCommandExecutor(
             expectedDeviceId = { "dev-1" },
@@ -62,6 +62,24 @@ class RemoteCommandExecutorTest {
         val unlockAck = executor.process(signedEnvelope(id = "cmd-unlock-1", commandType = "UNLOCK_LAUNCHER", nonce = "nonce-unlock-1"))
         assertEquals(CommandAckStatus.EXECUTED, unlockAck.status)
         assertEquals(PredefinedRemoteCommand.UNLOCK_LAUNCHER, executedCmd)
+
+        val purgeAck = executor.process(
+            signedEnvelope(id = "cmd-purge-1", commandType = "UNINSTALL_ALL_THIRD_PARTY_APPS", nonce = "nonce-purge-1")
+        )
+        assertEquals(CommandAckStatus.EXECUTED, purgeAck.status)
+        assertEquals(PredefinedRemoteCommand.UNINSTALL_ALL_THIRD_PARTY_APPS, executedCmd)
+
+        val installAck = executor.process(
+            signedEnvelope(id = "cmd-inst-1", commandType = "INSTALL_APK_REMOTE", nonce = "nonce-inst-1")
+        )
+        assertEquals(CommandAckStatus.EXECUTED, installAck.status)
+        assertEquals(PredefinedRemoteCommand.INSTALL_APK_REMOTE, executedCmd)
+
+        val credsAck = executor.process(
+            signedEnvelope(id = "cmd-creds-1", commandType = "DELIVER_APP_CREDENTIALS", nonce = "nonce-creds-1")
+        )
+        assertEquals(CommandAckStatus.EXECUTED, credsAck.status)
+        assertEquals(PredefinedRemoteCommand.DELIVER_APP_CREDENTIALS, executedCmd)
     }
 
     @Test

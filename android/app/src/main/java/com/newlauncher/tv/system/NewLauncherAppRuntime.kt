@@ -1,10 +1,14 @@
 package com.newlauncher.tv.system
 
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.newlauncher.smartvpn.SmartVpnCore
@@ -31,6 +35,7 @@ import com.newlauncher.tv.core.AvailableUpdate
 import com.newlauncher.tv.core.CommercialV3Bundle
 import com.newlauncher.tv.core.CommercialV3Parser
 import com.newlauncher.tv.core.CommonAppsResolver
+import com.newlauncher.tv.core.DeliveredAppCredentials
 import com.newlauncher.tv.core.DirectSupportMessage
 import com.newlauncher.tv.core.LauncherLockState
 import com.newlauncher.tv.core.PredefinedRemoteCommand
@@ -43,6 +48,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
@@ -53,7 +59,8 @@ import java.util.concurrent.TimeUnit
  * - `:smart-vpn-core` (`SmartVpnCore.createAndroidEngine`) com VPN DESLIGADA por padrão
  * - Cache offline-first do perfil White Label
  * - Sincronização direta com `/api/v1/device/config` e `/api/v1/device/heartbeat`
- * - Executor seguro dos 14 comandos remotos predefinidos com anti-replay e ACK
+ * - Executor seguro dos 19 comandos remotos predefinidos com anti-replay e ACK
+ * - Controle remoto silencioso de pacotes em Device Owner (`SilentPackageController`)
  * - Motor seguro de limpeza local (`DeviceCleanerEngine`) sem nunca ativar VPN.
  */
 class NewLauncherAppRuntime private constructor(context: Context) {
@@ -64,6 +71,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
     val appsRepo = InstalledAppsRepository(appContext)
     val apiClient = BackendApiClient(appContext, directHttp, store, appsRepo)
     val apkDownloader = DirectApkDownloader(appContext, directHttp)
+    val packageController = SilentPackageController(appContext, apkDownloader)
     val ioExecutor = Executors.newFixedThreadPool(2)
 
     private val _profileFlow = MutableStateFlow(store.loadProfileOffline())
@@ -140,6 +148,12 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         fun onLauncherLockChanged(lockState: LauncherLockState)
         fun onRebootLauncherRequested()
         fun onClearCachesRequested()
+        fun onAppsChanged() {}
+        fun onAppCredentialsDelivered(
+            credentials: DeliveredAppCredentials,
+            autoOpenApp: Boolean,
+            showOverlay: Boolean
+        ) {}
         fun onRealtimeThreatDetected(threat: DetectedThreat, removedSilently: Boolean) {}
     }
 
@@ -509,7 +523,12 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         if (!store.isEnrolled()) return
         ioExecutor.execute {
             val snapshot = engine.snapshotFlow.value
-            val outcome = apiClient.sendHeartbeat(snapshot, _profileFlow.value.tvAppPackage)
+            val primaryDownloadPkg = _commercialV3Flow.value.primaryTvAppDownload?.packageName.orEmpty()
+            val outcome = apiClient.sendHeartbeat(
+                snapshot = snapshot,
+                tvAppPackage = _profileFlow.value.tvAppPackage,
+                fallbackPrimaryDownloadPackage = primaryDownloadPkg
+            )
             if (!outcome.ok) {
                 engine.setControlPlaneOffline(true)
                 return@execute
@@ -560,10 +579,45 @@ class NewLauncherAppRuntime private constructor(context: Context) {
             PredefinedRemoteCommand.SYNC_CONFIG,
             PredefinedRemoteCommand.APPLY_THEME,
             PredefinedRemoteCommand.RELOAD_VPN_POLICY,
-            PredefinedRemoteCommand.REFRESH_LICENSE,
-            PredefinedRemoteCommand.CHECK_APP_UPDATES -> {
+            PredefinedRemoteCommand.REFRESH_LICENSE -> {
                 val ok = apiClient.fetchDeviceConfig().onSuccess { applyBundle(it) }.isSuccess
                 ok to if (ok) "Configuração sincronizada ($command)." else "Painel indisponível no momento."
+            }
+            PredefinedRemoteCommand.CHECK_APP_UPDATES -> {
+                val ok = apiClient.fetchDeviceConfig().onSuccess { applyBundle(it) }.isSuccess
+                if (!ok) {
+                    false to "Painel indisponível no momento."
+                } else {
+                    val upd = _availableUpdateFlow.value
+                    val isOwner = NewLauncherDeviceAdminReceiver.isDeviceOwner(appContext)
+                    val allowSilentAutoInstall = payload.optBoolean("auto_install", true)
+                    if (upd != null && isOwner && allowSilentAutoInstall) {
+                        val dl = apkDownloader.downloadAndVerify(
+                            update = upd,
+                            requireSha256 = upd.fileSha256.isNotBlank()
+                        ) { _, _ -> }
+                        if (!dl.ok || dl.apkFile == null) {
+                            false to "Atualização ${upd.versionName} encontrada, mas download falhou: ${dl.message}"
+                        } else {
+                            val isSelf = upd.packageName.equals(appContext.packageName, ignoreCase = true)
+                            val installRes = packageController.installApkFile(
+                                apkFile = dl.apkFile,
+                                deferCommitForSelfUpdateMs = if (isSelf) 1_500L else 0L
+                            )
+                            if (installRes.success) {
+                                if (!isSelf) {
+                                    _availableUpdateFlow.value = null
+                                    uiCommandCallbacks?.onAppsChanged()
+                                }
+                                true to "Atualização ${upd.versionName} (${upd.packageName}) instalada: ${installRes.message}"
+                            } else {
+                                false to "Falha ao instalar atualização ${upd.versionName}: ${installRes.message}"
+                            }
+                        }
+                    } else {
+                        true to "Configuração sincronizada ($command)."
+                    }
+                }
             }
             PredefinedRemoteCommand.DISCONNECT_VPN -> {
                 engine.onTvAppClosed(null)
@@ -674,6 +728,127 @@ class NewLauncherAppRuntime private constructor(context: Context) {
                 uiCommandCallbacks?.onLauncherLockChanged(unlocked)
                 syncRemoteConfigAsync()
                 true to "Launcher desbloqueado com sucesso."
+            }
+            PredefinedRemoteCommand.UNINSTALL_ALL_THIRD_PARTY_APPS -> {
+                val keepYoutube = payload.optBoolean("keep_youtube", true)
+                val extraKeep = LinkedHashSet<String>()
+                listOf("extra_keep_packages", "keep_packages").forEach { key ->
+                    val arr = payload.optJSONArray(key)
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val pkg = arr.optString(i, "").trim()
+                            if (pkg.isNotEmpty()) extraKeep.add(pkg)
+                        }
+                    }
+                }
+                if (payload.optBoolean("keep_tv_app", false)) {
+                    _profileFlow.value.tvAppPackage.trim().takeIf { it.isNotEmpty() }?.let { extraKeep.add(it) }
+                }
+                val result = packageController.uninstallAllThirdPartyApps(
+                    keepYoutube = keepYoutube,
+                    extraKeepPackages = extraKeep
+                )
+                uiCommandCallbacks?.onAppsChanged()
+                result.ok to result.message
+            }
+            PredefinedRemoteCommand.INSTALL_APK_REMOTE -> {
+                val rawUrl = payload.optString("apk_url", "").trim()
+                    .ifEmpty { payload.optString("direct_download_url", "").trim() }
+                    .ifEmpty { payload.optString("url", "").trim() }
+                val resolvedUrl = WhiteLabelConfigParser.resolveAssetUrl(rawUrl, store.getServerUrl())
+                if (resolvedUrl.isBlank()) {
+                    false to "URL do APK ausente ou insegura."
+                } else {
+                    val declaredPkg = payload.optString("package_name", "").trim()
+                    val appName = payload.optString("app_name", "").trim()
+                        .ifEmpty { payload.optString("name", "").trim() }
+                    val versionCode = payload.optInt("version_code", 1).coerceAtLeast(1)
+                    val versionName = payload.optString("version_name", "1.0").trim().ifEmpty { "1.0" }
+                    val sha256 = payload.optString("sha256", "").trim()
+                        .ifEmpty { payload.optString("file_sha256", "").trim() }
+                        .lowercase(Locale.US)
+                    val certSha256 = payload.optString("cert_sha256", "").trim().lowercase(Locale.US)
+                    val setAsPrimary = payload.optBoolean("set_as_primary", false)
+                    val autoOpen = payload.optBoolean("auto_open", false)
+
+                    val remoteUpdate = AvailableUpdate(
+                        updateJobId = "remote-${System.currentTimeMillis()}",
+                        applicationId = payload.optString("application_id", ""),
+                        packageName = declaredPkg.ifBlank { "remote.apk" },
+                        versionCode = versionCode,
+                        versionName = versionName,
+                        fileSha256 = sha256,
+                        certSha256 = certSha256,
+                        directDownloadUrl = resolvedUrl,
+                        downloadViaVpn = false,
+                        minApiLevel = 21
+                    )
+                    val dl = apkDownloader.downloadAndVerify(
+                        update = remoteUpdate,
+                        requireSha256 = sha256.isNotBlank()
+                    ) { _, _ -> }
+
+                    if (!dl.ok || dl.apkFile == null) {
+                        false to dl.message
+                    } else {
+                        val apkPkg = packageController.extractApkPackageName(dl.apkFile).ifBlank { declaredPkg }
+                        val isSelfUpdate = apkPkg.equals(appContext.packageName, ignoreCase = true)
+                        val installRes = packageController.installApkFile(
+                            apkFile = dl.apkFile,
+                            deferCommitForSelfUpdateMs = if (isSelfUpdate) 1_500L else 0L
+                        )
+                        if (installRes.success) {
+                            val finalPkg = installRes.packageName.ifBlank { apkPkg }
+                            if (setAsPrimary &&
+                                finalPkg.isNotBlank() &&
+                                !finalPkg.equals(appContext.packageName, ignoreCase = true)
+                            ) {
+                                val updatedProfile = _profileFlow.value.copy(tvAppPackage = finalPkg)
+                                _profileFlow.value = updatedProfile
+                                store.saveProfileOffline(updatedProfile)
+                            }
+                            uiCommandCallbacks?.onAppsChanged()
+                            if (autoOpen && installRes.silent && !isSelfUpdate && finalPkg.isNotBlank()) {
+                                uiCommandCallbacks?.onOpenTvRequested(finalPkg)
+                            }
+                            val label = appName.ifBlank { finalPkg.ifBlank { "APK remoto" } }
+                            true to "$label: ${installRes.message}"
+                        } else {
+                            false to installRes.message
+                        }
+                    }
+                }
+            }
+            PredefinedRemoteCommand.DELIVER_APP_CREDENTIALS -> {
+                val fallbackAppName = _commercialV3Flow.value.primaryTvAppDownload?.displayName()
+                    ?: _profileFlow.value.primaryButtonLabel.ifBlank { "Aplicativo de TV" }
+                val creds = DeliveredAppCredentials.fromJson(
+                    obj = payload,
+                    fallbackPackage = _profileFlow.value.tvAppPackage,
+                    fallbackAppName = fallbackAppName
+                )
+                if (creds == null || !creds.isValid()) {
+                    false to "Usuário e senha ausentes no payload do comando."
+                } else {
+                    store.saveDeliveredAppCredentials(creds)
+                    val autoOpenApp = payload.optBoolean("auto_open_app", payload.optBoolean("auto_open", false))
+                    val showOverlay = payload.optBoolean("show_overlay", true)
+                    val textToCopy = creds.username.ifBlank { creds.password }
+                    if (textToCopy.isNotBlank()) {
+                        Handler(Looper.getMainLooper()).post {
+                            runCatching {
+                                val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Usuário TV", textToCopy))
+                            }
+                        }
+                    }
+                    uiCommandCallbacks?.onAppCredentialsDelivered(
+                        credentials = creds,
+                        autoOpenApp = autoOpenApp,
+                        showOverlay = showOverlay
+                    )
+                    true to "Credenciais de ${creds.displayAppName()} salvas e exibidas na TV."
+                }
             }
         }
     }

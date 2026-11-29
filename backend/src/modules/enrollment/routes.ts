@@ -612,6 +612,14 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       const hasVpnService = optionalBoolean(capabilities, 'has_vpn_service') ?? true;
       const supportsPerAppVpn = optionalBoolean(capabilities, 'supports_per_app_vpn') ?? true;
       const sharedUidRisk = optionalBoolean(capabilities, 'shared_uid_risk') ?? false;
+      const isDeviceOwner =
+        optionalBoolean(capabilities, 'is_device_owner') ??
+        optionalBoolean(capabilities, 'device_owner_active') ??
+        optionalBoolean(ctx.body, 'is_device_owner') ??
+        optionalBoolean(ctx.body, 'device_owner_active') ??
+        false;
+      const reportedTvAppPackage =
+        optionalString(ctx.body, 'tv_app_package') ?? optionalString(hardware, 'tv_app_package');
       const initialVpnStatus = !hasVpnService || !supportsPerAppVpn ? 'UNSUPPORTED' : 'OFF';
 
       // 1. Cria dispositivo com NewLauncher Device ID UUID e grava IP público da instalação
@@ -642,7 +650,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           ctx.ip || null,
           optionalString(hardware, 'current_launcher'),
           optionalString(hardware, 'launcher_version') ?? '2.0.0',
-          tvApp?.package_name ?? fallbackTvAppPackage,
+          tvApp?.package_name ?? fallbackTvAppPackage ?? reportedTvAppPackage,
           tvAppLatestVer?.version_name ?? null,
           initialVpnStatus,
           true,
@@ -683,7 +691,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           supportsPerAppVpn,
           sharedUidRisk,
           optionalBoolean(capabilities, 'has_gms') ?? false,
-          optionalBoolean(capabilities, 'is_device_owner') ?? false,
+          isDeviceOwner,
           optionalBoolean(capabilities, 'adb_wifi_supported') ?? true,
           optionalBoolean(capabilities, 'ethernet_available') ?? false,
           optionalString(capabilities, 'firmware_notes'),
@@ -1170,10 +1178,15 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         : null;
 
     const tenantPlanSummary = await getTenantPlanSummary(app.db, dev.tenantId);
+    const deviceCapRow = await app.db.queryOne<{ is_device_owner: unknown }>(
+      'SELECT is_device_owner FROM device_capabilities WHERE device_id = ? AND tenant_id = ?',
+      [dev.deviceId, dev.tenantId],
+    );
 
     sendJson(ctx.res, 200, {
       device_id: dev.deviceId,
       tenant_id: dev.tenantId,
+      device_owner_active: asBool(deviceCapRow?.is_device_owner),
       launcher_profile: launcherProfile,
       primary_tv_app_download: primaryTvAppDownload,
       vpn_policy: vpnPolicyRow ? formatSignedVpnPolicyForApi(vpnPolicyRow) : null,
@@ -1221,12 +1234,38 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     const networkType = optionalString(ctx.body, 'network_type') ?? 'WIFI';
     const wifiRssi = optionalNumber(ctx.body, 'wifi_rssi');
     const vpnServerId = optionalString(ctx.body, 'vpn_server_id');
+    const ramMbRaw = optionalNumber(ctx.body, 'ram_mb');
+    const ramMb = ramMbRaw !== null && ramMbRaw > 0 ? Math.floor(ramMbRaw) : null;
     const ramFreeMb = optionalNumber(ctx.body, 'ram_free_mb');
+    const storageTotalMbRaw = optionalNumber(ctx.body, 'storage_total_mb');
+    const storageTotalMb =
+      storageTotalMbRaw !== null && storageTotalMbRaw > 0 ? Math.floor(storageTotalMbRaw) : null;
     const storageFreeMb = optionalNumber(ctx.body, 'storage_free_mb');
     const rxBytes = Math.max(0, Math.floor(optionalNumber(ctx.body, 'rx_bytes') ?? 0));
     const txBytes = Math.max(0, Math.floor(optionalNumber(ctx.body, 'tx_bytes') ?? 0));
+    const tvAppPackage = optionalString(ctx.body, 'tv_app_package');
     const tvAppVersion = optionalString(ctx.body, 'tv_app_version');
     const launcherVersion = optionalString(ctx.body, 'launcher_version');
+    const localIp = optionalString(ctx.body, 'local_ip');
+
+    const rawCapabilities =
+      ctx.body.capabilities &&
+      typeof ctx.body.capabilities === 'object' &&
+      !Array.isArray(ctx.body.capabilities)
+        ? (ctx.body.capabilities as Record<string, unknown>)
+        : ctx.body.device_capabilities &&
+            typeof ctx.body.device_capabilities === 'object' &&
+            !Array.isArray(ctx.body.device_capabilities)
+          ? (ctx.body.device_capabilities as Record<string, unknown>)
+          : null;
+
+    const reportedDeviceOwner =
+      optionalBoolean(ctx.body, 'device_owner_active') ??
+      optionalBoolean(ctx.body, 'is_device_owner') ??
+      (rawCapabilities
+        ? optionalBoolean(rawCapabilities, 'device_owner_active') ??
+          optionalBoolean(rawCapabilities, 'is_device_owner')
+        : null);
 
     await app.db.execute(
       `INSERT INTO device_heartbeats (
@@ -1267,7 +1306,11 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       `UPDATE devices
        SET online_status = ?, vpn_status = ?, direct_ok = ?,
            public_ip = COALESCE(?, public_ip),
+           local_ip = COALESCE(?, local_ip),
+           ram_mb = COALESCE(?, ram_mb),
+           storage_total_mb = COALESCE(?, storage_total_mb),
            storage_free_mb = COALESCE(?, storage_free_mb),
+           tv_app_package = COALESCE(?, tv_app_package),
            tv_app_version = COALESCE(?, tv_app_version),
            launcher_version = COALESCE(?, launcher_version),
            last_seen_at = ?, updated_at = ?
@@ -1277,7 +1320,11 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         vpnStatus,
         directOk,
         ctx.ip || null,
+        localIp,
+        ramMb,
+        storageTotalMb,
         storageFreeMb,
+        tvAppPackage,
         tvAppVersion,
         launcherVersion,
         now,
@@ -1286,6 +1333,78 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         dev.tenantId,
       ],
     );
+
+    // Persiste capacidades de instalação silenciosa / Device Owner sem quebrar o schema existente
+    if (reportedDeviceOwner !== null || rawCapabilities !== null) {
+      const capHasVpnService = rawCapabilities ? optionalBoolean(rawCapabilities, 'has_vpn_service') : null;
+      const capSupportsPerAppVpn = rawCapabilities
+        ? optionalBoolean(rawCapabilities, 'supports_per_app_vpn')
+        : null;
+      const capSharedUidRisk = rawCapabilities ? optionalBoolean(rawCapabilities, 'shared_uid_risk') : null;
+      const capHasGms = rawCapabilities ? optionalBoolean(rawCapabilities, 'has_gms') : null;
+      const capAdbWifiSupported = rawCapabilities
+        ? optionalBoolean(rawCapabilities, 'adb_wifi_supported')
+        : null;
+      const capEthernetAvailable = rawCapabilities
+        ? optionalBoolean(rawCapabilities, 'ethernet_available')
+        : null;
+      const capFirmwareNotes = rawCapabilities ? optionalString(rawCapabilities, 'firmware_notes') : null;
+
+      const existingCaps = await app.db.queryOne<{ id: string }>(
+        'SELECT id FROM device_capabilities WHERE device_id = ? AND tenant_id = ?',
+        [dev.deviceId, dev.tenantId],
+      );
+
+      if (existingCaps) {
+        await app.db.execute(
+          `UPDATE device_capabilities
+           SET has_vpn_service = COALESCE(?, has_vpn_service),
+               supports_per_app_vpn = COALESCE(?, supports_per_app_vpn),
+               shared_uid_risk = COALESCE(?, shared_uid_risk),
+               has_gms = COALESCE(?, has_gms),
+               is_device_owner = COALESCE(?, is_device_owner),
+               adb_wifi_supported = COALESCE(?, adb_wifi_supported),
+               ethernet_available = COALESCE(?, ethernet_available),
+               firmware_notes = COALESCE(?, firmware_notes),
+               updated_at = ?
+           WHERE device_id = ? AND tenant_id = ?`,
+          [
+            capHasVpnService,
+            capSupportsPerAppVpn,
+            capSharedUidRisk,
+            capHasGms,
+            reportedDeviceOwner,
+            capAdbWifiSupported,
+            capEthernetAvailable,
+            capFirmwareNotes,
+            now,
+            dev.deviceId,
+            dev.tenantId,
+          ],
+        );
+      } else {
+        await app.db.execute(
+          `INSERT INTO device_capabilities (
+            id, device_id, tenant_id, has_vpn_service, supports_per_app_vpn, shared_uid_risk,
+            has_gms, is_device_owner, adb_wifi_supported, ethernet_available, firmware_notes, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            randomId(),
+            dev.deviceId,
+            dev.tenantId,
+            capHasVpnService ?? true,
+            capSupportsPerAppVpn ?? true,
+            capSharedUidRisk ?? false,
+            capHasGms ?? false,
+            reportedDeviceOwner ?? false,
+            capAdbWifiSupported ?? true,
+            capEthernetAvailable ?? false,
+            capFirmwareNotes,
+            now,
+          ],
+        );
+      }
+    }
 
     // Atualiza métricas de sessão direta (economia estimada explícita quando isPlaying && directOk && !vpnActive!)
     if (isPlaying && directOk && !vpnActive) {

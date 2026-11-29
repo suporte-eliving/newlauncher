@@ -49,7 +49,9 @@ class NewLauncherDeviceAdminReceiver : DeviceAdminReceiver() {
 
         /**
          * Aplica o Escudo Blindado em Modo Gerenciado (Device Owner) de forma segura e idempotente:
-         * - Bloqueia instalação de APKs de fontes desconhecidas (impede vírus/droppers de instalar APKs);
+         * - Bloqueia instalação de APKs de fontes desconhecidas por terceiros (impede vírus/droppers);
+         * - Mantém `DISALLOW_INSTALL_APPS` desativado para garantir que o próprio Device Owner possa
+         *   instalar e atualizar silenciosamente via `PackageInstaller` (Android 7.1–15);
          * - Impede desinstalação acidental ou maliciosa do próprio NewLauncher;
          * - NUNCA bloqueia Configurações do Android (com.android.settings / com.android.tv.settings).
          */
@@ -60,6 +62,11 @@ class NewLauncherDeviceAdminReceiver : DeviceAdminReceiver() {
                     ?: return false
                 if (!dpm.isDeviceOwnerApp(appCtx.packageName)) return false
                 val admin = getComponentName(appCtx)
+                // Garante que o próprio Device Owner jamais seja impedido de instalar/atualizar via PackageInstaller
+                // e que NENHUM app de usuário seja impedido de ser desinstalado quando travar ou apresentar defeito!
+                runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_APPS) }
+                runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_UNINSTALL_APPS) }
+                runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_APPS_CONTROL) }
                 dpm.addUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES)
                 dpm.setUninstallBlocked(admin, appCtx.packageName, true)
                 Log.i(TAG, "Escudo Device Owner aplicado com segurança (fontes desconhecidas bloqueadas + launcher protegido).")

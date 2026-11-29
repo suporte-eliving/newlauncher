@@ -26,6 +26,7 @@ import type {
   EndpointProbeTestResponse,
   EnrollmentTokenResponse,
   FrontShortcutItem,
+  InstallDeviceApkRemotePayload,
   InstallationJobItem,
   LauncherLayoutConfig,
   LauncherProfile,
@@ -53,12 +54,16 @@ import type {
   ProtectedApplicationItem,
   PublicCustomerInstallInfo,
   PublicResellerPortal,
+  PurgeDeviceAppsPayload,
   QuotaLedgerEntry,
   RegisterPartnerPayload,
   RegisterPartnerResponseData,
+  RemoteActionResponse,
+  RemoteCommandRecord,
   ResellerItem,
   ResellerUpgradeOrder,
   SecurityEventItem,
+  SendDeviceCredentialsPayload,
   SlugAvailabilityResponse,
   UpdateJobItem,
   UpdateMonetizationSettingsPayload,
@@ -364,6 +369,9 @@ export function normalizeDevice(rawInput: unknown): DeviceItem {
     lock_message: typeof raw.lock_message === 'string' ? raw.lock_message : null,
     locked_at: typeof raw.locked_at === 'string' ? raw.locked_at : null,
     direct_ok: raw.direct_ok === true || raw.direct_ok === 1,
+    device_owner_active: raw.device_owner_active === true || raw.device_owner_active === 1,
+    customer_tv_username:
+      typeof raw.customer_tv_username === 'string' ? raw.customer_tv_username : null,
     launcher_profile: launcherProfile,
   };
 }
@@ -1856,13 +1864,25 @@ class NewLauncherApiClient {
 
   public async updatePartnerDevice(
     id: string,
-    payload: Partial<Pick<DeviceItem, 'alias' | 'customer_id' | 'online_status'>>,
+    payload: {
+      alias?: string;
+      customer_id?: string | null;
+      online_status?: DeviceItem['online_status'];
+    },
   ): Promise<DeviceItem> {
     const res = await this.request<unknown>(`/api/v1/partner/devices/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: payload,
     });
-    return normalizeDevice(res);
+    const raw = asRecord(res);
+    return normalizeDevice(raw.device ?? raw);
+  }
+
+  public async getPartnerDeviceCommands(deviceId: string): Promise<RemoteCommandRecord[]> {
+    const res = await this.request<unknown>(
+      `/api/v1/partner/devices/${encodeURIComponent(deviceId)}/commands`,
+    );
+    return extractList<RemoteCommandRecord>(res, ['commands', 'items', 'data']);
   }
 
   public sendPartnerDeviceCommand(
@@ -1873,6 +1893,45 @@ class NewLauncherApiClient {
       method: 'POST',
       body: payload,
     });
+  }
+
+  public purgeDeviceApps(
+    deviceId: string,
+    body: PurgeDeviceAppsPayload = {},
+  ): Promise<RemoteActionResponse> {
+    return this.request<RemoteActionResponse>(
+      `/api/v1/partner/devices/${encodeURIComponent(deviceId)}/purge-apps`,
+      {
+        method: 'POST',
+        body,
+      },
+    );
+  }
+
+  public installDeviceApkRemote(
+    deviceId: string,
+    body: InstallDeviceApkRemotePayload,
+  ): Promise<RemoteActionResponse> {
+    return this.request<RemoteActionResponse>(
+      `/api/v1/partner/devices/${encodeURIComponent(deviceId)}/install-apk`,
+      {
+        method: 'POST',
+        body,
+      },
+    );
+  }
+
+  public sendDeviceCredentials(
+    deviceId: string,
+    body: SendDeviceCredentialsPayload,
+  ): Promise<RemoteActionResponse> {
+    return this.request<RemoteActionResponse>(
+      `/api/v1/partner/devices/${encodeURIComponent(deviceId)}/send-credentials`,
+      {
+        method: 'POST',
+        body,
+      },
+    );
   }
 
   public async getPartnerDeviceCleanHistory(deviceId: string): Promise<DeviceCleanHistoryResponse> {

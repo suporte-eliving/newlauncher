@@ -16,6 +16,7 @@ import com.newlauncher.tv.NewLauncherDeviceAdminReceiver
 import com.newlauncher.tv.cleaner.CleanExecutionReport
 import com.newlauncher.tv.core.CommandExecutionAck
 import com.newlauncher.tv.core.CommercialV3Parser
+import com.newlauncher.tv.core.HardwareMemoryParser
 import com.newlauncher.tv.core.RemoteCommandEnvelope
 import com.newlauncher.tv.core.RemoteConfigBundle
 import com.newlauncher.tv.core.WhiteLabelConfigParser
@@ -56,6 +57,7 @@ class BackendApiClient(
         val dm = context.resources.displayMetrics
         val memStorage = readMemoryAndStorageMb()
 
+        val isOwner = NewLauncherDeviceAdminReceiver.isDeviceOwner(context)
         val payload = JSONObject()
             .put("enrollment_token", enrollmentToken.trim())
             .put("device_public_key", devicePubKey)
@@ -85,7 +87,8 @@ class BackendApiClient(
                     .put("supports_per_app_vpn", Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)
                     .put("shared_uid_risk", false)
                     .put("has_gms", appsRepo.isPackageInstalled("com.google.android.gms"))
-                    .put("is_device_owner", NewLauncherDeviceAdminReceiver.isDeviceOwner(context))
+                    .put("is_device_owner", isOwner)
+                    .put("device_owner_active", isOwner)
                     .put("ethernet_available", net.medium == PhysicalMedium.ETHERNET)
             )
 
@@ -155,13 +158,23 @@ class BackendApiClient(
         }
     }
 
-    fun sendHeartbeat(snapshot: SmartConnectionSnapshot, tvAppPackage: String): HeartbeatOutcome {
+    fun sendHeartbeat(
+        snapshot: SmartConnectionSnapshot,
+        tvAppPackage: String,
+        fallbackPrimaryDownloadPackage: String = ""
+    ): HeartbeatOutcome {
         val token = store.getDeviceToken()
         val base = store.getServerUrl()
         if (token.isBlank()) return HeartbeatOutcome(ok = false)
 
         val net = http.inspectPhysicalNetwork()
         val memStorage = readMemoryAndStorageMb()
+        val effectiveTvPkg = resolveEffectiveTvAppPackage(
+            configuredPackage = tvAppPackage,
+            primaryDownloadPackage = fallbackPrimaryDownloadPackage,
+            activeTvPackage = snapshot.activeTvPackage
+        )
+        val isDeviceOwner = NewLauncherDeviceAdminReceiver.isDeviceOwner(context)
         val body = JSONObject()
             .put("state", snapshot.state.name)
             .put("is_playing", snapshot.activeTvPackage != null)
@@ -170,10 +183,16 @@ class BackendApiClient(
             .put("network_type", net.medium.name)
             .put("wifi_rssi", net.wifiRssiDbm)
             .put("vpn_server_id", snapshot.activeServerId)
+            .put("ram_mb", memStorage.ramTotalMb)
             .put("ram_free_mb", memStorage.ramFreeMb)
+            .put("storage_total_mb", memStorage.storageTotalMb)
             .put("storage_free_mb", memStorage.storageFreeMb)
-            .put("tv_app_version", appsRepo.getPackageVersionName(tvAppPackage) ?: "")
+            .put("tv_app_package", effectiveTvPkg)
+            .put("tv_app_version", appsRepo.getPackageVersionName(effectiveTvPkg) ?: "")
+            .put("device_owner_active", isDeviceOwner)
+            .put("is_device_owner", isDeviceOwner)
             .put("launcher_version", BuildConfig.VERSION_NAME)
+            .put("launcher_version_code", BuildConfig.VERSION_CODE)
 
         val resp = http.postJson("$base/api/v1/device/heartbeat", body.toString(), bearerToken = token).getOrNull()
             ?: return HeartbeatOutcome(ok = false)
@@ -415,17 +434,41 @@ class BackendApiClient(
         val storageFreeMb: Long
     )
 
+    private fun resolveEffectiveTvAppPackage(
+        configuredPackage: String,
+        primaryDownloadPackage: String,
+        activeTvPackage: String?
+    ): String {
+        val configured = configuredPackage.trim()
+        val primary = primaryDownloadPackage.trim()
+        val active = activeTvPackage?.trim().orEmpty()
+        return when {
+            configured.isNotEmpty() && appsRepo.isPackageInstalled(configured) -> configured
+            primary.isNotEmpty() && appsRepo.isPackageInstalled(primary) -> primary
+            active.isNotEmpty() -> active
+            configured.isNotEmpty() -> configured
+            else -> primary
+        }
+    }
+
     private fun readMemoryAndStorageMb(): MemoryAndStorageMb {
-        var ramTotalMb = 0L
-        var ramFreeMb = 0L
+        var activityTotalBytes = 0L
+        var activityAvailBytes = 0L
         try {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             val mi = ActivityManager.MemoryInfo()
             am?.getMemoryInfo(mi)
-            ramTotalMb = mi.totalMem / (1024L * 1024L)
-            ramFreeMb = mi.availMem / (1024L * 1024L)
+            activityTotalBytes = mi.totalMem
+            activityAvailBytes = mi.availMem
         } catch (_: Exception) {
         }
+        val procMem = HardwareMemoryParser.readProcMemInfoFromSystem()
+        val resolvedRam = HardwareMemoryParser.resolveRealRamMb(
+            procMemInfo = procMem,
+            activityTotalMemBytes = activityTotalBytes,
+            activityAvailMemBytes = activityAvailBytes,
+            has64BitAbi = Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
+        )
         var totalStorageMb = 0L
         var freeStorageMb = 0L
         try {
@@ -434,6 +477,6 @@ class BackendApiClient(
             freeStorageMb = stat.availableBytes / (1024L * 1024L)
         } catch (_: Exception) {
         }
-        return MemoryAndStorageMb(ramTotalMb, ramFreeMb, totalStorageMb, freeStorageMb)
+        return MemoryAndStorageMb(resolvedRam.totalMb, resolvedRam.freeMb, totalStorageMb, freeStorageMb)
     }
 }

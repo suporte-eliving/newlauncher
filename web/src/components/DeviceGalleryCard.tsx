@@ -1,17 +1,21 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Clock,
+  Download,
   HardDrive,
+  KeyRound,
   Shield,
   ShieldCheck,
   Sparkles,
   Terminal,
   Trash2,
   Tv,
+  UserCheck,
 } from 'lucide-react';
-import type { DeviceItem, LauncherProfile } from '../types/api';
+import type { CustomerItem, DeviceItem, LauncherProfile } from '../types/api';
 import { formatRelativeSeen } from '../utils/format';
+import type { RemoteControlAction } from './DeviceRemoteControlPanel';
 import { TvLauncherPreview16x9 } from './TvLauncherPreview16x9';
 import {
   StatusBadge,
@@ -25,6 +29,10 @@ interface DeviceGalleryCardProps {
   fallbackProfile?: Partial<LauncherProfile> | null;
   showTenant?: boolean;
   cleaning?: boolean;
+  customers?: CustomerItem[];
+  linkingCustomer?: boolean;
+  onLinkCustomer?: (device: DeviceItem, customerId: string | null) => void | Promise<void>;
+  onQuickRemoteAction?: (device: DeviceItem, action: RemoteControlAction) => void;
   onManage?: (device: DeviceItem) => void;
   onQuickClean?: (device: DeviceItem) => void;
   onOpenCleanHistory?: (device: DeviceItem) => void;
@@ -36,11 +44,21 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
   fallbackProfile,
   showTenant = false,
   cleaning = false,
+  customers,
+  linkingCustomer = false,
+  onLinkCustomer,
+  onQuickRemoteAction,
   onManage,
   onQuickClean,
   onOpenCleanHistory,
   onRemove,
 }) => {
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>(device.customer_id || '');
+
+  useEffect(() => {
+    setSelectedCustomerId(device.customer_id || '');
+  }, [device.id, device.customer_id]);
+
   const onlineBadge = getOnlineStatusBadge(device.online_status);
   const vpnBadge = getVpnStatusBadge(device.vpn_status, device.direct_ok);
   const cleanBadge = getCleanHealthBadge(
@@ -58,6 +76,9 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
     storageTotal > 0
       ? Math.min(100, Math.max(0, Math.round(((storageTotal - storageFree) / storageTotal) * 100)))
       : 0;
+
+  const showRemoteBlock = Boolean(onQuickRemoteAction);
+  const cardSelectId = `card-customer-${device.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   return (
     <article
@@ -111,7 +132,27 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
         {device.launcher_locked ? (
           <StatusBadge tone="danger">TV Travada</StatusBadge>
         ) : null}
-        <StatusBadge tone={cleanBadge.tone} title={device.last_clean_at ? `Última limpeza: ${device.last_clean_at}` : 'Ainda sem varredura'}>
+        {showRemoteBlock ? (
+          <StatusBadge
+            tone={device.device_owner_active ? 'success' : 'neutral'}
+            title={
+              device.device_owner_active
+                ? 'Modo Automático Total (Device Owner ativo nesta TV Box)'
+                : 'Modo Padrão (a TV Box exibirá confirmação simples na tela)'
+            }
+          >
+            <ShieldCheck size={11} aria-hidden="true" />
+            {device.device_owner_active
+              ? 'Modo Automático Total (Device Owner)'
+              : 'Modo Padrão (confirmação na tela)'}
+          </StatusBadge>
+        ) : null}
+        <StatusBadge
+          tone={cleanBadge.tone}
+          title={
+            device.last_clean_at ? `Última limpeza: ${device.last_clean_at}` : 'Ainda sem varredura'
+          }
+        >
           <ShieldCheck size={11} aria-hidden="true" /> {cleanBadge.label}
         </StatusBadge>
         <StatusBadge tone={vpnBadge.tone}>
@@ -121,6 +162,79 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
           Licença: {device.license_status || 'Não vinculada'}
         </StatusBadge>
       </div>
+
+      {/* Bloco em destaque v4.2: Controle Total à Distância direto no card da TV Box */}
+      {showRemoteBlock && onQuickRemoteAction ? (
+        <div
+          className="nl-remote-card-box"
+          data-testid={`device-card-remote-control-${device.id}`}
+        >
+          <div className="nl-between" style={{ gap: 6 }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: '#e0f2fe' }}>
+              Controle Total à Distância (Sem Mexer na TV)
+            </span>
+          </div>
+
+          {onLinkCustomer && customers ? (
+            <div className="nl-row" style={{ gap: 6, alignItems: 'center' }}>
+              <label htmlFor={cardSelectId} className="sr-only">
+                Cliente vinculado para {device.alias || device.model}
+              </label>
+              <select
+                id={cardSelectId}
+                className="nl-select"
+                style={{ flex: '1 1 140px', minHeight: 36, padding: '6px 10px', fontSize: 12.5 }}
+                value={selectedCustomerId}
+                onChange={(e) => setSelectedCustomerId(e.target.value)}
+              >
+                <option value="">Sem cliente vinculado</option>
+                {customers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="nl-btn nl-btn-primary nl-btn-sm"
+                disabled={linkingCustomer}
+                data-testid={`device-card-link-customer-btn-${device.id}`}
+                onClick={() => void onLinkCustomer(device, selectedCustomerId || null)}
+              >
+                <UserCheck size={13} aria-hidden="true" />
+                {linkingCustomer ? 'Vinculando...' : 'Vincular Cliente'}
+              </button>
+            </div>
+          ) : null}
+
+          <div className="nl-remote-card-actions">
+            <button
+              type="button"
+              className="nl-btn nl-btn-danger nl-btn-sm"
+              data-testid={`device-card-purge-btn-${device.id}`}
+              onClick={() => onQuickRemoteAction(device, 'purge')}
+            >
+              <Trash2 size={13} aria-hidden="true" /> Excluir Todos os Apps
+            </button>
+            <button
+              type="button"
+              className="nl-btn nl-btn-ai nl-btn-sm"
+              data-testid={`device-card-install-btn-${device.id}`}
+              onClick={() => onQuickRemoteAction(device, 'install')}
+            >
+              <Download size={13} aria-hidden="true" /> Instalar Novo App / APK
+            </button>
+            <button
+              type="button"
+              className="nl-btn nl-btn-warning nl-btn-sm"
+              data-testid={`device-card-creds-btn-${device.id}`}
+              onClick={() => onQuickRemoteAction(device, 'credentials')}
+            >
+              <KeyRound size={13} aria-hidden="true" /> Enviar Usuário e Senha
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <dl
         style={{
@@ -211,7 +325,8 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
             style={{ flex: '1 1 160px' }}
             onClick={() => onManage(device)}
           >
-            <Terminal size={14} aria-hidden="true" /> 16 Comandos & Detalhes
+            <Terminal size={14} aria-hidden="true" />{' '}
+            {showRemoteBlock ? '19 Comandos & Detalhes' : '16 Comandos & Detalhes'}
           </button>
         ) : null}
 

@@ -1,4 +1,5 @@
 import type http from 'node:http';
+import { isIP } from 'node:net';
 import { AppError, BadRequestError, TooManyRequestsError } from './errors.js';
 
 export interface UploadedFile {
@@ -198,25 +199,88 @@ export function setSecurityHeaders(
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
 }
 
-export function extractClientIp(req: http.IncomingMessage, trustProxyHops = 0): string {
-  if (trustProxyHops > 0) {
-    const realIp = req.headers['x-real-ip'];
-    if (typeof realIp === 'string' && realIp.trim()) {
-      return realIp.trim();
+function normalizeIpCandidate(raw: unknown): string | null {
+  const firstVal = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof firstVal !== 'string') return null;
+  let token = firstVal.split(',')[0]?.trim() ?? '';
+  if (!token) return null;
+  if (token.startsWith('[') && token.endsWith(']')) {
+    token = token.slice(1, -1);
+  }
+  const zoneIdx = token.indexOf('%');
+  if (zoneIdx >= 0) {
+    token = token.slice(0, zoneIdx);
+  }
+  if (/^::ffff:/i.test(token)) {
+    const tail = token.slice(7);
+    if (isIP(tail) === 4) {
+      token = tail;
     }
+  }
+  return isIP(token) !== 0 ? token : null;
+}
+
+function isLocalOrPrivateProxySocket(ip: string): boolean {
+  const family = isIP(ip);
+  if (family === 4) {
+    const parts = ip.split('.').map(Number);
+    const a = parts[0] ?? -1;
+    const b = parts[1] ?? -1;
+    if (a === 127 || a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 169 && b === 254) return true;
+    return false;
+  }
+  if (family === 6) {
+    const low = ip.toLowerCase();
+    return (
+      low === '::1' ||
+      low.startsWith('fc') ||
+      low.startsWith('fd') ||
+      low.startsWith('fe80:')
+    );
+  }
+  return false;
+}
+
+export function extractClientIp(req: http.IncomingMessage, trustProxyHops = 0): string {
+  const remoteIp = normalizeIpCandidate(req.socket.remoteAddress) ?? '127.0.0.1';
+  const canTrustCloudflareHeaders = trustProxyHops > 0 || isLocalOrPrivateProxySocket(remoteIp);
+
+  if (canTrustCloudflareHeaders) {
+    // Prioridade máxima: IP real da casa do cliente entregue pela Cloudflare (evita gravar edge 172.69.x.x)
+    const cfConnectingIp = normalizeIpCandidate(req.headers['cf-connecting-ip']);
+    if (cfConnectingIp) {
+      return cfConnectingIp;
+    }
+    const trueClientIp = normalizeIpCandidate(req.headers['true-client-ip']);
+    if (trueClientIp) {
+      return trueClientIp;
+    }
+  }
+
+  if (trustProxyHops > 0) {
     const fwd = req.headers['x-forwarded-for'];
     if (typeof fwd === 'string' && fwd.trim()) {
       const parts = fwd
         .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const idx = Math.max(0, parts.length - trustProxyHops);
-      if (parts[idx]) {
-        return parts[idx]!;
+        .map((s) => normalizeIpCandidate(s))
+        .filter((ip): ip is string => Boolean(ip));
+      if (parts.length > 0) {
+        const idx = Math.max(0, parts.length - trustProxyHops);
+        if (parts[idx]) {
+          return parts[idx]!;
+        }
       }
     }
+    const realIp = normalizeIpCandidate(req.headers['x-real-ip']);
+    if (realIp) {
+      return realIp;
+    }
   }
-  return req.socket.remoteAddress ?? '127.0.0.1';
+
+  return remoteIp;
 }
 
 const MAX_BODY_BYTES = 100 * 1024 * 1024; // 100 MB (suporte a APKs grandes)

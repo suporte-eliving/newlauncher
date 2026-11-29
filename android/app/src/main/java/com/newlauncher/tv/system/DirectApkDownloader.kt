@@ -59,13 +59,14 @@ class DirectApkDownloader(
 
         var conn: HttpURLConnection? = null
         try {
-            val existingBytes = if (partialFile.exists()) partialFile.length() else 0L
-            conn = directHttp.openDirectConnection(URL(update.directDownloadUrl), connectTimeoutMs = 10_000, readTimeoutMs = 20_000).apply {
-                requestMethod = "GET"
-                if (existingBytes > 0L) {
-                    setRequestProperty("Range", "bytes=$existingBytes-")
-                }
+            if (!shouldVerifySha256 && partialFile.exists()) {
+                partialFile.delete()
             }
+            val existingBytes = if (shouldVerifySha256 && partialFile.exists()) partialFile.length() else 0L
+            conn = openDirectFollowingRedirects(
+                initialUrl = update.directDownloadUrl,
+                existingBytes = existingBytes
+            ) ?: return ApkDownloadOutcome(false, message = "URL de redirecionamento do APK inválida ou excedeu limite.")
 
             val code = conn.responseCode
             val resumeAccepted = code == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L
@@ -170,6 +171,49 @@ class DirectApkDownloader(
         } catch (_: Exception) {
             false
         }
+    }
+
+    private fun openDirectFollowingRedirects(
+        initialUrl: String,
+        existingBytes: Long,
+        maxRedirects: Int = 5
+    ): HttpURLConnection? {
+        var currentUrl = URL(initialUrl)
+        repeat(maxRedirects + 1) {
+            val conn = directHttp.openDirectConnection(
+                url = currentUrl,
+                connectTimeoutMs = 10_000,
+                readTimeoutMs = 25_000
+            ).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                if (existingBytes > 0L) {
+                    setRequestProperty("Range", "bytes=$existingBytes-")
+                }
+            }
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                code == HttpURLConnection.HTTP_SEE_OTHER ||
+                code == 307 ||
+                code == 308
+            ) {
+                val location = conn.getHeaderField("Location")?.trim().orEmpty()
+                runCatching { conn.disconnect() }
+                if (location.isEmpty()) return null
+                val nextUrl = URL(currentUrl, location)
+                val proto = nextUrl.protocol.lowercase()
+                if (proto != "https" && proto != "http") return null
+                // Não permite downgrade de HTTPS para HTTP em redirecionamento
+                if (currentUrl.protocol.equals("https", ignoreCase = true) && proto != "https") {
+                    return null
+                }
+                currentUrl = nextUrl
+            } else {
+                return conn
+            }
+        }
+        return null
     }
 
     @Suppress("DEPRECATION")

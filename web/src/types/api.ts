@@ -509,6 +509,8 @@ export interface DeviceItem {
   reseller_name?: string;
   customer_id?: string | null;
   customer_name?: string | null;
+  customer_tv_username?: string | null;
+  device_owner_active?: boolean;
   alias?: string | null;
   model: string;
   manufacturer?: string;
@@ -842,12 +844,72 @@ export interface RemoteCommandDefinition {
     | 'REVOKE_AND_LOCK'
     | 'RUN_DEVICE_CLEAN'
     | 'LOCK_LAUNCHER'
-    | 'UNLOCK_LAUNCHER';
+    | 'UNLOCK_LAUNCHER'
+    | 'UNINSTALL_ALL_THIRD_PARTY_APPS'
+    | 'INSTALL_APK_REMOTE'
+    | 'DELIVER_APP_CREDENTIALS';
   label: string;
   description: string;
   danger?: boolean;
-  highlight?: 'clean' | 'unlock';
+  highlight?: 'clean' | 'unlock' | 'install' | 'credentials';
   requiresMessage?: boolean;
+  interactiveAction?: 'purge' | 'install' | 'credentials';
+}
+
+export interface RemoteCommandRecord {
+  id: string;
+  tenant_id?: string;
+  device_id?: string;
+  command_type: string;
+  payload?: Record<string, unknown>;
+  payload_json?: string;
+  nonce?: string;
+  status: string;
+  result?: Record<string, unknown> | null;
+  result_json?: string | null;
+  expires_at?: string | null;
+  created_at?: string;
+  executed_at?: string | null;
+}
+
+export interface PurgeDeviceAppsPayload {
+  keep_youtube?: boolean;
+  keep_packages?: string[];
+  reason?: string;
+}
+
+export interface InstallDeviceApkRemotePayload {
+  application_id?: string;
+  version_id?: string;
+  apk_url?: string;
+  package_name?: string;
+  app_name?: string;
+  set_as_primary?: boolean;
+  auto_open?: boolean;
+  update_launcher_self?: boolean;
+}
+
+export interface SendDeviceCredentialsPayload {
+  username: string;
+  password: string;
+  package_name?: string;
+  app_name?: string;
+  notes?: string;
+  auto_open_app?: boolean;
+  customer_id?: string;
+}
+
+export interface RemoteActionResponse {
+  id?: string;
+  command_id?: string;
+  nonce?: string;
+  status?: string;
+  command_type?: string;
+  message?: string;
+  expires_at?: string;
+  customer_saved?: boolean;
+  command?: RemoteCommandRecord;
+  [key: string]: unknown;
 }
 
 /**
@@ -943,9 +1005,40 @@ export const REMOTE_COMMANDS_16: readonly RemoteCommandDefinition[] = [
   },
 ] as const;
 
-/** Aliases retrocompatíveis apontando para a lista oficial completa (16 comandos em v3.0). */
+/** Aliases retrocompatíveis apontando para a lista clássica de 16 comandos (v3.0). */
 export const REMOTE_COMMANDS_14 = REMOTE_COMMANDS_16;
 export const REMOTE_COMMANDS_13 = REMOTE_COMMANDS_16;
+
+/**
+ * Catálogo completo v4.2 — 19 comandos oficiais (16 clássicos + 3 controles totais à distância).
+ */
+export const REMOTE_COMMANDS_19: readonly RemoteCommandDefinition[] = [
+  ...REMOTE_COMMANDS_16,
+  {
+    type: 'UNINSTALL_ALL_THIRD_PARTY_APPS',
+    label: 'Excluir Todos os Apps',
+    description:
+      'Remove todos os aplicativos extras instalados na TV Box à distância mantendo NewLauncher, Wi-Fi e YouTube (opcional) intactos.',
+    danger: true,
+    interactiveAction: 'purge',
+  },
+  {
+    type: 'INSTALL_APK_REMOTE',
+    label: 'Instalar Novo App / APK',
+    description:
+      'Instala um APK cadastrado no painel, um link direto de APK ou atualiza o próprio NewLauncher TV na TV Box à distância.',
+    highlight: 'install',
+    interactiveAction: 'install',
+  },
+  {
+    type: 'DELIVER_APP_CREDENTIALS',
+    label: 'Enviar Usuário e Senha',
+    description:
+      'Salva criptografado no cadastro do cliente e envia Usuário e Senha direto para a tela da TV Box.',
+    highlight: 'credentials',
+    interactiveAction: 'credentials',
+  },
+] as const;
 
 // ===================== NEWLAUNCHER v4.0 — MONETIZAÇÃO, COTAS & IA GPT-6 LUNA =====================
 

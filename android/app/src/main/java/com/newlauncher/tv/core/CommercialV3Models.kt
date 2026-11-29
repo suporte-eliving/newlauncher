@@ -140,6 +140,74 @@ data class DirectSupportMessage(
         .put("sent_at", sentAtIso)
 }
 
+data class DeliveredAppCredentials(
+    val appName: String = "",
+    val packageName: String = "",
+    val username: String = "",
+    val password: String = "",
+    val serverUrl: String = "",
+    val notes: String = "",
+    val deliveredAtIso: String = ""
+) {
+    fun isValid(): Boolean = username.isNotBlank() || password.isNotBlank()
+
+    fun displayAppName(): String = appName.trim().ifBlank { "Aplicativo de TV" }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("app_name", appName)
+        .put("package_name", packageName)
+        .put("username", username)
+        .put("password", password)
+        .put("server_url", serverUrl)
+        .put("notes", notes)
+        .put("delivered_at", deliveredAtIso)
+
+    fun toJsonString(): String = toJson().toString()
+
+    companion object {
+        fun fromJson(obj: JSONObject?, fallbackPackage: String = "", fallbackAppName: String = ""): DeliveredAppCredentials? {
+            if (obj == null) return null
+            fun pick(vararg keys: String): String {
+                for (k in keys) {
+                    if (!obj.has(k) || obj.isNull(k)) continue
+                    val v = obj.optString(k, "").trim()
+                    if (v.isNotEmpty() && !v.equals("null", ignoreCase = true)) return v
+                }
+                return ""
+            }
+
+            val username = pick("username", "user", "login", "usuario")
+            val password = pick("password", "pass", "senha")
+            if (username.isEmpty() && password.isEmpty()) return null
+
+            val appName = pick("app_name", "appName", "name").ifBlank { fallbackAppName.trim().ifBlank { "Aplicativo de TV" } }
+            val packageName = pick("package_name", "packageName").ifBlank { fallbackPackage.trim() }
+            val serverUrl = pick("server_url", "portal_url", "dns", "url")
+            val notes = pick("notes", "message", "instructions", "observacoes")
+            val deliveredAt = pick("delivered_at", "sent_at")
+
+            return DeliveredAppCredentials(
+                appName = appName,
+                packageName = packageName,
+                username = username,
+                password = password,
+                serverUrl = serverUrl,
+                notes = notes,
+                deliveredAtIso = deliveredAt
+            )
+        }
+
+        fun fromJsonString(raw: String?): DeliveredAppCredentials? {
+            if (raw.isNullOrBlank()) return null
+            return try {
+                fromJson(JSONObject(raw))
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+}
+
 data class DeviceSigningKeys(
     val policyHmacSecret: String = "",
     val commandHmacSecret: String = ""

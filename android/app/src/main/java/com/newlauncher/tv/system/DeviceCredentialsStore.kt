@@ -11,6 +11,7 @@ import com.newlauncher.tv.cleaner.CleanSummaryCache
 import com.newlauncher.tv.cleaner.CleanerPolicyConfig
 import com.newlauncher.tv.core.CommercialV3Bundle
 import com.newlauncher.tv.core.CommercialV3Parser
+import com.newlauncher.tv.core.DeliveredAppCredentials
 import com.newlauncher.tv.core.NonceReplayStore
 import com.newlauncher.tv.core.PrimaryTvAppDownload
 import com.newlauncher.tv.core.WhiteLabelConfigParser
@@ -274,6 +275,28 @@ class DeviceCredentialsStore(context: Context) : NonceReplayStore {
         }
     }
 
+    fun saveDeliveredAppCredentials(credentials: DeliveredAppCredentials) {
+        if (!credentials.isValid()) return
+        val raw = credentials.toJsonString()
+        prefs()?.edit()?.putString(KEY_DELIVERED_APP_CREDENTIALS_JSON, raw)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.putString(KEY_DELIVERED_APP_CREDENTIALS_JSON, raw)?.apply()
+        }
+    }
+
+    fun getDeliveredAppCredentials(): DeliveredAppCredentials? {
+        val raw = prefs()?.getString(KEY_DELIVERED_APP_CREDENTIALS_JSON, null)
+            ?: deviceProtectedPrefs()?.getString(KEY_DELIVERED_APP_CREDENTIALS_JSON, null)
+        return DeliveredAppCredentials.fromJsonString(raw)?.takeIf { it.isValid() }
+    }
+
+    fun clearDeliveredAppCredentials() {
+        prefs()?.edit()?.remove(KEY_DELIVERED_APP_CREDENTIALS_JSON)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.remove(KEY_DELIVERED_APP_CREDENTIALS_JSON)?.apply()
+        }
+    }
+
     @Synchronized
     override fun hasConsumed(nonce: String): Boolean {
         return loadNonces().contains(nonce)
@@ -326,5 +349,6 @@ class DeviceCredentialsStore(context: Context) : NonceReplayStore {
         private const val KEY_COMMERCIAL_V3_JSON = "commercial_v3_json"
         private const val KEY_PRIMARY_TV_APP_DOWNLOAD_JSON = "primary_tv_app_download_json"
         private const val KEY_LAST_SEEN_MSG_ID = "last_seen_direct_msg_id"
+        private const val KEY_DELIVERED_APP_CREDENTIALS_JSON = "delivered_app_credentials_json"
     }
 }

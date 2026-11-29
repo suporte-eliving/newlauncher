@@ -7,10 +7,12 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.newlauncher.tv.NewLauncherActivity
+import com.newlauncher.tv.NewLauncherDeviceAdminReceiver
 import com.newlauncher.tv.core.BootHomePolicy
 
 /**
  * Garante que a TV Box abra direto no NewLauncher no cold-boot (quando for HOME padrão)
+ * e reabra automaticamente após auto-atualização silenciosa (`MY_PACKAGE_REPLACED`),
  * mantendo SEMPRE a VPN DESLIGADA no boot (`onDeviceBootCompleted()` -> rota direta).
  */
 class BootHomeReceiver : BroadcastReceiver() {
@@ -28,7 +30,10 @@ class BootHomeReceiver : BroadcastReceiver() {
             Log.w(TAG, "Erro ao notificar SmartConnectionEngine no boot: ${e.message}")
         }
 
-        if (!BootHomePolicy.shouldLaunchHomeOnBoot(action, isDefaultHome)) {
+        val shouldLaunchAfterSelfUpdate = action == BootHomePolicy.ACTION_MY_PACKAGE_REPLACED &&
+            NewLauncherDeviceAdminReceiver.isDeviceOwner(appContext)
+
+        if (!BootHomePolicy.shouldLaunchHomeOnBoot(action, isDefaultHome) && !shouldLaunchAfterSelfUpdate) {
             return
         }
 

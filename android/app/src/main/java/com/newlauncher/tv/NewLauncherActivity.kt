@@ -50,6 +50,7 @@ import com.newlauncher.tv.core.CommercialV3Parser
 import com.newlauncher.tv.core.CommonAppsResolver
 import com.newlauncher.tv.core.CustomerBillingInfo
 import com.newlauncher.tv.core.DateFormatterPtBr
+import com.newlauncher.tv.core.DeliveredAppCredentials
 import com.newlauncher.tv.core.DirectSupportMessage
 import com.newlauncher.tv.core.EasyFlowPolicy
 import com.newlauncher.tv.core.FrontRowTile
@@ -67,6 +68,7 @@ import com.newlauncher.tv.system.PhysicalMedium
 import com.newlauncher.tv.system.QrBitmapRenderer
 import com.newlauncher.tv.system.SystemSettingsNavigator
 import com.newlauncher.tv.ui.ActivateDeviceDialog
+import com.newlauncher.tv.ui.AppCredentialsDialog
 import com.newlauncher.tv.ui.CinemaFocusColors
 import com.newlauncher.tv.ui.DirectMessageDialog
 import com.newlauncher.tv.ui.FocusHelper
@@ -307,6 +309,40 @@ class NewLauncherActivity : AppCompatActivity() {
                 }
             }
 
+            override fun onAppsChanged() {
+                runOnUiThread {
+                    reloadAppsAndFrontRow()
+                }
+            }
+
+            override fun onAppCredentialsDelivered(
+                credentials: DeliveredAppCredentials,
+                autoOpenApp: Boolean,
+                showOverlay: Boolean
+            ) {
+                runOnUiThread {
+                    if (credentials.username.isNotBlank()) {
+                        AppCredentialsDialog.copyToClipboard(
+                            this@NewLauncherActivity,
+                            "Usuário TV",
+                            credentials.username
+                        )
+                    }
+                    if (currentCommercialV3.launcherLock.locked) return@runOnUiThread
+                    val targetPkg = credentials.packageName.ifBlank { currentProfile.tvAppPackage }
+                    if (autoOpenApp && !showOverlay) {
+                        Toast.makeText(
+                            this@NewLauncherActivity,
+                            "Usuário copiado! Abrindo ${credentials.displayAppName()}…",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        launchTvApp(targetPkg, isPrimaryHeroClick = true)
+                    } else {
+                        showAppCredentialsDialog(credentials)
+                    }
+                }
+            }
+
             override fun onRealtimeThreatDetected(threat: DetectedThreat, removedSilently: Boolean) {
                 runOnUiThread {
                     if (removedSilently) {
@@ -494,6 +530,14 @@ class NewLauncherActivity : AppCompatActivity() {
         binding.cardHeroTv.setOnClickListener {
             if (!currentCommercialV3.launcherLock.locked) {
                 launchTvApp(currentProfile.tvAppPackage, isPrimaryHeroClick = true)
+            }
+        }
+        binding.cardHeroTv.setOnLongClickListener {
+            if (!currentCommercialV3.launcherLock.locked) {
+                showTvAppRecoveryOptionsDialog()
+                true
+            } else {
+                false
             }
         }
         binding.cardSideBanner.setOnClickListener {
@@ -1363,6 +1407,10 @@ class NewLauncherActivity : AppCompatActivity() {
                     downloader = runtime.apkDownloader,
                     isFirstInstall = true,
                     appDisplayName = download.displayName(),
+                    packageController = runtime.packageController,
+                    onInstallerLaunched = {
+                        reloadAppsAndFrontRow()
+                    },
                     onCancelled = {
                         if (pendingAutoLaunchAfterInstallPackage == download.packageName) {
                             pendingAutoLaunchAfterInstallPackage = null
@@ -1424,18 +1472,52 @@ class NewLauncherActivity : AppCompatActivity() {
 
     private fun showUpdateDialog() {
         val upd = currentUpdate ?: return
-        showDialog(UpdateAvailableDialog(this, upd, runtime.apkDownloader))
+        showDialog(
+            UpdateAvailableDialog(
+                context = this,
+                update = upd,
+                downloader = runtime.apkDownloader,
+                packageController = runtime.packageController,
+                onInstallerLaunched = {
+                    reloadAppsAndFrontRow()
+                }
+            )
+        )
     }
 
     private fun showSupportDialog() {
         val snap = currentSnapshot ?: runtime.engine.snapshotFlow.value
+        val savedCredentials = runtime.store.getDeliveredAppCredentials()
         showDialog(
             SupportDialog(
                 context = this,
                 profile = currentProfile,
                 snapshot = snap,
                 customSupportMessage = runtime.store.getCustomSupportBanner(),
+                hasSavedCredentials = savedCredentials != null,
+                onOpenSavedCredentials = {
+                    runtime.store.getDeliveredAppCredentials()?.let { showAppCredentialsDialog(it) }
+                },
                 onOpenTechDiagnostics = { showTechDiagnosticsDialog() }
+            )
+        )
+    }
+
+    private fun showAppCredentialsDialog(credentials: DeliveredAppCredentials) {
+        if (isFinishing || isDestroyed) return
+        showDialog(
+            AppCredentialsDialog(
+                context = this,
+                credentials = credentials,
+                fallbackTvPackage = currentProfile.tvAppPackage,
+                onOpenTvApp = { targetPkg ->
+                    if (!currentCommercialV3.launcherLock.locked) {
+                        launchTvApp(
+                            packageName = targetPkg.ifBlank { currentProfile.tvAppPackage },
+                            isPrimaryHeroClick = true
+                        )
+                    }
+                }
             )
         )
     }
@@ -1524,13 +1606,66 @@ class NewLauncherActivity : AppCompatActivity() {
     private fun showMoreAppsDialog() {
         installedApps = runtime.appsRepo.queryLaunchableApps()
         showDialog(
-            MoreAppsDialog(this, installedApps, iconCache) { app ->
-                runtime.engine.onNonAuthorizedAppOpened(app.packageName)
-                if (!runtime.appsRepo.launchPackage(app.packageName)) {
-                    Toast.makeText(this, "Não foi possível abrir ${app.label}.", Toast.LENGTH_SHORT).show()
+            MoreAppsDialog(
+                context = this,
+                apps = installedApps,
+                iconCache = iconCache,
+                onUninstallApp = { app -> confirmAndUninstallUserApp(app.packageName, app.label) },
+                onLaunchApp = { app ->
+                    runtime.engine.onNonAuthorizedAppOpened(app.packageName)
+                    if (!runtime.appsRepo.launchPackage(app.packageName)) {
+                        Toast.makeText(this, "Não foi possível abrir ${app.label}.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+        )
+    }
+
+    private fun showTvAppRecoveryOptionsDialog() {
+        val tvPkg = currentProfile.tvAppPackage.trim().ifBlank {
+            currentCommercialV3.primaryTvAppDownload?.packageName.orEmpty()
+        }
+        if (tvPkg.isBlank()) return
+        val tvLabel = installedApps.firstOrNull { it.packageName == tvPkg }?.label
+            ?: currentCommercialV3.primaryTvAppDownload?.displayName()
+            ?: "App de TV"
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Opções rápidas — $tvLabel")
+            .setMessage("Se o aplicativo de TV estiver travado ou com problema, você pode reiniciar ou desinstalar diretamente sem depender das Configurações da TV Box.")
+            .setPositiveButton("Destravar e Abrir") { _, _ ->
+                runCatching {
+                    val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                    am?.killBackgroundProcesses(tvPkg)
+                }
+                launchTvApp(tvPkg, isPrimaryHeroClick = true)
+            }
+            .setNeutralButton("Desinstalar $tvLabel") { _, _ ->
+                confirmAndUninstallUserApp(tvPkg, tvLabel)
+            }
+            .setNegativeButton("Cancelar", null)
+            .create()
+        showDialog(dialog)
+    }
+
+    private fun confirmAndUninstallUserApp(packageName: String, displayName: String) {
+        val pkg = packageName.trim()
+        if (pkg.isEmpty()) return
+        val confirm = AlertDialog.Builder(this)
+            .setTitle("Desinstalar $displayName?")
+            .setMessage("O processo do aplicativo será encerrado e a desinstalação será aberta diretamente para remover $displayName ($pkg) com segurança.")
+            .setPositiveButton("Desinstalar agora") { _, _ ->
+                runtime.ioExecutor.execute {
+                    val (ok, msg) = runtime.packageController.uninstallSingleUserApp(pkg)
+                    runOnUiThread {
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                        if (ok) reloadAppsAndFrontRow()
+                    }
                 }
             }
-        )
+            .setNegativeButton("Cancelar", null)
+            .create()
+        showDialog(confirm)
     }
 
     private fun showDialog(dialog: Dialog) {

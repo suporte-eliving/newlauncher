@@ -77,6 +77,9 @@ export const PREDEFINED_REMOTE_COMMANDS = [
   'RUN_DEVICE_CLEAN',
   'LOCK_LAUNCHER',
   'UNLOCK_LAUNCHER',
+  'UNINSTALL_ALL_THIRD_PARTY_APPS',
+  'INSTALL_APK_REMOTE',
+  'DELIVER_APP_CREDENTIALS',
 ] as const;
 
 export type PredefinedRemoteCommand = (typeof PREDEFINED_REMOTE_COMMANDS)[number];
@@ -352,9 +355,13 @@ export function loadSecurityPolicy(contractsDir: string): SecurityPolicyDocument
   try {
     if (fs.existsSync(filePath)) {
       const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as SecurityPolicyDocument;
+      const mergedRemoteCommands = Array.from(
+        new Set([...(parsed.remote_commands ?? []), ...PREDEFINED_REMOTE_COMMANDS]),
+      );
       return {
         ...FALLBACK_POLICY,
         ...parsed,
+        remote_commands: mergedRemoteCommands,
         on_device_cleaner_policy: parsed.on_device_cleaner_policy
           ? {
               ...FALLBACK_POLICY.on_device_cleaner_policy!,

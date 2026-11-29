@@ -20,6 +20,7 @@ import {
 } from '../../shared/http.js';
 import { findTenantResourceOr404, requirePartner } from '../auth/guard.js';
 import { getCleanSummaryMapForDevices } from '../cleaner/service.js';
+import { issueSignedRemoteCommand } from '../commands/routes.js';
 import {
   assertAiAccessAllowed,
   getPartnerQuotaSummary,
@@ -39,8 +40,72 @@ import {
   reconcileStaleDevicesOffline,
   setDeviceLauncherLock,
 } from '../commercial/service.js';
+import { assertEndpointHostNotStaticallyBlocked } from '../vpn/isp-intelligence.js';
 
 const DEFAULT_LAUNCHER_APK_PATH = '/downloads/newlauncher-tv-v4.1.0-release.apk';
+const ANDROID_PACKAGE_NAME_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
+
+function sanitizePackageList(raw: unknown, fieldName: string): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) {
+    throw new BadRequestError(
+      `O campo '${fieldName}' deve ser uma lista (array) de pacotes.`,
+      'VALIDATION_ERROR',
+    );
+  }
+  const unique = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') {
+      throw new BadRequestError(
+        `Todos os itens de '${fieldName}' devem ser textos (nomes de pacote).`,
+        'VALIDATION_ERROR',
+      );
+    }
+    const clean = item.trim();
+    if (clean) unique.add(clean);
+  }
+  return Array.from(unique);
+}
+
+function validateRemoteApkUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    throw new BadRequestError('A URL do APK não pode ser vazia.', 'INVALID_APK_URL');
+  }
+  if (/[\s\\]/.test(trimmed) || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new BadRequestError(
+      'A URL do APK contém espaços ou caracteres de controle não permitidos.',
+      'INVALID_APK_URL',
+    );
+  }
+  if (!/^https?:\/\//i.test(trimmed)) {
+    throw new BadRequestError(
+      'Protocolo inválido na URL do APK. Utilize apenas http:// ou https://.',
+      'INVALID_APK_URL_PROTOCOL',
+    );
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new BadRequestError('URL do APK malformada ou inválida.', 'INVALID_APK_URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new BadRequestError(
+      'Protocolo inválido na URL do APK. Utilize apenas http:// ou https://.',
+      'INVALID_APK_URL_PROTOCOL',
+    );
+  }
+  if (parsed.username || parsed.password) {
+    throw new BadRequestError(
+      'Credenciais embutidas na URL do APK não são permitidas.',
+      'INVALID_APK_URL',
+    );
+  }
+  // Reaproveita validação anti-SSRF oficial (bloqueia localhost, 127.x, 10.x, 172.16-31.x, 192.168.x, 169.254.x, ::1, fc00::/7)
+  assertEndpointHostNotStaticallyBlocked(parsed);
+  return parsed.toString();
+}
 
 export function resolvePartnerQuickLinkOptions(app: AppContext): {
   publicBaseUrl: string;
@@ -886,6 +951,8 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
         t.name AS reseller_name,
         t.name AS tenant_name,
         c.name AS customer_name,
+        c.tv_username AS customer_tv_username,
+        dc.is_device_owner AS device_owner_active,
         (SELECT l.id FROM licenses l WHERE l.device_id = d.id AND l.tenant_id = d.tenant_id ORDER BY l.created_at DESC LIMIT 1) AS license_id,
         (SELECT l.status FROM licenses l WHERE l.device_id = d.id AND l.tenant_id = d.tenant_id ORDER BY l.created_at DESC LIMIT 1) AS license_status,
         (SELECT l.plan_type FROM licenses l WHERE l.device_id = d.id AND l.tenant_id = d.tenant_id ORDER BY l.created_at DESC LIMIT 1) AS license_plan,
@@ -893,7 +960,8 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
         (SELECT COUNT(*) FROM alerts a WHERE a.device_id = d.id AND a.tenant_id = d.tenant_id AND a.status = 'OPEN') AS alerts_count
       FROM devices d
       LEFT JOIN tenants t ON t.id = d.tenant_id
-      LEFT JOIN customers c ON c.id = d.customer_id
+      LEFT JOIN customers c ON c.id = d.customer_id AND c.tenant_id = d.tenant_id
+      LEFT JOIN device_capabilities dc ON dc.device_id = d.id AND dc.tenant_id = d.tenant_id
       WHERE ${clauses.join(' AND ')}
       ORDER BY d.updated_at DESC`,
       params,
@@ -941,6 +1009,8 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
           ...r,
           direct_ok: asBool(r.direct_ok),
           launcher_locked: asBool(r.launcher_locked),
+          device_owner_active: asBool(r.device_owner_active),
+          customer_tv_username: (r.customer_tv_username as string | null) ?? null,
           locked_at: r.locked_at ? toIsoStringSafe(r.locked_at) : null,
           clean_health_status: clean?.clean_health_status ?? 'UNKNOWN',
           last_clean_at: clean?.last_clean_at ?? null,
@@ -969,6 +1039,13 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       'SELECT * FROM device_capabilities WHERE device_id = ? AND tenant_id = ?',
       [id, partner.tenantId],
     );
+    const linkedCustomer =
+      typeof device.customer_id === 'string' && device.customer_id
+        ? await app.db.queryOne<{ name: string; tv_username: string | null }>(
+            'SELECT name, tv_username FROM customers WHERE id = ? AND tenant_id = ?',
+            [device.customer_id, partner.tenantId],
+          )
+        : null;
     const license = await app.db.queryOne<Record<string, unknown>>(
       'SELECT * FROM licenses WHERE device_id = ? AND tenant_id = ? ORDER BY created_at DESC LIMIT 1',
       [id, partner.tenantId],
@@ -988,6 +1065,9 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       ...device,
       direct_ok: asBool(device.direct_ok),
       launcher_locked: asBool(device.launcher_locked),
+      device_owner_active: asBool(capabilities?.is_device_owner),
+      customer_name: linkedCustomer?.name ?? null,
+      customer_tv_username: linkedCustomer?.tv_username ?? null,
       locked_at: device.locked_at ? toIsoStringSafe(device.locked_at) : null,
       clean_health_status: clean?.clean_health_status ?? 'UNKNOWN',
       last_clean_at: clean?.last_clean_at ?? null,
@@ -1030,8 +1110,16 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
   router.patch('/api/v1/partner/devices/:id', async (ctx) => {
     const partner = await requirePartner(app, ctx);
     const id = ctx.params.id!;
-    await findTenantResourceOr404(app.db, 'devices', id, partner, ctx.ip, 'Dispositivo não encontrado.');
+    const existing = await findTenantResourceOr404<Record<string, unknown>>(
+      app.db,
+      'devices',
+      id,
+      partner,
+      ctx.ip,
+      'Dispositivo não encontrado.',
+    );
 
+    const hasCustomerIdField = Object.prototype.hasOwnProperty.call(ctx.body, 'customer_id');
     const customerId = optionalString(ctx.body, 'customer_id');
     if (customerId) {
       await findTenantResourceOr404(app.db, 'customers', customerId, partner, ctx.ip, 'Cliente não encontrado.');
@@ -1042,21 +1130,431 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       throw new BadRequestError('online_status inválido. Use ONLINE, PLAYING, OFFLINE, PENDING ou BLOCKED.');
     }
 
+    const nextAlias = optionalString(ctx.body, 'alias');
+    const nextCustomerId = hasCustomerIdField
+      ? customerId
+      : ((existing.customer_id as string | null) ?? null);
+    const now = nowIso();
+
     await app.db.execute(
       `UPDATE devices
        SET alias = COALESCE(?, alias),
-           customer_id = COALESCE(?, customer_id),
+           customer_id = ?,
            online_status = COALESCE(?, online_status),
            updated_at = ?
        WHERE id = ? AND tenant_id = ?`,
-      [optionalString(ctx.body, 'alias'), customerId, onlineStatus, nowIso(), id, partner.tenantId],
+      [nextAlias, nextCustomerId, onlineStatus, now, id, partner.tenantId],
     );
+
+    await recordAuditLog(app.db, {
+      actorUserId: partner.id,
+      actorRole: partner.role,
+      targetTenantId: partner.tenantId,
+      action: 'PARTNER_UPDATE_DEVICE',
+      entityType: 'device',
+      entityId: id,
+      justification: 'Atualização cadastral / vínculo da TV Box pelo painel do revendedor',
+      ipAddress: ctx.ip,
+      before: {
+        alias: existing.alias,
+        customer_id: existing.customer_id ?? null,
+        online_status: existing.online_status,
+      },
+      after: {
+        alias: nextAlias ?? existing.alias,
+        customer_id: nextCustomerId,
+        online_status: onlineStatus ?? existing.online_status,
+      },
+    });
 
     const updated = await app.db.queryOne('SELECT * FROM devices WHERE id = ? AND tenant_id = ?', [
       id,
       partner.tenantId,
     ]);
     sendJson(ctx.res, 200, updated);
+  });
+
+  // ===========================================================================
+  // CONTROLE REMOTO AVANÇADO DA TV BOX (Purge Apps, Install APK, Credenciais)
+  // ===========================================================================
+
+  // POST /api/v1/partner/devices/:id/purge-apps
+  router.post('/api/v1/partner/devices/:id/purge-apps', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const deviceId = ctx.params.id!;
+    await findTenantResourceOr404(
+      app.db,
+      'devices',
+      deviceId,
+      partner,
+      ctx.ip,
+      'Dispositivo não encontrado.',
+    );
+
+    const keepYoutube = optionalBoolean(ctx.body, 'keep_youtube') ?? true;
+    const keepPackages = sanitizePackageList(ctx.body.keep_packages, 'keep_packages');
+    const reason =
+      optionalString(ctx.body, 'reason') ??
+      'Remoção remota de aplicativos de terceiros solicitada pelo revendedor';
+
+    const payload = {
+      keep_youtube: keepYoutube,
+      keep_packages: keepPackages,
+      reason,
+    };
+
+    const command = await issueSignedRemoteCommand(app, {
+      tenantId: partner.tenantId,
+      deviceId,
+      actorUserId: partner.id,
+      ipAddress: ctx.ip,
+      body: {
+        command_type: 'UNINSTALL_ALL_THIRD_PARTY_APPS',
+        payload,
+        ttl_seconds: optionalNumber(ctx.body, 'ttl_seconds') ?? 900,
+      },
+    });
+
+    await recordAuditLog(app.db, {
+      actorUserId: partner.id,
+      actorRole: partner.role,
+      targetTenantId: partner.tenantId,
+      action: 'PARTNER_PURGE_DEVICE_APPS',
+      entityType: 'device',
+      entityId: deviceId,
+      justification: reason,
+      ipAddress: ctx.ip,
+      after: {
+        command_id: command.id,
+        command_type: 'UNINSTALL_ALL_THIRD_PARTY_APPS',
+        keep_youtube: keepYoutube,
+        keep_packages: keepPackages,
+        reason,
+      },
+    });
+
+    sendJson(ctx.res, 201, {
+      id: command.id,
+      command_id: command.id,
+      command_type: command.command_type,
+      status: command.status,
+      nonce: command.nonce,
+      expires_at: command.expires_at,
+      device_id: deviceId,
+      keep_youtube: keepYoutube,
+      keep_packages: keepPackages,
+      reason,
+      command,
+    });
+  });
+
+  // POST /api/v1/partner/devices/:id/install-apk
+  router.post('/api/v1/partner/devices/:id/install-apk', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const deviceId = ctx.params.id!;
+    await findTenantResourceOr404(
+      app.db,
+      'devices',
+      deviceId,
+      partner,
+      ctx.ip,
+      'Dispositivo não encontrado.',
+    );
+
+    const updateLauncherSelf = optionalBoolean(ctx.body, 'update_launcher_self') === true;
+    const applicationId = optionalString(ctx.body, 'application_id');
+    const versionId =
+      optionalString(ctx.body, 'version_id') ?? optionalString(ctx.body, 'application_version_id');
+    const directApkUrl = optionalString(ctx.body, 'apk_url');
+
+    let apkUrl: string;
+    let packageName: string | null = optionalString(ctx.body, 'package_name');
+    let appName: string | null = optionalString(ctx.body, 'app_name');
+    let versionCode: number | null = optionalNumber(ctx.body, 'version_code');
+    let sha256: string | null =
+      optionalString(ctx.body, 'sha256') ?? optionalString(ctx.body, 'file_sha256');
+    let certSha256: string | null = optionalString(ctx.body, 'cert_sha256');
+    let setAsPrimary = optionalBoolean(ctx.body, 'set_as_primary') ?? false;
+    let autoOpen = optionalBoolean(ctx.body, 'auto_open') ?? false;
+    let resolvedVersionId: string | null = null;
+
+    if (updateLauncherSelf) {
+      const linkOpts = resolvePartnerQuickLinkOptions(app);
+      apkUrl = app.config.launcherApkDownloadUrl ?? `${linkOpts.publicBaseUrl}/tv`;
+      packageName = 'com.newlauncher.tv';
+      appName = 'NewLauncher TV';
+      setAsPrimary = false;
+      autoOpen = false;
+      sha256 = null;
+      certSha256 = null;
+    } else if (applicationId) {
+      const appRow = await app.db.queryOne<{
+        id: string;
+        tenant_id: string | null;
+        name: string;
+        package_name: string;
+        status: string;
+      }>(
+        `SELECT id, tenant_id, name, package_name, status
+         FROM applications
+         WHERE id = ? AND (tenant_id = ? OR tenant_id IS NULL) AND status != 'ARCHIVED'`,
+        [applicationId, partner.tenantId],
+      );
+      if (!appRow) {
+        throw new NotFoundError('Aplicativo não encontrado para instalação remota.');
+      }
+
+      const verRow = versionId
+        ? await app.db.queryOne<{
+            id: string;
+            version_code: number;
+            version_name: string;
+            file_sha256: string;
+            cert_sha256: string;
+            storage_path: string;
+            status: string;
+          }>(
+            `SELECT id, version_code, version_name, file_sha256, cert_sha256, storage_path, status
+             FROM application_versions
+             WHERE id = ? AND application_id = ? AND status != 'BLOCKED'`,
+            [versionId, appRow.id],
+          )
+        : await app.db.queryOne<{
+            id: string;
+            version_code: number;
+            version_name: string;
+            file_sha256: string;
+            cert_sha256: string;
+            storage_path: string;
+            status: string;
+          }>(
+            `SELECT id, version_code, version_name, file_sha256, cert_sha256, storage_path, status
+             FROM application_versions
+             WHERE application_id = ? AND status = 'ACTIVE'
+             ORDER BY version_code DESC, created_at DESC
+             LIMIT 1`,
+            [appRow.id],
+          );
+
+      if (!verRow) {
+        throw new NotFoundError(
+          'Nenhuma versão APK ativa encontrada para este aplicativo. Publique um APK antes de instalar.',
+        );
+      }
+
+      const signed = app.storage.createSignedToken(
+        verRow.storage_path,
+        `${appRow.package_name}-${verRow.version_name}.apk`,
+        'application/vnd.android.package-archive',
+        Math.max(3600, app.config.fileTokenTtlSeconds),
+      );
+
+      resolvedVersionId = verRow.id;
+      apkUrl = signed.url;
+      packageName = appRow.package_name;
+      appName = appName ?? appRow.name;
+      versionCode = asNumber(verRow.version_code, 0) || null;
+      sha256 = verRow.file_sha256 || null;
+      certSha256 = verRow.cert_sha256 || null;
+    } else if (directApkUrl) {
+      apkUrl = validateRemoteApkUrl(directApkUrl);
+    } else {
+      throw new BadRequestError(
+        'Informe application_id, apk_url ou update_launcher_self=true para instalar um APK à distância.',
+        'VALIDATION_ERROR',
+      );
+    }
+
+    const canSetAsPrimary =
+      setAsPrimary &&
+      Boolean(packageName) &&
+      ANDROID_PACKAGE_NAME_REGEX.test(packageName!) &&
+      packageName!.toLowerCase() !== 'com.newlauncher.tv';
+
+    if (canSetAsPrimary) {
+      await app.db.execute(
+        'UPDATE devices SET tv_app_package = ?, updated_at = ? WHERE id = ? AND tenant_id = ?',
+        [packageName, nowIso(), deviceId, partner.tenantId],
+      );
+    }
+
+    const commandPayload = {
+      apk_url: apkUrl,
+      package_name: packageName,
+      app_name: appName,
+      version_code: versionCode,
+      sha256,
+      cert_sha256: certSha256,
+      set_as_primary: canSetAsPrimary,
+      auto_open: autoOpen,
+    };
+
+    const command = await issueSignedRemoteCommand(app, {
+      tenantId: partner.tenantId,
+      deviceId,
+      actorUserId: partner.id,
+      ipAddress: ctx.ip,
+      body: {
+        command_type: 'INSTALL_APK_REMOTE',
+        payload: commandPayload,
+        ttl_seconds: optionalNumber(ctx.body, 'ttl_seconds') ?? 1800,
+      },
+    });
+
+    await recordAuditLog(app.db, {
+      actorUserId: partner.id,
+      actorRole: partner.role,
+      targetTenantId: partner.tenantId,
+      action: 'PARTNER_REMOTE_INSTALL_APK',
+      entityType: 'device',
+      entityId: deviceId,
+      justification: updateLauncherSelf
+        ? 'Atualização remota do próprio NewLauncher TV solicitada pelo revendedor'
+        : `Instalação remota de APK (${packageName ?? appName ?? 'URL externa'}) solicitada pelo revendedor`,
+      ipAddress: ctx.ip,
+      after: {
+        command_id: command.id,
+        command_type: 'INSTALL_APK_REMOTE',
+        update_launcher_self: updateLauncherSelf,
+        application_id: applicationId,
+        version_id: resolvedVersionId,
+        package_name: packageName,
+        app_name: appName,
+        version_code: versionCode,
+        set_as_primary: canSetAsPrimary,
+        auto_open: autoOpen,
+      },
+    });
+
+    sendJson(ctx.res, 201, {
+      id: command.id,
+      command_id: command.id,
+      command_type: command.command_type,
+      status: command.status,
+      nonce: command.nonce,
+      expires_at: command.expires_at,
+      device_id: deviceId,
+      update_launcher_self: updateLauncherSelf,
+      ...commandPayload,
+      command,
+    });
+  });
+
+  // POST /api/v1/partner/devices/:id/send-credentials
+  router.post('/api/v1/partner/devices/:id/send-credentials', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const deviceId = ctx.params.id!;
+    const device = await findTenantResourceOr404<Record<string, unknown>>(
+      app.db,
+      'devices',
+      deviceId,
+      partner,
+      ctx.ip,
+      'Dispositivo não encontrado.',
+    );
+
+    const username = requireString(ctx.body, 'username', 'usuário (username)');
+    const password = requireString(ctx.body, 'password', 'senha (password)');
+    const requestedCustomerId = optionalString(ctx.body, 'customer_id');
+    const packageName =
+      optionalString(ctx.body, 'package_name') ??
+      (typeof device.tv_app_package === 'string' && device.tv_app_package.trim()
+        ? device.tv_app_package.trim()
+        : null);
+    const appName = optionalString(ctx.body, 'app_name');
+    const notes = optionalString(ctx.body, 'notes');
+    const autoOpenApp = optionalBoolean(ctx.body, 'auto_open_app') ?? true;
+    const now = nowIso();
+
+    let effectiveCustomerId = (device.customer_id as string | null) ?? null;
+    if (requestedCustomerId) {
+      await findTenantResourceOr404(
+        app.db,
+        'customers',
+        requestedCustomerId,
+        partner,
+        ctx.ip,
+        'Cliente não encontrado.',
+      );
+      await app.db.execute(
+        'UPDATE devices SET customer_id = ?, updated_at = ? WHERE id = ? AND tenant_id = ?',
+        [requestedCustomerId, now, deviceId, partner.tenantId],
+      );
+      effectiveCustomerId = requestedCustomerId;
+    }
+
+    if (effectiveCustomerId) {
+      const tvPasswordEnc = encryptSensitive(password, app.config.passwordPepper);
+      await app.db.execute(
+        `UPDATE customers
+         SET tv_username = ?, tv_password_enc = ?, updated_at = ?
+         WHERE id = ? AND tenant_id = ?`,
+        [username, tvPasswordEnc, now, effectiveCustomerId, partner.tenantId],
+      );
+    }
+
+    const command = await issueSignedRemoteCommand(app, {
+      tenantId: partner.tenantId,
+      deviceId,
+      actorUserId: partner.id,
+      ipAddress: ctx.ip,
+      body: {
+        command_type: 'DELIVER_APP_CREDENTIALS',
+        payload: {
+          username,
+          password,
+          package_name: packageName,
+          app_name: appName,
+          notes,
+          auto_open_app: autoOpenApp,
+          show_overlay: true,
+        },
+        ttl_seconds: optionalNumber(ctx.body, 'ttl_seconds') ?? 900,
+      },
+    });
+
+    // NUNCA gravar senha em texto puro no audit_logs (sempre mascarada como '***')
+    await recordAuditLog(app.db, {
+      actorUserId: partner.id,
+      actorRole: partner.role,
+      targetTenantId: partner.tenantId,
+      action: 'PARTNER_DELIVER_APP_CREDENTIALS',
+      entityType: 'device',
+      entityId: deviceId,
+      justification: 'Envio remoto de usuário e senha do app de TV diretamente para a TV Box',
+      ipAddress: ctx.ip,
+      after: {
+        command_id: command.id,
+        command_type: 'DELIVER_APP_CREDENTIALS',
+        customer_id: effectiveCustomerId,
+        customer_credentials_saved: Boolean(effectiveCustomerId),
+        username,
+        password: '***',
+        package_name: packageName,
+        app_name: appName,
+        auto_open_app: autoOpenApp,
+        show_overlay: true,
+      },
+    });
+
+    sendJson(ctx.res, 201, {
+      id: command.id,
+      command_id: command.id,
+      command_type: command.command_type,
+      status: command.status,
+      nonce: command.nonce,
+      expires_at: command.expires_at,
+      device_id: deviceId,
+      customer_id: effectiveCustomerId,
+      customer_saved: Boolean(effectiveCustomerId),
+      customer_credentials_saved: Boolean(effectiveCustomerId),
+      username,
+      package_name: packageName,
+      app_name: appName,
+      auto_open_app: autoOpenApp,
+      show_overlay: true,
+      command,
+    });
   });
 
   // ===========================================================================

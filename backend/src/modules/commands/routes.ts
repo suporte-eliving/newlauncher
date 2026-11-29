@@ -140,7 +140,7 @@ export async function issueSignedRemoteCommand(
 }
 
 export function registerCommandRoutes(router: MiniRouter, app: AppContext): void {
-  // GET /api/v1/partner/commands/catalog (lista os 16 comandos predefinidos permitidos)
+  // GET /api/v1/partner/commands/catalog (lista os 19 comandos predefinidos permitidos)
   router.get('/api/v1/partner/commands/catalog', async (ctx) => {
     await requirePartner(app, ctx);
     sendJson(ctx.res, 200, PREDEFINED_REMOTE_COMMANDS, {

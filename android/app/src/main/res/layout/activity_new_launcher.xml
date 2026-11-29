@@ -579,7 +579,7 @@
                 android:gravity="center_vertical"
                 android:nextFocusDown="@id/btnDockUpdate"
                 android:nextFocusLeft="@id/btnDockUpdate"
-                android:nextFocusRight="@id/btnDockSupport"
+                android:nextFocusRight="@id/btnDockVpnTurbo"
                 android:orientation="horizontal"
                 android:paddingStart="@dimen/dock_padding_h"
                 android:paddingEnd="@dimen/dock_padding_h"
@@ -614,7 +614,7 @@
                 android:focusable="true"
                 android:gravity="center_vertical"
                 android:nextFocusDown="@id/btnDockActivate"
-                android:nextFocusRight="@id/btnDockSupport"
+                android:nextFocusRight="@id/btnDockVpnTurbo"
                 android:orientation="horizontal"
                 android:paddingStart="@dimen/dock_padding_h"
                 android:paddingEnd="@dimen/dock_padding_h"
@@ -649,7 +649,7 @@
                 android:focusable="true"
                 android:gravity="center_vertical"
                 android:nextFocusDown="@id/btnSetDefaultHome"
-                android:nextFocusRight="@id/btnDockSupport"
+                android:nextFocusRight="@id/btnDockVpnTurbo"
                 android:orientation="horizontal"
                 android:paddingStart="@dimen/dock_padding_h"
                 android:paddingEnd="@dimen/dock_padding_h"
@@ -673,6 +673,43 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
+            <!-- Botão Modo Turbo (VPN Seletiva 1 Clique — Somente App de TV) -->
+            <LinearLayout
+                android:id="@+id/btnDockVpnTurbo"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="@dimen/dock_gap"
+                android:background="@drawable/bg_dock_pill_selector"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:nextFocusDown="@id/btnDockVpnTurbo"
+                android:nextFocusLeft="@id/btnDockVpnTurbo"
+                android:nextFocusRight="@id/btnDockSupport"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/dock_padding_h"
+                android:paddingEnd="@dimen/dock_padding_h">
+
+                <ImageView
+                    android:id="@+id/ivDockVpnIcon"
+                    android:layout_width="@dimen/dock_icon_size"
+                    android:layout_height="@dimen/dock_icon_size"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_vpn_turbo" />
+
+                <TextView
+                    android:id="@+id/tvDockVpnLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:text="@string/dock_vpn_turbo"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/dock_text_size"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
             <LinearLayout
                 android:id="@+id/btnDockSupport"
                 android:layout_width="wrap_content"
@@ -683,6 +720,7 @@
                 android:focusable="true"
                 android:gravity="center_vertical"
                 android:nextFocusDown="@id/btnDockSupport"
+                android:nextFocusLeft="@id/btnDockVpnTurbo"
                 android:nextFocusRight="@id/btnDockWifi"
                 android:orientation="horizontal"
                 android:paddingStart="@dimen/dock_padding_h"

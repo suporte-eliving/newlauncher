@@ -20,6 +20,7 @@ import com.newlauncher.smartvpn.model.DeviceCapabilities
 import com.newlauncher.smartvpn.model.LicenseSnapshot
 import com.newlauncher.smartvpn.model.SecurityAuditEvent
 import com.newlauncher.smartvpn.model.SmartConnectionState
+import com.newlauncher.smartvpn.model.VpnEndReason
 import com.newlauncher.smartvpn.model.VpnPeerConfig
 import com.newlauncher.smartvpn.model.VpnServerProfile
 import com.newlauncher.smartvpn.model.VpnSessionTelemetry
@@ -59,7 +60,7 @@ import java.util.concurrent.TimeUnit
  * - `:smart-vpn-core` (`SmartVpnCore.createAndroidEngine`) com VPN DESLIGADA por padrão
  * - Cache offline-first do perfil White Label
  * - Sincronização direta com `/api/v1/device/config` e `/api/v1/device/heartbeat`
- * - Executor seguro dos 19 comandos remotos predefinidos com anti-replay e ACK
+ * - Executor seguro dos 20 comandos remotos predefinidos com anti-replay e ACK
  * - Controle remoto silencioso de pacotes em Device Owner (`SilentPackageController`)
  * - Motor seguro de limpeza local (`DeviceCleanerEngine`) sem nunca ativar VPN.
  */
@@ -140,6 +141,9 @@ class NewLauncherAppRuntime private constructor(context: Context) {
 
     @Volatile
     var uiCommandCallbacks: UiCommandCallbacks? = null
+
+    @Volatile
+    var onVpnConsentRequiredForBoost: ((packageName: String) -> Unit)? = null
 
     interface UiCommandCallbacks {
         fun onOpenTvRequested(packageName: String)
@@ -574,6 +578,119 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         _availableUpdateFlow.value = eligibleUpdate
     }
 
+    /**
+     * Modo Turbo (v4.3.1): ativa VPN seletiva sob demanda somente para o aplicativo de TV autorizado.
+     * Sincroniza `/api/v1/device/config` antes se a política assinada ou servidores VPN ainda não
+     * estiverem carregados para o pacote alvo, e envia heartbeat imediato ao painel web.
+     */
+    fun activateManualTvVpn(
+        packageName: String = profileFlow.value.tvAppPackage,
+        triggerHint: String = "MANUAL_USER_BOOST",
+        onResult: ((SmartConnectionState, String) -> Unit)? = null
+    ) {
+        val targetPkg = resolveManualVpnTargetPackage(packageName)
+        ioExecutor.execute {
+            if (targetPkg.isBlank()) {
+                onResult?.invoke(
+                    SmartConnectionState.POLICY_RESTRICTED,
+                    "Aplicativo de TV ainda não configurado neste aparelho."
+                )
+                return@execute
+            }
+            if (ProtectedAppsPolicy.isProtected(targetPkg)) {
+                val state = engine.activateSelectiveVpnManually(targetPkg, triggerHint)
+                val reason = engine.snapshotFlow.value.lastReasonCode
+                onResult?.invoke(state, formatManualVpnMessage(state, reason))
+                return@execute
+            }
+            ensurePolicySyncedForManualVpn(targetPkg)
+            val state = engine.activateSelectiveVpnManually(targetPkg, triggerHint)
+            val reason = engine.snapshotFlow.value.lastReasonCode
+            if (state == SmartConnectionState.VPN_PERMISSION_REQUIRED) {
+                onVpnConsentRequiredForBoost?.invoke(targetPkg)
+            }
+            sendHeartbeatAndProcessCommandsAsync()
+            onResult?.invoke(state, formatManualVpnMessage(state, reason))
+        }
+    }
+
+    /**
+     * Desliga imediatamente a VPN seletiva (Modo Turbo) e atualiza o painel web via heartbeat.
+     */
+    fun disableTvVpn(
+        reason: VpnEndReason = VpnEndReason.MANUAL_STOP,
+        onResult: (() -> Unit)? = null
+    ) {
+        ioExecutor.execute {
+            engine.disconnectVpn(reason)
+            sendHeartbeatAndProcessCommandsAsync()
+            onResult?.invoke()
+        }
+    }
+
+    private fun resolveManualVpnTargetPackage(requestedPackage: String?): String {
+        val explicit = requestedPackage?.trim().orEmpty()
+        if (explicit.isNotEmpty()) return explicit
+        val profilePkg = _profileFlow.value.tvAppPackage.trim()
+        if (profilePkg.isNotEmpty()) return profilePkg
+        return _commercialV3Flow.value.primaryTvAppDownload?.packageName?.trim().orEmpty()
+    }
+
+    private fun ensurePolicySyncedForManualVpn(targetPkg: String) {
+        if (!store.isEnrolled()) return
+        if (!engine.hasSignedPolicyForPackage(targetPkg) || !engine.hasAvailableVpnServers()) {
+            apiClient.fetchDeviceConfig().onSuccess { bundle ->
+                engine.setControlPlaneOffline(false)
+                applyBundle(bundle)
+            }
+        }
+    }
+
+    private fun formatManualVpnMessage(state: SmartConnectionState, reasonCode: String): String {
+        return when (state) {
+            SmartConnectionState.VPN_ACTIVE ->
+                "Modo Turbo ativado só para sua TV!"
+            SmartConnectionState.VPN_PERMISSION_REQUIRED ->
+                "Confirme a permissão na tela da TV para ativar o Modo Turbo."
+            SmartConnectionState.NETWORK_OFFLINE ->
+                "Sem internet na TV Box. Verifique o Wi-Fi ou cabo de rede."
+            SmartConnectionState.UNSUPPORTED_DEVICE ->
+                "Esta TV Box não suporta VPN seletiva segura por aplicativo."
+            SmartConnectionState.SERVICE_UNAVAILABLE ->
+                "O servidor da sua TV parece indisponível no momento."
+            SmartConnectionState.AUTHENTICATION_FAILURE ->
+                "Falha de acesso/assinatura no aplicativo de TV."
+            SmartConnectionState.POLICY_RESTRICTED -> when (reasonCode) {
+                "POLICY_OR_LICENSE_MISSING" ->
+                    "TV ainda não vinculada ou sem política sincronizada. Aguarde e tente novamente."
+                "AUTHORIZED_TV_APP_NOT_INSTALLED" ->
+                    "Instale o aplicativo de TV antes de ativar o Modo Turbo."
+                "AUTHORIZED_TV_APP_ABSENT" ->
+                    "Aplicativo de TV ainda não liberado para VPN pelo revendedor."
+                "SIGNING_CERTIFICATE_MISMATCH" ->
+                    "Aplicativo de TV instalado diverge da versão autorizada."
+                "DEVICE_LICENSE_INVALID" ->
+                    "Licença expirada ou suspensa. Fale com seu revendedor."
+                "THIRD_PARTY_VPN_ACTIVE" ->
+                    "Outra VPN já está ativa na TV Box. Desligue-a primeiro."
+                "PROTECTED_APP_REJECTED" ->
+                    "Modo Turbo só funciona para o aplicativo de TV autorizado."
+                else ->
+                    "Modo Turbo indisponível pela política atual ($reasonCode)."
+            }
+            SmartConnectionState.VPN_FAILED -> when (reasonCode) {
+                "NO_HEALTHY_VPN_SERVER" ->
+                    "Nenhum servidor Turbo disponível no momento. Tente novamente em instantes."
+                "VPN_PEER_ALLOCATION_FAILED" ->
+                    "Não foi possível conectar ao servidor Turbo agora. Tente novamente."
+                else ->
+                    "Não foi possível ativar o Modo Turbo agora ($reasonCode)."
+            }
+            else ->
+                "Não foi possível ativar o Modo Turbo ($reasonCode)."
+        }
+    }
+
     private fun handlePredefinedCommand(command: PredefinedRemoteCommand, payload: JSONObject): Pair<Boolean, String> {
         return when (command) {
             PredefinedRemoteCommand.SYNC_CONFIG,
@@ -620,8 +737,36 @@ class NewLauncherAppRuntime private constructor(context: Context) {
                 }
             }
             PredefinedRemoteCommand.DISCONNECT_VPN -> {
-                engine.onTvAppClosed(null)
+                engine.disconnectVpn(VpnEndReason.MANUAL_STOP)
+                sendHeartbeatAndProcessCommandsAsync()
                 true to "Conexão alternativa encerrada com segurança."
+            }
+            PredefinedRemoteCommand.ENABLE_TV_VPN -> {
+                val requestedPkg = payload.optString("package_name", "").trim()
+                val targetPkg = resolveManualVpnTargetPackage(requestedPkg)
+                if (targetPkg.isBlank()) {
+                    false to "Aplicativo de TV não configurado neste dispositivo."
+                } else if (ProtectedAppsPolicy.isProtected(targetPkg)) {
+                    engine.activateSelectiveVpnManually(targetPkg, "REMOTE_COMMAND_ENABLE_TV_VPN")
+                    false to "Pacote protegido '$targetPkg' nunca pode entrar na VPN seletiva."
+                } else {
+                    ensurePolicySyncedForManualVpn(targetPkg)
+                    val state = engine.activateSelectiveVpnManually(targetPkg, "REMOTE_COMMAND_ENABLE_TV_VPN")
+                    val reasonCode = engine.snapshotFlow.value.lastReasonCode
+                    when (state) {
+                        SmartConnectionState.VPN_PERMISSION_REQUIRED -> {
+                            onVpnConsentRequiredForBoost?.invoke(targetPkg)
+                            true to "Permissão VPN solicitada na TV Box para ativar o Modo Turbo."
+                        }
+                        SmartConnectionState.VPN_ACTIVE -> {
+                            sendHeartbeatAndProcessCommandsAsync()
+                            true to "Modo Turbo VPN ativado somente para $targetPkg."
+                        }
+                        else -> {
+                            false to "Não foi possível ativar VPN ($reasonCode)."
+                        }
+                    }
+                }
             }
             PredefinedRemoteCommand.RUN_NETWORK_DIAGNOSTIC,
             PredefinedRemoteCommand.CHECK_DIRECT_ROUTE -> {

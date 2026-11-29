@@ -9,9 +9,12 @@ import {
   Link2,
   RefreshCw,
   ShieldCheck,
+  ShieldOff,
   Trash2,
   UserCheck,
+  Wifi,
   X,
+  Zap,
 } from 'lucide-react';
 import { apiClient, ApiClientError } from '../api/client';
 import type {
@@ -76,6 +79,9 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
   // Feedback local do bloco
   const [panelSuccess, setPanelSuccess] = useState<string | null>(null);
   const [panelError, setPanelError] = useState<string | null>(null);
+
+  // Modo Turbo VPN (Somente App de TV — 1 clique)
+  const [vpnBusy, setVpnBusy] = useState<'enable' | 'disable' | null>(null);
 
   // 1. Excluir Todos os Apps
   const [keepYoutube, setKeepYoutube] = useState(true);
@@ -206,6 +212,69 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
     }
   };
 
+  const handleEnableTvVpn = async () => {
+    setVpnBusy('enable');
+    setPanelError(null);
+    setPanelSuccess(null);
+    try {
+      const res = await apiClient.sendPartnerDeviceCommand(device.id, 'ENABLE_TV_VPN', {
+        package_name: device.tv_app_package || undefined,
+        trigger_source: 'PARTNER_PANEL_1CLICK',
+      });
+      const refCode = res.nonce || res.command_id || res.id;
+      const feedback =
+        res.message ||
+        `Modo Turbo (VPN Seletiva) enviado para a TV Box! Apenas o App de TV será roteado — YouTube e Netflix continuam 100% diretos.${
+          refCode ? ` Protocolo: ${refCode}.` : ''
+        }`;
+      setPanelSuccess(feedback);
+      await onCommandSent?.({
+        commandType: 'ENABLE_TV_VPN',
+        feedback,
+        response: res,
+      });
+      await onDeviceUpdated?.();
+    } catch (err) {
+      setPanelError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Erro ao enviar o comando para ativar a VPN na TV Box.',
+      );
+    } finally {
+      setVpnBusy(null);
+    }
+  };
+
+  const handleDisableTvVpn = async () => {
+    setVpnBusy('disable');
+    setPanelError(null);
+    setPanelSuccess(null);
+    try {
+      const res = await apiClient.sendPartnerDeviceCommand(device.id, 'DISCONNECT_VPN', {});
+      const refCode = res.nonce || res.command_id || res.id;
+      const feedback =
+        res.message ||
+        `Comando para desligar a VPN enviado para a TV Box! O aparelho voltará para a Conexão Direta.${
+          refCode ? ` Protocolo: ${refCode}.` : ''
+        }`;
+      setPanelSuccess(feedback);
+      await onCommandSent?.({
+        commandType: 'DISCONNECT_VPN',
+        feedback,
+        response: res,
+      });
+      await onDeviceUpdated?.();
+    } catch (err) {
+      setPanelError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Erro ao enviar o comando para desligar a VPN na TV Box.',
+      );
+    } finally {
+      setVpnBusy(null);
+    }
+  };
+
   const handleUpdateLauncherSelf = async () => {
     setUpdatingSelf(true);
     setPanelError(null);
@@ -218,7 +287,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       const refCode = res.nonce || res.command_id || res.id;
       const feedback =
         res.message ||
-        `Atualização do NewLauncher TV (v4.2+) enviada para a TV Box com sucesso!${
+        `Atualização do NewLauncher TV (v4.3.1) enviada para a TV Box com sucesso!${
           refCode ? ` Protocolo: ${refCode}.` : ''
         }`;
       setPanelSuccess(feedback);
@@ -447,6 +516,55 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
         </div>
       ) : null}
 
+      {/* Bloco Dedicado v4.3.1: Modo Turbo VPN (Somente App de TV — 1 Clique) */}
+      <div className="nl-remote-vpn-box" data-testid="remote-smart-vpn-box">
+        <div className="nl-between" style={{ gap: 8 }}>
+          <div className="nl-row" style={{ gap: 8 }}>
+            <Zap size={16} aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
+            <strong style={{ fontSize: 14, color: '#ecfdf5' }}>
+              Modo Turbo VPN (Somente App de TV)
+            </strong>
+          </div>
+          {device.vpn_status === 'ACTIVE' ? (
+            <StatusBadge tone="success">
+              <ShieldCheck size={12} aria-hidden="true" /> VPN Ativa (Modo Turbo)
+            </StatusBadge>
+          ) : (
+            <StatusBadge tone="neutral">
+              <Wifi size={12} aria-hidden="true" /> Conexão Direta (VPN Desligada)
+            </StatusBadge>
+          )}
+        </div>
+
+        <p className="nl-helper" style={{ margin: 0, color: '#d1fae5' }}>
+          Roteia apenas o App de TV para destravar bloqueios da Claro, Vivo ou Oi. YouTube e
+          Netflix continuam 100% diretos.
+        </p>
+
+        <div className="nl-remote-vpn-actions">
+          <button
+            type="button"
+            className="nl-btn nl-btn-vpn"
+            disabled={vpnBusy !== null}
+            data-testid="remote-enable-vpn-btn"
+            onClick={() => void handleEnableTvVpn()}
+          >
+            <Zap size={16} aria-hidden="true" />
+            {vpnBusy === 'enable' ? 'Ativando VPN...' : 'Ativar VPN na TV (App de TV)'}
+          </button>
+          <button
+            type="button"
+            className="nl-btn nl-btn-secondary"
+            disabled={vpnBusy !== null}
+            data-testid="remote-disable-vpn-btn"
+            onClick={() => void handleDisableTvVpn()}
+          >
+            <ShieldOff size={16} aria-hidden="true" />
+            {vpnBusy === 'disable' ? 'Desligando VPN...' : 'Desligar VPN'}
+          </button>
+        </div>
+      </div>
+
       {/* 3 Botões Grandes, Claros e Responsivos */}
       <div className="nl-remote-actions-grid">
         <button
@@ -614,7 +732,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
               onClick={() => void handleUpdateLauncherSelf()}
             >
               <RefreshCw size={15} aria-hidden="true" />
-              {updatingSelf ? 'Enviando atualização...' : 'Atualizar NewLauncher TV (v4.2+)'}
+              {updatingSelf ? 'Enviando atualização...' : 'Atualizar NewLauncher TV (v4.3.1)'}
             </button>
           </div>
 

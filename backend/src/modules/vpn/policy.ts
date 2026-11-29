@@ -14,6 +14,7 @@ import {
   type CanonicalVpnPolicyInput,
 } from '../../shared/crypto.js';
 import { UnprocessableError } from '../../shared/errors.js';
+import { extractDiagnosticEndpointsFromTechnicalProfile } from './isp-intelligence.js';
 
 export interface VpnServerRow {
   id: string;
@@ -314,8 +315,77 @@ export async function upsertSignedVpnPolicy(
 }
 
 /**
+ * Garante que o entitlement da licença para o aplicativo informado esteja com
+ * `vpn_authorized = true` e `status = 'ACTIVE'` (UPDATE preservando demais campos ou INSERT se ausente).
+ */
+export async function ensureLicenseEntitlementVpnAuthorized(
+  db: DbExecutor,
+  params: {
+    licenseId: string;
+    tenantId: string;
+    applicationId: string;
+    isPrimaryTv?: boolean;
+  },
+): Promise<void> {
+  const existing = await db.queryOne<{ id: string; vpn_authorized: unknown; status: string }>(
+    `SELECT id, vpn_authorized, status
+     FROM license_entitlements
+     WHERE license_id = ? AND tenant_id = ? AND application_id = ?
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [params.licenseId, params.tenantId, params.applicationId],
+  );
+
+  if (existing) {
+    if (!asBool(existing.vpn_authorized) || existing.status !== 'ACTIVE') {
+      await db.execute(
+        `UPDATE license_entitlements
+         SET vpn_authorized = ?, status = 'ACTIVE'
+         WHERE id = ? AND tenant_id = ?`,
+        [true, existing.id, params.tenantId],
+      );
+    }
+    return;
+  }
+
+  await db.execute(
+    `INSERT INTO license_entitlements (
+      id, license_id, tenant_id, application_id, is_primary_tv, vpn_authorized, status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?)`,
+    [
+      randomId(),
+      params.licenseId,
+      params.tenantId,
+      params.applicationId,
+      params.isPrimaryTv ?? true,
+      true,
+      nowIso(),
+    ],
+  );
+}
+
+/**
+ * Verifica contra a tabela `protected_applications` + `security-policy.json` sem lançar exceção.
+ */
+export async function checkVpnPackageBlocked(
+  app: AppContext,
+  db: DbExecutor,
+  packageName: string,
+): Promise<{ blocked: boolean; reason: string }> {
+  const rows = await db.query<{ package_name: string }>(
+    'SELECT package_name FROM protected_applications',
+  );
+  const dbProtected = new Set(rows.map((r) => r.package_name.toLowerCase()));
+  return isPackageBlockedByPolicy(packageName, app.policy, dbProtected);
+}
+
+/**
  * Re-assina e atualiza todas as políticas VPN ativas (`enabled = true`) de um aplicativo
- * no tenant, propagando novos `diagnostic_endpoints` / `allowed_endpoints` com HMAC válido.
+ * no tenant, propagando novos `diagnostic_endpoints` / `allowed_endpoints` e `cert_sha256` real.
+ *
+ * Quando `defaultVpnEligible === true` e `provisionMissingDevices !== false`, também provisiona
+ * automaticamente `license_entitlements.vpn_authorized = true` e `vpn_app_policies` para todos os
+ * dispositivos ativos do tenant com `LOWER(tv_app_package) = LOWER(packageName)` e licença `ACTIVE`.
  */
 export async function syncApplicationVpnPolicies(
   app: AppContext,
@@ -327,8 +397,41 @@ export async function syncApplicationVpnPolicies(
     diagnosticEndpoints: string[];
     actorUserId: string | null;
     ipAddress?: string | null;
+    latestCertSha256?: string | null;
+    defaultVpnEligible?: boolean;
+    provisionMissingDevices?: boolean;
   },
-): Promise<{ syncedCount: number; policies: Record<string, unknown>[] }> {
+): Promise<{ syncedCount: number; provisionedCount: number; policies: Record<string, unknown>[] }> {
+  let resolvedLatestCert =
+    typeof params.latestCertSha256 === 'string' && params.latestCertSha256.trim()
+      ? params.latestCertSha256.trim()
+      : null;
+
+  if (!resolvedLatestCert) {
+    const latestVer = await db.queryOne<{ cert_sha256: string | null }>(
+      `SELECT cert_sha256
+       FROM application_versions
+       WHERE application_id = ? AND status = 'ACTIVE'
+       ORDER BY version_code DESC, created_at DESC
+       LIMIT 1`,
+      [params.applicationId],
+    );
+    if (latestVer?.cert_sha256 && latestVer.cert_sha256.trim()) {
+      resolvedLatestCert = latestVer.cert_sha256.trim();
+    }
+  }
+
+  let effectiveDefaultVpnEligible: boolean;
+  if (typeof params.defaultVpnEligible === 'boolean') {
+    effectiveDefaultVpnEligible = params.defaultVpnEligible;
+  } else {
+    const appRow = await db.queryOne<{ default_vpn_eligible: unknown }>(
+      'SELECT default_vpn_eligible FROM applications WHERE id = ?',
+      [params.applicationId],
+    );
+    effectiveDefaultVpnEligible = asBool(appRow?.default_vpn_eligible);
+  }
+
   const activeRows = await db.query<VpnPolicyDbRow>(
     `SELECT * FROM vpn_app_policies
      WHERE tenant_id = ? AND application_id = ? AND enabled = ?
@@ -338,6 +441,7 @@ export async function syncApplicationVpnPolicies(
 
   const seenDevices = new Set<string>();
   const policies: Record<string, unknown>[] = [];
+  let provisionedCount = 0;
 
   for (const row of activeRows) {
     if (seenDevices.has(row.device_id)) continue;
@@ -357,7 +461,7 @@ export async function syncApplicationVpnPolicies(
       deviceId: row.device_id,
       applicationId: params.applicationId,
       packageName: row.package_name || params.packageName,
-      certSha256: row.cert_sha256,
+      certSha256: resolvedLatestCert ?? row.cert_sha256,
       isPrimaryTv: typeof existingDiag.is_primary_tv === 'boolean' ? existingDiag.is_primary_tv : true,
       allowedEndpoints: params.diagnosticEndpoints,
       diagnosticEndpoints: params.diagnosticEndpoints,
@@ -366,9 +470,305 @@ export async function syncApplicationVpnPolicies(
       ipAddress: params.ipAddress,
     });
     policies.push(updated);
+
+    if (effectiveDefaultVpnEligible) {
+      const activeLic = await db.queryOne<{ id: string; status: string; expires_at: string | Date | null }>(
+        `SELECT id, status, expires_at
+         FROM licenses
+         WHERE tenant_id = ? AND device_id = ?
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [params.tenantId, row.device_id],
+      );
+      if (
+        activeLic &&
+        activeLic.status === 'ACTIVE' &&
+        (!activeLic.expires_at || toEpochMsSafe(activeLic.expires_at, 0) > Date.now())
+      ) {
+        await ensureLicenseEntitlementVpnAuthorized(db, {
+          licenseId: activeLic.id,
+          tenantId: params.tenantId,
+          applicationId: params.applicationId,
+          isPrimaryTv: true,
+        });
+      }
+    }
   }
 
-  return { syncedCount: policies.length, policies };
+  const shouldProvisionMissing =
+    effectiveDefaultVpnEligible && params.provisionMissingDevices !== false;
+
+  if (shouldProvisionMissing) {
+    const pkgCheck = await checkVpnPackageBlocked(app, db, params.packageName);
+    if (!pkgCheck.blocked) {
+      const candidateDevices = await db.query<{ id: string }>(
+        `SELECT id
+         FROM devices
+         WHERE tenant_id = ?
+           AND LOWER(COALESCE(tv_app_package, '')) = LOWER(?)
+           AND online_status != 'BLOCKED'`,
+        [params.tenantId, params.packageName],
+      );
+
+      for (const dev of candidateDevices) {
+        if (seenDevices.has(dev.id)) continue;
+
+        const latestLic = await db.queryOne<{
+          id: string;
+          status: string;
+          expires_at: string | Date | null;
+        }>(
+          `SELECT id, status, expires_at
+           FROM licenses
+           WHERE tenant_id = ? AND device_id = ?
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [params.tenantId, dev.id],
+        );
+
+        if (
+          !latestLic ||
+          latestLic.status !== 'ACTIVE' ||
+          (latestLic.expires_at && toEpochMsSafe(latestLic.expires_at, 0) <= Date.now())
+        ) {
+          continue;
+        }
+
+        await ensureLicenseEntitlementVpnAuthorized(db, {
+          licenseId: latestLic.id,
+          tenantId: params.tenantId,
+          applicationId: params.applicationId,
+          isPrimaryTv: true,
+        });
+
+        const created = await upsertSignedVpnPolicy(app, db, {
+          tenantId: params.tenantId,
+          deviceId: dev.id,
+          applicationId: params.applicationId,
+          packageName: params.packageName,
+          certSha256: resolvedLatestCert ?? 'PENDING_APK_CERT',
+          isPrimaryTv: true,
+          allowedEndpoints: params.diagnosticEndpoints,
+          diagnosticEndpoints: params.diagnosticEndpoints,
+          actorUserId: params.actorUserId,
+          ipAddress: params.ipAddress,
+        });
+        seenDevices.add(dev.id);
+        policies.push(created);
+        provisionedCount++;
+      }
+    }
+  }
+
+  return { syncedCount: policies.length, provisionedCount, policies };
+}
+
+/**
+ * Auto-cura segura da política VPN do aplicativo comercial principal do dispositivo.
+ * Usada em `GET /api/v1/device/config` e no comando remoto `ENABLE_TV_VPN`:
+ * - Exige licença `ACTIVE` e não expirada.
+ * - Exige app `COMMERCIAL_TV` ativo do tenant com `default_vpn_eligible = true` e NÃO protegido.
+ * - Quando `requireCertVersion = true`, exige versão publicada com `cert_sha256` não vazio.
+ * - Se a política ativa já existir, não estiver expirada e estiver com o mesmo `cert_sha256`,
+ *   preserva a assinatura existente sem incrementar `policy_version`.
+ * - Caso contrário, garante `license_entitlements.vpn_authorized = true` e emite nova `vpn_app_policies` assinada.
+ */
+export async function ensureDevicePrimaryAppVpnPolicy(
+  app: AppContext,
+  db: DbExecutor,
+  params: {
+    tenantId: string;
+    deviceId: string;
+    targetPackageName?: string | null;
+    actorUserId?: string | null;
+    ipAddress?: string | null;
+    requireCertVersion?: boolean;
+  },
+): Promise<{
+  healed: boolean;
+  policyRow: VpnPolicyDbRow | null;
+  formattedPolicy: Record<string, unknown> | null;
+}> {
+  const existingPolicy = await db.queryOne<VpnPolicyDbRow>(
+    `SELECT * FROM vpn_app_policies
+     WHERE tenant_id = ? AND device_id = ? AND enabled = ?
+     ORDER BY policy_version DESC
+     LIMIT 1`,
+    [params.tenantId, params.deviceId, true],
+  );
+
+  const license = await db.queryOne<{
+    id: string;
+    status: string;
+    expires_at: string | Date | null;
+  }>(
+    `SELECT id, status, expires_at
+     FROM licenses
+     WHERE tenant_id = ? AND device_id = ?
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [params.tenantId, params.deviceId],
+  );
+
+  if (
+    !license ||
+    license.status !== 'ACTIVE' ||
+    (license.expires_at && toEpochMsSafe(license.expires_at, 0) <= Date.now())
+  ) {
+    return {
+      healed: false,
+      policyRow: existingPolicy,
+      formattedPolicy: existingPolicy ? formatSignedVpnPolicyForApi(existingPolicy) : null,
+    };
+  }
+
+  let candidatePkg =
+    typeof params.targetPackageName === 'string' && params.targetPackageName.trim()
+      ? params.targetPackageName.trim()
+      : null;
+
+  if (!candidatePkg) {
+    const devRow = await db.queryOne<{ tv_app_package: string | null }>(
+      'SELECT tv_app_package FROM devices WHERE id = ? AND tenant_id = ?',
+      [params.deviceId, params.tenantId],
+    );
+    if (devRow?.tv_app_package && devRow.tv_app_package.trim()) {
+      candidatePkg = devRow.tv_app_package.trim();
+    }
+  }
+
+  if (!candidatePkg) {
+    return {
+      healed: false,
+      policyRow: existingPolicy,
+      formattedPolicy: existingPolicy ? formatSignedVpnPolicyForApi(existingPolicy) : null,
+    };
+  }
+
+  const appRow = await db.queryOne<{
+    id: string;
+    package_name: string;
+    category: string;
+    default_vpn_eligible: unknown;
+    technical_profile_json: string;
+  }>(
+    `SELECT id, package_name, category, default_vpn_eligible, technical_profile_json
+     FROM applications
+     WHERE tenant_id = ?
+       AND LOWER(package_name) = LOWER(?)
+       AND category = 'COMMERCIAL_TV'
+       AND status = 'ACTIVE'
+     ORDER BY updated_at DESC
+     LIMIT 1`,
+    [params.tenantId, candidatePkg],
+  );
+
+  if (!appRow || !asBool(appRow.default_vpn_eligible)) {
+    return {
+      healed: false,
+      policyRow: existingPolicy,
+      formattedPolicy: existingPolicy ? formatSignedVpnPolicyForApi(existingPolicy) : null,
+    };
+  }
+
+  // Lei inviolável Smart VPN: nunca emitir política VPN para pacote protegido
+  const pkgCheck = await checkVpnPackageBlocked(app, db, appRow.package_name);
+  if (pkgCheck.blocked) {
+    return {
+      healed: false,
+      policyRow: existingPolicy,
+      formattedPolicy: existingPolicy ? formatSignedVpnPolicyForApi(existingPolicy) : null,
+    };
+  }
+
+  const latestVer = await db.queryOne<{ cert_sha256: string | null }>(
+    `SELECT cert_sha256
+     FROM application_versions
+     WHERE application_id = ? AND status = 'ACTIVE'
+     ORDER BY version_code DESC, created_at DESC
+     LIMIT 1`,
+    [appRow.id],
+  );
+  const latestCert =
+    latestVer?.cert_sha256 && latestVer.cert_sha256.trim() ? latestVer.cert_sha256.trim() : null;
+
+  if (params.requireCertVersion && !latestCert) {
+    return {
+      healed: false,
+      policyRow: existingPolicy,
+      formattedPolicy: existingPolicy ? formatSignedVpnPolicyForApi(existingPolicy) : null,
+    };
+  }
+
+  const certToUse = latestCert ?? existingPolicy?.cert_sha256 ?? 'PENDING_APK_CERT';
+  const policyUnexpired = Boolean(
+    existingPolicy && toEpochMsSafe(existingPolicy.valid_until, 0) > Date.now(),
+  );
+  const alreadyUpToDate =
+    policyUnexpired &&
+    existingPolicy!.application_id === appRow.id &&
+    normalizeAndroidPackageName(existingPolicy!.package_name) ===
+      normalizeAndroidPackageName(appRow.package_name) &&
+    normalizeAndroidCertSha256(existingPolicy!.cert_sha256) ===
+      normalizeAndroidCertSha256(certToUse);
+
+  await ensureLicenseEntitlementVpnAuthorized(db, {
+    licenseId: license.id,
+    tenantId: params.tenantId,
+    applicationId: appRow.id,
+    isPrimaryTv: true,
+  });
+
+  if (alreadyUpToDate) {
+    return {
+      healed: false,
+      policyRow: existingPolicy,
+      formattedPolicy: formatSignedVpnPolicyForApi(existingPolicy!),
+    };
+  }
+
+  const existingDiag = existingPolicy
+    ? parseJsonSafe<Record<string, unknown>>(existingPolicy.diagnostic_profile_json, {})
+    : {};
+  const preservedDiag: Record<string, unknown> = {};
+  if (typeof existingDiag.probe_timeout_ms === 'number') {
+    preservedDiag.probe_timeout_ms = existingDiag.probe_timeout_ms;
+  }
+  if (typeof existingDiag.direct_first === 'boolean') {
+    preservedDiag.direct_first = existingDiag.direct_first;
+  }
+
+  const diagnosticEndpoints = extractDiagnosticEndpointsFromTechnicalProfile(
+    appRow.technical_profile_json,
+  );
+
+  const formattedPolicy = await upsertSignedVpnPolicy(app, db, {
+    tenantId: params.tenantId,
+    deviceId: params.deviceId,
+    applicationId: appRow.id,
+    packageName: appRow.package_name,
+    certSha256: certToUse,
+    isPrimaryTv: true,
+    allowedEndpoints: diagnosticEndpoints,
+    diagnosticEndpoints,
+    diagnosticProfile: preservedDiag,
+    actorUserId: params.actorUserId ?? null,
+    ipAddress: params.ipAddress ?? null,
+  });
+
+  const freshRow = await db.queryOne<VpnPolicyDbRow>(
+    `SELECT * FROM vpn_app_policies
+     WHERE tenant_id = ? AND device_id = ? AND enabled = ?
+     ORDER BY policy_version DESC
+     LIMIT 1`,
+    [params.tenantId, params.deviceId, true],
+  );
+
+  return {
+    healed: true,
+    policyRow: freshRow,
+    formattedPolicy,
+  };
 }
 
 /**

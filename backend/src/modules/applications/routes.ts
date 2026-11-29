@@ -29,6 +29,7 @@ import {
   testSingleDiagnosticEndpoint,
 } from '../vpn/isp-intelligence.js';
 import {
+  checkVpnPackageBlocked,
   enforceVpnPackageAllowed,
   revokeDeviceVpnAccess,
   syncApplicationVpnPolicies,
@@ -320,6 +321,15 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
         ],
       );
 
+      const latestVer = await tx.queryOne<{ cert_sha256: string | null }>(
+        `SELECT cert_sha256
+         FROM application_versions
+         WHERE application_id = ? AND status = 'ACTIVE'
+         ORDER BY version_code DESC, created_at DESC
+         LIMIT 1`,
+        [existingApp.id],
+      );
+
       const syncResult = await syncApplicationVpnPolicies(app, tx, {
         tenantId: partner.tenantId,
         applicationId: existingApp.id,
@@ -327,6 +337,9 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
         diagnosticEndpoints,
         actorUserId: partner.id,
         ipAddress: ctx.ip,
+        latestCertSha256: latestVer?.cert_sha256 ?? null,
+        defaultVpnEligible: nextDefaultVpn,
+        provisionMissingDevices: nextDefaultVpn && nextStatus === 'ACTIVE',
       });
 
       const refreshed = await tx.queryOne<Record<string, unknown>>(
@@ -360,6 +373,8 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       package_name: string;
       category: string;
       default_vpn_eligible: unknown;
+      technical_profile_json: string;
+      status: string;
     }>(app.db, 'applications', appId, partner, ctx.ip, 'Aplicativo não encontrado.');
 
     const { buffer, filename } = extractUploadedApkBuffer(ctx.files, ctx.body);
@@ -456,6 +471,23 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       if (String(appRow.category ?? '').toUpperCase() === 'COMMERCIAL_TV') {
         await autoLinkDefaultTvAppIfUnset(tx, partner.tenantId, appRow.package_name, now);
       }
+
+      // [v4.3.1] Sincroniza/provisiona vpn_app_policies com o cert_sha256 X.509 real desta versão
+      const effectiveVpnEligible = asBool(appRow.default_vpn_eligible) || requestVpnFlag;
+      const appDiagnosticEndpoints = extractDiagnosticEndpointsFromTechnicalProfile(
+        appRow.technical_profile_json,
+      );
+      await syncApplicationVpnPolicies(app, tx, {
+        tenantId: partner.tenantId,
+        applicationId: appRow.id,
+        packageName: appRow.package_name,
+        diagnosticEndpoints: appDiagnosticEndpoints,
+        actorUserId: partner.id,
+        ipAddress: ctx.ip,
+        latestCertSha256: analysis.certSha256,
+        defaultVpnEligible: effectiveVpnEligible,
+        provisionMissingDevices: effectiveVpnEligible && appRow.status === 'ACTIVE',
+      });
 
       return consumption;
     });
@@ -935,7 +967,6 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       `com.partner.${fallbackSlug || 'tvapp'}`;
 
     const displayName = optionalString(ctx.body, 'name') ?? (baseCleanName || extractedPackage);
-    const vpnEligible = optionalBoolean(ctx.body, 'vpn_eligible') ?? false;
     const setAsDefaultTvRaw = optionalBoolean(ctx.body, 'set_as_default_tv');
     const setAsDefaultTv = setAsDefaultTvRaw ?? false;
     const changelog = optionalString(ctx.body, 'changelog');
@@ -943,6 +974,20 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
     const effectiveCategory = ['COMMERCIAL_TV', 'LAUNCHER', 'UTILITY'].includes(category)
       ? category
       : 'COMMERCIAL_TV';
+
+    // [v4.3.1] Se vpn_eligible não for enviado explicitamente (undefined ou ''),
+    // habilita automaticamente para apps COMMERCIAL_TV cujo pacote NÃO seja protegido.
+    const explicitVpnEligible = optionalBoolean(ctx.body, 'vpn_eligible');
+    let vpnEligible: boolean;
+    if (explicitVpnEligible !== null) {
+      vpnEligible = explicitVpnEligible;
+    } else if (effectiveCategory === 'COMMERCIAL_TV') {
+      const pkgCheck = await checkVpnPackageBlocked(app, app.db, extractedPackage);
+      vpnEligible = !pkgCheck.blocked;
+    } else {
+      vpnEligible = false;
+    }
+
     const hasDiagnosticEndpointsInput = Object.prototype.hasOwnProperty.call(
       ctx.body,
       'diagnostic_endpoints',
@@ -1040,16 +1085,6 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
            WHERE id = ?`,
           [displayName, vpnEligible, JSON.stringify(nextTech), now, resolvedAppId],
         );
-        if (hasDiagnosticEndpointsInput && scope.tenantId) {
-          await syncApplicationVpnPolicies(app, tx, {
-            tenantId: scope.tenantId,
-            applicationId: resolvedAppId,
-            packageName: extractedPackage,
-            diagnosticEndpoints: resolvedDiagnosticEndpoints,
-            actorUserId: scope.actorUserId,
-            ipAddress: ctx.ip,
-          });
-        }
         existingApp = await tx.queryOne<Record<string, unknown>>(
           'SELECT * FROM applications WHERE id = ?',
           [resolvedAppId],
@@ -1126,6 +1161,21 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       ) {
         // [v4.1] Auto-vincula ao launcher padrão (custo 0!) quando ainda não houver app de TV configurado
         await autoLinkDefaultTvAppIfUnset(tx, scope.tenantId, extractedPackage, now);
+      }
+
+      // [v4.3.1] Sincroniza/provisiona vpn_app_policies com o cert_sha256 X.509 real recém-extraído
+      if (scope.tenantId) {
+        await syncApplicationVpnPolicies(app, tx, {
+          tenantId: scope.tenantId,
+          applicationId: resolvedAppId,
+          packageName: extractedPackage,
+          diagnosticEndpoints: resolvedDiagnosticEndpoints,
+          actorUserId: scope.actorUserId,
+          ipAddress: ctx.ip,
+          latestCertSha256: analysis.certSha256,
+          defaultVpnEligible: vpnEligible,
+          provisionMissingDevices: vpnEligible,
+        });
       }
 
       return {

@@ -78,6 +78,8 @@ class SmartConnectionEngine(
     private var pendingSafeRecoveryDisconnect: Boolean = false
     private var controlPlaneOffline: Boolean = false
     private var lastReasonCode: String = "ENGINE_INITIALIZED_DIRECT"
+    @Volatile
+    private var manualVpnSessionActive: Boolean = false
 
     // Controles de estabilidade (debounce, histerese, backoff, cache, anti-loop, cancelamento)
     private var consecutiveRouteFailures: Int = 0
@@ -110,9 +112,23 @@ class SmartConnectionEngine(
 
     val state: SmartConnectionState get() = currentState
     val isPendingSafeRecoveryDisconnect: Boolean get() = pendingSafeRecoveryDisconnect
+    val isManualVpnSessionActive: Boolean get() = manualVpnSessionActive
     val currentReconnectAttempts: Int get() = reconnectAttempts
     val currentBackoffUntilEpochMs: Long get() = nextAllowedConnectEpochMs
     val currentDirectRecoveryCheckIntervalMs: Long get() = currentDirectRecoveryIntervalMs
+
+    @Synchronized
+    fun hasSignedPolicyForPackage(packageName: String): Boolean {
+        val normalized = ProtectedAppsPolicy.normalizePackageName(packageName)
+        if (normalized.isEmpty()) return false
+        val policy = currentPolicy ?: return false
+        if (currentLicense == null) return false
+        if (policy.revoked || policy.isExpired(clock.nowEpochMs())) return false
+        return findAuthorizedApp(normalized) != null
+    }
+
+    @Synchronized
+    fun hasAvailableVpnServers(): Boolean = availableServers.any { it.isEligible() }
 
     // =========================================================================
     // Atualização de contexto (Política, Licença, Capacidades, Servidores, Painel)
@@ -261,30 +277,58 @@ class SmartConnectionEngine(
     /**
      * Chamado quando o usuário abre um aplicativo não autorizado (Netflix, Prime, YouTube,
      * navegador, Play Store, tela do NewLauncher, updates, banners, etc.).
-     * JAMAIS ativa VPN nem inclui esse pacote no túnel.
+     * JAMAIS ativa VPN nem inclui esse pacote no túnel — e encerra imediatamente qualquer
+     * túnel seletivo ativo do app de TV ao sair para outro app.
      */
     @Synchronized
     fun onNonAuthorizedAppOpened(packageName: String) {
         val normalized = ProtectedAppsPolicy.normalizePackageName(packageName)
-        if (ProtectedAppsPolicy.isProtected(normalized)) {
-            // Apenas garante que não existe nenhuma associação indevida
-            if (normalized in tunnelAdapter.getActiveAllowedPackages()) {
-                emitSecurityEvents(
-                    listOf(
-                        SecurityAuditEvent(
-                            eventType = "PROTECTED_APP_DETECTED_IN_TUNNEL",
-                            severity = "CRITICAL",
-                            packageName = normalized,
-                            details = "Pacote protegido detectado; túnel encerrado imediatamente.",
-                            occurredAtEpochMs = clock.nowEpochMs()
-                        )
+        val isProtected = ProtectedAppsPolicy.isProtected(normalized)
+        if (isProtected && normalized in tunnelAdapter.getActiveAllowedPackages()) {
+            emitSecurityEvents(
+                listOf(
+                    SecurityAuditEvent(
+                        eventType = "PROTECTED_APP_DETECTED_IN_TUNNEL",
+                        severity = "CRITICAL",
+                        packageName = normalized,
+                        details = "Pacote protegido detectado; túnel encerrado imediatamente.",
+                        occurredAtEpochMs = clock.nowEpochMs()
                     )
                 )
-                stopActiveTunnel(VpnEndReason.GUARD_REJECTED, recoveryConfirmed = false, unnecessary = true)
-                transitionTo(SmartConnectionState.POLICY_RESTRICTED, "PROTECTED_APP_TEARDOWN")
-            }
+            )
+            manualVpnSessionActive = false
+            isActivelyPlaying = false
+            pendingSafeRecoveryDisconnect = false
+            stopActiveTunnel(VpnEndReason.GUARD_REJECTED, recoveryConfirmed = false, unnecessary = true)
+            activeTvPackage = null
+            transitionTo(SmartConnectionState.POLICY_RESTRICTED, "PROTECTED_APP_TEARDOWN")
+            return
+        }
+        if (tunnelAdapter.isTunnelActive()) {
+            manualVpnSessionActive = false
+            isActivelyPlaying = false
+            lastSafeTransitionPoint = true
+            pendingSafeRecoveryDisconnect = false
+            consecutiveRouteFailures = 0
+            consecutiveDirectRecoveries = 0
+            stopActiveTunnel(VpnEndReason.TV_APP_CLOSED, recoveryConfirmed = false, unnecessary = false)
+            activeTvPackage = null
+            transitionTo(
+                SmartConnectionState.DIRECT_OK,
+                if (isProtected) "PROTECTED_APP_FOREGROUND_VPN_OFF" else "NON_AUTHORIZED_APP_OPENED_VPN_OFF"
+            )
+            return
         }
         publishSnapshot()
+    }
+
+    /**
+     * Alias explícito para entrada de app protegido ou não autorizado em primeiro plano.
+     */
+    @Synchronized
+    fun onProtectedOrOtherAppForeground(packageName: String): SmartConnectionState {
+        onNonAuthorizedAppOpened(packageName)
+        return currentState
     }
 
     /**
@@ -456,6 +500,215 @@ class SmartConnectionEngine(
         invalidateProbeCache()
     }
 
+    /**
+     * Modo Turbo (v4.3.1): ativa a VPN seletiva sob demanda (1 clique do usuário ou comando remoto
+     * `ENABLE_TV_VPN`) EXCLUSIVAMENTE para o aplicativo de TV autorizado, passando obrigatoriamente
+     * pelos 8 Guardiões do [SelectiveVpnGuard] e lista positiva estrita (`addAllowedApplication` /
+     * `includeApplications`).
+     *
+     * Funciona inclusive para apps fechados sem `diagnostic_endpoints` públicos (ex.: UniTV em
+     * operadoras Claro/NET Brasil), mantendo o desligamento automático ao sair/fechar o app de TV,
+     * abrir app protegido, apagar a tela, ficar ocioso ou perder licença.
+     */
+    @Synchronized
+    fun activateSelectiveVpnManually(
+        packageName: String,
+        triggerHint: String = "MANUAL_USER_BOOST"
+    ): SmartConnectionState {
+        val now = clock.nowEpochMs()
+        val normalized = ProtectedAppsPolicy.normalizePackageName(packageName)
+        if (normalized.isEmpty()) {
+            return transitionTo(
+                SmartConnectionState.POLICY_RESTRICTED,
+                "EMPTY_TARGET_PACKAGE",
+                mapOf("message" to "Aplicativo de TV não informado para o Modo Turbo.")
+            )
+        }
+
+        // Proteção inviolável contra aplicativos protegidos (YouTube, Netflix, Prime, Sistema, NewLauncher)
+        if (ProtectedAppsPolicy.isProtected(normalized)) {
+            emitSecurityEvents(
+                listOf(
+                    SecurityAuditEvent(
+                        eventType = "SECURITY_POLICY_VIOLATION",
+                        severity = "CRITICAL",
+                        packageName = normalized,
+                        details = ProtectedAppsPolicy.getProtectionReason(normalized)
+                            ?: "Tentativa de ativação manual de VPN para pacote protegido '$normalized' bloqueada.",
+                        occurredAtEpochMs = now
+                    )
+                )
+            )
+            return transitionTo(
+                SmartConnectionState.POLICY_RESTRICTED,
+                "PROTECTED_APP_REJECTED",
+                mapOf("message" to "O Modo Turbo funciona somente para o aplicativo de TV autorizado.")
+            )
+        }
+
+        // Exige licença e política assinada carregadas antes de prosseguir
+        if (currentLicense == null || currentPolicy == null) {
+            return transitionTo(
+                SmartConnectionState.POLICY_RESTRICTED,
+                "POLICY_OR_LICENSE_MISSING",
+                mapOf("message" to "Política ou licença VPN ainda não sincronizada. Aguarde alguns segundos e tente novamente.")
+            )
+        }
+
+        // Se o túnel já estiver ativo exatamente para este App de TV, apenas confirma Modo Turbo ativo
+        if (tunnelAdapter.isTunnelActive() && normalized in tunnelAdapter.getActiveAllowedPackages()) {
+            activeTvPackage = normalized
+            lastActivityEpochMs = now
+            manualVpnSessionActive = true
+            return if (currentState != SmartConnectionState.VPN_ACTIVE) {
+                transitionTo(SmartConnectionState.VPN_ACTIVE, "MANUAL_BOOST_ALREADY_ACTIVE")
+            } else {
+                publishSnapshot()
+                SmartConnectionState.VPN_ACTIVE
+            }
+        }
+
+        // Se havia túnel ativo para outro app, encerra antes de subir para o alvo atual
+        if (tunnelAdapter.isTunnelActive()) {
+            stopActiveTunnel(VpnEndReason.TV_APP_CLOSED, recoveryConfirmed = false, unnecessary = false)
+        }
+
+        // Verifica se há conectividade física com a internet
+        if (!diagnosticProbe.isInternetReachable()) {
+            return transitionTo(
+                SmartConnectionState.NETWORK_OFFLINE,
+                "NETWORK_OFFLINE_MANUAL_BOOST",
+                mapOf("message" to "Sem internet na TV Box. Verifique o Wi-Fi ou cabo de rede.")
+            )
+        }
+
+        // Avalia TODOS os 8 Guardiões obrigatórios (Guardiões 1..6 e 8 + anti-conflito 3rd-party VPN)
+        val guardResult = guard.evaluatePreConditions(
+            policy = currentPolicy,
+            license = currentLicense,
+            capabilities = currentCapabilities,
+            builderGateway = builderGatewayForPreChecks,
+            targetPackagesFilter = setOf(normalized),
+            nowEpochMs = now,
+            controlPlaneOffline = controlPlaneOffline
+        )
+        if (guardResult is GuardEvaluationResult.Denied) {
+            emitSecurityEvents(guardResult.securityEvents)
+            return transitionTo(guardResult.resultingState, guardResult.violations.first().code)
+        }
+
+        val approvedPackages = (guardResult as GuardEvaluationResult.Approved).approvedPackages
+
+        // Seleciona VPS WireGuard saudável (BR São Paulo + failover)
+        val chosenServer = selectHealthyServer()
+            ?: return transitionTo(SmartConnectionState.VPN_FAILED, "NO_HEALTHY_VPN_SERVER")
+
+        // Solicita sessão WireGuard ao backend (respeitando lista positiva estrita)
+        val peerConfig = runCatching {
+            sessionCoordinator.requestVpnPeerSession(chosenServer, approvedPackages)
+        }.getOrNull() ?: return transitionTo(SmartConnectionState.VPN_FAILED, "VPN_PEER_ALLOCATION_FAILED")
+
+        // Sobe túnel seletivo exclusivamente para approvedPackages (Guardião 7 + permissão VpnService)
+        transitionTo(SmartConnectionState.VPN_CONNECTING, "CONNECTING_MANUAL_${chosenServer.id}")
+        val startResult = tunnelAdapter.startSelectiveTunnel(
+            peerConfig = peerConfig,
+            policy = currentPolicy,
+            license = currentLicense,
+            capabilities = currentCapabilities,
+            targetPackagesFilter = approvedPackages,
+            nowEpochMs = now,
+            controlPlaneOffline = controlPlaneOffline
+        )
+
+        return when (startResult) {
+            is TunnelStartResult.PermissionRequired -> {
+                transitionTo(SmartConnectionState.VPN_PERMISSION_REQUIRED, "VPN_PERMISSION_REQUIRED")
+            }
+            is TunnelStartResult.BlockedByGuard -> {
+                emitSecurityEvents(startResult.securityEvents)
+                transitionTo(startResult.resultingState, startResult.reasonCode)
+            }
+            is TunnelStartResult.Failed -> {
+                transitionTo(SmartConnectionState.VPN_FAILED, startResult.reasonCode)
+            }
+            is TunnelStartResult.Started -> {
+                activeTvPackage = normalized
+                lastActivityEpochMs = now
+                activeSessionId = startResult.sessionId
+                activeServerId = startResult.serverId
+                activeSessionStartedEpochMs = now
+                lastRecoveryCheckEpochMs = now
+                currentDirectRecoveryIntervalMs = config.directRecoveryCheckIntervalMs
+                val initialStats = tunnelAdapter.getTrafficStats()
+                lastObservedTrafficBytes = (initialStats.rxBytes + initialStats.txBytes).coerceAtLeast(0L)
+                lastTrafficCheckEpochMs = now
+                lowTrafficSinceEpochMs = null
+                pendingSafeRecoveryDisconnect = false
+                consecutiveDirectRecoveries = 0
+
+                val authorizedApp = findAuthorizedApp(normalized)
+                val endpoints = authorizedApp?.let { resolveEndpointsForApp(it) }.orEmpty()
+
+                if (endpoints.isEmpty()) {
+                    // App fechado sem diagnostic_endpoints públicos (ex.: UniTV): considera túnel validado!
+                    manualVpnSessionActive = true
+                    reconnectAttempts = 0
+                    nextAllowedConnectEpochMs = 0L
+                    transitionTo(
+                        SmartConnectionState.VPN_ACTIVE,
+                        "MANUAL_BOOST_TUNNEL_UP",
+                        mapOf("trigger" to triggerHint)
+                    )
+                } else {
+                    transitionTo(SmartConnectionState.VPN_VALIDATING, "VALIDATING_TV_ENDPOINTS_VIA_VPN")
+                    val validation = diagnosticProbe.validateViaVpn(endpoints)
+                    if (validation.reachable) {
+                        manualVpnSessionActive = true
+                        reconnectAttempts = 0
+                        nextAllowedConnectEpochMs = 0L
+                        transitionTo(
+                            SmartConnectionState.VPN_ACTIVE,
+                            "VPN_SELECTIVE_VALIDATED",
+                            mapOf("trigger" to triggerHint)
+                        )
+                    } else {
+                        stopActiveTunnel(
+                            reason = VpnEndReason.VALIDATION_FAILED,
+                            recoveryConfirmed = false,
+                            unnecessary = true
+                        )
+                        val httpCode = validation.httpStatusCode
+                        if (httpCode == 401 || httpCode == 403) {
+                            transitionTo(SmartConnectionState.AUTHENTICATION_FAILURE, "VPN_VALIDATION_AUTH_$httpCode")
+                        } else if (validation.serverGlobalOutageSuspected || (httpCode != null && httpCode in 500..599) || !validation.timeoutOrReset) {
+                            transitionTo(SmartConnectionState.SERVICE_UNAVAILABLE, validation.errorCode ?: "TV_SERVER_DOWN_CONFIRMED")
+                        } else {
+                            transitionTo(SmartConnectionState.VPN_FAILED, validation.errorCode ?: "VPN_VALIDATION_FAILED")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Desconecta imediatamente o túnel seletivo ativo (botão Modo Turbo, comando remoto ou teardown manual)
+     * e retorna para conexão direta padrão (`DIRECT_OK`).
+     */
+    @Synchronized
+    fun disconnectVpn(reason: VpnEndReason = VpnEndReason.MANUAL_STOP): SmartConnectionState {
+        manualVpnSessionActive = false
+        isActivelyPlaying = false
+        lastSafeTransitionPoint = true
+        pendingSafeRecoveryDisconnect = false
+        consecutiveRouteFailures = 0
+        consecutiveDirectRecoveries = 0
+        if (tunnelAdapter.isTunnelActive()) {
+            stopActiveTunnel(reason, recoveryConfirmed = false, unnecessary = false)
+        }
+        return transitionTo(SmartConnectionState.DIRECT_OK, "VPN_DISCONNECTED_${reason.name}")
+    }
+
     // =========================================================================
     // Seção 8: Desativação Automática Segura & Eventos de Teardown
     // =========================================================================
@@ -483,6 +736,17 @@ class SmartConnectionEngine(
         val pkg = activeTvPackage ?: tunnelAdapter.getActiveAllowedPackages().firstOrNull() ?: return currentState
         val app = findAuthorizedApp(pkg) ?: return currentState
         val endpoints = resolveEndpointsForApp(app)
+
+        if (manualVpnSessionActive && endpoints.isEmpty()) {
+            // Sessão manual (Modo Turbo) para app fechado sem diagnostic_endpoints públicos:
+            // NÃO derruba no check periódico (evita corte em 3 min); continua desligando ao fechar app,
+            // abrir app protegido, apagar tela, ficar ocioso ou perder a rede física.
+            if (!diagnosticProbe.isInternetReachable()) {
+                stopActiveTunnel(VpnEndReason.NETWORK_LOST, recoveryConfirmed = false, unnecessary = false)
+                return transitionTo(SmartConnectionState.NETWORK_OFFLINE, "NETWORK_LOST_DURING_RECOVERY_CHECK")
+            }
+            return currentState
+        }
 
         transitionTo(SmartConnectionState.DIRECT_RECOVERY_CHECK, "PERIODIC_DIRECT_RECOVERY_CHECK")
         val diagnostic = diagnosticProbe.diagnoseDirectRoute(endpoints, now)
@@ -583,6 +847,7 @@ class SmartConnectionEngine(
     fun onScreenOff(): SmartConnectionState {
         cancelPendingProbes()
         consecutiveRouteFailures = 0
+        manualVpnSessionActive = false
         if (tunnelAdapter.isTunnelActive()) {
             isActivelyPlaying = false
             pendingSafeRecoveryDisconnect = false
@@ -611,6 +876,7 @@ class SmartConnectionEngine(
     fun onTvAppClosed(packageName: String? = null): SmartConnectionState {
         val target = packageName?.let { ProtectedAppsPolicy.normalizePackageName(it) }
         if (target == null || target == activeTvPackage || target in tunnelAdapter.getActiveAllowedPackages()) {
+            manualVpnSessionActive = false
             isActivelyPlaying = false
             lastSafeTransitionPoint = true
             pendingSafeRecoveryDisconnect = false
@@ -740,6 +1006,7 @@ class SmartConnectionEngine(
     fun onDeviceBootCompleted(): SmartConnectionState {
         // Always-on VPN e lockdown são DESLIGADOS por padrão: boot inicia sempre em rota direta!
         cancelPendingProbes()
+        manualVpnSessionActive = false
         pendingSafeRecoveryDisconnect = false
         consecutiveRouteFailures = 0
         consecutiveDirectRecoveries = 0
@@ -963,6 +1230,7 @@ class SmartConnectionEngine(
         activeSessionId = null
         activeServerId = null
         activeSessionStartedEpochMs = 0L
+        manualVpnSessionActive = false
         pendingSafeRecoveryDisconnect = false
         consecutiveRouteFailures = 0
         consecutiveDirectRecoveries = 0
@@ -1028,6 +1296,7 @@ class SmartConnectionEngine(
         activeSessionId = null
         activeServerId = null
         activeSessionStartedEpochMs = 0L
+        manualVpnSessionActive = false
         pendingSafeRecoveryDisconnect = false
         currentDirectRecoveryIntervalMs = config.directRecoveryCheckIntervalMs
         resetTrafficIdleTracking()

@@ -211,7 +211,7 @@ describe('v4 — Smart VPN Econômica no Painel Partner', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/BLOQUEADO PELA POLÍTICA DE SEGURANÇA/i);
   }, 25_000);
 
-  it('exibe o campo de URL de monitoramento no QuickApkUploadModal ao marcar Permitir Smart VPN seletiva e envia diagnostic_endpoints no upload', async () => {
+  it('inicia com Modo Turbo (VPN Seletiva) marcado no QuickApkUploadModal, oculta URL opcional ao desmarcar e envia diagnostic_endpoints no upload', async () => {
     const user = userEvent.setup({ delay: null });
     const onClose = vi.fn();
     const onSuccess = vi.fn();
@@ -238,20 +238,25 @@ describe('v4 — Smart VPN Econômica no Painel Partner', () => {
       <QuickApkUploadModal open scope="partner" onClose={onClose} onSuccess={onSuccess} />,
     );
 
-    // Campo de monitoramento não aparece antes de marcar o checkbox
+    // v4.3.1: checkbox "Liberar Modo Turbo (VPN Seletiva) para este App de TV" já inicia marcado
+    const vpnCheckbox = screen.getByLabelText(
+      /Liberar Modo Turbo \(VPN Seletiva\) para este App de TV/i,
+    );
+    expect(vpnCheckbox).toBeChecked();
+
+    // Desmarcar oculta o campo opcional de URL; marcar novamente reexibe
+    await user.click(vpnCheckbox);
+    expect(vpnCheckbox).not.toBeChecked();
     expect(
       screen.queryByLabelText(/URL ou domínio do servidor de TV para detectar bloqueio/i),
     ).not.toBeInTheDocument();
 
-    // Marca "Permitir Smart VPN seletiva sob demanda para este app"
-    const vpnCheckbox = screen.getByLabelText(
-      /Permitir Smart VPN seletiva sob demanda para este app/i,
-    );
     await user.click(vpnCheckbox);
+    expect(vpnCheckbox).toBeChecked();
 
-    // Campo aparece com label, placeholder e helper em PT-BR
+    // Campo opcional aparece com label, placeholder e explicação clara em PT-BR
     const endpointInput = screen.getByLabelText(
-      /URL ou domínio do servidor de TV para detectar bloqueio \(Smart VPN Econômica\)/i,
+      /URL ou domínio do servidor de TV para detectar bloqueio/i,
     );
     expect(endpointInput).toBeInTheDocument();
     expect(endpointInput).toHaveAttribute(
@@ -259,7 +264,7 @@ describe('v4 — Smart VPN Econômica no Painel Partner', () => {
       'Ex.: https://painel.seuservidor.com (opcional)',
     );
     expect(
-      screen.getByText(/Usado para sondagens leves \(sem vídeo\)/i),
+      screen.getByText(/Ativar VPN na TV.*já funciona em 1 clique sem precisar preencher URL/i),
     ).toBeInTheDocument();
 
     // Garante higiene visual (zero emojis)

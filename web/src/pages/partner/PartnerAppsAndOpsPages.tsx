@@ -9,6 +9,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Upload,
+  Zap,
 } from 'lucide-react';
 import {
   apiClient,
@@ -384,8 +385,14 @@ export const PartnerAppsPage: React.FC = () => {
                       </td>
                       <td>
                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
-                          <StatusBadge tone={app.default_vpn_eligible ? 'primary' : 'neutral'}>
-                            {app.default_vpn_eligible ? 'Smart VPN Ativa' : 'Conexão Direta'}
+                          <StatusBadge tone={app.default_vpn_eligible ? 'success' : 'neutral'}>
+                            {app.default_vpn_eligible ? (
+                              <>
+                                <Zap size={11} aria-hidden="true" /> Modo Turbo VPN: Liberado
+                              </>
+                            ) : (
+                              'VPN Desativada'
+                            )}
                           </StatusBadge>
                           {endpoints.length > 0 ? (
                             <div
@@ -406,12 +413,17 @@ export const PartnerAppsPage: React.FC = () => {
                               ) : null}
                             </div>
                           ) : app.default_vpn_eligible ? (
-                            <span
-                              className="nl-helper"
-                              style={{ color: 'var(--nl-warning)', fontWeight: 500 }}
-                            >
-                              Sem URL de monitoramento
-                            </span>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <span
+                                className="nl-helper"
+                                style={{ color: 'var(--nl-text-muted)', fontWeight: 500 }}
+                              >
+                                Sem URL de monitoramento
+                              </span>
+                              <span className="nl-helper" style={{ fontSize: 11.5 }}>
+                                Opcional — o botão &quot;Ativar VPN&quot; em 1 clique já funciona na TV Box.
+                              </span>
+                            </div>
                           ) : null}
                         </div>
                       </td>
@@ -624,9 +636,11 @@ export const PartnerAppsPage: React.FC = () => {
           <div className="nl-banner nl-banner-info" role="note">
             <ShieldCheck size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
             <div>
-              <strong>Monitoramento leve sem tráfego de vídeo:</strong> a TV tenta sempre a internet
-              direta primeiro. A Smart VPN só liga quando a operadora bloquear os endereços abaixo e
-              desliga automaticamente assim que a rota direta normalizar.
+              <strong>Sincronização automática nas suas TVs (sem URL obrigatória):</strong> ao
+              salvar como <strong>Liberado</strong>, o sistema sincroniza automaticamente todas as
+              TVs ativas da revenda com este aplicativo, sem precisar preencher nenhuma URL
+              obrigatória. A TV usa internet direta por padrão e o Modo Turbo (VPN Seletiva) pode
+              ser ligado em 1 clique no painel.
             </div>
           </div>
 
@@ -660,10 +674,11 @@ export const PartnerAppsPage: React.FC = () => {
                 style={{ marginTop: 3 }}
               />
               <span>
-                <strong>Permitir Smart VPN seletiva sob demanda para este app</strong>
+                <strong>Liberado — Permitir Smart VPN seletiva sob demanda (Modo Turbo)</strong>
                 <span className="nl-helper" style={{ display: 'block', marginTop: 2 }}>
-                  Aplicativos protegidos (Netflix, YouTube, Prime Video e sistema Android) nunca
-                  podem ser autorizados na VPN.
+                  Ao salvar como &quot;Liberado&quot;, todas as TVs ativas da revenda com este app
+                  ficam prontas automaticamente. Aplicativos protegidos (Netflix, YouTube, Prime
+                  Video e sistema Android) nunca entram na VPN.
                 </span>
               </span>
             </label>
@@ -677,7 +692,7 @@ export const PartnerAppsPage: React.FC = () => {
           <div className="nl-field">
             <div className="nl-between" style={{ gap: 8 }}>
               <label htmlFor="smart-vpn-endpoints-input" className="nl-label">
-                URLs ou domínios do servidor de TV para monitoramento (até {MAX_DIAGNOSTIC_ENDPOINTS})
+                URLs ou domínios do servidor de TV para monitoramento (opcional — até {MAX_DIAGNOSTIC_ENDPOINTS})
               </label>
               <span
                 className="nl-helper"
@@ -703,8 +718,8 @@ export const PartnerAppsPage: React.FC = () => {
               aria-invalid={smartVpnEndpointsOverflow > 0}
             />
             <div className="nl-helper">
-              Informe 1 endereço por linha ou separados por vírgula. Sondagens leves verificam
-              apenas disponibilidade e bloqueio de rota.
+              Não é obrigatório preencher: o Modo Turbo já funciona em 1 clique sem URL. Se quiser
+              detecção automática de bloqueio, informe 1 endereço por linha ou separados por vírgula.
             </div>
             {smartVpnEndpointsOverflow > 0 ? (
               <div className="nl-error-text" role="alert">

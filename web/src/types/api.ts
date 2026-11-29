@@ -896,11 +896,12 @@ export interface RemoteCommandDefinition {
     | 'UNLOCK_LAUNCHER'
     | 'UNINSTALL_ALL_THIRD_PARTY_APPS'
     | 'INSTALL_APK_REMOTE'
-    | 'DELIVER_APP_CREDENTIALS';
+    | 'DELIVER_APP_CREDENTIALS'
+    | 'ENABLE_TV_VPN';
   label: string;
   description: string;
   danger?: boolean;
-  highlight?: 'clean' | 'unlock' | 'install' | 'credentials';
+  highlight?: 'clean' | 'unlock' | 'install' | 'credentials' | 'vpn';
   requiresMessage?: boolean;
   interactiveAction?: 'purge' | 'install' | 'credentials';
 }
@@ -1086,6 +1087,20 @@ export const REMOTE_COMMANDS_19: readonly RemoteCommandDefinition[] = [
       'Salva criptografado no cadastro do cliente e envia Usuário e Senha direto para a tela da TV Box.',
     highlight: 'credentials',
     interactiveAction: 'credentials',
+  },
+] as const;
+
+/**
+ * Catálogo completo v4.3.1 — 20 comandos oficiais (19 anteriores + Modo Turbo VPN Seletiva em 1 clique).
+ */
+export const REMOTE_COMMANDS_20: readonly RemoteCommandDefinition[] = [
+  ...REMOTE_COMMANDS_19,
+  {
+    type: 'ENABLE_TV_VPN',
+    label: 'Ativar VPN na TV (Modo Turbo)',
+    description:
+      'Liga a VPN seletiva apenas para o App de TV (evita travamentos na Claro, Vivo e Oi; YouTube e Netflix ficam fora).',
+    highlight: 'vpn',
   },
 ] as const;
 

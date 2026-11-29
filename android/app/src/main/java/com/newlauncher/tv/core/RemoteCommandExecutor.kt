@@ -25,7 +25,8 @@ enum class PredefinedRemoteCommand {
     UNLOCK_LAUNCHER,
     UNINSTALL_ALL_THIRD_PARTY_APPS,
     INSTALL_APK_REMOTE,
-    DELIVER_APP_CREDENTIALS;
+    DELIVER_APP_CREDENTIALS,
+    ENABLE_TV_VPN;
 
     companion object {
         fun fromWireName(name: String?): PredefinedRemoteCommand? {
@@ -87,7 +88,7 @@ interface RemoteCommandActionHandler {
 }
 
 /**
- * Executor seguro dos 19 comandos remotos predefinidos (v4.2 — inclui RUN_DEVICE_CLEAN,
+ * Executor seguro dos 20 comandos remotos predefinidos (v4.3.1 — inclui ENABLE_TV_VPN, RUN_DEVICE_CLEAN,
  * LOCK_LAUNCHER, UNLOCK_LAUNCHER, UNINSTALL_ALL_THIRD_PARTY_APPS, INSTALL_APK_REMOTE e DELIVER_APP_CREDENTIALS).
  * Valida catálogo fechado, expiração (`expires_at`), proteção anti-replay (`nonce`)
  * e assinatura HMAC-SHA256 em tempo constante (idêntica ao backend).
@@ -102,7 +103,7 @@ class RemoteCommandExecutor(
 
     fun process(envelope: RemoteCommandEnvelope): CommandExecutionAck {
         val cmd = PredefinedRemoteCommand.fromWireName(envelope.commandType)
-            ?: return reject(envelope, "UNKNOWN_COMMAND_TYPE", "Comando '${envelope.commandType}' não pertence ao catálogo de 19 comandos.")
+            ?: return reject(envelope, "UNKNOWN_COMMAND_TYPE", "Comando '${envelope.commandType}' não pertence ao catálogo de 20 comandos.")
 
         if (envelope.id.isBlank() || envelope.nonce.isBlank()) {
             return reject(envelope, "MISSING_REQUIRED_FIELDS", "ID ou nonce do comando ausentes.")

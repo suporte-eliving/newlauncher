@@ -52,7 +52,7 @@ describe('NewLauncher v4.3 — Auditoria "Pronto para Vender Amanhã"', () => {
 
     const indexHtml = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
     expect(indexHtml).toContain('NewLauncher v4.3');
-    expect(indexHtml).toContain('"softwareVersion": "4.3.0"');
+    expect(indexHtml).toContain('"softwareVersion": "4.3.1"');
     expect(indexHtml).not.toMatch(/\bv4\.0\b/i);
     expect(indexHtml).not.toMatch(/easypanel/i);
   });
@@ -161,7 +161,7 @@ describe('NewLauncher v4.3 — Auditoria "Pronto para Vender Amanhã"', () => {
       support_whatsapp: '+5511999990000',
       whatsapp_url: 'https://wa.me/5511999990000',
       download_apk_url: '',
-      apk_version_name: '4.3.0',
+      apk_version_name: '4.3.1',
       tv_app_name: 'Play TV',
       has_tv_app_apk: true,
       theme: { primaryColor: '#0C5CAB', accentColor: '#10b981', backgroundColor: '#09090b' },
@@ -195,14 +195,14 @@ describe('NewLauncher v4.3 — Auditoria "Pronto para Vender Amanhã"', () => {
           ...baseInfo,
           support_whatsapp: null,
           whatsapp_url: null,
-          download_apk_url: 'https://media.nossacidade.site/releases/newlauncher-tv-v4.3.0-release.apk',
+          download_apk_url: 'https://media.nossacidade.site/releases/newlauncher-tv-v4.3.1-release.apk',
         }}
       />,
     );
     expect(screen.queryByTestId('customer-whatsapp-help-btn')).not.toBeInTheDocument();
     expect(screen.getByTestId('customer-download-apk-btn')).toHaveAttribute(
       'href',
-      'https://media.nossacidade.site/releases/newlauncher-tv-v4.3.0-release.apk',
+      'https://media.nossacidade.site/releases/newlauncher-tv-v4.3.1-release.apk',
     );
   });
 

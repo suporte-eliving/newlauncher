@@ -1117,14 +1117,15 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     assert.ok(promText.includes('newlauncher_security_events_total{event_type="PROTECTED_APP_VPN_BLOCKED"}'));
   });
 
-  it('9) Comandos remotos seguros (19 comandos, HMAC, anti-replay, expiração) + White Label (*_json, URLs assinadas, bloqueio SVG [A-03])', async () => {
-    assert.equal(PREDEFINED_REMOTE_COMMANDS.length, 19);
+  it('9) Comandos remotos seguros (20 comandos, HMAC, anti-replay, expiração) + White Label (*_json, URLs assinadas, bloqueio SVG [A-03])', async () => {
+    assert.equal(PREDEFINED_REMOTE_COMMANDS.length, 20);
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('RUN_DEVICE_CLEAN'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('LOCK_LAUNCHER'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('UNLOCK_LAUNCHER'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('UNINSTALL_ALL_THIRD_PARTY_APPS'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('INSTALL_APK_REMOTE'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('DELIVER_APP_CREDENTIALS'));
+    assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('ENABLE_TV_VPN'));
 
     const cmdRes = await reqJson<{ id: string; nonce: string; signature: string; expires_at: string }>(
       baseUrl,
@@ -2320,8 +2321,8 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
       'short_code deve seguir formato numérico rápido de 6 dígitos sem letras (ex.: 482915)',
     );
     assert.ok(
-      tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.3.0-release.apk'),
-      'download_apk_url deve apontar para o APK v4.3.0',
+      tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.3.1-release.apk'),
+      'download_apk_url deve apontar para o APK v4.3.1',
     );
 
     // 14b) POST /api/v1/device/enroll aceita short_code numérico com espaços via activation_code e retorna signing_keys isoladas!

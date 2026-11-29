@@ -112,7 +112,11 @@
     "REVOKE_AND_LOCK",
     "RUN_DEVICE_CLEAN",
     "LOCK_LAUNCHER",
-    "UNLOCK_LAUNCHER"
+    "UNLOCK_LAUNCHER",
+    "UNINSTALL_ALL_THIRD_PARTY_APPS",
+    "INSTALL_APK_REMOTE",
+    "DELIVER_APP_CREDENTIALS",
+    "ENABLE_TV_VPN"
   ],
   "on_device_cleaner_policy": {
     "policy_version": "4.1.0",

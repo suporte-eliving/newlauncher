@@ -60,6 +60,6 @@ table inet newlauncher_wg {
 
         # NAT IPv4 e IPv6 exclusivamente para a sub-rede do wg1
         iifname "wg1" ip saddr 10.90.1.0/24 oifname "eth0" counter masquerade comment "newlauncher: IPv4 NAT masquerade wg1"
-        iifname "wg1" ip6 saddr fd90:4e4c:1::/64 oifname "eth0" counter masquerade comment "newlauncher: IPv6 NAT66 masquerade wg1"
+        iifname "wg1" ip6 saddr { fd90:4e4c::/64, fd90:4e4c:1::/64 } oifname "eth0" counter masquerade comment "newlauncher: IPv6 NAT66 masquerade wg1"
     }
 }

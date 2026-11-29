@@ -21,6 +21,10 @@ import {
 } from '../../shared/http.js';
 import { findTenantResourceOr404, requireMaster, requirePartner } from '../auth/guard.js';
 import { validateRemoteApkUrl } from '../vpn/isp-intelligence.js';
+import {
+  enforceVpnPackageAllowed,
+  ensureDevicePrimaryAppVpnPolicy,
+} from '../vpn/policy.js';
 
 export async function issueSignedRemoteCommand(
   app: AppContext,
@@ -60,6 +64,43 @@ export async function issueSignedRemoteCommand(
     const rawApkUrl = typeof payloadObj.apk_url === 'string' ? payloadObj.apk_url : '';
     if (rawApkUrl.trim()) {
       payloadObj.apk_url = validateRemoteApkUrl(rawApkUrl);
+    }
+  }
+
+  // [v4.3.1] ENABLE_TV_VPN: bloqueia 422 para pacotes protegidos e garante política VPN assinada pronta antes de subir o túnel
+  if (commandType === 'ENABLE_TV_VPN') {
+    const payloadPkg =
+      typeof payloadObj.package_name === 'string' && payloadObj.package_name.trim()
+        ? payloadObj.package_name.trim()
+        : null;
+    const deviceRow = await app.db.queryOne<{ tv_app_package: string | null }>(
+      'SELECT tv_app_package FROM devices WHERE id = ? AND tenant_id = ?',
+      [params.deviceId, params.tenantId],
+    );
+    const targetPackage =
+      payloadPkg ??
+      (deviceRow?.tv_app_package && deviceRow.tv_app_package.trim()
+        ? deviceRow.tv_app_package.trim()
+        : null);
+
+    if (targetPackage) {
+      await enforceVpnPackageAllowed(app, app.db, {
+        packageName: targetPackage,
+        tenantId: params.tenantId,
+        actorUserId: params.actorUserId,
+        deviceId: params.deviceId,
+        ipAddress: params.ipAddress,
+        contextAction: 'REMOTE_COMMAND_ENABLE_TV_VPN',
+      });
+
+      await ensureDevicePrimaryAppVpnPolicy(app, app.db, {
+        tenantId: params.tenantId,
+        deviceId: params.deviceId,
+        targetPackageName: targetPackage,
+        actorUserId: params.actorUserId,
+        ipAddress: params.ipAddress,
+        requireCertVersion: false,
+      });
     }
   }
 
@@ -153,7 +194,7 @@ export async function issueSignedRemoteCommand(
 }
 
 export function registerCommandRoutes(router: MiniRouter, app: AppContext): void {
-  // GET /api/v1/partner/commands/catalog (lista os 19 comandos predefinidos permitidos)
+  // GET /api/v1/partner/commands/catalog (lista os 20 comandos predefinidos permitidos)
   router.get('/api/v1/partner/commands/catalog', async (ctx) => {
     await requirePartner(app, ctx);
     sendJson(ctx.res, 200, PREDEFINED_REMOTE_COMMANDS, {

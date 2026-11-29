@@ -75,7 +75,7 @@ if [ ! -f /etc/wireguard/wg1.conf ]; then
   cat > /etc/wireguard/wg1.conf <<EOF
 # Managed by NewLauncher v2.1.1 (coexistente com wg0 do TVGuard; peers gerenciados por newlauncher-wg-agent)
 [Interface]
-Address = 10.90.1.1/24, fd90:4e4c:1::1/64
+Address = 10.90.1.1/24, fd90:4e4c::1/64, fd90:4e4c:1::1/64
 ListenPort = ${WG1_PORT}
 MTU = 1280
 PrivateKey = ${WG1_PRIV}

@@ -326,7 +326,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
             onClick={() => onManage(device)}
           >
             <Terminal size={14} aria-hidden="true" />{' '}
-            {showRemoteBlock ? '19 Comandos & Detalhes' : '16 Comandos & Detalhes'}
+            {showRemoteBlock ? '20 Comandos & Detalhes' : '16 Comandos & Detalhes'}
           </button>
         ) : null}
 

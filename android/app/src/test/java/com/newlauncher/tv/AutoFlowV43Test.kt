@@ -298,8 +298,8 @@ class AutoFlowV43Test {
     }
 
     @Test
-    fun buildConfigIsV430() {
-        assertEquals(40300, BuildConfig.VERSION_CODE)
-        assertEquals("4.3.0", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+    fun buildConfigIsV431() {
+        assertEquals(40301, BuildConfig.VERSION_CODE)
+        assertEquals("4.3.1", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
     }
 }

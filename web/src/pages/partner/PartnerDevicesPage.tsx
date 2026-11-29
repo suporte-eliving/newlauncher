@@ -12,6 +12,7 @@ import {
   Sparkles,
   Terminal,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import {
   apiClient,
@@ -42,7 +43,7 @@ import {
 } from '../../components/ui';
 import { validatePackageForVpn } from '../../security/protectedApps';
 import {
-  REMOTE_COMMANDS_19,
+  REMOTE_COMMANDS_20,
   type ApplicationItem,
   type CustomerItem,
   type DeviceItem,
@@ -56,7 +57,7 @@ import {
 import { formatRelativeSeen } from '../../utils/format';
 
 function getCommandFriendlyName(commandType: string): string {
-  const found = REMOTE_COMMANDS_19.find((c) => c.type === commandType);
+  const found = REMOTE_COMMANDS_20.find((c) => c.type === commandType);
   return found ? found.label : commandType;
 }
 
@@ -336,7 +337,7 @@ export const PartnerDevicesPage: React.FC = () => {
 
   const handleSendCommand = async (commandType: string) => {
     if (!selectedDevice) return;
-    const def = REMOTE_COMMANDS_19.find((c) => c.type === commandType);
+    const def = REMOTE_COMMANDS_20.find((c) => c.type === commandType);
     if (def?.interactiveAction) {
       setSelectedRemoteAction(def.interactiveAction);
       setCmdFeedback(null);
@@ -355,7 +356,12 @@ export const PartnerDevicesPage: React.FC = () => {
                 supportCmdMessage.trim() ||
                 'Nosso suporte técnico está disponível para ajudar você.',
             }
-          : {};
+          : commandType === 'ENABLE_TV_VPN'
+            ? {
+                package_name: selectedDevice.tv_app_package || undefined,
+                trigger_source: 'PARTNER_PANEL_GRID',
+              }
+            : {};
       const res = await apiClient.sendPartnerDeviceCommand(selectedDevice.id, {
         command_type: commandType,
         payload,
@@ -471,7 +477,7 @@ export const PartnerDevicesPage: React.FC = () => {
     <>
       <PageHeader
         title="Galeria Visual de Aparelhos (16:9)"
-        subtitle="Controle total à distância (excluir apps, instalar APK, enviar usuário e senha e vincular cliente) + 19 comandos remotos assinados."
+        subtitle="Controle total à distância (excluir apps, instalar APK, enviar usuário e senha e vincular cliente) + 20 comandos remotos assinados."
         actions={
           <>
             <button
@@ -912,7 +918,7 @@ export const PartnerDevicesPage: React.FC = () => {
               )}
             </section>
 
-            {/* 19 Comandos Remotos */}
+            {/* 20 Comandos Remotos */}
             <section
               style={{
                 borderTop: '1px solid var(--nl-border)',
@@ -932,24 +938,28 @@ export const PartnerDevicesPage: React.FC = () => {
                 </button>
               </div>
               <div className="nl-grid-2">
-                {REMOTE_COMMANDS_19.map((cmd) => (
+                {REMOTE_COMMANDS_20.map((cmd) => (
                   <div
                     key={cmd.type}
                     style={{
                       padding: 12,
                       borderRadius: 10,
                       border:
-                        cmd.highlight === 'clean'
-                          ? '1px solid rgba(16, 185, 129, 0.45)'
-                          : cmd.highlight === 'install'
-                            ? '1px solid rgba(56, 189, 248, 0.42)'
-                            : cmd.highlight === 'credentials'
-                              ? '1px solid rgba(251, 191, 36, 0.42)'
-                              : '1px solid var(--nl-border)',
+                        cmd.highlight === 'vpn'
+                          ? '1px solid rgba(52, 211, 153, 0.55)'
+                          : cmd.highlight === 'clean'
+                            ? '1px solid rgba(16, 185, 129, 0.45)'
+                            : cmd.highlight === 'install'
+                              ? '1px solid rgba(56, 189, 248, 0.42)'
+                              : cmd.highlight === 'credentials'
+                                ? '1px solid rgba(251, 191, 36, 0.42)'
+                                : '1px solid var(--nl-border)',
                       background:
-                        cmd.highlight === 'clean'
-                          ? 'linear-gradient(135deg, rgba(6, 182, 212, 0.1), rgba(16, 185, 129, 0.1))'
-                          : 'rgba(255,255,255,0.025)',
+                        cmd.highlight === 'vpn'
+                          ? 'linear-gradient(135deg, rgba(4, 120, 87, 0.2), rgba(15, 118, 110, 0.14))'
+                          : cmd.highlight === 'clean'
+                            ? 'linear-gradient(135deg, rgba(6, 182, 212, 0.1), rgba(16, 185, 129, 0.1))'
+                            : 'rgba(255,255,255,0.025)',
                       display: 'flex',
                       flexDirection: 'column',
                       justifyContent: 'space-between',
@@ -975,18 +985,22 @@ export const PartnerDevicesPage: React.FC = () => {
                       className={`nl-btn nl-btn-sm ${
                         cmd.danger
                           ? 'nl-btn-danger'
-                          : cmd.highlight === 'clean'
-                            ? 'nl-btn-clean'
-                            : cmd.highlight === 'install'
-                              ? 'nl-btn-ai'
-                              : cmd.highlight === 'credentials'
-                                ? 'nl-btn-warning'
-                                : 'nl-btn-secondary'
+                          : cmd.highlight === 'vpn'
+                            ? 'nl-btn-vpn'
+                            : cmd.highlight === 'clean'
+                              ? 'nl-btn-clean'
+                              : cmd.highlight === 'install'
+                                ? 'nl-btn-ai'
+                                : cmd.highlight === 'credentials'
+                                  ? 'nl-btn-warning'
+                                  : 'nl-btn-secondary'
                       }`}
                       disabled={cmdBusy === cmd.type}
                       onClick={() => void handleSendCommand(cmd.type)}
                     >
-                      {cmd.highlight === 'clean' ? (
+                      {cmd.highlight === 'vpn' ? (
+                        <Zap size={13} aria-hidden="true" />
+                      ) : cmd.highlight === 'clean' ? (
                         <Sparkles size={13} aria-hidden="true" />
                       ) : (
                         <Send size={13} aria-hidden="true" />

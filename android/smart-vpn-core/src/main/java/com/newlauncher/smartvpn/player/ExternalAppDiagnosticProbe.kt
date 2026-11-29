@@ -203,6 +203,10 @@ class ExternalAppDiagnosticProbe(
         return runCatching { networkProbe.probeVpnServerHealth(server) }.getOrDefault(false)
     }
 
+    fun isInternetReachable(): Boolean {
+        return runCatching { networkProbe.checkGeneralInternet() }.getOrDefault(false)
+    }
+
     companion object {
         fun extractHosts(endpoints: List<String>): List<String> {
             return endpoints.mapNotNull { raw ->

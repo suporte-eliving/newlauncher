@@ -65,6 +65,7 @@ import {
   allocateOrReuseVpnPeer,
   buildCanonicalInputFromPolicyRow,
   enforceVpnPackageAllowed,
+  ensureDevicePrimaryAppVpnPolicy,
   formatSignedVpnPolicyForApi,
   listEligibleVpnServers,
   upsertSignedVpnPolicy,
@@ -436,7 +437,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     );
     const downloadApkUrl =
       app.config.launcherApkDownloadUrl ??
-      `${basePublicUrl}/downloads/newlauncher-tv-v4.3.0-release.apk`;
+      `${basePublicUrl}/downloads/newlauncher-tv-v4.3.1-release.apk`;
 
     sendJson(ctx.res, 201, {
       id,
@@ -1081,12 +1082,30 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     const dev = await authenticateDevice(app, ctx);
 
     const launcherProfile = await resolveDeviceLauncherProfile(app, dev.tenantId, dev.deviceId);
-    const vpnPolicyRow = await app.db.queryOne<VpnPolicyDbRow>(
-      `SELECT * FROM vpn_app_policies
-       WHERE tenant_id = ? AND device_id = ? AND enabled = ?
-       ORDER BY policy_version DESC LIMIT 1`,
-      [dev.tenantId, dev.deviceId, true],
+    const deviceRow = await app.db.queryOne<{
+      tv_app_package: string | null;
+      customer_id: string | null;
+      launcher_locked: unknown;
+      lock_message: string | null;
+      locked_at: string | Date | null;
+      direct_message_json: string | null;
+    }>(
+      `SELECT tv_app_package, customer_id, launcher_locked, lock_message, locked_at, direct_message_json
+       FROM devices WHERE id = ? AND tenant_id = ?`,
+      [dev.deviceId, dev.tenantId],
     );
+
+    // [v4.3.1] Auto-cura segura de vpn_app_policies + license_entitlements.vpn_authorized
+    // para dispositivos com licença ACTIVE cujo tv_app_package é COMMERCIAL_TV default_vpn_eligible=true (não protegido)
+    const ensuredVpn = await ensureDevicePrimaryAppVpnPolicy(app, app.db, {
+      tenantId: dev.tenantId,
+      deviceId: dev.deviceId,
+      targetPackageName: deviceRow?.tv_app_package ?? null,
+      actorUserId: null,
+      ipAddress: ctx.ip,
+      requireCertVersion: true,
+    });
+    const vpnPolicyRow: VpnPolicyDbRow | null = ensuredVpn.policyRow;
 
     const license = await app.db.queryOne<Record<string, unknown>>(
       `SELECT * FROM licenses
@@ -1135,18 +1154,6 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     );
 
     // Coleta o(s) app(s) comercial(is) autorizado(s) deste dispositivo para inclusão garantida na safe_whitelist_packages do Clean On-Device
-    const deviceRow = await app.db.queryOne<{
-      tv_app_package: string | null;
-      customer_id: string | null;
-      launcher_locked: unknown;
-      lock_message: string | null;
-      locked_at: string | Date | null;
-      direct_message_json: string | null;
-    }>(
-      `SELECT tv_app_package, customer_id, launcher_locked, lock_message, locked_at, direct_message_json
-       FROM devices WHERE id = ? AND tenant_id = ?`,
-      [dev.deviceId, dev.tenantId],
-    );
     const assignedAppRows = await app.db.query<{ package_name: string }>(
       `SELECT a.package_name
        FROM application_assignments aa

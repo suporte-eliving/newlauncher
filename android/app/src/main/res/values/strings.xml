@@ -41,6 +41,9 @@
     <string name="dock_update">Atualizar</string>
     <string name="dock_activate">Vincular TV</string>
     <string name="dock_set_default_home">Fixar Tela Inicial</string>
+    <string name="dock_vpn_turbo">Modo Turbo</string>
+    <string name="dock_vpn_connecting">Ligando VPN...</string>
+    <string name="dock_vpn_active">VPN Ativa</string>
     <string name="dock_support">Suporte</string>
     <string name="dock_wifi">Wi-Fi</string>
     <string name="dock_settings">Configurações</string>

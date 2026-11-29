@@ -80,6 +80,7 @@ export const PREDEFINED_REMOTE_COMMANDS = [
   'UNINSTALL_ALL_THIRD_PARTY_APPS',
   'INSTALL_APK_REMOTE',
   'DELIVER_APP_CREDENTIALS',
+  'ENABLE_TV_VPN',
 ] as const;
 
 export type PredefinedRemoteCommand = (typeof PREDEFINED_REMOTE_COMMANDS)[number];

@@ -17,6 +17,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -31,10 +32,12 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.newlauncher.smartvpn.model.SmartConnectionSnapshot
 import com.newlauncher.smartvpn.model.SmartConnectionState
+import com.newlauncher.smartvpn.model.VpnEndReason
 import com.newlauncher.smartvpn.policy.ProtectedAppsPolicy
 import com.newlauncher.smartvpn.tunnel.NewLauncherVpnService
 import com.newlauncher.tv.cleaner.CleanSummaryCache
@@ -139,6 +142,15 @@ class NewLauncherActivity : AppCompatActivity() {
     private var autoOpenRemainingSec: Int = 0
     private var autoOpenCountdownCancelledByUser: Boolean = false
     private var hasPromptedDefaultHomeThisSession: Boolean = false
+    private var pendingManualVpnPackage: String? = null
+    private var pendingManualVpnAutoOpenTv: Boolean = true
+    private var suppressNextResumeVpnTeardown: Boolean = false
+    private var vpnConsentDialogInFlight: Boolean = false
+
+    private val vpnConsentLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            handleVpnConsentResult(result.resultCode)
+        }
 
     private val carouselEaseOut = DecelerateInterpolator()
 
@@ -432,6 +444,18 @@ class NewLauncherActivity : AppCompatActivity() {
                 }
             }
         }
+        runtime.onVpnConsentRequiredForBoost = { targetPkg ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !isCurrentlyVisible) return@runOnUiThread
+                val consent = VpnService.prepare(this)
+                if (consent != null) {
+                    pendingManualVpnPackage = targetPkg
+                    pendingManualVpnAutoOpenTv = true
+                    suppressNextResumeVpnTeardown = true
+                    launchVpnConsentDialog(consent)
+                }
+            }
+        }
         updateHeaderDateAndNetworkIcon()
         updateSetDefaultHomeButtonVisibility()
         reloadAppsAndFrontRow()
@@ -449,13 +473,18 @@ class NewLauncherActivity : AppCompatActivity() {
             userReturnedFromTvAppThisSession = true
             cancelAutoOpenTvCountdown()
         }
+        val skipVpnTeardown = suppressNextResumeVpnTeardown
+        suppressNextResumeVpnTeardown = false
         // Economia Máxima Smart VPN: ao voltar para a tela inicial (Voltar, Home ou recriação em 1GB RAM), encerra túnel imediatamente!
-        runtime.ioExecutor.execute {
-            val snap = runtime.engine.snapshotFlow.value
-            if (returningFromExternalTvApp || snap.vpnActive || snap.activeTvPackage != null) {
-                runtime.engine.onTvAppClosed(null)
+        // Preserva o túnel apenas durante o retorno do diálogo de consentimento VPN do Android para concluir a ativação do Modo Turbo.
+        if (!skipVpnTeardown) {
+            runtime.ioExecutor.execute {
+                val snap = runtime.engine.snapshotFlow.value
+                if (returningFromExternalTvApp || snap.vpnActive || snap.activeTvPackage != null) {
+                    runtime.engine.onTvAppClosed(null)
+                }
+                runtime.engine.onSafeTransitionPointReached()
             }
-            runtime.engine.onSafeTransitionPointReached()
         }
         updateSetDefaultHomeButtonVisibility()
         val pendingInstallPkg = pendingAutoLaunchAfterInstallPackage
@@ -514,6 +543,8 @@ class NewLauncherActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        runtime.onVpnConsentRequiredForBoost = null
+        vpnConsentDialogInFlight = false
         cancelAutoOpenTvCountdown()
         stopStatusDotPulse()
         dismissActiveDialog()
@@ -559,11 +590,7 @@ class NewLauncherActivity : AppCompatActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_VPN_CONSENT) {
-            if (resultCode == Activity.RESULT_OK) {
-                Toast.makeText(this, "Permissão de conexão confirmada.", Toast.LENGTH_SHORT).show()
-            } else {
-                runtime.engine.onVpnPermissionRevoked()
-            }
+            handleVpnConsentResult(resultCode)
         } else if (requestCode == REQ_HOME_ROLE) {
             updateSetDefaultHomeButtonVisibility()
             if (runtime.appsRepo.isDefaultHomeLauncher()) {
@@ -668,12 +695,14 @@ class NewLauncherActivity : AppCompatActivity() {
         FocusHelper.attachFocusScale(binding.btnDockUpdate, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnDockActivate, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnSetDefaultHome, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
+        FocusHelper.attachFocusScale(binding.btnDockVpnTurbo, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnDockSupport, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnDockWifi, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnDockSettings, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachPressFeedback(binding.btnDockUpdate)
         FocusHelper.attachPressFeedback(binding.btnDockActivate)
         FocusHelper.attachPressFeedback(binding.btnSetDefaultHome)
+        FocusHelper.attachPressFeedback(binding.btnDockVpnTurbo)
         FocusHelper.attachPressFeedback(binding.btnDockSupport)
         FocusHelper.attachPressFeedback(binding.btnDockWifi)
         FocusHelper.attachPressFeedback(binding.btnDockSettings)
@@ -714,6 +743,9 @@ class NewLauncherActivity : AppCompatActivity() {
         binding.btnSetDefaultHome.setOnClickListener {
             cancelAutoOpenTvCountdown(markCancelledByUser = true)
             promptSetDefaultHomeLauncher()
+        }
+        binding.btnDockVpnTurbo.setOnClickListener {
+            onDockVpnTurboClicked()
         }
         binding.btnDockSupport.setOnClickListener {
             cancelAutoOpenTvCountdown(markCancelledByUser = true)
@@ -889,7 +921,7 @@ class NewLauncherActivity : AppCompatActivity() {
 
         // Pílulas da barra utilitária inferior com borda Obsidian Glass e foco na cor do revendedor
         val pillRadiusPx = FocusHelper.dpToPx(this, 999f).toFloat()
-        listOf(binding.btnDockSupport, binding.btnDockWifi, binding.btnDockSettings).forEach { dockBtn ->
+        listOf(binding.btnDockVpnTurbo, binding.btnDockSupport, binding.btnDockWifi, binding.btnDockSettings).forEach { dockBtn ->
             dockBtn.background = FocusHelper.buildGlassSurfaceSelector(
                 context = this,
                 cornerRadiusPx = pillRadiusPx,
@@ -1354,6 +1386,7 @@ class NewLauncherActivity : AppCompatActivity() {
         val friendly = ClientStatusMapper.map(snapshot.state, currentProfile.bannerSubtitle)
         binding.tvHeaderStatusText.text = friendly.headerPillLabel
         refreshHeroTexts()
+        updateDockVpnTurboUi(snapshot)
 
         when (friendly.tone) {
             ClientStatusTone.OK -> {
@@ -1651,6 +1684,7 @@ class NewLauncherActivity : AppCompatActivity() {
             binding.btnDockUpdate.visibility == View.VISIBLE -> binding.btnDockUpdate.id
             binding.btnDockActivate.visibility == View.VISIBLE -> binding.btnDockActivate.id
             binding.btnSetDefaultHome.visibility == View.VISIBLE -> binding.btnSetDefaultHome.id
+            binding.btnDockVpnTurbo.visibility == View.VISIBLE -> binding.btnDockVpnTurbo.id
             else -> binding.btnDockSupport.id
         }
 
@@ -1669,6 +1703,7 @@ class NewLauncherActivity : AppCompatActivity() {
         binding.btnDockUpdate.nextFocusUpId = firstId
         binding.btnDockActivate.nextFocusUpId = firstId
         binding.btnSetDefaultHome.nextFocusUpId = firstId
+        binding.btnDockVpnTurbo.nextFocusUpId = firstId
         binding.btnDockSupport.nextFocusUpId = firstId
         binding.btnDockWifi.nextFocusUpId = middleId
         binding.btnDockSettings.nextFocusUpId = lastId
@@ -1680,6 +1715,7 @@ class NewLauncherActivity : AppCompatActivity() {
             binding.btnDockUpdate,
             binding.btnDockActivate,
             binding.btnSetDefaultHome,
+            binding.btnDockVpnTurbo,
             binding.btnDockSupport,
             binding.btnDockWifi,
             binding.btnDockSettings
@@ -1693,7 +1729,7 @@ class NewLauncherActivity : AppCompatActivity() {
 
         if (binding.frontAppsContainer.childCount > 0) {
             val firstFrontCard = binding.frontAppsContainer.getChildAt(0)
-            val leftDockTarget = visibleDockButtons.firstOrNull()?.id ?: binding.btnDockSupport.id
+            val leftDockTarget = visibleDockButtons.firstOrNull()?.id ?: binding.btnDockVpnTurbo.id
             firstFrontCard.nextFocusDownId = leftDockTarget
         }
     }
@@ -1980,10 +2016,155 @@ class NewLauncherActivity : AppCompatActivity() {
 
     private fun requestVpnConsentIfNeeded() {
         val consent = NewLauncherVpnService.prepareConsentIntent(this) ?: return
+        launchVpnConsentDialog(consent)
+    }
+
+    private fun launchVpnConsentDialog(consentIntent: Intent) {
+        if (vpnConsentDialogInFlight || isFinishing || isDestroyed) return
+        vpnConsentDialogInFlight = true
+        suppressNextResumeVpnTeardown = true
         try {
-            @Suppress("DEPRECATION")
-            startActivityForResult(consent, REQ_VPN_CONSENT)
+            vpnConsentLauncher.launch(consentIntent)
         } catch (_: Exception) {
+            vpnConsentDialogInFlight = false
+            suppressNextResumeVpnTeardown = false
+            Toast.makeText(
+                this,
+                "Não foi possível abrir a tela de permissão VPN nesta TV Box.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun handleVpnConsentResult(resultCode: Int) {
+        vpnConsentDialogInFlight = false
+        val pendingPkg = pendingManualVpnPackage
+        val shouldAutoOpen = pendingManualVpnAutoOpenTv
+        pendingManualVpnPackage = null
+        pendingManualVpnAutoOpenTv = true
+        if (resultCode == Activity.RESULT_OK) {
+            if (!pendingPkg.isNullOrBlank()) {
+                suppressNextResumeVpnTeardown = true
+                triggerManualVpnActivation(pendingPkg, autoOpenTvOnSuccess = shouldAutoOpen)
+            } else {
+                Toast.makeText(this, "Permissão de conexão confirmada.", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            suppressNextResumeVpnTeardown = false
+            runtime.ioExecutor.execute { runtime.engine.onVpnPermissionRevoked() }
+            if (!pendingPkg.isNullOrBlank()) {
+                Toast.makeText(
+                    this,
+                    "Permissão cancelada. Aperte OK em Modo Turbo quando quiser ativar.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun resolvePrimaryTvPackageForVpn(): String {
+        val installed = resolveInstalledPrimaryTvPackage()
+        if (!installed.isNullOrBlank()) return installed
+        return currentProfile.tvAppPackage.trim().ifBlank {
+            currentCommercialV3.primaryTvAppDownload?.packageName?.trim().orEmpty()
+        }
+    }
+
+    private fun onDockVpnTurboClicked() {
+        cancelAutoOpenTvCountdown(markCancelledByUser = true)
+        if (currentCommercialV3.launcherLock.locked) return
+        val snap = currentSnapshot ?: runtime.engine.snapshotFlow.value
+        if (snap.vpnActive) {
+            runtime.disableTvVpn(VpnEndReason.MANUAL_STOP) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        updateDockVpnTurboUi(runtime.engine.snapshotFlow.value)
+                        Toast.makeText(
+                            this,
+                            "Modo Turbo desligado — internet normal ativa.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+            return
+        }
+
+        val tvPkg = resolvePrimaryTvPackageForVpn()
+        if (tvPkg.isBlank()) {
+            Toast.makeText(
+                this,
+                "Aplicativo de TV ainda não configurado neste aparelho.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val consentIntent = VpnService.prepare(this)
+        if (consentIntent != null) {
+            pendingManualVpnPackage = tvPkg
+            pendingManualVpnAutoOpenTv = true
+            suppressNextResumeVpnTeardown = true
+            launchVpnConsentDialog(consentIntent)
+        } else {
+            triggerManualVpnActivation(tvPkg, autoOpenTvOnSuccess = true)
+        }
+    }
+
+    private fun triggerManualVpnActivation(tvPkg: String, autoOpenTvOnSuccess: Boolean) {
+        binding.tvDockVpnLabel.text = getString(R.string.dock_vpn_connecting)
+        binding.tvDockVpnLabel.setTextColor(ContextCompat.getColor(this, R.color.amber_bright))
+        binding.ivDockVpnIcon.setColorFilter(ContextCompat.getColor(this, R.color.amber_bright))
+        runtime.activateManualTvVpn(
+            packageName = tvPkg,
+            triggerHint = "MANUAL_USER_BOOST"
+        ) { state, friendlyMessage ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                updateDockVpnTurboUi(runtime.engine.snapshotFlow.value)
+                when (state) {
+                    SmartConnectionState.VPN_ACTIVE -> {
+                        if (autoOpenTvOnSuccess && !currentCommercialV3.launcherLock.locked) {
+                            Toast.makeText(
+                                this,
+                                "Modo Turbo ativado só para sua TV! Abrindo canais...",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            launchTvApp(tvPkg, isPrimaryHeroClick = true)
+                        } else {
+                            Toast.makeText(this, friendlyMessage, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    SmartConnectionState.VPN_PERMISSION_REQUIRED -> {
+                        // O consentimento oficial do Android já foi acionado via onVpnConsentRequiredForBoost.
+                    }
+                    else -> {
+                        Toast.makeText(this, friendlyMessage, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updateDockVpnTurboUi(snapshot: SmartConnectionSnapshot) {
+        if (!::binding.isInitialized) return
+        when {
+            snapshot.vpnActive || snapshot.state == SmartConnectionState.VPN_ACTIVE -> {
+                binding.tvDockVpnLabel.text = getString(R.string.dock_vpn_active)
+                binding.tvDockVpnLabel.setTextColor(ContextCompat.getColor(this, R.color.emerald_bright))
+                binding.ivDockVpnIcon.setColorFilter(ContextCompat.getColor(this, R.color.emerald_bright))
+            }
+            snapshot.state == SmartConnectionState.VPN_CONNECTING ||
+                snapshot.state == SmartConnectionState.VPN_VALIDATING -> {
+                binding.tvDockVpnLabel.text = getString(R.string.dock_vpn_connecting)
+                binding.tvDockVpnLabel.setTextColor(ContextCompat.getColor(this, R.color.amber_bright))
+                binding.ivDockVpnIcon.setColorFilter(ContextCompat.getColor(this, R.color.amber_bright))
+            }
+            else -> {
+                binding.tvDockVpnLabel.text = getString(R.string.dock_vpn_turbo)
+                binding.tvDockVpnLabel.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+                binding.ivDockVpnIcon.clearColorFilter()
+            }
         }
     }
 
@@ -2265,19 +2446,32 @@ class NewLauncherActivity : AppCompatActivity() {
         val tvLabel = installedApps.firstOrNull { it.packageName == tvPkg }?.label
             ?: currentCommercialV3.primaryTvAppDownload?.displayName()
             ?: "App de TV"
+        val vpnCurrentlyActive = (currentSnapshot ?: runtime.engine.snapshotFlow.value).vpnActive
+        val vpnOptionLabel = if (vpnCurrentlyActive) {
+            "Desligar Modo Turbo (VPN)"
+        } else {
+            "Ativar Modo Turbo (VPN)"
+        }
+        val options = arrayOf(
+            "Destravar e Abrir $tvLabel",
+            vpnOptionLabel,
+            "Desinstalar $tvLabel"
+        )
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("Opções rápidas — $tvLabel")
-            .setMessage("Se o aplicativo de TV estiver travado ou com problema, você pode reiniciar ou desinstalar diretamente sem depender das Configurações da TV Box.")
-            .setPositiveButton("Destravar e Abrir") { _, _ ->
-                runCatching {
-                    val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-                    am?.killBackgroundProcesses(tvPkg)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> {
+                        runCatching {
+                            val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                            am?.killBackgroundProcesses(tvPkg)
+                        }
+                        launchTvApp(tvPkg, isPrimaryHeroClick = true)
+                    }
+                    1 -> onDockVpnTurboClicked()
+                    2 -> confirmAndUninstallUserApp(tvPkg, tvLabel)
                 }
-                launchTvApp(tvPkg, isPrimaryHeroClick = true)
-            }
-            .setNeutralButton("Desinstalar $tvLabel") { _, _ ->
-                confirmAndUninstallUserApp(tvPkg, tvLabel)
             }
             .setNegativeButton("Cancelar", null)
             .create()

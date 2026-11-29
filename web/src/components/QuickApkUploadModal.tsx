@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, ChevronDown, ShieldCheck, Upload } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ShieldCheck, Upload, Zap } from 'lucide-react';
 import { apiClient, ApiClientError, isUpgradeRequiredError } from '../api/client';
 import { validatePackageForVpn } from '../security/protectedApps';
 import { emitQuotasUpdated } from './PartnerQuotaBar';
@@ -58,7 +58,7 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
 }) => {
   const [apkFile, setApkFile] = useState<File | null>(null);
   const [friendlyName, setFriendlyName] = useState('');
-  const [vpnEligible, setVpnEligible] = useState(false);
+  const [vpnEligible, setVpnEligible] = useState(true);
   const [diagnosticEndpointsInput, setDiagnosticEndpointsInput] = useState('');
   const [setAsDefaultTv, setSetAsDefaultTv] = useState(true);
   const [changelog, setChangelog] = useState('');
@@ -69,7 +69,7 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
   // Modo avançado opcional (cadastrar só pelo pacote sem enviar APK)
   const [advName, setAdvName] = useState('');
   const [advPackage, setAdvPackage] = useState('');
-  const [advVpn, setAdvVpn] = useState(false);
+  const [advVpn, setAdvVpn] = useState(true);
   const [advDiagnosticEndpointsInput, setAdvDiagnosticEndpointsInput] = useState('');
 
   const advVpnValidation = advVpn && advPackage.trim() ? validatePackageForVpn(advPackage) : null;
@@ -85,13 +85,13 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
   const resetForm = () => {
     setApkFile(null);
     setFriendlyName('');
-    setVpnEligible(false);
+    setVpnEligible(true);
     setDiagnosticEndpointsInput('');
     setSetAsDefaultTv(true);
     setChangelog('');
     setAdvName('');
     setAdvPackage('');
-    setAdvVpn(false);
+    setAdvVpn(true);
     setAdvDiagnosticEndpointsInput('');
     setError(null);
   };
@@ -284,49 +284,92 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
             Definir como App Principal da TV (botão &quot;Assistir TV&quot;)
           </label>
 
-          <label
-            htmlFor="quick-apk-vpn-eligible"
-            style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: 10,
+              border: '1px solid rgba(52, 211, 153, 0.4)',
+              background: 'rgba(4, 120, 87, 0.12)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
           >
-            <input
-              id="quick-apk-vpn-eligible"
-              type="checkbox"
-              checked={vpnEligible}
-              onChange={(e) => setVpnEligible(e.target.checked)}
-              style={{ marginTop: 3 }}
-            />
-            <span>
-              Permitir Smart VPN seletiva sob demanda para este app{' '}
-              <span className="nl-helper">(desligado por padrão; YouTube, Netflix e apps protegidos nunca entram na VPN)</span>
-            </span>
-          </label>
-
-          {vpnEligible ? (
-            <div
-              className="nl-field"
+            <label
+              htmlFor="quick-apk-vpn-eligible"
               style={{
-                padding: 12,
-                borderRadius: 10,
-                border: '1px solid var(--nl-border-strong)',
-                background: 'rgba(12, 92, 171, 0.08)',
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 10,
+                cursor: 'pointer',
+                minHeight: 44,
               }}
             >
-              <label htmlFor="quick-apk-diagnostic-endpoints" className="nl-label">
-                URL ou domínio do servidor de TV para detectar bloqueio (Smart VPN Econômica)
-              </label>
               <input
-                id="quick-apk-diagnostic-endpoints"
-                type="text"
-                className="nl-input nl-mono"
-                placeholder="Ex.: https://painel.seuservidor.com (opcional)"
-                value={diagnosticEndpointsInput}
-                onChange={(e) => setDiagnosticEndpointsInput(e.target.value)}
+                id="quick-apk-vpn-eligible"
+                type="checkbox"
+                checked={vpnEligible}
+                onChange={(e) => setVpnEligible(e.target.checked)}
+                style={{ marginTop: 3, width: 18, height: 18, flexShrink: 0 }}
               />
-              <div className="nl-helper">
-                Usado para sondagens leves (sem vídeo): a VPN só liga quando a operadora bloquear este endereço e desliga sozinha quando voltar.
-              </div>
-            </div>
-          ) : null}
+              <span>
+                <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Zap size={14} aria-hidden="true" />
+                  Liberar Modo Turbo (VPN Seletiva) para este App de TV
+                </strong>
+                <span className="nl-helper" style={{ display: 'block', marginTop: 4 }}>
+                  Recomendado: evita travamentos causados por operadoras (Claro, Vivo, Oi) somente
+                  no App de TV. YouTube, Netflix e sistema nunca entram na VPN.
+                </span>
+              </span>
+            </label>
+
+            {vpnEligible ? (
+              <details
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--nl-border)',
+                  background: 'rgba(9, 9, 11, 0.45)',
+                }}
+              >
+                <summary
+                  style={{
+                    cursor: 'pointer',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: 'var(--nl-text-muted)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    minHeight: 36,
+                    listStyle: 'none',
+                  }}
+                >
+                  <ChevronDown size={14} aria-hidden="true" />
+                  Opcional: URL do servidor de TV para detecção automática (não obrigatória)
+                </summary>
+                <div className="nl-field" style={{ marginTop: 10 }}>
+                  <label htmlFor="quick-apk-diagnostic-endpoints" className="nl-label">
+                    URL ou domínio do servidor de TV para detectar bloqueio (opcional)
+                  </label>
+                  <input
+                    id="quick-apk-diagnostic-endpoints"
+                    type="text"
+                    className="nl-input nl-mono"
+                    placeholder="Ex.: https://painel.seuservidor.com (opcional)"
+                    value={diagnosticEndpointsInput}
+                    onChange={(e) => setDiagnosticEndpointsInput(e.target.value)}
+                  />
+                  <div className="nl-helper">
+                    O botão &quot;Ativar VPN na TV&quot; já funciona em 1 clique sem precisar
+                    preencher URL. Preencha apenas se quiser monitoramento leve automático (sem
+                    vídeo) para ligar a VPN sozinha em bloqueios.
+                  </div>
+                </div>
+              </details>
+            ) : null}
+          </div>
 
           <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
             <button type="button" className="nl-btn nl-btn-secondary" onClick={onClose}>
@@ -397,7 +440,7 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
                   checked={advVpn}
                   onChange={(e) => setAdvVpn(e.target.checked)}
                 />
-                Elegível para Smart VPN seletiva (bloqueado para apps protegidos)
+                Liberar Modo Turbo (VPN Seletiva) — bloqueado para YouTube, Netflix e apps protegidos
               </label>
               {advVpnValidation && !advVpnValidation.allowed ? (
                 <div className="nl-banner nl-banner-danger" role="alert">
@@ -407,7 +450,7 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
               {advVpn && (!advVpnValidation || advVpnValidation.allowed) ? (
                 <div className="nl-field">
                   <label htmlFor="adv-diagnostic-endpoints" className="nl-label">
-                    URL ou domínio do servidor de TV para detectar bloqueio (Smart VPN Econômica)
+                    Endereço do servidor de TV para monitoramento avançado (opcional)
                   </label>
                   <input
                     id="adv-diagnostic-endpoints"
@@ -418,7 +461,7 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
                     onChange={(e) => setAdvDiagnosticEndpointsInput(e.target.value)}
                   />
                   <div className="nl-helper">
-                    Usado para sondagens leves (sem vídeo): a VPN só liga quando a operadora bloquear este endereço e desliga sozinha quando voltar.
+                    Opcional: o botão &quot;Ativar VPN na TV&quot; já funciona sem preencher URL.
                   </div>
                 </div>
               ) : null}

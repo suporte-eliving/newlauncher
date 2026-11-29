@@ -191,8 +191,8 @@ describe('NewLauncher v4.1 — Link Rápido do Cliente (nossacidade.site/CODIGO)
     assert.match(c1.quick_install_code, /^\d{6}$/, 'quick_install_code deve ter exatamente 6 dígitos');
     assert.equal(c1.quick_install_url, `${baseUrl}/${c1.quick_install_code}`);
     assert.ok(
-      c1.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.3.0-release.apk'),
-      'download_apk_url do cliente deve apontar para v4.3.0',
+      c1.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.3.1-release.apk'),
+      'download_apk_url do cliente deve apontar para v4.3.1',
     );
 
     // 2b) Cadastro em lote (bulk)
@@ -319,8 +319,8 @@ describe('NewLauncher v4.1 — Link Rápido do Cliente (nossacidade.site/CODIGO)
     assert.equal(info.customer_first_name, 'Fernanda');
     assert.equal(info.reseller_slug, 'alpha-tv');
     assert.equal(info.display_brand, 'Alpha TV Smart');
-    assert.equal(info.apk_version_name, '4.3.0');
-    assert.ok(info.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.3.0-release.apk'));
+    assert.equal(info.apk_version_name, '4.3.1');
+    assert.ok(info.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.3.1-release.apk'));
     assert.equal(info.has_tv_app_apk, false);
     assert.equal(info.theme.primaryColor, '#0C5CAB');
     assert.equal(info.theme.accentColor, '#10b981');

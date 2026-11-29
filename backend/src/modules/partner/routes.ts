@@ -44,7 +44,7 @@ import {
 } from '../commercial/service.js';
 import { validateRemoteApkUrl } from '../vpn/isp-intelligence.js';
 
-const DEFAULT_LAUNCHER_APK_PATH = '/downloads/newlauncher-tv-v4.3.0-release.apk';
+const DEFAULT_LAUNCHER_APK_PATH = '/downloads/newlauncher-tv-v4.3.1-release.apk';
 const ANDROID_PACKAGE_NAME_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
 
 function sanitizePackageList(raw: unknown, fieldName: string): string[] {

@@ -56,6 +56,8 @@ data class WhiteLabelProfile(
     val primaryColorHex: String = "#10B981",
     val accentColorHex: String = "#34D399",
     val backgroundColorHex: String = "#090E1A",
+    val autoOpenTvOnStart: Boolean = AutoOpenTvPolicy.DEFAULT_ENABLED,
+    val autoOpenTvDelaySec: Int = AutoOpenTvPolicy.DEFAULT_DELAY_SEC,
     val updatedAtEpochMs: Long = 0L
 ) {
     companion object {
@@ -171,6 +173,8 @@ object WhiteLabelConfigParser {
                 .put("primary_color", profile.primaryColorHex)
                 .put("accent_color", profile.accentColorHex)
                 .put("background_color", profile.backgroundColorHex)
+                .put("auto_open_tv_on_start", profile.autoOpenTvOnStart)
+                .put("auto_open_tv_delay_sec", AutoOpenTvPolicy.clampDelaySec(profile.autoOpenTvDelaySec))
         )
         obj.put("updated_at_epoch_ms", profile.updatedAtEpochMs)
         return obj.toString()
@@ -252,6 +256,13 @@ object WhiteLabelConfigParser {
         val rawLogoUrl = obj.optString("logo_url", "")
         val rawBgUrl = obj.optString("background_url", "")
 
+        val (autoOpenTvOnStart, autoOpenTvDelaySec) = CommercialV3Parser.parseAutoOpenTvSettings(
+            data = null,
+            profileObj = obj,
+            fallbackEnabled = fallback.autoOpenTvOnStart,
+            fallbackDelaySec = fallback.autoOpenTvDelaySec
+        )
+
         return WhiteLabelProfile(
             profileId = cleanStr("id", fallback.profileId),
             name = cleanStr("name", fallback.name),
@@ -276,6 +287,8 @@ object WhiteLabelConfigParser {
             primaryColorHex = primaryColor,
             accentColorHex = accentColor,
             backgroundColorHex = bgColor,
+            autoOpenTvOnStart = autoOpenTvOnStart,
+            autoOpenTvDelaySec = autoOpenTvDelaySec,
             updatedAtEpochMs = obj.optLong("updated_at_epoch_ms", nowEpochMs)
         )
     }

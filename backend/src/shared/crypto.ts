@@ -68,15 +68,14 @@ export function deriveDeviceCommandHmacSecret(masterSecret: string, deviceId: st
   return hmacSha256Hex(masterSecret, `nl:device-command-key:${deviceId.trim()}`);
 }
 
-const ENROLLMENT_SHORT_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-
+/**
+ * Gera código curto de ativação 100% numérico de 6 dígitos (`100000`–`999999`, zero letras, zero hífen).
+ * Projetado para digitação instantânea nas teclas 0–9 do controle remoto da TV Box, com rotação
+ * exclusiva por cliente/token (900.000 combinações simultâneas sem repetição).
+ */
 export function generateEnrollmentShortCode(): string {
-  const bytes = crypto.randomBytes(8);
-  let raw = '';
-  for (let i = 0; i < 8; i++) {
-    raw += ENROLLMENT_SHORT_CODE_ALPHABET[bytes[i]! % ENROLLMENT_SHORT_CODE_ALPHABET.length];
-  }
-  return `${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
+  const num = crypto.randomInt(100_000, 1_000_000);
+  return String(num);
 }
 
 export function normalizeEnrollmentShortCode(input: string): string {

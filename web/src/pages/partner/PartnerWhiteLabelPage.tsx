@@ -163,6 +163,10 @@ export const PartnerWhiteLabelPage: React.FC = () => {
   const [cleanerAutoBoostOnTvLaunch, setCleanerAutoBoostOnTvLaunch] = useState(true);
   const [cleanerAutoBoostOnBoot, setCleanerAutoBoostOnBoot] = useState(true);
 
+  // Abertura Direta na TV v4.3 (Modo Fácil no Controle Remoto)
+  const [autoOpenTvOnStart, setAutoOpenTvOnStart] = useState(true);
+  const [autoOpenTvDelaySec, setAutoOpenTvDelaySec] = useState<number>(3);
+
   // Apps da Frente clicáveis + Carrossel de 1 a 5 slides (já semi-preenchido com 3 slides!)
   const [frontShortcuts, setFrontShortcuts] = useState<FrontShortcutItem[]>(() => [
     ...DEFAULT_FRONT_SHORTCUTS,
@@ -228,6 +232,22 @@ export const PartnerWhiteLabelPage: React.FC = () => {
       p.cleaner_auto_boost_on_boot !== undefined
         ? p.cleaner_auto_boost_on_boot
         : theme.cleaner_auto_boost_on_boot !== false,
+    );
+    setAutoOpenTvOnStart(
+      p.auto_open_tv_on_start !== undefined
+        ? p.auto_open_tv_on_start
+        : theme.auto_open_tv_on_start !== undefined
+          ? theme.auto_open_tv_on_start
+          : layout.auto_open_tv_on_start !== false,
+    );
+    const hydratedAutoOpenDelay =
+      p.auto_open_tv_delay_sec ?? theme.auto_open_tv_delay_sec ?? layout.auto_open_tv_delay_sec;
+    setAutoOpenTvDelaySec(
+      hydratedAutoOpenDelay !== undefined &&
+        hydratedAutoOpenDelay !== null &&
+        Number.isFinite(Number(hydratedAutoOpenDelay))
+        ? Math.min(10, Math.max(0, Math.round(Number(hydratedAutoOpenDelay))))
+        : 3,
     );
     setPrimaryColor(theme.primaryColor || theme.primary || '#0C5CAB');
     setAccentColor(theme.accentColor || theme.accent || '#10b981');
@@ -447,6 +467,8 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     cleaner_keep_standard_streaming: cleanerKeepStandardStreaming,
     cleaner_auto_boost_on_tv_launch: cleanerAutoBoostOnTvLaunch,
     cleaner_auto_boost_on_boot: cleanerAutoBoostOnBoot,
+    auto_open_tv_on_start: autoOpenTvOnStart,
+    auto_open_tv_delay_sec: autoOpenTvDelaySec,
   };
 
   const layoutPayload: LauncherLayoutConfig = {
@@ -455,6 +477,8 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     showClock,
     showNetworkBadge,
     announcement,
+    auto_open_tv_on_start: autoOpenTvOnStart,
+    auto_open_tv_delay_sec: autoOpenTvDelaySec,
   };
 
   const liveProfileDraft: Partial<LauncherProfile> = {
@@ -475,6 +499,8 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     cleaner_keep_standard_streaming: cleanerKeepStandardStreaming,
     cleaner_auto_boost_on_tv_launch: cleanerAutoBoostOnTvLaunch,
     cleaner_auto_boost_on_boot: cleanerAutoBoostOnBoot,
+    auto_open_tv_on_start: autoOpenTvOnStart,
+    auto_open_tv_delay_sec: autoOpenTvDelaySec,
     banner_title: bannerTitle,
     banner_subtitle: bannerSubtitle,
     support_contact: supportWhatsapp,
@@ -542,6 +568,8 @@ export const PartnerWhiteLabelPage: React.FC = () => {
       cleaner_keep_standard_streaming: cleanerKeepStandardStreaming,
       cleaner_auto_boost_on_tv_launch: cleanerAutoBoostOnTvLaunch,
       cleaner_auto_boost_on_boot: cleanerAutoBoostOnBoot,
+      auto_open_tv_on_start: autoOpenTvOnStart,
+      auto_open_tv_delay_sec: autoOpenTvDelaySec,
     };
 
     try {
@@ -899,6 +927,132 @@ export const PartnerWhiteLabelPage: React.FC = () => {
               Mostrar QR Code PIX na TV
             </label>
           </div>
+
+          {/* Abertura Direta na TV (Modo Fácil no Controle Remoto — v4.3) */}
+          <section
+            data-testid="auto-open-tv-section"
+            style={{
+              padding: '12px 14px',
+              borderRadius: 12,
+              border: autoOpenTvOnStart
+                ? '1px solid var(--nl-primary-ring)'
+                : '1px solid var(--nl-border)',
+              background: autoOpenTvOnStart
+                ? 'linear-gradient(135deg, rgba(12, 92, 171, 0.12), rgba(16, 185, 129, 0.08))'
+                : 'rgba(255, 255, 255, 0.025)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div className="nl-between">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Tv size={16} aria-hidden="true" style={{ color: 'var(--nl-success)', flexShrink: 0 }} />
+                <h3 style={{ margin: 0, fontSize: 14.5 }}>
+                  Abertura Direta na TV (Modo Fácil no Controle Remoto)
+                </h3>
+              </div>
+              <StatusBadge tone={autoOpenTvOnStart ? 'success' : 'neutral'}>
+                {autoOpenTvOnStart
+                  ? autoOpenTvDelaySec === 0
+                    ? 'Ativo · Imediato'
+                    : `Ativo · ${autoOpenTvDelaySec}s`
+                  : 'Desligado'}
+              </StatusBadge>
+            </div>
+
+            <label
+              htmlFor="wl-auto-open-tv"
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 10,
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                id="wl-auto-open-tv"
+                type="checkbox"
+                checked={autoOpenTvOnStart}
+                onChange={(e) => setAutoOpenTvOnStart(e.target.checked)}
+                style={{ marginTop: 3, flexShrink: 0 }}
+              />
+              <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
+                  Entrar direto no App de TV ao ligar a TV Box
+                </strong>
+                <span className="nl-helper">
+                  Perfeito para clientes que não sabem mexer no controle: ao ligar a TV Box, a tela da sua marca aparece e entra sozinha nos canais (basta apertar Voltar ou as setas para ficar no menu).
+                </span>
+              </span>
+            </label>
+
+            <fieldset
+              disabled={!autoOpenTvOnStart}
+              style={{
+                border: 'none',
+                margin: 0,
+                padding: 0,
+                opacity: autoOpenTvOnStart ? 1 : 0.55,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <legend className="nl-label" style={{ marginBottom: 4 }}>
+                Tempo de espera antes de abrir a TV
+              </legend>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                  gap: 8,
+                }}
+              >
+                {[
+                  { value: 0, label: 'Imediato (0s)' },
+                  { value: 3, label: 'Rápido (3s — Recomendado)' },
+                  { value: 5, label: 'Calmo (5s)' },
+                ].map((opt) => {
+                  const isSelected = autoOpenTvDelaySec === opt.value;
+                  const inputId = `wl-auto-open-delay-${opt.value}`;
+                  return (
+                    <label
+                      key={opt.value}
+                      htmlFor={inputId}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '8px 10px',
+                        borderRadius: 10,
+                        cursor: autoOpenTvOnStart ? 'pointer' : 'not-allowed',
+                        border: isSelected
+                          ? '1px solid var(--nl-primary-ring)'
+                          : '1px solid var(--nl-border)',
+                        background: isSelected
+                          ? 'var(--nl-primary-soft)'
+                          : 'rgba(255, 255, 255, 0.02)',
+                        fontSize: 12.5,
+                        fontWeight: isSelected ? 600 : 500,
+                        color: 'var(--nl-text)',
+                      }}
+                    >
+                      <input
+                        id={inputId}
+                        name="auto_open_tv_delay_sec"
+                        type="radio"
+                        value={opt.value}
+                        checked={isSelected}
+                        onChange={() => setAutoOpenTvDelaySec(opt.value)}
+                      />
+                      <span>{opt.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+          </section>
 
           {/* 2. Apps da Frente da TV (Botões Clicáveis Visuais!) */}
           <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 14 }}>

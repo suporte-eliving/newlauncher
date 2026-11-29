@@ -272,7 +272,8 @@ describe('NewLauncher v4.1 — Link Rápido do Cliente (nossacidade.site/CODIGO)
     assert.equal(tokRes.status, 201);
     assert.equal(tokRes.json.data!.quick_install_code, c1.quick_install_code);
     assert.equal(tokRes.json.data!.quick_install_url, `${baseUrl}/${c1.quick_install_code}`);
-    assert.match(tokRes.json.data!.short_code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    assert.match(tokRes.json.data!.short_code, /^\d{6}$/);
+    assert.notEqual(tokRes.json.data!.short_code, c1.quick_install_code);
   });
 
   it('3) GET /api/v1/public/install/:code — ZERO vazamento de PII, fallback short_code XXXX-XXXX e bloqueio de slug numérico', async () => {

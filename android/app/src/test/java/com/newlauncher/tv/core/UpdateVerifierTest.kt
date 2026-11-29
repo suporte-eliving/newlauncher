@@ -29,14 +29,45 @@ class UpdateVerifierTest {
         assertFalse(tampered.valid)
         assertEquals("SHA256_MISMATCH", tampered.code)
 
-        val badCert = UpdateVerifier.verifyDownloadedArtifact(
+        // Por padrao, qualquer certificado/assinatura e liberado para nao bloquear versoes de apps de TV
+        val anyCertAllowed = UpdateVerifier.verifyDownloadedArtifact(
             actualFileSha256 = sha,
             expectedFileSha256 = sha,
             actualCertSha256 = "1".repeat(64),
             expectedCertSha256 = "2".repeat(64)
         )
+        assertTrue(anyCertAllowed.valid)
+
+        // Quando enforceCertificateCheck = true explicitamente, valida correspondencia de certificado
+        val badCert = UpdateVerifier.verifyDownloadedArtifact(
+            actualFileSha256 = sha,
+            expectedFileSha256 = sha,
+            actualCertSha256 = "1".repeat(64),
+            expectedCertSha256 = "2".repeat(64),
+            enforceCertificateCheck = true
+        )
         assertFalse(badCert.valid)
         assertEquals("CERT_SIGNATURE_MISMATCH", badCert.code)
+    }
+
+    @Test
+    fun allowsAnyVersionAndOptionalShaForThirdPartyTvAppsWhileProtectingSelfUpdates() {
+        val tvAppUpdate = AvailableUpdate(
+            updateJobId = "u-tv",
+            applicationId = "a-tv",
+            packageName = "com.global.unitviptv",
+            versionCode = 41601,
+            versionName = "4.16.1",
+            fileSha256 = "",
+            certSha256 = "",
+            directDownloadUrl = "https://nossacidade.site/api/v1/files/unitv-4161",
+            downloadViaVpn = false,
+            minApiLevel = 21
+        )
+        // Permite instalar do zero ou trocar para versao anterior (downgrade) sem exigir SHA/certificado
+        assertTrue(UpdateVerifier.isUpdateEligible(tvAppUpdate, installedVersionCode = 0, deviceApiLevel = 25).valid)
+        assertTrue(UpdateVerifier.isUpdateEligible(tvAppUpdate, installedVersionCode = 42200, deviceApiLevel = 25).valid)
+        assertFalse(UpdateVerifier.isUpdateEligible(tvAppUpdate, installedVersionCode = 41601, deviceApiLevel = 25).valid)
     }
 
     @Test

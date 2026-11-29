@@ -2,11 +2,16 @@ package com.newlauncher.tv.cleaner
 
 import android.app.Dialog
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CheckBox
+import android.widget.LinearLayout
 import androidx.core.content.ContextCompat
 import com.newlauncher.tv.NewLauncherDeviceAdminReceiver
 import com.newlauncher.tv.R
@@ -16,19 +21,26 @@ import com.newlauncher.tv.ui.FocusHelper
 import java.util.Locale
 
 /**
- * Modal interativo do "Limpar TV Turbo" — seguro, acolhedor para idosos e 100% navegável por D-Pad.
+ * Modal interativo do "Limpar TV Turbo v4.3" — rápido (~1s), seguro e 100% navegável por D-Pad:
  *
- * - Exibe constantemente proteção da TV, apps escolhidos e sistema.
- * - Em Device Owner: remove ameaças silenciosamente com confirmação real e aplica Escudo Blindado.
- * - Em Modo Convencional (zero root / zero ADB): encerra processos ociosos de terceiros para
- *   acelerar a TV Box, limpa lixo temporário e guia o usuário em fila sequencial (`ACTION_DELETE`).
+ * - Exibe caixa de seleção (checkboxes) para clientes que já têm apps instalados escolherem
+ *   facilmente quais manter ou apagar (incluindo reinstalar o app de TV se estiver com defeito).
+ * - Ao concluir a limpeza, sincroniza com o painel e já puxa automaticamente qualquer atualização
+ *   nova da Launcher ou do App de TV (`onPostCleanSyncAndUpdate`).
  */
 class DeviceCleanerDialog(
     context: Context,
     private val runtime: NewLauncherAppRuntime,
     private val onLaunchGuidedUninstall: (packageName: String) -> Unit,
-    private val onCleanStateUpdated: () -> Unit
+    private val onCleanStateUpdated: () -> Unit,
+    private val onPostCleanSyncAndUpdate: ((removedTvApp: Boolean) -> Unit)? = null
 ) : Dialog(context, R.style.Theme_NewLauncherDialog) {
+
+    private data class SelectableUserApp(
+        val packageName: String,
+        val label: String,
+        val isTvApp: Boolean
+    )
 
     private val binding = DialogDeviceCleanerBinding.inflate(LayoutInflater.from(context))
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -38,13 +50,16 @@ class DeviceCleanerDialog(
     private var initialGuidedPackages: List<String> = emptyList()
     private var totalGuidedInSession: Int = 0
     private var currentGuidedIndex: Int = 0
+    private val selectedPackagesToRemove = LinkedHashSet<String>()
+    private var selectableApps: List<SelectableUserApp> = emptyList()
+    private var tvAppRemovedInSession = false
 
     init {
         setContentView(binding.root)
         setCancelable(true)
         setCanceledOnTouchOutside(true)
 
-        val targetWidth = (context.resources.displayMetrics.widthPixels * 0.76f).toInt().coerceAtLeast(720)
+        val targetWidth = (context.resources.displayMetrics.widthPixels * 0.78f).toInt().coerceAtLeast(740)
         window?.setLayout(targetWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
 
         FocusHelper.attachFocusScale(binding.btnCleanerPrimary, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
@@ -52,6 +67,7 @@ class DeviceCleanerDialog(
         FocusHelper.attachPressFeedback(binding.btnCleanerPrimary)
         FocusHelper.attachPressFeedback(binding.btnCleanerSecondary)
 
+        populateInstalledAppsSelector()
         renderIdleState()
 
         binding.btnCleanerPrimary.setOnClickListener {
@@ -70,6 +86,94 @@ class DeviceCleanerDialog(
         binding.root.post {
             FocusHelper.animateDialogEnter(binding.root)
             binding.btnCleanerPrimary.requestFocus()
+        }
+    }
+
+    private fun populateInstalledAppsSelector() {
+        val pm = context.packageManager
+        val selfPkg = context.packageName
+        val primaryTvPkg = runtime.profileFlow.value.tvAppPackage.trim()
+            .ifBlank { runtime.commercialV3Flow.value.primaryTvAppDownload?.packageName.orEmpty().trim() }
+
+        val userApps = try {
+            val all = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledApplications(0)
+            }
+            all.mapNotNull { info ->
+                val pkg = info.packageName?.trim().orEmpty()
+                if (pkg.isEmpty() || pkg.equals(selfPkg, ignoreCase = true)) return@mapNotNull null
+                val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                if (isSystem) return@mapNotNull null
+                val label = runCatching { pm.getApplicationLabel(info)?.toString()?.trim() }.getOrNull()
+                    .orEmpty().ifBlank { pkg }
+                SelectableUserApp(
+                    packageName = pkg,
+                    label = label,
+                    isTvApp = primaryTvPkg.isNotBlank() && pkg.equals(primaryTvPkg, ignoreCase = true)
+                )
+            }.sortedWith(compareByDescending<SelectableUserApp> { it.isTvApp }.thenBy { it.label.lowercase(Locale.ROOT) })
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        selectableApps = userApps
+        selectedPackagesToRemove.clear()
+        binding.llInstalledAppsCheckList.removeAllViews()
+
+        if (userApps.isEmpty()) {
+            binding.boxInstalledAppsSelector.visibility = View.GONE
+            return
+        }
+
+        binding.boxInstalledAppsSelector.visibility = View.VISIBLE
+        val padH = FocusHelper.dpToPx(context, 10f)
+        val padV = FocusHelper.dpToPx(context, 6f)
+        val gap = FocusHelper.dpToPx(context, 4f)
+        val textColor = ContextCompat.getColor(context, R.color.text_primary)
+
+        userApps.forEach { app ->
+            val cb = CheckBox(context).apply {
+                isFocusable = true
+                isFocusableInTouchMode = false
+                isChecked = false
+                text = if (app.isTvApp) {
+                    "${app.label} (App de TV — marcar apaga e baixa a versão nova)"
+                } else {
+                    "${app.label} (${app.packageName})"
+                }
+                setTextColor(textColor)
+                textSize = 14f
+                setPadding(padH, padV, padH, padV)
+                setBackgroundResource(R.drawable.bg_dialog_button_selector)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = gap
+                }
+                setOnCheckedChangeListener { _, checked ->
+                    if (checked) {
+                        selectedPackagesToRemove.add(app.packageName)
+                    } else {
+                        selectedPackagesToRemove.remove(app.packageName)
+                    }
+                    updateCleanPrimaryButtonLabel()
+                }
+            }
+            binding.llInstalledAppsCheckList.addView(cb)
+        }
+    }
+
+    private fun updateCleanPrimaryButtonLabel() {
+        if (isCleaning || guidedQueue.isNotEmpty()) return
+        val count = selectedPackagesToRemove.size
+        binding.btnCleanerPrimary.text = if (count > 0) {
+            "Limpar, Remover ($count) e Atualizar"
+        } else {
+            "Limpar e Buscar Atualização"
         }
     }
 
@@ -117,9 +221,9 @@ class DeviceCleanerDialog(
         binding.cleanerMetricsRow.visibility = View.GONE
         binding.tvCleanerNoticeBox.visibility = View.GONE
 
-        binding.btnCleanerPrimary.text = context.getString(R.string.cleaner_action_start)
         binding.btnCleanerPrimary.visibility = View.VISIBLE
         binding.btnCleanerPrimary.isEnabled = true
+        updateCleanPrimaryButtonLabel()
         binding.btnCleanerSecondary.text = context.getString(R.string.close)
         binding.btnCleanerSecondary.isEnabled = true
     }
@@ -128,34 +232,94 @@ class DeviceCleanerDialog(
         isCleaning = true
         guidedQueue.clear()
         initialGuidedPackages = emptyList()
+        val chosenToRemove = selectedPackagesToRemove.toSet()
+        val chosenAppsMeta = selectableApps.filter { chosenToRemove.contains(it.packageName) }
+        tvAppRemovedInSession = chosenAppsMeta.any { it.isTvApp }
 
+        binding.boxInstalledAppsSelector.visibility = View.GONE
         binding.cleanRadarView.setState(CleanRadarView.State.SCANNING)
-        binding.tvCleanerTitle.text = "Acelerando e limpando sua TV…"
-        binding.tvCleanerSubtitle.text = "Aguarde alguns segundos. Sua TV e seus aplicativos escolhidos estão 100% protegidos."
+        binding.tvCleanerTitle.text = "Limpando e buscando atualizações…"
+        binding.tvCleanerSubtitle.text = "Aguarde — acelerando memória e conferindo a versão mais nova dos seus apps."
         binding.cleanerMetricsRow.visibility = View.GONE
         binding.tvCleanerNoticeBox.visibility = View.GONE
-        binding.pbCleanerProgress.progress = 8
-        binding.tvCleanerStepLabel.text = "Iniciando aceleração e varredura segura…"
+        binding.pbCleanerProgress.progress = 12
+        binding.tvCleanerStepLabel.text = "Iniciando limpeza turbo…"
 
         binding.btnCleanerPrimary.isEnabled = false
         binding.btnCleanerSecondary.isEnabled = false
 
         runtime.ioExecutor.execute {
-            val report = runtime.cleanerEngine.executeClean(
+            // 1. Executa limpeza turbo super rápida (80ms por etapa)
+            val baseReport = runtime.cleanerEngine.executeClean(
                 triggeredBy = "USER_CLICK",
-                visualStepDelayMs = 300L
+                visualStepDelayMs = 80L
             ) { _, pct, label ->
                 mainHandler.post {
                     if (!isShowing) return@post
-                    binding.pbCleanerProgress.progress = pct
+                    binding.pbCleanerProgress.progress = (pct * 0.85f).toInt().coerceIn(10, 85)
                     binding.tvCleanerStepLabel.text = label
                 }
             }
+
+            // 2. Processa apps marcados manualmente na caixa de seleção do cliente
+            val manualGuided = ArrayList<DetectedThreat>()
+            var manualSilentRemoved = 0
+            if (chosenAppsMeta.isNotEmpty()) {
+                val isOwner = NewLauncherDeviceAdminReceiver.isDeviceOwner(context)
+                for (app in chosenAppsMeta) {
+                    val manualEntry = DetectedThreat(
+                        packageName = app.packageName,
+                        label = app.label,
+                        category = ThreatCategory.UNTRUSTED_THIRD_PARTY,
+                        riskScore = 50,
+                        dangerousPermissions = emptyList(),
+                        isSystemApp = false,
+                        reason = "Selecionado na limpeza para remover"
+                    )
+                    if (isOwner) {
+                        val (ok, _) = runtime.packageController.uninstallSingleUserApp(app.packageName)
+                        if (ok) {
+                            manualSilentRemoved++
+                        } else {
+                            manualGuided.add(manualEntry)
+                        }
+                    } else {
+                        manualGuided.add(manualEntry)
+                    }
+                }
+            }
+
+            val mergedPending = (baseReport.pendingGuidedUninstalls + manualGuided)
+                .distinctBy { it.packageName }
+            val report = baseReport.copy(
+                threatsRemoved = baseReport.threatsRemoved + manualSilentRemoved,
+                pendingGuidedUninstalls = mergedPending
+            )
+
+            // 3. Sincroniza com o servidor para já puxar a versão nova logo após limpar!
+            mainHandler.post {
+                if (!isShowing) return@post
+                binding.pbCleanerProgress.progress = 92
+                binding.tvCleanerStepLabel.text = "Verificando atualizações novas no servidor…"
+            }
+            val syncDone = java.util.concurrent.CountDownLatch(1)
+            runtime.syncRemoteConfigAsync { syncDone.countDown() }
+            runCatching { syncDone.await(4L, java.util.concurrent.TimeUnit.SECONDS) }
+
             mainHandler.post {
                 if (!isShowing) return@post
                 isCleaning = false
                 renderReport(report)
                 onCleanStateUpdated()
+                if (report.pendingGuidedUninstalls.isEmpty() && onPostCleanSyncAndUpdate != null) {
+                    val removedTv = tvAppRemovedInSession
+                    mainHandler.postDelayed({
+                        if (isShowing) {
+                            dismiss()
+                            onPostCleanSyncAndUpdate.invoke(removedTv)
+                        }
+                    }, 900L)
+                }
             }
         }
     }
@@ -327,11 +491,24 @@ class DeviceCleanerDialog(
                 initialRemovedCandidatePackages = candidates,
                 triggeredBy = "USER_CLICK"
             )
+            val syncDone = java.util.concurrent.CountDownLatch(1)
+            runtime.syncRemoteConfigAsync { syncDone.countDown() }
+            runCatching { syncDone.await(4L, java.util.concurrent.TimeUnit.SECONDS) }
+
             mainHandler.post {
                 if (!isShowing) return@post
                 isCleaning = false
                 renderReport(finalReport)
                 onCleanStateUpdated()
+                if (finalReport.pendingGuidedUninstalls.isEmpty() && onPostCleanSyncAndUpdate != null) {
+                    val removedTv = tvAppRemovedInSession
+                    mainHandler.postDelayed({
+                        if (isShowing) {
+                            dismiss()
+                            onPostCleanSyncAndUpdate.invoke(removedTv)
+                        }
+                    }, 900L)
+                }
             }
         }
     }

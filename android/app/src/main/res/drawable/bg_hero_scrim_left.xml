@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Scrim horizontal protegendo título, subtítulo e botão CTA à esquerda -->
+    <!-- Scrim horizontal protegendo título, subtítulo e botão CTA à esquerda enquanto destaca a arte Cinema 4K à direita -->
     <item>
         <shape android:shape="rectangle">
             <gradient
                 android:angle="0"
-                android:centerColor="#B8060B16"
-                android:centerX="0.52"
-                android:endColor="#1F050811"
-                android:startColor="#F2050811"
+                android:centerColor="#A6060B16"
+                android:centerX="0.48"
+                android:endColor="#12050811"
+                android:startColor="#EB050811"
                 android:type="linear" />
         </shape>
     </item>
-    <!-- Scrim inferior suave para acabamento Cinema 4K -->
+    <!-- Scrim inferior suave para acabamento Apple TV / Cinema 4K -->
     <item>
         <shape android:shape="rectangle">
             <gradient
                 android:angle="90"
-                android:centerColor="#38050811"
-                android:centerY="0.45"
+                android:centerColor="#30050811"
+                android:centerY="0.42"
                 android:endColor="#00050811"
                 android:startColor="#D904070F"
                 android:type="linear" />

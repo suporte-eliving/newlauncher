@@ -4,6 +4,10 @@ import android.app.Dialog
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -17,12 +21,11 @@ import com.newlauncher.tv.databinding.DialogActivateDeviceBinding
 import com.newlauncher.tv.system.NewLauncherAppRuntime
 
 /**
- * Modal ultra-simples de ativação na própria TV Box (`Ativar sua TV`):
- * - Aceita código de 6 números recebido no WhatsApp (ex.: `482915`),
- *   código curto de 8 caracteres (ex.: `A7K4-9M2P`) ou token completo.
- * - Oculta o campo técnico do servidor atrás do botão sutil "Configuração avançada",
- *   já preenchido automaticamente com `https://nossacidade.site`.
- * - Conecta pela rede física direta (`NOT_VPN`), salva `signing_keys` HMAC e aplica o perfil na hora.
+ * Modal ultra-rápido de ativação na própria TV Box (`Ativar sua TV` v4.3):
+ * - Teclado 100% numérico por padrão (`inputType="number"`, máximo 6 números) para digitar em 3 segundos
+ *   usando as teclas 0–9 do controle remoto;
+ * - Auto-envio imediato ao digitar o 6º número (zero cliques extras!);
+ * - Modo "Avançado / Letras" opcional caso um técnico precise digitar um código antigo ou URL customizada.
  */
 class ActivateDeviceDialog(
     context: Context,
@@ -35,6 +38,7 @@ class ActivateDeviceDialog(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var submitting = false
     private var advancedServerVisible = false
+    private var lastAutoSubmittedCode = ""
 
     init {
         setContentView(binding.root)
@@ -56,9 +60,27 @@ class ActivateDeviceDialog(
 
         binding.btnToggleAdvancedServer.setOnClickListener {
             if (!submitting) {
-                applyAdvancedServerVisibility(visible = !advancedServerVisible, focusServerInput = !advancedServerVisible)
+                applyAdvancedServerVisibility(visible = !advancedServerVisible, focusServerInput = false)
             }
         }
+
+        // Auto-envio instantâneo assim que o 6º número é digitado no modo rápido (sem letras!)
+        binding.etActivationCode.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (submitting || advancedServerVisible) return
+                val digits = s?.toString()?.filter { it.isDigit() }.orEmpty()
+                if (digits.length < 6) {
+                    lastAutoSubmittedCode = ""
+                } else if (digits.length == 6 && digits != lastAutoSubmittedCode) {
+                    lastAutoSubmittedCode = digits
+                    mainHandler.post {
+                        if (isShowing && !submitting) submitActivation()
+                    }
+                }
+            }
+        })
 
         binding.etActivationCode.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO) {
@@ -98,6 +120,17 @@ class ActivateDeviceDialog(
         binding.btnToggleAdvancedServer.text = context.getString(
             if (visible) R.string.activate_advanced_hide else R.string.activate_advanced_show
         )
+        if (visible) {
+            binding.etActivationCode.inputType =
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            binding.etActivationCode.filters = emptyArray()
+            binding.etActivationCode.hint = "482915 ou código antigo"
+        } else {
+            binding.etActivationCode.inputType = InputType.TYPE_CLASS_NUMBER
+            binding.etActivationCode.filters = arrayOf(InputFilter.LengthFilter(6))
+            binding.etActivationCode.hint = "482915"
+        }
+        binding.etActivationCode.setSelection(binding.etActivationCode.text?.length ?: 0)
         val upTargetForButtons = if (visible) R.id.etServerUrl else R.id.etActivationCode
         binding.etActivationCode.nextFocusDownId = if (visible) R.id.etServerUrl else R.id.btnActivateNow
         binding.btnToggleAdvancedServer.nextFocusUpId = upTargetForButtons

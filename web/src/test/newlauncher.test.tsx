@@ -868,7 +868,7 @@ describe('8. v3.0.1 Go-Live: Código Curto de 8 Dígitos (short_code) e Link de 
 
     expect(await screen.findByTestId('enrollment-short-code')).toHaveTextContent('A7K4-9M2P');
     expect(screen.getByText(/Sem PC \(na própria TV Box\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Vincular TV/i)).toBeInTheDocument();
+    expect(screen.getByText(/Vincular Nova TV Box/i)).toBeInTheDocument();
     expect(screen.getByText(/Com PC Windows \(NewLauncher Installer\)/i)).toBeInTheDocument();
     expect(screen.getByTestId('enrollment-apk-link')).toHaveAttribute(
       'href',

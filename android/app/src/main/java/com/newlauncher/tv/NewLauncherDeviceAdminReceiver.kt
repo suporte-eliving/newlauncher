@@ -5,6 +5,7 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.UserManager
 import android.util.Log
 
@@ -69,7 +70,20 @@ class NewLauncherDeviceAdminReceiver : DeviceAdminReceiver() {
                 runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_APPS_CONTROL) }
                 dpm.addUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES)
                 dpm.setUninstallBlocked(admin, appCtx.packageName, true)
-                Log.i(TAG, "Escudo Device Owner aplicado com segurança (fontes desconhecidas bloqueadas + launcher protegido).")
+                val homeFilter = IntentFilter(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    addCategory(Intent.CATEGORY_DEFAULT)
+                }
+                runCatching {
+                    dpm.addPersistentPreferredActivity(
+                        admin,
+                        homeFilter,
+                        ComponentName(appCtx, NewLauncherActivity::class.java)
+                    )
+                }.onFailure { err ->
+                    Log.w(TAG, "Falha ao fixar NewLauncher como Home padrão no Device Owner: ${err.message}")
+                }
+                Log.i(TAG, "Escudo Device Owner aplicado com segurança (fontes desconhecidas bloqueadas + Home padrão + launcher protegido).")
                 true
             } catch (e: Exception) {
                 Log.w(TAG, "Falha ao aplicar Escudo Device Owner: ${e.message}")

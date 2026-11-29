@@ -232,6 +232,14 @@ export function normalizeThemeConfig(input: unknown): LauncherThemeConfig {
       typeof raw.cleaner_auto_boost_on_boot === 'boolean'
         ? raw.cleaner_auto_boost_on_boot
         : undefined,
+    auto_open_tv_on_start:
+      typeof raw.auto_open_tv_on_start === 'boolean' ? raw.auto_open_tv_on_start : undefined,
+    auto_open_tv_delay_sec:
+      raw.auto_open_tv_delay_sec !== undefined &&
+      raw.auto_open_tv_delay_sec !== null &&
+      Number.isFinite(Number(raw.auto_open_tv_delay_sec))
+        ? Math.min(10, Math.max(0, Math.round(Number(raw.auto_open_tv_delay_sec))))
+        : undefined,
   };
 }
 
@@ -253,6 +261,22 @@ export function normalizeProfile(rawInput: unknown): LauncherProfile {
   const frontShortcuts = Array.isArray(raw.front_shortcuts)
     ? (raw.front_shortcuts as FrontShortcutItem[])
     : theme.front_shortcuts;
+  const resolvedAutoOpenOnStart =
+    typeof raw.auto_open_tv_on_start === 'boolean'
+      ? raw.auto_open_tv_on_start
+      : typeof theme.auto_open_tv_on_start === 'boolean'
+        ? theme.auto_open_tv_on_start
+        : typeof layout.auto_open_tv_on_start === 'boolean'
+          ? layout.auto_open_tv_on_start
+          : undefined;
+  const rawAutoOpenDelay =
+    raw.auto_open_tv_delay_sec ?? theme.auto_open_tv_delay_sec ?? layout.auto_open_tv_delay_sec;
+  const resolvedAutoOpenDelay =
+    rawAutoOpenDelay !== undefined &&
+    rawAutoOpenDelay !== null &&
+    Number.isFinite(Number(rawAutoOpenDelay))
+      ? Math.min(10, Math.max(0, Math.round(Number(rawAutoOpenDelay))))
+      : undefined;
 
   return {
     ...(raw as unknown as LauncherProfile),
@@ -294,6 +318,8 @@ export function normalizeProfile(rawInput: unknown): LauncherProfile {
       typeof raw.cleaner_auto_boost_on_boot === 'boolean'
         ? raw.cleaner_auto_boost_on_boot
         : theme.cleaner_auto_boost_on_boot,
+    auto_open_tv_on_start: resolvedAutoOpenOnStart,
+    auto_open_tv_delay_sec: resolvedAutoOpenDelay,
     logo_url: resolveSignedUrl(raw.logo_url ?? raw.logo_signed_url),
     banner_image_url: resolveSignedUrl(raw.banner_image_url ?? raw.banner_signed_url),
     background_url: resolveSignedUrl(raw.background_url ?? raw.background_signed_url),

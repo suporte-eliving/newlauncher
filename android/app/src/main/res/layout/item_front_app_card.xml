@@ -5,19 +5,22 @@
     android:layout_weight="1"
     android:background="@drawable/bg_front_card_selector"
     android:clickable="true"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:focusable="true"
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:paddingStart="@dimen/front_card_padding_h"
     android:paddingEnd="@dimen/front_card_padding_h">
 
-    <!-- Ícone em cápsula translúcida colorida por categoria -->
+    <!-- Ícone em cápsula translúcida refinada (estilo Apple TV / Google TV sobre OLED 4K) -->
     <FrameLayout
         android:id="@+id/flFrontIconCapsule"
         android:layout_width="@dimen/front_capsule_size"
         android:layout_height="@dimen/front_capsule_size"
         android:background="@drawable/bg_icon_capsule"
-        android:padding="9dp">
+        android:elevation="2dp"
+        android:padding="8dp">
 
         <ImageView
             android:id="@+id/ivFrontAppIcon"
@@ -41,25 +44,31 @@
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:includeFontPadding="false"
+            android:letterSpacing="-0.01"
             android:maxLines="1"
+            android:shadowColor="#66000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="4"
             android:textColor="@color/text_primary"
             android:textSize="@dimen/front_title_size"
             android:textStyle="bold" />
 
-        <!-- Micro-etiqueta de status (Internet direta / Protegida / Fora da VPN) -->
+        <!-- Micro-etiqueta discreta de status (Internet direta / Protegida / Fora da VPN) -->
         <TextView
             android:id="@+id/tvFrontAppSubtitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
+            android:layout_marginTop="6dp"
             android:background="@drawable/bg_micro_badge_direct"
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:includeFontPadding="false"
+            android:letterSpacing="0.01"
             android:maxLines="1"
-            android:paddingStart="8dp"
+            android:paddingStart="9dp"
             android:paddingTop="3dp"
-            android:paddingEnd="8dp"
+            android:paddingEnd="9dp"
             android:paddingBottom="3dp"
             android:textColor="@color/blue_bright"
             android:textSize="@dimen/front_subtitle_size"

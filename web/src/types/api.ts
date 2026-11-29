@@ -451,6 +451,9 @@ export interface LauncherThemeConfig {
   cleaner_keep_standard_streaming?: boolean;
   cleaner_auto_boost_on_tv_launch?: boolean;
   cleaner_auto_boost_on_boot?: boolean;
+  // Extensões v4.3 — Abertura Direta na TV (Modo Fácil no Controle Remoto)
+  auto_open_tv_on_start?: boolean;
+  auto_open_tv_delay_sec?: number;
 }
 
 export interface LauncherLayoutConfig {
@@ -459,6 +462,8 @@ export interface LauncherLayoutConfig {
   showClock?: boolean;
   showNetworkBadge?: boolean;
   announcement?: string;
+  auto_open_tv_on_start?: boolean;
+  auto_open_tv_delay_sec?: number;
 }
 
 export interface LauncherProfile {
@@ -488,6 +493,8 @@ export interface LauncherProfile {
   cleaner_keep_standard_streaming?: boolean;
   cleaner_auto_boost_on_tv_launch?: boolean;
   cleaner_auto_boost_on_boot?: boolean;
+  auto_open_tv_on_start?: boolean;
+  auto_open_tv_delay_sec?: number;
   banner_title?: string | null;
   banner_subtitle?: string | null;
   banner_image_asset_id?: string | null;

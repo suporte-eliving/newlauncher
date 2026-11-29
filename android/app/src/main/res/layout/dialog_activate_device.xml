@@ -62,17 +62,17 @@
         <EditText
             android:id="@+id/etActivationCode"
             android:layout_width="match_parent"
-            android:layout_height="62dp"
+            android:layout_height="64dp"
             android:layout_marginTop="8dp"
             android:background="@drawable/bg_input_selector"
             android:focusable="true"
             android:fontFamily="sans-serif-black"
             android:fontFeatureSettings="tnum"
-            android:gravity="center_vertical"
+            android:gravity="center"
             android:hint="482915"
             android:imeOptions="actionDone"
-            android:inputType="textCapCharacters|textVisiblePassword"
-            android:letterSpacing="0.16"
+            android:inputType="number"
+            android:letterSpacing="0.24"
             android:maxLines="1"
             android:nextFocusDown="@id/btnActivateNow"
             android:paddingStart="18dp"
@@ -80,7 +80,7 @@
             android:singleLine="true"
             android:textColor="@color/text_primary"
             android:textColorHint="@color/text_muted"
-            android:textSize="26sp"
+            android:textSize="30sp"
             android:textStyle="bold" />
 
         <LinearLayout

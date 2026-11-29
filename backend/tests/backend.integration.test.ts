@@ -2316,16 +2316,16 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     const shortCode = tokRes.json.data!.short_code;
     assert.match(
       shortCode,
-      /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/,
-      'short_code deve seguir formato XXXX-XXXX sem caracteres ambíguos (0/O/1/I)',
+      /^\d{6}$/,
+      'short_code deve seguir formato numérico rápido de 6 dígitos sem letras (ex.: 482915)',
     );
     assert.ok(
       tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v3.0.1-release.apk'),
       'download_apk_url deve apontar para o APK v3.0.1',
     );
 
-    // 14b) POST /api/v1/device/enroll aceita short_code em minúsculo/com espaços via activation_code e retorna signing_keys isoladas!
-    const messyShortCode = `  ${shortCode.toLowerCase().replace('-', ' ')}  `;
+    // 14b) POST /api/v1/device/enroll aceita short_code numérico com espaços via activation_code e retorna signing_keys isoladas!
+    const messyShortCode = `  ${shortCode.slice(0, 3)} ${shortCode.slice(3)}  `;
     const enrollShortRes = await reqJson<{
       device_id: string;
       tenant_id: string;

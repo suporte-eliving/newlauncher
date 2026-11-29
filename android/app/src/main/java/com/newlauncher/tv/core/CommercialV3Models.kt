@@ -267,7 +267,9 @@ data class CommercialV3Bundle(
     val frontShortcuts: List<FrontShortcutItem> = emptyList(),
     val launcherLock: LauncherLockState = LauncherLockState(),
     val directMessage: DirectSupportMessage? = null,
-    val primaryTvAppDownload: PrimaryTvAppDownload? = null
+    val primaryTvAppDownload: PrimaryTvAppDownload? = null,
+    val autoOpenTvOnStart: Boolean = AutoOpenTvPolicy.DEFAULT_ENABLED,
+    val autoOpenTvDelaySec: Int = AutoOpenTvPolicy.DEFAULT_DELAY_SEC
 ) {
     fun toJsonString(): String {
         val slidesArr = JSONArray()
@@ -281,6 +283,8 @@ data class CommercialV3Bundle(
             .put("carousel_slides", slidesArr)
             .put("front_shortcuts", shortcutsArr)
             .put("launcher_lock", launcherLock.toJson())
+            .put("auto_open_tv_on_start", autoOpenTvOnStart)
+            .put("auto_open_tv_delay_sec", AutoOpenTvPolicy.clampDelaySec(autoOpenTvDelaySec))
         if (directMessage != null && directMessage.isValid()) {
             obj.put("direct_message", directMessage.toJson())
         }
@@ -520,6 +524,13 @@ object CommercialV3Parser {
             fallback.primaryTvAppDownload
         }
 
+        val (autoOpenTvOnStart, autoOpenTvDelaySec) = parseAutoOpenTvSettings(
+            data = data,
+            profileObj = profileObj,
+            fallbackEnabled = fallback.autoOpenTvOnStart,
+            fallbackDelaySec = fallback.autoOpenTvDelaySec
+        )
+
         return CommercialV3Bundle(
             customerBilling = billing,
             pixPayment = pix,
@@ -527,8 +538,85 @@ object CommercialV3Parser {
             frontShortcuts = shortcuts,
             launcherLock = lock,
             directMessage = directMsg,
-            primaryTvAppDownload = primaryTvAppDownload
+            primaryTvAppDownload = primaryTvAppDownload,
+            autoOpenTvOnStart = autoOpenTvOnStart,
+            autoOpenTvDelaySec = autoOpenTvDelaySec
         )
+    }
+
+    /**
+     * Lê as configurações de entrada direta automática (`auto_open_tv_on_start` e `auto_open_tv_delay_sec`)
+     * aceitando chaves em `data`, `launcher_profile`, `layout` / `layout_json` e `theme` / `theme_json`.
+     * Padrões seguros: `autoOpenTvOnStart = true`, `autoOpenTvDelaySec = 3` (clamp `0..10`).
+     */
+    fun parseAutoOpenTvSettings(
+        data: JSONObject?,
+        profileObj: JSONObject?,
+        fallbackEnabled: Boolean = AutoOpenTvPolicy.DEFAULT_ENABLED,
+        fallbackDelaySec: Int = AutoOpenTvPolicy.DEFAULT_DELAY_SEC
+    ): Pair<Boolean, Int> {
+        fun extractNestedObj(parent: JSONObject?, key: String): JSONObject? {
+            if (parent == null || !parent.has(key) || parent.isNull(key)) return null
+            parent.optJSONObject(key)?.let { return it }
+            val raw = parent.optString(key, "").trim()
+            if (raw.startsWith("{") && raw.endsWith("}")) {
+                return try {
+                    JSONObject(raw)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            return null
+        }
+
+        val sources = listOfNotNull(
+            data,
+            profileObj,
+            extractNestedObj(profileObj, "layout"),
+            extractNestedObj(profileObj, "layout_json"),
+            extractNestedObj(profileObj, "theme"),
+            extractNestedObj(profileObj, "theme_json"),
+            extractNestedObj(data, "layout"),
+            extractNestedObj(data, "layout_json"),
+            extractNestedObj(data, "theme"),
+            extractNestedObj(data, "theme_json")
+        )
+
+        var resolvedEnabled = fallbackEnabled
+        for (src in sources) {
+            if (src.has("auto_open_tv_on_start") && !src.isNull("auto_open_tv_on_start")) {
+                val raw = src.opt("auto_open_tv_on_start")
+                resolvedEnabled = when (raw) {
+                    is Boolean -> raw
+                    is Number -> raw.toInt() != 0
+                    is String -> when (raw.trim().lowercase(Locale.US)) {
+                        "false", "0", "no", "off" -> false
+                        "true", "1", "yes", "on" -> true
+                        else -> fallbackEnabled
+                    }
+                    else -> src.optBoolean("auto_open_tv_on_start", fallbackEnabled)
+                }
+                break
+            }
+        }
+
+        var resolvedDelay = AutoOpenTvPolicy.clampDelaySec(fallbackDelaySec)
+        for (src in sources) {
+            if (src.has("auto_open_tv_delay_sec") && !src.isNull("auto_open_tv_delay_sec")) {
+                val raw = src.opt("auto_open_tv_delay_sec")
+                val parsedInt = when (raw) {
+                    is Number -> raw.toInt()
+                    is String -> raw.trim().toIntOrNull()
+                    else -> null
+                }
+                if (parsedInt != null) {
+                    resolvedDelay = AutoOpenTvPolicy.clampDelaySec(parsedInt)
+                    break
+                }
+            }
+        }
+
+        return resolvedEnabled to resolvedDelay
     }
 
     /**

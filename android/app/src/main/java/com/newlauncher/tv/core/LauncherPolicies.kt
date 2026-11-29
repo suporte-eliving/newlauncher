@@ -34,11 +34,139 @@ object BootHomePolicy {
 
     /**
      * Decide se o BootHomeReceiver deve trazer NewLauncherActivity para a tela inicial.
+     * - Abre automaticamente no boot quando for HOME padrão OU quando o aparelho já estiver ativado (`isEnrolled`),
+     *   garantindo sobreposição automática mesmo se o cliente leigo ainda não marcou "Sempre" no seletor do Android.
      * IMPORTANTE: abrir o launcher no boot NUNCA ativa VPN (sempre conexão direta!).
      */
-    fun shouldLaunchHomeOnBoot(action: String?, isDefaultHomeLauncher: Boolean): Boolean {
-        if (!isDefaultHomeLauncher) return false
+    fun shouldLaunchHomeOnBoot(
+        action: String?,
+        isDefaultHomeLauncher: Boolean,
+        isEnrolled: Boolean = false
+    ): Boolean {
+        if (!isDefaultHomeLauncher && !isEnrolled) return false
         return !action.isNullOrBlank() && SUPPORTED_ACTIONS.contains(action)
+    }
+}
+
+/**
+ * Política pura de entrada automática no aplicativo principal de TV ("Ligar e Assistir").
+ * Garante ZERO loop infinito quando o usuário aperta Voltar ou Home saindo do app de TV.
+ */
+object AutoOpenTvPolicy {
+    const val DEFAULT_ENABLED: Boolean = true
+    const val DEFAULT_DELAY_SEC: Int = 3
+    const val MIN_DELAY_SEC: Int = 0
+    const val MAX_DELAY_SEC: Int = 10
+
+    fun clampDelaySec(rawDelaySec: Int): Int = rawDelaySec.coerceIn(MIN_DELAY_SEC, MAX_DELAY_SEC)
+
+    fun shouldStartAutoOpenCountdown(
+        isEnrolled: Boolean,
+        isLocked: Boolean,
+        autoOpenEnabled: Boolean,
+        primaryTvPackageInstalled: Boolean,
+        alreadyAutoOpenedInSession: Boolean,
+        userReturnedFromTvApp: Boolean,
+        hasOpenDialog: Boolean
+    ): Boolean {
+        return isEnrolled &&
+            !isLocked &&
+            autoOpenEnabled &&
+            primaryTvPackageInstalled &&
+            !alreadyAutoOpenedInSession &&
+            !userReturnedFromTvApp &&
+            !hasOpenDialog
+    }
+}
+
+/**
+ * Deduplicação inteligente de textos entre Hero Esquerdo e Card Lateral Direito (v4.3.0),
+ * garantindo que título, subtítulo e rodapé nunca repitam as mesmas frases ou contatos.
+ */
+object LauncherCopyDeduplicator {
+    const val ACTION_HERO_SUBTITLE = "Canais ao vivo, filmes e séries · Aperte OK para assistir"
+    const val SIDE_FOOTER_SCAN_QR = "Aponte a câmera do celular"
+    const val SIDE_FOOTER_NEXT_SLIDE = "OK para próximo aviso"
+
+    private fun normalize(text: String?): String {
+        return text.orEmpty()
+            .trim()
+            .lowercase(Locale("pt", "BR"))
+            .replace(Regex("\\s+"), " ")
+    }
+
+    private fun digitsOrEmpty(text: String?): String {
+        return text.orEmpty().filter { it.isDigit() }
+    }
+
+    fun resolveHeroTitle(
+        bannerTitle: String,
+        displayBrand: String,
+        primaryTvAppName: String,
+        currentSlideTitle: String
+    ): Pair<String, Boolean> {
+        val rawBanner = bannerTitle.trim()
+        val normBanner = normalize(rawBanner)
+        val normSlide = normalize(currentSlideTitle)
+        val brand = displayBrand.trim()
+        val tvName = primaryTvAppName.trim()
+
+        val duplicatedWithSlide = normBanner.isNotEmpty() && normSlide.isNotEmpty() && normBanner == normSlide
+        if (duplicatedWithSlide) {
+            val replacement = when {
+                brand.isNotEmpty() && normalize(brand) != normSlide -> brand
+                tvName.isNotEmpty() && normalize(tvName) != normSlide -> tvName
+                else -> WhiteLabelProfile.DEFAULT_BANNER_TITLE
+            }
+            return replacement to true
+        }
+        val finalTitle = rawBanner.ifEmpty { brand.ifEmpty { WhiteLabelProfile.DEFAULT_BANNER_TITLE } }
+        return finalTitle to false
+    }
+
+    fun resolveHeroSubtitle(
+        bannerSubtitle: String,
+        currentSlideTitle: String,
+        currentSlideSubtitle: String,
+        heroTitleWasDeduplicated: Boolean
+    ): String {
+        val rawSub = bannerSubtitle.trim()
+        val normSub = normalize(rawSub)
+        val normSlideTitle = normalize(currentSlideTitle)
+        val normSlideSub = normalize(currentSlideSubtitle)
+        val normDefaultSub = normalize(WhiteLabelProfile.DEFAULT_BANNER_SUBTITLE)
+
+        val isDuplicated = normSub.isEmpty() ||
+            (normSlideTitle.isNotEmpty() && normSub == normSlideTitle) ||
+            (normSlideSub.isNotEmpty() && (normSub == normSlideSub || normSlideSub.contains(normSub))) ||
+            (heroTitleWasDeduplicated && (normSub == normDefaultSub || normSub.startsWith("bem-vindo")))
+
+        return if (isDuplicated) ACTION_HERO_SUBTITLE else rawSub
+    }
+
+    fun resolveSideFooterText(
+        slideSubtitle: String,
+        rawFooter: String,
+        hasQr: Boolean,
+        hasMultipleSlides: Boolean
+    ): String {
+        val footer = rawFooter.trim()
+        val normSub = normalize(slideSubtitle)
+        val normFooter = normalize(footer)
+
+        val sameDigits = digitsOrEmpty(footer).let { d ->
+            d.length >= 8 && digitsOrEmpty(slideSubtitle).contains(d)
+        }
+        val duplicated = normFooter.isEmpty() ||
+            (normSub.isNotEmpty() && (normSub == normFooter || normSub.contains(normFooter) || normFooter.contains(normSub))) ||
+            sameDigits
+
+        if (!duplicated) return footer
+        return when {
+            hasQr -> SIDE_FOOTER_SCAN_QR
+            hasMultipleSlides -> SIDE_FOOTER_NEXT_SLIDE
+            else -> ""
+        }
     }
 }
 

@@ -120,7 +120,7 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
         </div>
       ) : null}
 
-      {/* Bloco de Destaque Gigante — Código Curto de 8 dígitos */}
+      {/* Bloco de Destaque Gigante — Código Curto Numérico de 6 dígitos */}
       <div
         style={{
           padding: '18px 20px',
@@ -135,7 +135,7 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
         }}
       >
         <div className="nl-row" style={{ gap: 8, justifyContent: 'center' }}>
-          <StatusBadge tone="primary">Uso Único</StatusBadge>
+          <StatusBadge tone="primary">Uso Único · Rotativo</StatusBadge>
           {customerName ? <StatusBadge tone="neutral">{customerName}</StatusBadge> : null}
           <span className="nl-helper" style={{ fontSize: 12 }}>
             Expira em {formatDateTime(tokenInfo.expires_at)}
@@ -143,7 +143,7 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
         </div>
 
         <div style={{ fontSize: 12.5, color: 'var(--nl-text-muted)', fontWeight: 500 }}>
-          {hasShortCode ? 'Código de Ativação da TV (8 dígitos)' : 'Token de Ativação da TV'}
+          {hasShortCode ? 'Código de Ativação da TV (6 números · sem letras)' : 'Token de Ativação da TV'}
         </div>
 
         <div
@@ -202,13 +202,10 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
 
         <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, lineHeight: 1.45 }}>
           <li>
-            Instale o aplicativo oficial <strong>NewLauncher TV v3.0.1</strong> na TV Box usando o link abaixo.
+            Instale o aplicativo oficial <strong>NewLauncher TV v4.3.0</strong> na TV Box usando o link abaixo.
           </li>
           <li>
-            Abra o app na TV e clique em <strong>Vincular TV</strong> no rodapé da tela.
-          </li>
-          <li>
-            Digite o código <strong className="nl-mono">{primaryCode}</strong> e aperte <strong>Ativar TV Agora</strong> — pronto!
+            Abra o app na TV e digite apenas os 6 números <strong className="nl-mono">{primaryCode}</strong> — ela ativa e já começa a baixar o app de TV automaticamente!
           </li>
         </ol>
 
@@ -397,7 +394,7 @@ export const EnrollmentActivationModal: React.FC<EnrollmentActivationModalProps>
           <EnrollmentTokenDetails tokenInfo={tokenInfo} customerName={customerName} />
         ) : (
           <div className="nl-banner nl-banner-info">
-            Selecione o cliente acima e clique em <strong>Gerar Código de Ativação</strong> para obter o código curto de 8 dígitos (ex.: <code className="nl-mono">A7K4-9M2P</code>) e o link do APK v3.0.1.
+            Selecione o cliente acima e clique em <strong>Gerar Código de Ativação</strong> para obter o código rápido de 6 números sem letras (ex.: <code className="nl-mono">482915</code>) e o link do APK v4.3.0.
           </div>
         )}
 

@@ -38,12 +38,16 @@ import com.newlauncher.tv.system.PhysicalMedium
 import com.newlauncher.tv.system.QrBitmapRenderer
 import com.newlauncher.tv.system.SilentPackageController
 import com.newlauncher.tv.system.SystemSettingsNavigator
+import android.content.pm.PackageInstaller
+import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * Modal simples de atualização ou primeira instalação do aplicativo de TV (Seção 22 / v4.1):
+ * Modal simples de atualização ou primeira instalação do aplicativo de TV (Seção 22 / v4.3):
  * - Atualização: "Uma atualização está disponível." + [Atualizar agora] e [Mais tarde].
  * - Primeira instalação (`isFirstInstall = true`): "Instalar <App>" + [Baixar e Instalar Agora].
+ * - Suporta `autoStartDownload = true` (Ativação Expressa / Pós-Limpeza) e troca automática de
+ *   versão/downgrade sem erro "App não instalado" (`onNeedsUninstallBeforeInstall`).
  */
 class UpdateAvailableDialog(
     context: Context,
@@ -52,6 +56,9 @@ class UpdateAvailableDialog(
     private val isFirstInstall: Boolean = false,
     private val appDisplayName: String = "",
     private val packageController: SilentPackageController? = null,
+    private val autoStartDownload: Boolean = false,
+    private val installedVersionCode: Int = 0,
+    private val onNeedsUninstallBeforeInstall: ((packageName: String, apkFile: File) -> Unit)? = null,
     private val onInstallerLaunched: (() -> Unit)? = null,
     private val onCancelled: (() -> Unit)? = null
 ) : Dialog(context, R.style.Theme_NewLauncherDialog) {
@@ -69,14 +76,18 @@ class UpdateAvailableDialog(
         if (isFirstInstall) {
             val friendlyName = appDisplayName.trim().ifBlank { "Aplicativo de TV" }
             binding.tvUpdateTitle.text = "Instalar $friendlyName"
-            binding.tvUpdateDetails.text =
+            binding.tvUpdateDetails.text = if (autoStartDownload) {
+                "Baixando automaticamente a versão mais recente de $friendlyName para você — leva só alguns segundos!"
+            } else {
                 "Seu aplicativo de TV ainda não está instalado nesta TV Box. Aperte OK em Baixar e Instalar — leva só alguns segundos!"
+            }
             binding.btnUpdateNow.text = "Baixar e Instalar Agora"
             binding.btnUpdateLater.text = context.getString(R.string.update_later)
         } else {
+            val friendlyName = appDisplayName.trim().ifBlank { update.packageName }
             binding.tvUpdateTitle.text = context.getString(R.string.update_modal_title)
             binding.tvUpdateDetails.text =
-                "Nova versão ${update.versionName} (${update.packageName}).\nO download é feito diretamente e verificado com SHA-256 antes da instalação."
+                "Versão ${update.versionName} ($friendlyName) disponível.\nO download é feito diretamente pela internet e liberado para instalação imediata."
             binding.btnUpdateNow.text = context.getString(R.string.update_now)
             binding.btnUpdateLater.text = context.getString(R.string.update_later)
         }
@@ -97,6 +108,13 @@ class UpdateAvailableDialog(
         binding.root.post {
             FocusHelper.animateDialogEnter(binding.root)
             binding.btnUpdateNow.requestFocus()
+            if (autoStartDownload) {
+                mainHandler.postDelayed({
+                    if (isShowing && binding.btnUpdateNow.isEnabled) {
+                        startDownload()
+                    }
+                }, 120L)
+            }
         }
     }
 
@@ -134,13 +152,34 @@ class UpdateAvailableDialog(
 
             val apkFile = outcome.apkFile
             val controller = packageController ?: SilentPackageController(context, downloader)
+            val targetPkg = controller.extractApkPackageName(apkFile).ifBlank { update.packageName }
+            val isSelfPackage = targetPkg.equals(context.packageName, ignoreCase = true)
+            val isDowngrade = !isSelfPackage && installedVersionCode > 0 && installedVersionCode > update.versionCode
+
             if (NewLauncherDeviceAdminReceiver.isDeviceOwner(context)) {
                 mainHandler.post {
                     if (!isShowing) return@post
                     binding.pbUpdateDownload.progress = 100
-                    binding.tvUpdateProgressStatus.text = "Instalando automaticamente (Modo Gerenciado)…"
+                    binding.tvUpdateProgressStatus.text = if (isDowngrade) {
+                        "Removendo versão anterior e instalando nova automaticamente…"
+                    } else {
+                        "Instalando automaticamente (Modo Gerenciado)…"
+                    }
                 }
-                val installResult = controller.installApkFile(apkFile)
+                if (isDowngrade && targetPkg.isNotBlank()) {
+                    runCatching { controller.uninstallSingleUserApp(targetPkg) }
+                }
+                var installResult = controller.installApkFile(apkFile)
+                // Se houve conflito de assinatura ou downgrade em app de terceiros, desinstala e tenta de novo
+                if (!installResult.success &&
+                    !isSelfPackage &&
+                    targetPkg.isNotBlank() &&
+                    (installResult.statusCode == PackageInstaller.STATUS_FAILURE_CONFLICT ||
+                        installResult.statusCode == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE)
+                ) {
+                    runCatching { controller.uninstallSingleUserApp(targetPkg) }
+                    installResult = controller.installApkFile(apkFile)
+                }
                 mainHandler.post {
                     if (!isShowing) return@post
                     if (installResult.success) {
@@ -157,6 +196,22 @@ class UpdateAvailableDialog(
                         binding.btnUpdateLater.isEnabled = true
                         binding.tvUpdateProgressStatus.text = installResult.message
                     }
+                }
+                return@execute
+            }
+
+            // Fora de Device Owner: se é troca para versão anterior (downgrade), remove antigo primeiro para evitar erro "App não instalado"
+            if (isDowngrade && targetPkg.isNotBlank() && onNeedsUninstallBeforeInstall != null) {
+                mainHandler.post {
+                    if (!isShowing) return@post
+                    installerLaunched = true
+                    Toast.makeText(
+                        context,
+                        "Removendo versão anterior para instalar a nova sem erro…",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    onNeedsUninstallBeforeInstall.invoke(targetPkg, apkFile)
+                    dismiss()
                 }
                 return@execute
             }

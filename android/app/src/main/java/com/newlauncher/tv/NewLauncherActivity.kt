@@ -4,11 +4,13 @@ import android.animation.ObjectAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
+import android.app.role.RoleManager
 import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
@@ -19,6 +21,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -38,6 +41,7 @@ import com.newlauncher.tv.cleaner.CleanSummaryCache
 import com.newlauncher.tv.cleaner.CleanerHealthStatus
 import com.newlauncher.tv.cleaner.DetectedThreat
 import com.newlauncher.tv.cleaner.DeviceCleanerDialog
+import com.newlauncher.tv.core.AutoOpenTvPolicy
 import com.newlauncher.tv.core.AvailableUpdate
 import com.newlauncher.tv.core.BackAction
 import com.newlauncher.tv.core.BackKeyPolicy
@@ -55,11 +59,13 @@ import com.newlauncher.tv.core.DirectSupportMessage
 import com.newlauncher.tv.core.EasyFlowPolicy
 import com.newlauncher.tv.core.FrontRowTile
 import com.newlauncher.tv.core.LaunchableApp
+import com.newlauncher.tv.core.LauncherCopyDeduplicator
 import com.newlauncher.tv.core.LauncherLockState
 import com.newlauncher.tv.core.PhoneAndQrHelper
 import com.newlauncher.tv.core.WhiteLabelConfigParser
 import com.newlauncher.tv.core.WhiteLabelProfile
 import com.newlauncher.tv.databinding.ActivityNewLauncherBinding
+import com.newlauncher.tv.databinding.DialogSetDefaultHomeBinding
 import com.newlauncher.tv.system.AppIconCache
 import com.newlauncher.tv.system.DirectImageLoader
 import com.newlauncher.tv.system.EnrollmentReceiver
@@ -76,6 +82,7 @@ import com.newlauncher.tv.ui.MoreAppsDialog
 import com.newlauncher.tv.ui.SupportDialog
 import com.newlauncher.tv.ui.TechDiagnosticsDialog
 import com.newlauncher.tv.ui.UpdateAvailableDialog
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -116,14 +123,48 @@ class NewLauncherActivity : AppCompatActivity() {
     private var pendingRealtimeUninstallPackage: String? = null
     private var lastPromptedRealtimeThreatPackage: String? = null
     private var pendingAutoLaunchAfterInstallPackage: String? = null
+    private var pendingInstallAfterUninstallPackage: String? = null
+    private var pendingInstallAfterUninstallApkPath: String? = null
     private var lastQrPayload: String? = null
     private var receiversRegistered = false
     private var networkCallbackRegistered = false
     private var currentPrimaryArgb: Int = CinemaFocusColors.DEFAULT_PRIMARY_ARGB
     private var currentFocusAccentArgb: Int = CinemaFocusColors.DEFAULT_ACCENT_ARGB
     private var statusDotPulseAnimator: ObjectAnimator? = null
+    private var launchedExternalTvAppThisSession: Boolean = false
+    private var userReturnedFromTvAppThisSession: Boolean = false
+    private var hasAutoOpenedTvInSession: Boolean = false
+    private var isAutoOpenCountdownActive: Boolean = false
+    private var autoOpenRemainingSec: Int = 0
+    private var autoOpenCountdownCancelledByUser: Boolean = false
+    private var hasPromptedDefaultHomeThisSession: Boolean = false
 
     private val carouselEaseOut = DecelerateInterpolator()
+
+    private val autoOpenCountdownTicker = object : Runnable {
+        override fun run() {
+            if (!isAutoOpenCountdownActive || !isCurrentlyVisible || isFinishing || isDestroyed) {
+                cancelAutoOpenTvCountdown()
+                return
+            }
+            if (currentCommercialV3.launcherLock.locked || activeDialog?.isShowing == true) {
+                cancelAutoOpenTvCountdown()
+                return
+            }
+            autoOpenRemainingSec -= 1
+            if (autoOpenRemainingSec > 0) {
+                updateAutoOpenCountdownBanner(autoOpenRemainingSec)
+                mainHandler.postDelayed(this, 1_000L)
+            } else {
+                isAutoOpenCountdownActive = false
+                autoOpenRemainingSec = 0
+                binding.tvAutoOpenCountdown.text = ""
+                binding.tvAutoOpenCountdown.visibility = View.GONE
+                hasAutoOpenedTvInSession = true
+                onPrimaryTvClicked()
+            }
+        }
+    }
 
     private val carouselTicker = object : Runnable {
         override fun run() {
@@ -173,6 +214,29 @@ class NewLauncherActivity : AppCompatActivity() {
                         runtime.engine.onPackageRemoved(pkg)
                         if (lastPromptedRealtimeThreatPackage == pkg) {
                             lastPromptedRealtimeThreatPackage = null
+                        }
+                        val swapPkg = pendingInstallAfterUninstallPackage
+                        val swapPath = pendingInstallAfterUninstallApkPath
+                        if (!swapPkg.isNullOrBlank() &&
+                            !swapPath.isNullOrBlank() &&
+                            pkg.equals(swapPkg, ignoreCase = true)
+                        ) {
+                            pendingInstallAfterUninstallPackage = null
+                            pendingInstallAfterUninstallApkPath = null
+                            val apkFile = File(swapPath)
+                            if (apkFile.exists() && apkFile.length() > 0L) {
+                                pendingAutoLaunchAfterInstallPackage = pkg
+                                mainHandler.postDelayed({
+                                    if (!isFinishing && !isDestroyed) {
+                                        Toast.makeText(
+                                            this@NewLauncherActivity,
+                                            "Versão anterior removida! Instalando a versão nova agora…",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                        runtime.apkDownloader.launchOfficialInstaller(apkFile)
+                                    }
+                                }, 250L)
+                            }
                         }
                     }
                     Intent.ACTION_PACKAGE_REPLACED ->
@@ -235,13 +299,13 @@ class NewLauncherActivity : AppCompatActivity() {
 
         val hasAutoEnrollIntent = intent?.action == EnrollmentReceiver.ACTION_ENROLL ||
             intent?.getBooleanExtra("auto_enroll", false) == true
-        if (EasyFlowPolicy.shouldAutoPromptActivation(
-                isEnrolled = runtime.store.isEnrolled(),
-                isLauncherLocked = currentCommercialV3.launcherLock.locked,
-                alreadyPromptedThisSession = hasAutoPromptedActivationInSession,
-                hasAutoEnrollIntent = hasAutoEnrollIntent
-            )
-        ) {
+        val willPromptActivation = EasyFlowPolicy.shouldAutoPromptActivation(
+            isEnrolled = runtime.store.isEnrolled(),
+            isLauncherLocked = currentCommercialV3.launcherLock.locked,
+            alreadyPromptedThisSession = hasAutoPromptedActivationInSession,
+            hasAutoEnrollIntent = hasAutoEnrollIntent
+        )
+        if (willPromptActivation) {
             hasAutoPromptedActivationInSession = true
             mainHandler.postDelayed({
                 if (!isFinishing &&
@@ -253,7 +317,16 @@ class NewLauncherActivity : AppCompatActivity() {
                     showActivateDeviceDialog(allowRebind = false)
                 }
             }, AUTO_PROMPT_ACTIVATION_DELAY_MS)
+        } else if (runtime.store.isEnrolled() &&
+            !currentCommercialV3.launcherLock.locked &&
+            !runtime.appsRepo.isDefaultHomeLauncher()
+        ) {
+            maybePromptSetDefaultHomeOnce(AUTO_PROMPT_DEFAULT_HOME_DELAY_MS)
+        } else {
+            mainHandler.postDelayed({ maybeStartAutoOpenTvCountdown() }, AUTO_OPEN_EVAL_DELAY_MS)
         }
+
+        updateSetDefaultHomeButtonVisibility()
 
         binding.cardHeroTv.post {
             if (currentCommercialV3.launcherLock.locked) {
@@ -359,6 +432,7 @@ class NewLauncherActivity : AppCompatActivity() {
             }
         }
         updateHeaderDateAndNetworkIcon()
+        updateSetDefaultHomeButtonVisibility()
         reloadAppsAndFrontRow()
         currentSnapshot?.let { applyConnectionStatusToUi(it) }
         scheduleNextCarouselTick()
@@ -368,10 +442,20 @@ class NewLauncherActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Ao voltar para o Launcher, sinaliza ponto seguro para encerrar eventual VPN seletiva ociosa
+        val returningFromExternalTvApp = launchedExternalTvAppThisSession
+        if (returningFromExternalTvApp) {
+            launchedExternalTvAppThisSession = false
+            userReturnedFromTvAppThisSession = true
+            cancelAutoOpenTvCountdown()
+        }
+        // Economia Máxima Smart VPN: ao voltar do app de TV pelo botão VOLTAR, encerra túnel seletivo imediatamente!
         runtime.ioExecutor.execute {
+            if (returningFromExternalTvApp) {
+                runtime.engine.onTvAppClosed(null)
+            }
             runtime.engine.onSafeTransitionPointReached()
         }
+        updateSetDefaultHomeButtonVisibility()
         val pendingInstallPkg = pendingAutoLaunchAfterInstallPackage
         if (!pendingInstallPkg.isNullOrBlank() &&
             !currentCommercialV3.launcherLock.locked &&
@@ -385,6 +469,7 @@ class NewLauncherActivity : AppCompatActivity() {
                     launchTvApp(pendingInstallPkg, isPrimaryHeroClick = true)
                 }
             }, 350L)
+            return
         }
         val pendingThreat = runtime.pendingRealtimeThreatFlow.value
         if (pendingThreat != null &&
@@ -393,8 +478,22 @@ class NewLauncherActivity : AppCompatActivity() {
         ) {
             if (runtime.appsRepo.isPackageInstalled(pendingThreat.packageName)) {
                 showRealtimeThreatAlertDialog(pendingThreat)
+                return
             } else {
                 runtime.clearPendingRealtimeThreat(pendingThreat.packageName)
+            }
+        }
+        if (!returningFromExternalTvApp &&
+            !currentCommercialV3.launcherLock.locked &&
+            activeDialog?.isShowing != true
+        ) {
+            if (runtime.store.isEnrolled() &&
+                !runtime.appsRepo.isDefaultHomeLauncher() &&
+                !hasPromptedDefaultHomeThisSession
+            ) {
+                maybePromptSetDefaultHomeOnce(AUTO_PROMPT_DEFAULT_HOME_DELAY_MS)
+            } else {
+                maybeStartAutoOpenTvCountdown()
             }
         }
     }
@@ -402,6 +501,7 @@ class NewLauncherActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         isCurrentlyVisible = false
+        cancelAutoOpenTvCountdown()
         stopStatusDotPulse()
         mainHandler.removeCallbacks(heartbeatTicker)
         mainHandler.removeCallbacks(carouselTicker)
@@ -412,6 +512,7 @@ class NewLauncherActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        cancelAutoOpenTvCountdown()
         stopStatusDotPulse()
         dismissActiveDialog()
         uiScope.cancel()
@@ -431,12 +532,18 @@ class NewLauncherActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (launchedExternalTvAppThisSession) {
+            launchedExternalTvAppThisSession = false
+            userReturnedFromTvAppThisSession = true
+        }
+        cancelAutoOpenTvCountdown()
         dismissActiveDialog()
         handleIncomingIntent(intent)
         // Ao pressionar HOME vindo do app de TV, encerra sessão TV ativa se necessário
         runtime.ioExecutor.execute {
             runtime.engine.onTvAppClosed(null)
         }
+        updateSetDefaultHomeButtonVisibility()
         binding.cardHeroTv.post {
             if (currentCommercialV3.launcherLock.locked) {
                 binding.btnLockVerifyNow.requestFocus()
@@ -454,6 +561,11 @@ class NewLauncherActivity : AppCompatActivity() {
                 Toast.makeText(this, "Permissão de conexão confirmada.", Toast.LENGTH_SHORT).show()
             } else {
                 runtime.engine.onVpnPermissionRevoked()
+            }
+        } else if (requestCode == REQ_HOME_ROLE) {
+            updateSetDefaultHomeButtonVisibility()
+            if (runtime.appsRepo.isDefaultHomeLauncher()) {
+                Toast.makeText(this, "NewLauncher fixado como Tela Inicial da TV!", Toast.LENGTH_LONG).show()
             }
         } else if (requestCode == REQ_GUIDED_UNINSTALL) {
             (activeDialog as? DeviceCleanerDialog)?.onGuidedUninstallStepFinished()
@@ -474,8 +586,45 @@ class NewLauncherActivity : AppCompatActivity() {
         }
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (isAutoOpenCountdownActive) {
+                        cancelAutoOpenTvCountdown(markCancelledByUser = true)
+                    }
+                }
+                KeyEvent.KEYCODE_BACK,
+                KeyEvent.KEYCODE_ESCAPE -> {
+                    if (isAutoOpenCountdownActive) {
+                        cancelAutoOpenTvCountdown(markCancelledByUser = true)
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_TV,
+                KeyEvent.KEYCODE_MEDIA_PLAY,
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    if (!currentCommercialV3.launcherLock.locked && activeDialog?.isShowing != true) {
+                        cancelAutoOpenTvCountdown(markCancelledByUser = true)
+                        onPrimaryTvClicked()
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (isAutoOpenCountdownActive) {
+                cancelAutoOpenTvCountdown(markCancelledByUser = true)
+                return true
+            }
             if (currentCommercialV3.launcherLock.locked) {
                 if (activeDialog?.isShowing == true) {
                     dismissActiveDialog()
@@ -511,11 +660,13 @@ class NewLauncherActivity : AppCompatActivity() {
 
         FocusHelper.attachFocusScale(binding.btnDockUpdate, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnDockActivate, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
+        FocusHelper.attachFocusScale(binding.btnSetDefaultHome, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnDockSupport, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnDockWifi, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnDockSettings, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachPressFeedback(binding.btnDockUpdate)
         FocusHelper.attachPressFeedback(binding.btnDockActivate)
+        FocusHelper.attachPressFeedback(binding.btnSetDefaultHome)
         FocusHelper.attachPressFeedback(binding.btnDockSupport)
         FocusHelper.attachPressFeedback(binding.btnDockWifi)
         FocusHelper.attachPressFeedback(binding.btnDockSettings)
@@ -528,12 +679,11 @@ class NewLauncherActivity : AppCompatActivity() {
 
     private fun setupListeners() {
         binding.cardHeroTv.setOnClickListener {
-            if (!currentCommercialV3.launcherLock.locked) {
-                launchTvApp(currentProfile.tvAppPackage, isPrimaryHeroClick = true)
-            }
+            onPrimaryTvClicked()
         }
         binding.cardHeroTv.setOnLongClickListener {
             if (!currentCommercialV3.launcherLock.locked) {
+                cancelAutoOpenTvCountdown(markCancelledByUser = true)
                 showTvAppRecoveryOptionsDialog()
                 true
             } else {
@@ -541,13 +691,35 @@ class NewLauncherActivity : AppCompatActivity() {
             }
         }
         binding.cardSideBanner.setOnClickListener {
-            if (!currentCommercialV3.launcherLock.locked) handleSideCarouselClick()
+            if (!currentCommercialV3.launcherLock.locked) {
+                cancelAutoOpenTvCountdown(markCancelledByUser = true)
+                handleSideCarouselClick()
+            }
         }
-        binding.btnDockUpdate.setOnClickListener { showUpdateDialog() }
-        binding.btnDockActivate.setOnClickListener { showActivateDeviceDialog(allowRebind = false) }
-        binding.btnDockSupport.setOnClickListener { showSupportDialog() }
-        binding.btnDockWifi.setOnClickListener { SystemSettingsNavigator.openWifiSettings(this) }
-        binding.btnDockSettings.setOnClickListener { SystemSettingsNavigator.openSystemSettings(this) }
+        binding.btnDockUpdate.setOnClickListener {
+            cancelAutoOpenTvCountdown(markCancelledByUser = true)
+            showUpdateDialog()
+        }
+        binding.btnDockActivate.setOnClickListener {
+            cancelAutoOpenTvCountdown(markCancelledByUser = true)
+            showActivateDeviceDialog(allowRebind = false)
+        }
+        binding.btnSetDefaultHome.setOnClickListener {
+            cancelAutoOpenTvCountdown(markCancelledByUser = true)
+            promptSetDefaultHomeLauncher()
+        }
+        binding.btnDockSupport.setOnClickListener {
+            cancelAutoOpenTvCountdown(markCancelledByUser = true)
+            showSupportDialog()
+        }
+        binding.btnDockWifi.setOnClickListener {
+            cancelAutoOpenTvCountdown(markCancelledByUser = true)
+            SystemSettingsNavigator.openWifiSettings(this)
+        }
+        binding.btnDockSettings.setOnClickListener {
+            cancelAutoOpenTvCountdown(markCancelledByUser = true)
+            SystemSettingsNavigator.openSystemSettings(this)
+        }
 
         binding.btnLockVerifyNow.setOnClickListener { verifyPaymentAndUnlockNow() }
         binding.btnLockWifiSupport.setOnClickListener { SystemSettingsNavigator.openWifiSettings(this) }
@@ -590,6 +762,7 @@ class NewLauncherActivity : AppCompatActivity() {
         uiScope.launch {
             runtime.enrolledFlow.collectLatest { isEnrolled ->
                 binding.btnDockActivate.visibility = if (isEnrolled) View.GONE else View.VISIBLE
+                updateSetDefaultHomeButtonVisibility()
                 wireDockFocusLinks()
             }
         }
@@ -604,8 +777,8 @@ class NewLauncherActivity : AppCompatActivity() {
     private fun applyProfileToUi(profile: WhiteLabelProfile) {
         binding.tvBrandName.text = profile.displayBrand
         binding.tvLockBrandName.text = profile.displayBrand
-        binding.tvHeroTitle.text = profile.bannerTitle
         binding.tvPrimaryTvButtonLabel.text = profile.primaryButtonLabel
+        refreshHeroTexts()
 
         // Aplica tema dinâmico Cinema 4K & anel luminoso na cor do revendedor (primaryColor/accentColor)
         applyDynamicFocusTheme(profile)
@@ -711,9 +884,49 @@ class NewLauncherActivity : AppCompatActivity() {
                 focusStrokeDp = 2.5f
             )
         }
+        binding.btnSetDefaultHome.background = FocusHelper.buildGlassSurfaceSelector(
+            context = this,
+            cornerRadiusPx = pillRadiusPx,
+            accentArgb = currentFocusAccentArgb,
+            baseFillArgb = CinemaFocusColors.CLEANER_SURFACE_ARGB,
+            focusedFillArgb = CinemaFocusColors.CLEANER_FOCUSED_ARGB,
+            unfocusedBorderArgb = CinemaFocusColors.withAlpha(currentFocusAccentArgb, 96),
+            focusStrokeDp = 2.5f
+        )
+    }
+
+    private fun refreshHeroTexts() {
+        val currentSlide = effectiveCarouselSlides.getOrNull(carouselIndex)
+        val tvPkg = currentProfile.tvAppPackage.trim()
+        val primaryAppLabel = installedApps.firstOrNull { it.packageName == tvPkg }?.label
+            ?: currentCommercialV3.primaryTvAppDownload?.displayName().orEmpty()
+        val (resolvedTitle, titleWasDeduplicated) = LauncherCopyDeduplicator.resolveHeroTitle(
+            bannerTitle = currentProfile.bannerTitle,
+            displayBrand = currentProfile.displayBrand,
+            primaryTvAppName = primaryAppLabel,
+            currentSlideTitle = currentSlide?.title.orEmpty()
+        )
+        binding.tvHeroTitle.text = resolvedTitle
+
+        val snap = currentSnapshot
+        val deduplicatedReadySubtitle = LauncherCopyDeduplicator.resolveHeroSubtitle(
+            bannerSubtitle = currentProfile.bannerSubtitle,
+            currentSlideTitle = currentSlide?.title.orEmpty(),
+            currentSlideSubtitle = currentSlide?.subtitle.orEmpty(),
+            heroTitleWasDeduplicated = titleWasDeduplicated
+        )
+        if (snap != null) {
+            val friendly = ClientStatusMapper.map(snap.state, deduplicatedReadySubtitle)
+            binding.tvHeroMessage.text = friendly.heroMessage
+        } else {
+            binding.tvHeroMessage.text = deduplicatedReadySubtitle
+        }
     }
 
     private fun applyCommercialV3ToUi(v3: CommercialV3Bundle) {
+        if (!v3.autoOpenTvOnStart && isAutoOpenCountdownActive) {
+            cancelAutoOpenTvCountdown()
+        }
         applyDueDateBadge(v3.customerBilling)
         updateCarouselSlides(v3, currentProfile)
         applyLauncherLockState(v3.launcherLock)
@@ -792,7 +1005,7 @@ class NewLauncherActivity : AppCompatActivity() {
             binding.tvSideTitle.text = slide.title
             binding.tvSideSubtitle.text = slide.subtitle
 
-            val footerText = when (slide.type) {
+            val rawFooterText = when (slide.type) {
                 CarouselSlideType.PIX -> {
                     val amount = CommercialV3Parser.formatCurrencyBrl(currentCommercialV3.pixPayment.amountBrl)
                     when {
@@ -809,14 +1022,20 @@ class NewLauncherActivity : AppCompatActivity() {
                     phoneFormatted.ifBlank { "Suporte autorizado" }
                 }
                 CarouselSlideType.BANNER -> {
-                    if (effectiveCarouselSlides.size >= 2) "OK para próximo aviso" else ""
+                    if (effectiveCarouselSlides.size >= 2) LauncherCopyDeduplicator.SIDE_FOOTER_NEXT_SLIDE else ""
                 }
             }
+            val qrPayload = slide.qrContent.trim()
+            val footerText = LauncherCopyDeduplicator.resolveSideFooterText(
+                slideSubtitle = slide.subtitle,
+                rawFooter = rawFooterText,
+                hasQr = qrPayload.isNotBlank(),
+                hasMultipleSlides = effectiveCarouselSlides.size >= 2
+            )
             binding.tvSidePhone.text = footerText
             binding.tvSidePhone.visibility = if (footerText.isBlank()) View.GONE else View.VISIBLE
 
-            // QR Code real (PIX EMV ou WhatsApp wa.me) em alta nitidez dentro de moldura branca pura (>= 12dp)
-            val qrPayload = slide.qrContent.trim()
+            // QR Code real (PIX EMV ou WhatsApp wa.me) em alta nitidez dentro de moldura branca pura arredondada (16dp)
             if (qrPayload.isNotBlank()) {
                 binding.boxSideQr.visibility = View.VISIBLE
                 if (qrPayload != lastQrPayload) {
@@ -826,6 +1045,8 @@ class NewLauncherActivity : AppCompatActivity() {
             } else {
                 binding.boxSideQr.visibility = View.GONE
             }
+
+            refreshHeroTexts()
 
             // Imagem de fundo do slide (baixada sempre via conexão direta fora da VPN)
             val bgUrl = slide.imageUrl.ifBlank { currentProfile.promoBannerImageUrl }
@@ -953,6 +1174,7 @@ class NewLauncherActivity : AppCompatActivity() {
 
     private fun applyLauncherLockState(lock: LauncherLockState) {
         if (lock.locked) {
+            cancelAutoOpenTvCountdown()
             if (!wasLockedUi) {
                 dismissActiveDialog()
                 mainHandler.removeCallbacks(carouselTicker)
@@ -960,6 +1182,7 @@ class NewLauncherActivity : AppCompatActivity() {
             wasLockedUi = true
             binding.rootLauncher.visibility = View.INVISIBLE
             binding.lockOverlay.visibility = View.VISIBLE
+            updateSetDefaultHomeButtonVisibility()
 
             binding.tvLockBrandName.text = currentProfile.displayBrand
             val dueInfo = currentCommercialV3.customerBilling
@@ -1021,6 +1244,7 @@ class NewLauncherActivity : AppCompatActivity() {
             binding.lockOverlay.visibility = View.GONE
             binding.tvLockStatus.visibility = View.GONE
             binding.rootLauncher.visibility = View.VISIBLE
+            updateSetDefaultHomeButtonVisibility()
             scheduleNextCarouselTick()
             if (justUnlocked) {
                 Toast.makeText(this, "Acesso liberado!", Toast.LENGTH_SHORT).show()
@@ -1056,7 +1280,7 @@ class NewLauncherActivity : AppCompatActivity() {
     private fun applyConnectionStatusToUi(snapshot: SmartConnectionSnapshot) {
         val friendly = ClientStatusMapper.map(snapshot.state, currentProfile.bannerSubtitle)
         binding.tvHeaderStatusText.text = friendly.headerPillLabel
-        binding.tvHeroMessage.text = friendly.heroMessage
+        refreshHeroTexts()
 
         when (friendly.tone) {
             ClientStatusTone.OK -> {
@@ -1161,7 +1385,10 @@ class NewLauncherActivity : AppCompatActivity() {
                     iconCache.loadIcon(tile.app.packageName) { bmp ->
                         if (card.tag == tile.app.packageName && bmp != null) ivIcon.setImageBitmap(bmp)
                     }
-                    card.setOnClickListener { launchTvApp(tile.app.packageName) }
+                    card.setOnClickListener {
+                        cancelAutoOpenTvCountdown(markCancelledByUser = true)
+                        launchTvApp(tile.app.packageName)
+                    }
                 }
                 is FrontRowTile.YouTubeTile -> {
                     flCapsule.background = FocusHelper.buildIconCapsule(this, 0xFFEF4444.toInt(), capsuleRadiusPx)
@@ -1169,6 +1396,7 @@ class NewLauncherActivity : AppCompatActivity() {
                     tvTitle.text = getString(R.string.front_youtube_title)
                     applyDockMicroBadge(tvSub, getString(R.string.front_youtube_subtitle), MicroBadgeStyle.DIRECT)
                     card.setOnClickListener {
+                        cancelAutoOpenTvCountdown(markCancelledByUser = true)
                         val pkg = tile.resolvedPackage
                         if (pkg != null) {
                             // YouTube SEMPRE em conexão direta, NUNCA na VPN!
@@ -1194,6 +1422,7 @@ class NewLauncherActivity : AppCompatActivity() {
                         if (card.tag == tile.app.packageName && bmp != null) ivIcon.setImageBitmap(bmp)
                     }
                     card.setOnClickListener {
+                        cancelAutoOpenTvCountdown(markCancelledByUser = true)
                         runtime.engine.onNonAuthorizedAppOpened(tile.app.packageName)
                         if (!runtime.appsRepo.launchPackage(tile.app.packageName)) {
                             Toast.makeText(this, "Não foi possível abrir ${tile.app.label}.", Toast.LENGTH_SHORT).show()
@@ -1219,6 +1448,7 @@ class NewLauncherActivity : AppCompatActivity() {
                         }
                     }
                     card.setOnClickListener {
+                        cancelAutoOpenTvCountdown(markCancelledByUser = true)
                         if (pkg.isNullOrBlank()) {
                             Toast.makeText(this, "${tile.shortcut.label} não está configurado.", Toast.LENGTH_SHORT).show()
                             return@setOnClickListener
@@ -1245,14 +1475,20 @@ class NewLauncherActivity : AppCompatActivity() {
                     activeCleanerSubtitleView = tvSub
                     applyCleanerBadgeText(tvSub, currentCleanSummary)
                     // Limpar TV NUNCA aciona VPN; roda 100% local com telemetria direta NOT_VPN
-                    card.setOnClickListener { showDeviceCleanerDialog() }
+                    card.setOnClickListener {
+                        cancelAutoOpenTvCountdown(markCancelledByUser = true)
+                        showDeviceCleanerDialog()
+                    }
                 }
                 FrontRowTile.MoreAppsTile -> {
                     flCapsule.background = FocusHelper.buildIconCapsule(this, 0xFF6366F1.toInt(), capsuleRadiusPx)
                     ivIcon.setImageResource(R.drawable.ic_grid_apps)
                     tvTitle.text = getString(R.string.front_more_apps_title)
                     applyDockMicroBadge(tvSub, getString(R.string.front_more_apps_subtitle), MicroBadgeStyle.NEUTRAL)
-                    card.setOnClickListener { showMoreAppsDialog() }
+                    card.setOnClickListener {
+                        cancelAutoOpenTvCountdown(markCancelledByUser = true)
+                        showMoreAppsDialog()
+                    }
                 }
             }
 
@@ -1263,6 +1499,7 @@ class NewLauncherActivity : AppCompatActivity() {
         }
 
         wireFocusGraph(createdViews)
+        refreshHeroTexts()
     }
 
     private enum class MicroBadgeStyle {
@@ -1340,6 +1577,7 @@ class NewLauncherActivity : AppCompatActivity() {
         val leftDockTarget = when {
             binding.btnDockUpdate.visibility == View.VISIBLE -> binding.btnDockUpdate.id
             binding.btnDockActivate.visibility == View.VISIBLE -> binding.btnDockActivate.id
+            binding.btnSetDefaultHome.visibility == View.VISIBLE -> binding.btnSetDefaultHome.id
             else -> binding.btnDockSupport.id
         }
 
@@ -1357,6 +1595,7 @@ class NewLauncherActivity : AppCompatActivity() {
 
         binding.btnDockUpdate.nextFocusUpId = firstId
         binding.btnDockActivate.nextFocusUpId = firstId
+        binding.btnSetDefaultHome.nextFocusUpId = firstId
         binding.btnDockSupport.nextFocusUpId = firstId
         binding.btnDockWifi.nextFocusUpId = middleId
         binding.btnDockSettings.nextFocusUpId = lastId
@@ -1364,23 +1603,233 @@ class NewLauncherActivity : AppCompatActivity() {
     }
 
     private fun wireDockFocusLinks() {
-        val updateVisible = binding.btnDockUpdate.visibility == View.VISIBLE
-        val activateVisible = binding.btnDockActivate.visibility == View.VISIBLE
+        val visibleDockButtons = listOf(
+            binding.btnDockUpdate,
+            binding.btnDockActivate,
+            binding.btnSetDefaultHome,
+            binding.btnDockSupport,
+            binding.btnDockWifi,
+            binding.btnDockSettings
+        ).filter { it.visibility == View.VISIBLE }
 
-        binding.btnDockUpdate.nextFocusRightId = if (activateVisible) binding.btnDockActivate.id else binding.btnDockSupport.id
-        binding.btnDockActivate.nextFocusLeftId = if (updateVisible) binding.btnDockUpdate.id else binding.btnDockActivate.id
-        binding.btnDockActivate.nextFocusRightId = binding.btnDockSupport.id
-        binding.btnDockSupport.nextFocusLeftId = when {
-            activateVisible -> binding.btnDockActivate.id
-            updateVisible -> binding.btnDockUpdate.id
-            else -> binding.btnDockSupport.id
+        visibleDockButtons.forEachIndexed { idx, btn ->
+            btn.nextFocusLeftId = if (idx == 0) btn.id else visibleDockButtons[idx - 1].id
+            btn.nextFocusRightId = if (idx == visibleDockButtons.lastIndex) btn.id else visibleDockButtons[idx + 1].id
+            btn.nextFocusDownId = btn.id
+        }
+
+        if (binding.frontAppsContainer.childCount > 0) {
+            val firstFrontCard = binding.frontAppsContainer.getChildAt(0)
+            val leftDockTarget = visibleDockButtons.firstOrNull()?.id ?: binding.btnDockSupport.id
+            firstFrontCard.nextFocusDownId = leftDockTarget
+        }
+    }
+
+    private fun updateSetDefaultHomeButtonVisibility() {
+        val showSetHome = !runtime.appsRepo.isDefaultHomeLauncher() && !currentCommercialV3.launcherLock.locked
+        val targetVis = if (showSetHome) View.VISIBLE else View.GONE
+        if (binding.btnSetDefaultHome.visibility != targetVis) {
+            binding.btnSetDefaultHome.visibility = targetVis
+            wireDockFocusLinks()
+        }
+    }
+
+    private fun promptSetDefaultHomeLauncher() {
+        cancelAutoOpenTvCountdown(markCancelledByUser = true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val roleManager = getSystemService(RoleManager::class.java)
+                if (roleManager != null &&
+                    roleManager.isRoleAvailable(RoleManager.ROLE_HOME) &&
+                    !roleManager.isRoleHeld(RoleManager.ROLE_HOME)
+                ) {
+                    val roleIntent = roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME)
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(roleIntent, REQ_HOME_ROLE)
+                    return
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        Toast.makeText(
+            this,
+            getString(R.string.default_home_toast_choose),
+            Toast.LENGTH_LONG
+        ).show()
+
+        val homeIntent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_HOME)
+            .apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+
+        val resolvedHomePkg = try {
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.resolveActivity(
+                    homeIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+            resolved?.activityInfo?.packageName
+        } catch (_: Exception) {
+            null
+        }
+
+        val anotherLauncherIsDefault = !resolvedHomePkg.isNullOrBlank() &&
+            resolvedHomePkg != "android" &&
+            resolvedHomePkg != packageName
+
+        if (anotherLauncherIsDefault) {
+            try {
+                val homeSettingsIntent = Intent(Settings.ACTION_HOME_SETTINGS).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                if (homeSettingsIntent.resolveActivity(packageManager) != null) {
+                    startActivity(homeSettingsIntent)
+                    return
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        try {
+            if (homeIntent.resolveActivity(packageManager) != null) {
+                startActivity(homeIntent)
+                return
+            }
+        } catch (_: Exception) {
+        }
+
+        SystemSettingsNavigator.openHomeLauncherSettings(this)
+    }
+
+    private fun maybePromptSetDefaultHomeOnce(delayMs: Long = AUTO_PROMPT_DEFAULT_HOME_DELAY_MS) {
+        if (hasPromptedDefaultHomeThisSession) return
+        mainHandler.postDelayed({
+            if (isFinishing || isDestroyed || !isCurrentlyVisible) return@postDelayed
+            if (!runtime.store.isEnrolled() || currentCommercialV3.launcherLock.locked) return@postDelayed
+            if (runtime.appsRepo.isDefaultHomeLauncher()) {
+                updateSetDefaultHomeButtonVisibility()
+                maybeStartAutoOpenTvCountdown()
+                return@postDelayed
+            }
+            if (hasPromptedDefaultHomeThisSession || activeDialog?.isShowing == true) return@postDelayed
+            hasPromptedDefaultHomeThisSession = true
+            showSetDefaultHomeDialog()
+        }, delayMs)
+    }
+
+    private fun showSetDefaultHomeDialog() {
+        cancelAutoOpenTvCountdown()
+        val dialog = Dialog(this, R.style.Theme_NewLauncherDialog)
+        val dialogBinding = DialogSetDefaultHomeBinding.inflate(LayoutInflater.from(this))
+        dialog.setContentView(dialogBinding.root)
+        dialog.setCancelable(true)
+        dialog.setCanceledOnTouchOutside(true)
+
+        FocusHelper.attachFocusScale(dialogBinding.btnSetHomeNow, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
+        FocusHelper.attachFocusScale(dialogBinding.btnSetHomeLater, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
+        FocusHelper.attachPressFeedback(dialogBinding.btnSetHomeNow)
+        FocusHelper.attachPressFeedback(dialogBinding.btnSetHomeLater)
+
+        dialogBinding.btnSetHomeNow.setOnClickListener {
+            dialog.dismiss()
+            promptSetDefaultHomeLauncher()
+        }
+        dialogBinding.btnSetHomeLater.setOnClickListener {
+            dialog.dismiss()
+            binding.cardHeroTv.post {
+                binding.cardHeroTv.requestFocus()
+                maybeStartAutoOpenTvCountdown()
+            }
+        }
+        dialog.setOnCancelListener {
+            binding.cardHeroTv.post { binding.cardHeroTv.requestFocus() }
+        }
+        dialogBinding.root.post {
+            FocusHelper.animateDialogEnter(dialogBinding.root)
+            dialogBinding.btnSetHomeNow.requestFocus()
+        }
+        showDialog(dialog)
+    }
+
+    private fun onPrimaryTvClicked() {
+        cancelAutoOpenTvCountdown(markCancelledByUser = true)
+        if (!currentCommercialV3.launcherLock.locked) {
+            launchTvApp(currentProfile.tvAppPackage, isPrimaryHeroClick = true)
+        }
+    }
+
+    private fun resolveInstalledPrimaryTvPackage(): String? {
+        val profilePkg = currentProfile.tvAppPackage.trim()
+        if (profilePkg.isNotEmpty() && runtime.appsRepo.isPackageInstalled(profilePkg)) {
+            return profilePkg
+        }
+        val primaryDownloadPkg = currentCommercialV3.primaryTvAppDownload?.packageName?.trim().orEmpty()
+        if (primaryDownloadPkg.isNotEmpty() && runtime.appsRepo.isPackageInstalled(primaryDownloadPkg)) {
+            return primaryDownloadPkg
+        }
+        return null
+    }
+
+    private fun maybeStartAutoOpenTvCountdown() {
+        if (!isCurrentlyVisible || isFinishing || isDestroyed) return
+        if (isAutoOpenCountdownActive || autoOpenCountdownCancelledByUser) return
+        val autoOpenEnabled = currentCommercialV3.autoOpenTvOnStart
+        val eligible = AutoOpenTvPolicy.shouldStartAutoOpenCountdown(
+            isEnrolled = runtime.store.isEnrolled(),
+            isLocked = currentCommercialV3.launcherLock.locked,
+            autoOpenEnabled = autoOpenEnabled,
+            primaryTvPackageInstalled = resolveInstalledPrimaryTvPackage() != null,
+            alreadyAutoOpenedInSession = hasAutoOpenedTvInSession,
+            userReturnedFromTvApp = userReturnedFromTvAppThisSession,
+            hasOpenDialog = activeDialog?.isShowing == true
+        )
+        if (!eligible) return
+
+        val delaySec = AutoOpenTvPolicy.clampDelaySec(currentCommercialV3.autoOpenTvDelaySec)
+        if (delaySec <= 0) {
+            hasAutoOpenedTvInSession = true
+            onPrimaryTvClicked()
+            return
+        }
+
+        isAutoOpenCountdownActive = true
+        autoOpenRemainingSec = delaySec
+        updateAutoOpenCountdownBanner(autoOpenRemainingSec)
+        mainHandler.removeCallbacks(autoOpenCountdownTicker)
+        mainHandler.postDelayed(autoOpenCountdownTicker, 1_000L)
+    }
+
+    private fun updateAutoOpenCountdownBanner(secondsRemaining: Int) {
+        val sec = secondsRemaining.coerceAtLeast(1)
+        binding.tvAutoOpenCountdown.text = "Entrando na TV em ${sec}s… (aperte Setas ou Voltar para ficar)"
+        binding.tvAutoOpenCountdown.visibility = View.VISIBLE
+    }
+
+    private fun cancelAutoOpenTvCountdown(markCancelledByUser: Boolean = false) {
+        mainHandler.removeCallbacks(autoOpenCountdownTicker)
+        isAutoOpenCountdownActive = false
+        autoOpenRemainingSec = 0
+        if (markCancelledByUser) {
+            autoOpenCountdownCancelledByUser = true
+        }
+        if (::binding.isInitialized) {
+            binding.tvAutoOpenCountdown.text = ""
+            binding.tvAutoOpenCountdown.visibility = View.GONE
         }
     }
 
     private fun launchTvApp(packageName: String, isPrimaryHeroClick: Boolean = false) {
+        cancelAutoOpenTvCountdown()
         // Abre o app de TV prioritariamente em conexão direta; watchdog de rota monitora em background
         runtime.onTvAppLaunched(packageName)
-        if (runtime.appsRepo.launchPackage(packageName)) return
+        if (runtime.appsRepo.launchPackage(packageName)) {
+            launchedExternalTvAppThisSession = true
+            return
+        }
 
         val primaryDownload = currentCommercialV3.primaryTvAppDownload
         if (isPrimaryHeroClick &&
@@ -1390,7 +1839,10 @@ class NewLauncherActivity : AppCompatActivity() {
             runtime.appsRepo.isPackageInstalled(primaryDownload.packageName)
         ) {
             runtime.onTvAppLaunched(primaryDownload.packageName)
-            if (runtime.appsRepo.launchPackage(primaryDownload.packageName)) return
+            if (runtime.appsRepo.launchPackage(primaryDownload.packageName)) {
+                launchedExternalTvAppThisSession = true
+                return
+            }
         }
 
         val download = EasyFlowPolicy.resolveMissingTvAppDownload(
@@ -1399,24 +1851,11 @@ class NewLauncherActivity : AppCompatActivity() {
             primaryDownload = primaryDownload
         )
         if (download != null) {
-            pendingAutoLaunchAfterInstallPackage = download.packageName
-            showDialog(
-                UpdateAvailableDialog(
-                    context = this,
-                    update = download.toAvailableUpdate(),
-                    downloader = runtime.apkDownloader,
-                    isFirstInstall = true,
-                    appDisplayName = download.displayName(),
-                    packageController = runtime.packageController,
-                    onInstallerLaunched = {
-                        reloadAppsAndFrontRow()
-                    },
-                    onCancelled = {
-                        if (pendingAutoLaunchAfterInstallPackage == download.packageName) {
-                            pendingAutoLaunchAfterInstallPackage = null
-                        }
-                    }
-                )
+            openManagedDownloadDialog(
+                update = download.toAvailableUpdate(),
+                isFirstInstall = true,
+                appDisplayName = download.displayName(),
+                autoStartDownload = false
             )
             return
         }
@@ -1470,18 +1909,108 @@ class NewLauncherActivity : AppCompatActivity() {
         }
     }
 
-    private fun showUpdateDialog() {
-        val upd = currentUpdate ?: return
+    private fun openManagedDownloadDialog(
+        update: AvailableUpdate,
+        isFirstInstall: Boolean,
+        appDisplayName: String,
+        autoStartDownload: Boolean
+    ) {
+        val targetPkg = update.packageName.trim()
+        val isSelf = targetPkg.equals(packageName, ignoreCase = true)
+        val installedVer = if (isSelf) {
+            BuildConfig.VERSION_CODE
+        } else if (targetPkg.isNotBlank()) {
+            runtime.appsRepo.getPackageVersionCode(targetPkg)
+        } else {
+            0
+        }
+        if (!isSelf && targetPkg.isNotBlank()) {
+            pendingAutoLaunchAfterInstallPackage = targetPkg
+        }
         showDialog(
             UpdateAvailableDialog(
                 context = this,
-                update = upd,
+                update = update,
                 downloader = runtime.apkDownloader,
+                isFirstInstall = isFirstInstall,
+                appDisplayName = appDisplayName,
                 packageController = runtime.packageController,
+                autoStartDownload = autoStartDownload,
+                installedVersionCode = installedVer,
+                onNeedsUninstallBeforeInstall = { pkgToReplace, apkFile ->
+                    pendingInstallAfterUninstallPackage = pkgToReplace
+                    pendingInstallAfterUninstallApkPath = apkFile.absolutePath
+                    runtime.ioExecutor.execute {
+                        runtime.packageController.uninstallSingleUserApp(pkgToReplace)
+                    }
+                },
                 onInstallerLaunched = {
                     reloadAppsAndFrontRow()
+                },
+                onCancelled = {
+                    if (pendingAutoLaunchAfterInstallPackage == targetPkg) {
+                        pendingAutoLaunchAfterInstallPackage = null
+                    }
                 }
             )
+        )
+    }
+
+    /**
+     * Fluxo Expresso pós-ativação (6 números) ou pós-Limpar TV:
+     * busca imediatamente qualquer atualização disponível ou versão nova/ausente do App de TV
+     * e já inicia o download automático sem exigir cliques extras.
+     */
+    private fun triggerExpressSyncAndUpdateFlow(fromCleaner: Boolean, removedTvApp: Boolean = false): Boolean {
+        if (isFinishing || isDestroyed || currentCommercialV3.launcherLock.locked) return false
+
+        // 1. Prioridade: App de TV configurado no painel ausente ou em versão diferente (ou acabado de remover na limpeza)
+        val primaryDownload = runtime.commercialV3Flow.value.primaryTvAppDownload
+        if (primaryDownload != null && primaryDownload.isReadyForDownload()) {
+            val installedVer = runtime.appsRepo.getPackageVersionCode(primaryDownload.packageName)
+            val needsInstallOrChange = removedTvApp ||
+                installedVer <= 0 ||
+                (primaryDownload.versionCode > 0 && installedVer != primaryDownload.versionCode)
+            if (needsInstallOrChange) {
+                openManagedDownloadDialog(
+                    update = primaryDownload.toAvailableUpdate(),
+                    isFirstInstall = installedVer <= 0,
+                    appDisplayName = primaryDownload.displayName(),
+                    autoStartDownload = true
+                )
+                return true
+            }
+        }
+
+        // 2. Atualização disponível (Launcher ou App comercial com update job pendente)
+        val availableUpd = runtime.availableUpdateFlow.value ?: currentUpdate
+        if (availableUpd != null) {
+            openManagedDownloadDialog(
+                update = availableUpd,
+                isFirstInstall = false,
+                appDisplayName = availableUpd.packageName,
+                autoStartDownload = true
+            )
+            return true
+        }
+
+        if (fromCleaner) {
+            Toast.makeText(
+                this,
+                "TV limpa e tudo já está na versão mais recente!",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        return false
+    }
+
+    private fun showUpdateDialog() {
+        val upd = currentUpdate ?: return
+        openManagedDownloadDialog(
+            update = upd,
+            isFirstInstall = false,
+            appDisplayName = upd.packageName,
+            autoStartDownload = false
         )
     }
 
@@ -1540,8 +2069,18 @@ class NewLauncherActivity : AppCompatActivity() {
                 allowRebind = allowRebind,
                 onActivated = {
                     binding.btnDockActivate.visibility = View.GONE
+                    updateSetDefaultHomeButtonVisibility()
                     wireDockFocusLinks()
                     reloadAppsAndFrontRow()
+                    // Ativação Expressa: já baixa e instala o App de TV automaticamente assim que ativa!
+                    mainHandler.postDelayed({
+                        val openedDownload = triggerExpressSyncAndUpdateFlow(fromCleaner = false, removedTvApp = false)
+                        if (!openedDownload && !runtime.appsRepo.isDefaultHomeLauncher()) {
+                            maybePromptSetDefaultHomeOnce(250L)
+                        } else if (!openedDownload) {
+                            maybeStartAutoOpenTvCountdown()
+                        }
+                    }, 350L)
                 }
             )
         )
@@ -1598,6 +2137,11 @@ class NewLauncherActivity : AppCompatActivity() {
                 onCleanStateUpdated = {
                     currentCleanSummary = runtime.cleanSummaryFlow.value
                     applyCleanerBadgeText(activeCleanerSubtitleView, currentCleanSummary)
+                    reloadAppsAndFrontRow()
+                },
+                onPostCleanSyncAndUpdate = { removedTvApp ->
+                    reloadAppsAndFrontRow()
+                    triggerExpressSyncAndUpdateFlow(fromCleaner = true, removedTvApp = removedTvApp)
                 }
             )
         )
@@ -1669,6 +2213,7 @@ class NewLauncherActivity : AppCompatActivity() {
     }
 
     private fun showDialog(dialog: Dialog) {
+        cancelAutoOpenTvCountdown()
         dismissActiveDialog()
         activeDialog = dialog
         dialog.show()
@@ -1743,8 +2288,11 @@ class NewLauncherActivity : AppCompatActivity() {
         private const val REQ_VPN_CONSENT = 9041
         private const val REQ_GUIDED_UNINSTALL = 9042
         private const val REQ_REALTIME_UNINSTALL = 9043
+        private const val REQ_HOME_ROLE = 9044
         private const val HEARTBEAT_INTERVAL_MS = 60_000L
         private const val AUTO_PROMPT_ACTIVATION_DELAY_MS = 450L
+        private const val AUTO_PROMPT_DEFAULT_HOME_DELAY_MS = 550L
+        private const val AUTO_OPEN_EVAL_DELAY_MS = 400L
 
         @Volatile
         var isCurrentlyVisible: Boolean = false

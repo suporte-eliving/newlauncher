@@ -22,6 +22,11 @@ class BootHomeReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         val appsRepo = InstalledAppsRepository(appContext)
         val isDefaultHome = appsRepo.isDefaultHomeLauncher()
+        val isEnrolled = try {
+            NewLauncherAppRuntime.getInstance(appContext).store.isEnrolled()
+        } catch (_: Exception) {
+            false
+        }
 
         // Notifica SmartConnectionEngine: boot SEMPRE começa em rota direta, sem Always-on VPN!
         try {
@@ -33,7 +38,7 @@ class BootHomeReceiver : BroadcastReceiver() {
         val shouldLaunchAfterSelfUpdate = action == BootHomePolicy.ACTION_MY_PACKAGE_REPLACED &&
             NewLauncherDeviceAdminReceiver.isDeviceOwner(appContext)
 
-        if (!BootHomePolicy.shouldLaunchHomeOnBoot(action, isDefaultHome) && !shouldLaunchAfterSelfUpdate) {
+        if (!BootHomePolicy.shouldLaunchHomeOnBoot(action, isDefaultHome, isEnrolled) && !shouldLaunchAfterSelfUpdate) {
             return
         }
 
@@ -45,7 +50,14 @@ class BootHomeReceiver : BroadcastReceiver() {
             val pending = goAsync()
             Handler(Looper.getMainLooper()).postDelayed({
                 try {
-                    if (!NewLauncherActivity.isCurrentlyVisible && appsRepo.isDefaultHomeLauncher()) {
+                    val stillEnrolled = try {
+                        NewLauncherAppRuntime.getInstance(appContext).store.isEnrolled()
+                    } catch (_: Exception) {
+                        isEnrolled
+                    }
+                    if (!NewLauncherActivity.isCurrentlyVisible &&
+                        (appsRepo.isDefaultHomeLauncher() || stillEnrolled)
+                    ) {
                         launchHome(appContext, "$action-reinforce")
                     }
                 } catch (_: Exception) {

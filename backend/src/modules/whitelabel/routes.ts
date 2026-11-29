@@ -22,6 +22,15 @@ const VALID_SCOPES = ['TENANT_DEFAULT', 'GROUP', 'DEVICE'] as const;
 const VALID_ASSET_KINDS = ['LOGO', 'BANNER', 'BACKGROUND', 'ICON'] as const;
 // [A-03] SVG removido por segurança contra Stored XSS
 const ALLOWED_IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/webp'];
+const DEFAULT_AUTO_OPEN_TV_ON_START = true;
+const DEFAULT_AUTO_OPEN_TV_DELAY_SEC = 3;
+
+function normalizeAutoOpenTvDelaySec(raw: unknown, fallback = DEFAULT_AUTO_OPEN_TV_DELAY_SEC): number {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(10, Math.max(0, Math.round(parsed)));
+}
 
 function normalizeThemeObject(raw: unknown): Record<string, unknown> {
   const obj =
@@ -49,6 +58,74 @@ function normalizeThemeObject(raw: unknown): Record<string, unknown> {
     ...(obj.cleaner_auto_boost_on_boot !== undefined
       ? { cleaner_auto_boost_on_boot: asBool(obj.cleaner_auto_boost_on_boot) }
       : {}),
+    ...(obj.auto_open_tv_on_start !== undefined
+      ? { auto_open_tv_on_start: asBool(obj.auto_open_tv_on_start) }
+      : {}),
+    ...(obj.auto_open_tv_delay_sec !== undefined
+      ? { auto_open_tv_delay_sec: normalizeAutoOpenTvDelaySec(obj.auto_open_tv_delay_sec) }
+      : {}),
+  };
+}
+
+function normalizeLayoutObject(raw: unknown): Record<string, unknown> {
+  const obj =
+    typeof raw === 'string'
+      ? parseJsonSafe<Record<string, unknown>>(raw, {})
+      : raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : {};
+
+  return {
+    ...obj,
+    ...(obj.auto_open_tv_on_start !== undefined
+      ? { auto_open_tv_on_start: asBool(obj.auto_open_tv_on_start) }
+      : {}),
+    ...(obj.auto_open_tv_delay_sec !== undefined
+      ? { auto_open_tv_delay_sec: normalizeAutoOpenTvDelaySec(obj.auto_open_tv_delay_sec) }
+      : {}),
+  };
+}
+
+function resolveAutoOpenSettings(
+  themeObj: Record<string, unknown>,
+  layoutObj: Record<string, unknown>,
+  body?: Record<string, unknown>,
+  previousTheme?: Record<string, unknown>,
+  previousLayout?: Record<string, unknown>,
+): { auto_open_tv_on_start: boolean; auto_open_tv_delay_sec: number } {
+  const bodyOnStart =
+    body && body.auto_open_tv_on_start !== undefined
+      ? optionalBoolean(body, 'auto_open_tv_on_start')
+      : null;
+  const autoOpenTvOnStart =
+    bodyOnStart !== null
+      ? bodyOnStart
+      : themeObj.auto_open_tv_on_start !== undefined
+        ? asBool(themeObj.auto_open_tv_on_start)
+        : layoutObj.auto_open_tv_on_start !== undefined
+          ? asBool(layoutObj.auto_open_tv_on_start)
+          : previousTheme?.auto_open_tv_on_start !== undefined
+            ? asBool(previousTheme.auto_open_tv_on_start)
+            : previousLayout?.auto_open_tv_on_start !== undefined
+              ? asBool(previousLayout.auto_open_tv_on_start)
+              : DEFAULT_AUTO_OPEN_TV_ON_START;
+
+  const rawDelay =
+    body && body.auto_open_tv_delay_sec !== undefined
+      ? body.auto_open_tv_delay_sec
+      : themeObj.auto_open_tv_delay_sec !== undefined
+        ? themeObj.auto_open_tv_delay_sec
+        : layoutObj.auto_open_tv_delay_sec !== undefined
+          ? layoutObj.auto_open_tv_delay_sec
+          : previousTheme?.auto_open_tv_delay_sec !== undefined
+            ? previousTheme.auto_open_tv_delay_sec
+            : previousLayout?.auto_open_tv_delay_sec;
+
+  const autoOpenTvDelaySec = normalizeAutoOpenTvDelaySec(rawDelay, DEFAULT_AUTO_OPEN_TV_DELAY_SEC);
+
+  return {
+    auto_open_tv_on_start: autoOpenTvOnStart,
+    auto_open_tv_delay_sec: autoOpenTvDelaySec,
   };
 }
 
@@ -64,6 +141,10 @@ function parseJsonOrValue<T>(primaryVal: unknown, aliasVal: unknown, fallback: T
 function mergeCommercialFieldsIntoTheme(
   themeObj: Record<string, unknown>,
   body: Record<string, unknown>,
+  incomingThemeObj?: Record<string, unknown>,
+  incomingLayoutObj?: Record<string, unknown>,
+  previousTheme?: Record<string, unknown>,
+  previousLayout?: Record<string, unknown>,
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...themeObj };
   if (body.carousel_slides !== undefined) {
@@ -95,6 +176,15 @@ function mergeCommercialFieldsIntoTheme(
     merged.cleaner_auto_boost_on_boot =
       optionalBoolean(body, 'cleaner_auto_boost_on_boot') ?? true;
   }
+  const autoOpen = resolveAutoOpenSettings(
+    incomingThemeObj ?? {},
+    incomingLayoutObj ?? {},
+    body,
+    previousTheme ?? merged,
+    previousLayout,
+  );
+  merged.auto_open_tv_on_start = autoOpen.auto_open_tv_on_start;
+  merged.auto_open_tv_delay_sec = autoOpen.auto_open_tv_delay_sec;
   return merged;
 }
 
@@ -118,8 +208,19 @@ async function formatProfileRowWithSignedAssets(
     ).url;
   };
 
-  const theme = normalizeThemeObject(row.theme_json);
-  const layout = parseJsonSafe<Record<string, unknown>>(row.layout_json, {});
+  const rawTheme = normalizeThemeObject(row.theme_json);
+  const rawLayout = normalizeLayoutObject(row.layout_json);
+  const autoOpen = resolveAutoOpenSettings(rawTheme, rawLayout);
+  const theme: Record<string, unknown> = {
+    ...rawTheme,
+    auto_open_tv_on_start: autoOpen.auto_open_tv_on_start,
+    auto_open_tv_delay_sec: autoOpen.auto_open_tv_delay_sec,
+  };
+  const layout: Record<string, unknown> = {
+    ...rawLayout,
+    auto_open_tv_on_start: autoOpen.auto_open_tv_on_start,
+    auto_open_tv_delay_sec: autoOpen.auto_open_tv_delay_sec,
+  };
   const commonApps = parseJsonSafe<string[]>(row.common_apps_json, []);
 
   return {
@@ -155,6 +256,8 @@ async function formatProfileRowWithSignedAssets(
       theme.cleaner_auto_boost_on_boot !== undefined
         ? asBool(theme.cleaner_auto_boost_on_boot)
         : true,
+    auto_open_tv_on_start: autoOpen.auto_open_tv_on_start,
+    auto_open_tv_delay_sec: autoOpen.auto_open_tv_delay_sec,
     logo_url: await signAsset(row.logo_asset_id),
     banner_image_url: await signAsset(row.banner_image_asset_id),
     background_url: await signAsset(row.background_asset_id),
@@ -256,17 +359,23 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
     // [B-05] Aceita tanto `theme`/`layout`/`common_apps` quanto `theme_json`/`layout_json`/`common_apps_json`
     // [v3.0] Também persiste `carousel_slides`, `front_shortcuts`, `support_whatsapp`, `show_pix_on_tv`, `show_due_date_on_tv`
     const commonApps = parseJsonOrValue<string[]>(ctx.body.common_apps, ctx.body.common_apps_json, []);
+    const incomingTheme = normalizeThemeObject(
+      parseJsonOrValue<Record<string, unknown>>(ctx.body.theme, ctx.body.theme_json, {}),
+    );
+    const incomingLayout = normalizeLayoutObject(
+      parseJsonOrValue<Record<string, unknown>>(ctx.body.layout, ctx.body.layout_json, {}),
+    );
     const theme = mergeCommercialFieldsIntoTheme(
-      normalizeThemeObject(
-        parseJsonOrValue<Record<string, unknown>>(ctx.body.theme, ctx.body.theme_json, {}),
-      ),
+      incomingTheme,
       ctx.body,
+      incomingTheme,
+      incomingLayout,
     );
-    const layout = parseJsonOrValue<Record<string, unknown>>(
-      ctx.body.layout,
-      ctx.body.layout_json,
-      {},
-    );
+    const layout = {
+      ...incomingLayout,
+      auto_open_tv_on_start: theme.auto_open_tv_on_start,
+      auto_open_tv_delay_sec: theme.auto_open_tv_delay_sec,
+    };
 
     const existingSameProfile = await app.db.queryOne<Record<string, unknown>>(
       targetId
@@ -425,33 +534,37 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
       ctx.body.common_apps !== undefined || ctx.body.common_apps_json !== undefined
         ? JSON.stringify(parseJsonOrValue<string[]>(ctx.body.common_apps, ctx.body.common_apps_json, []))
         : String(current.common_apps_json ?? '[]');
-    const hasCommercialThemeField =
-      ctx.body.carousel_slides !== undefined ||
-      ctx.body.front_shortcuts !== undefined ||
-      ctx.body.support_whatsapp !== undefined ||
-      ctx.body.show_pix_on_tv !== undefined ||
-      ctx.body.show_due_date_on_tv !== undefined ||
-      ctx.body.cleaner_keep_standard_streaming !== undefined ||
-      ctx.body.cleaner_auto_boost_on_tv_launch !== undefined ||
-      ctx.body.cleaner_auto_boost_on_boot !== undefined;
+    const previousTheme = normalizeThemeObject(current.theme_json);
+    const previousLayout = normalizeLayoutObject(current.layout_json);
+    const hasIncomingTheme = ctx.body.theme !== undefined || ctx.body.theme_json !== undefined;
+    const hasIncomingLayout = ctx.body.layout !== undefined || ctx.body.layout_json !== undefined;
+    const incomingTheme = hasIncomingTheme
+      ? normalizeThemeObject(
+          parseJsonOrValue<Record<string, unknown>>(ctx.body.theme, ctx.body.theme_json, {}),
+        )
+      : undefined;
+    const incomingLayout = hasIncomingLayout
+      ? normalizeLayoutObject(
+          parseJsonOrValue<Record<string, unknown>>(ctx.body.layout, ctx.body.layout_json, {}),
+        )
+      : undefined;
 
-    const baseThemeForPatch =
-      ctx.body.theme !== undefined || ctx.body.theme_json !== undefined
-        ? normalizeThemeObject(
-            parseJsonOrValue<Record<string, unknown>>(ctx.body.theme, ctx.body.theme_json, {}),
-          )
-        : normalizeThemeObject(current.theme_json);
+    const mergedThemeObj = mergeCommercialFieldsIntoTheme(
+      incomingTheme ?? previousTheme,
+      ctx.body,
+      incomingTheme,
+      incomingLayout,
+      previousTheme,
+      previousLayout,
+    );
+    const mergedLayoutObj = {
+      ...(incomingLayout ?? previousLayout),
+      auto_open_tv_on_start: mergedThemeObj.auto_open_tv_on_start,
+      auto_open_tv_delay_sec: mergedThemeObj.auto_open_tv_delay_sec,
+    };
 
-    const nextTheme =
-      ctx.body.theme !== undefined || ctx.body.theme_json !== undefined || hasCommercialThemeField
-        ? JSON.stringify(mergeCommercialFieldsIntoTheme(baseThemeForPatch, ctx.body))
-        : String(current.theme_json ?? '{}');
-    const nextLayout =
-      ctx.body.layout !== undefined || ctx.body.layout_json !== undefined
-        ? JSON.stringify(
-            parseJsonOrValue<Record<string, unknown>>(ctx.body.layout, ctx.body.layout_json, {}),
-          )
-        : String(current.layout_json ?? '{}');
+    const nextTheme = JSON.stringify(mergedThemeObj);
+    const nextLayout = JSON.stringify(mergedLayoutObj);
 
     const patchChanges = detectWhiteLabelChanges(current, ctx.body);
 
@@ -832,18 +945,35 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
       }
     }
 
-    const baseTheme =
-      ctx.body.theme !== undefined || ctx.body.theme_json !== undefined
-        ? normalizeThemeObject(
-            parseJsonOrValue<Record<string, unknown>>(ctx.body.theme, ctx.body.theme_json, {}),
-          )
-        : normalizeThemeObject(current?.theme_json);
-    const finalTheme = mergeCommercialFieldsIntoTheme(baseTheme, ctx.body);
+    const previousTheme = normalizeThemeObject(current?.theme_json);
+    const previousLayout = normalizeLayoutObject(current?.layout_json);
+    const hasIncomingTheme = ctx.body.theme !== undefined || ctx.body.theme_json !== undefined;
+    const hasIncomingLayout = ctx.body.layout !== undefined || ctx.body.layout_json !== undefined;
+    const incomingTheme = hasIncomingTheme
+      ? normalizeThemeObject(
+          parseJsonOrValue<Record<string, unknown>>(ctx.body.theme, ctx.body.theme_json, {}),
+        )
+      : undefined;
+    const incomingLayout = hasIncomingLayout
+      ? normalizeLayoutObject(
+          parseJsonOrValue<Record<string, unknown>>(ctx.body.layout, ctx.body.layout_json, {}),
+        )
+      : undefined;
 
-    const finalLayout =
-      ctx.body.layout !== undefined || ctx.body.layout_json !== undefined
-        ? parseJsonOrValue<Record<string, unknown>>(ctx.body.layout, ctx.body.layout_json, {})
-        : parseJsonSafe<Record<string, unknown>>(current?.layout_json, {});
+    const finalTheme = mergeCommercialFieldsIntoTheme(
+      incomingTheme ?? previousTheme,
+      ctx.body,
+      incomingTheme,
+      incomingLayout,
+      previousTheme,
+      previousLayout,
+    );
+
+    const finalLayout = {
+      ...(incomingLayout ?? previousLayout),
+      auto_open_tv_on_start: finalTheme.auto_open_tv_on_start,
+      auto_open_tv_delay_sec: finalTheme.auto_open_tv_delay_sec,
+    };
 
     const finalCommonApps =
       ctx.body.common_apps !== undefined || ctx.body.common_apps_json !== undefined

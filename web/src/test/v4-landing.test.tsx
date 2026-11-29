@@ -146,6 +146,65 @@ describe('NewLauncher v4.0 — Site Comercial (Landing Page) e Simulador Cinema 
     expect(sim.getByTestId('sim-tv-due-pill')).toHaveTextContent(/Em dia · Dia 15/i);
   }, 30_000);
 
+  it('executa interações reais dentro da TV OLED 4K v4.3: Assistir TV -> Internet Direta -> Simular bloqueio -> Voltar ao Menu, YouTube, Limpar TV, Carrossel e Modo Fácil', async () => {
+    render(<InteractiveTvSimulator />);
+
+    const sim = within(screen.getByTestId('landing-tv-simulator'));
+
+    // 1. Badge interativa "Modo Fácil: entra na TV em 3s"
+    const easyBadge = sim.getByTestId('sim-tv-easy-mode-badge');
+    expect(easyBadge).toHaveTextContent(/Modo Fácil: entra na TV em 3s/i);
+    fireEvent.click(easyBadge);
+    expect(sim.getByTestId('sim-tv-easy-mode-card')).toHaveTextContent(/idosos e leigos/i);
+
+    // 2. Clicar no Card Lateral gira entre PIX Automático e WhatsApp do Revendedor
+    const sideCard = sim.getByTestId('sim-tv-side-carousel');
+    expect(sideCard).toHaveTextContent(/PIX Automático/i);
+    expect(sideCard).toHaveTextContent(/R\$ 35,02/);
+    fireEvent.click(within(sideCard).getByRole('button', { name: /Ver cartão de WhatsApp do revendedor na TV/i }));
+    expect(sideCard).toHaveTextContent(/WhatsApp do Revendedor/i);
+
+    // 3. Clicar em "YouTube" no dock exibe aviso limpo dentro da TV
+    const dock = sim.getByTestId('sim-tv-glass-dock');
+    fireEvent.click(within(dock).getByRole('button', { name: /YouTube/i }));
+    expect(sim.getByTestId('sim-tv-youtube-toast')).toHaveTextContent(
+      /YouTube abre direto na internet da casa — nunca passa pela VPN/i,
+    );
+
+    // 4. Clicar em "Assistir TV" abre Canal Ao Vivo Full HD em Internet Direta (VPN DESLIGADA)
+    const stage = sim.getByTestId('sim-tv-cinema-stage');
+    fireEvent.click(within(stage).getByRole('button', { name: /Assistir TV/i }));
+
+    const livePlayer = sim.getByTestId('sim-tv-live-player');
+    expect(livePlayer).toHaveTextContent(/Canal Ao Vivo Full HD/i);
+    expect(within(livePlayer).getByTestId('sim-live-status-pill')).toHaveTextContent(
+      /Tudo certo — VPN economizada/i,
+    );
+    expect(within(livePlayer).getByTestId('sim-live-network-card')).toHaveTextContent(
+      /Internet Direta da Casa · Smart VPN DESLIGADA \(R\$ 0 de banda\)/i,
+    );
+
+    // 5. Clicar em "Simular bloqueio da operadora" ativa Smart VPN SÓ no app de TV (9 ms)
+    fireEvent.click(within(livePlayer).getByTestId('sim-btn-simulate-block'));
+    expect(await sim.findByTestId('sim-btn-back-menu-vpn')).toHaveTextContent(
+      /Voltar ao Menu \(Desliga VPN na hora\)/i,
+    );
+    expect(sim.getByTestId('sim-live-status-pill')).toHaveTextContent(/Smart VPN Ativa · 9 ms/i);
+    expect(sim.getByTestId('sim-live-network-card')).toHaveTextContent(
+      /Túnel ativo SÓ no app de TV \(9 ms\)/i,
+    );
+
+    // 6. Clicar em "Voltar ao Menu (Desliga VPN na hora)" volta ao menu e desliga VPN
+    fireEvent.click(sim.getByTestId('sim-btn-back-menu-vpn'));
+    expect(sim.getByTestId('sim-tv-vpn-pill')).toHaveTextContent(/Internet Direta/i);
+    expect(sim.getByTestId('sim-tv-vpnoff-toast')).toHaveTextContent(/Smart VPN desligada na hora/i);
+
+    // 7. Clicar em "Limpar TV" no dock abre e roda o Radar de Limpeza Turbo exibindo +180 MB livres
+    fireEvent.click(within(sim.getByTestId('sim-tv-glass-dock')).getByRole('button', { name: /Limpar TV/i }));
+    expect(await sim.findByTestId('sim-clean-result')).toHaveTextContent(/TV Limpa/i);
+    expect(sim.getByTestId('sim-clean-radar')).toHaveTextContent(/TV Protegida · \+180 MB livres/i);
+  }, 30_000);
+
   it('garante ZERO emojis nos componentes renderizados, nos arquivos da landing e no index.html com JSON-LD v4.0 válido', () => {
     const { container } = render(
       <MemoryRouter initialEntries={['/']}>

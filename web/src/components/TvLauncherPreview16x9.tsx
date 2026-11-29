@@ -28,8 +28,8 @@ import { parseJsonSafe } from '../utils/format';
 import { QrCodeSvg } from './QrCodeSvg';
 import { getContrastTextColor } from './ui';
 
-export const DEFAULT_TV_BACKGROUND_URL = '/tv-defaults/bg_tv_cinema_default.webp';
-export const DEFAULT_TV_HERO_BANNER_URL = '/tv-defaults/banner_tv_hero_default.webp';
+export const DEFAULT_TV_BACKGROUND_URL = '/tv-defaults/bg_tv_cinema_default.webp?v=43';
+export const DEFAULT_TV_HERO_BANNER_URL = '/tv-defaults/banner_tv_hero_default.webp?v=43';
 export const DEFAULT_TV_PROMO_BANNER_URL = '/tv-defaults/banner_promo_default.webp';
 
 const FALLBACK_PIX_EMV =
@@ -317,7 +317,6 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
 
   const brandName = profile?.display_brand?.trim() || 'NewLauncher TV';
   const buttonLabel = profile?.primary_button_label?.trim() || 'Assistir TV';
-  const tvPackage = profile?.tv_app_package?.trim() || 'App comercial principal';
   const supportWhatsapp =
     profile?.support_whatsapp?.trim() ||
     theme.support_whatsapp?.trim() ||
@@ -331,6 +330,26 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
     profile?.show_pix_on_tv !== undefined
       ? profile.show_pix_on_tv
       : theme.show_pix_on_tv !== false;
+  const autoOpenTvOnStart =
+    profile?.auto_open_tv_on_start !== undefined
+      ? profile.auto_open_tv_on_start
+      : theme.auto_open_tv_on_start !== undefined
+        ? theme.auto_open_tv_on_start
+        : layout.auto_open_tv_on_start !== false;
+  const rawAutoOpenDelay =
+    profile?.auto_open_tv_delay_sec ??
+    theme.auto_open_tv_delay_sec ??
+    layout.auto_open_tv_delay_sec;
+  const autoOpenTvDelaySec =
+    rawAutoOpenDelay !== undefined &&
+    rawAutoOpenDelay !== null &&
+    Number.isFinite(Number(rawAutoOpenDelay))
+      ? Math.min(10, Math.max(0, Math.round(Number(rawAutoOpenDelay))))
+      : 3;
+  const autoOpenPillLabel =
+    autoOpenTvDelaySec === 0
+      ? 'Entra direto na TV (imediato)'
+      : `Entra direto na TV em ${autoOpenTvDelaySec}s`;
   const showBottomCards = profile?.show_common_apps_section !== false;
   const layoutMode = layout.mode || 'hero-cards';
   const showClock = layout.showClock !== false;
@@ -441,6 +460,24 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
       : layoutMode === 'grid'
         ? 'minmax(0, 1fr) minmax(0, 1fr)'
         : 'minmax(0, 62fr) minmax(0, 38fr)';
+
+  const heroRawTitle = deviceStatus === 'PLAYING' ? 'Reproduzindo Agora' : brandName;
+  const slideTitleNorm = (currentSlide?.title || '').trim().toLowerCase();
+  const heroTitle =
+    slideTitleNorm && heroRawTitle.trim().toLowerCase() === slideTitleNorm
+      ? `${brandName} · TV ao Vivo`
+      : heroRawTitle;
+  const heroSubtitle = 'Canais ao vivo, filmes e séries · 1 clique no controle';
+  const slideSubtitleClean = (currentSlide?.subtitle || '').trim();
+  const showSlideSubtitle =
+    Boolean(slideSubtitleClean) &&
+    slideSubtitleClean.toLowerCase() !== (currentSlide?.title || '').trim().toLowerCase();
+  const announcementFooter =
+    announcement &&
+    announcement.toLowerCase() !== slideSubtitleClean.toLowerCase() &&
+    announcement.toLowerCase() !== (currentSlide?.title || '').trim().toLowerCase()
+      ? announcement
+      : '';
 
   return (
     <div
@@ -600,73 +637,80 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
               <div
                 className="nl-tv-tile nl-tv-glass-card nl-tv-hero-card"
                 style={{
-                  backgroundImage: `linear-gradient(125deg, rgba(6, 9, 16, 0.92) 8%, rgba(6, 9, 16, 0.48) 56%, rgba(6, 9, 16, 0.86) 100%), url(${effectiveHeroSrc})`,
+                  backgroundImage: `linear-gradient(112deg, rgba(6, 9, 16, 0.88) 8%, rgba(6, 9, 16, 0.36) 56%, rgba(6, 9, 16, 0.72) 100%), url(${effectiveHeroSrc})`,
                   border: `1px solid ${accentColor}88`,
-                  boxShadow: `0 14px 36px rgba(0, 0, 0, 0.62), 0 0 24px ${primaryColor}33, inset 0 1px 0 rgba(255,255,255,0.14)`,
+                  boxShadow: `0 14px 36px rgba(0, 0, 0, 0.62), 0 0 24px ${primaryColor}33, inset 0 1px 0 rgba(255,255,255,0.16)`,
                 }}
               >
-                <div style={{ minWidth: 0 }}>
+                <div className="nl-tv-hero-top-row">
                   <span className="nl-tv-live-badge">
                     <span className="nl-tv-pulse-dot nl-tv-live-dot" />
                     AO VIVO · HD
                   </span>
+                  {autoOpenTvOnStart ? (
+                    <span
+                      className="nl-tv-auto-open-pill"
+                      data-testid="tv-auto-open-pill"
+                    >
+                      {autoOpenPillLabel}
+                    </span>
+                  ) : null}
+                </div>
 
+                <div className="nl-tv-hero-bottom">
                   <div className="nl-tv-hero-title">
-                    {deviceStatus === 'PLAYING' ? 'Reproduzindo Agora' : brandName}
+                    {heroTitle}
                   </div>
 
                   <div className="nl-tv-hero-pkg">
-                    {tvPackage}
+                    {heroSubtitle}
                   </div>
-                </div>
 
-                <div
-                  className="nl-tv-hero-cta"
-                  style={{
-                    background: primaryColor,
-                    color: primaryBtnTextColor,
-                    boxShadow: `0 6px 20px ${primaryColor}77, 0 2px 10px rgba(0, 0, 0, 0.45)`,
-                  }}
-                >
-                  <Play size={compact ? 9 : 12} fill={primaryBtnTextColor} aria-hidden="true" />
-                  {buttonLabel}
+                  <div
+                    className="nl-tv-hero-cta"
+                    style={{
+                      background: primaryColor,
+                      color: primaryBtnTextColor,
+                      boxShadow: `0 6px 20px ${primaryColor}77, 0 2px 10px rgba(0, 0, 0, 0.45)`,
+                    }}
+                  >
+                    <Play size={compact ? 9 : 12} fill={primaryBtnTextColor} aria-hidden="true" />
+                    {buttonLabel}
+                  </div>
                 </div>
               </div>
 
-              {/* Cartão Lateral Carrossel & QR Code (38%) */}
+              {/* Cartão Lateral Carrossel & QR Code Centralizado (38%) */}
               {layoutMode !== 'compact' && currentSlide ? (
                 <div
                   className="nl-tv-tile nl-tv-glass-card nl-tv-carousel-card"
                   data-testid="tv-carousel-card"
                   style={{
-                    backgroundImage: `linear-gradient(150deg, rgba(10, 13, 22, 0.9) 12%, rgba(10, 13, 22, 0.62) 55%, rgba(10, 13, 22, 0.94) 100%), url(${slideBgUrl})`,
+                    backgroundImage: `linear-gradient(160deg, rgba(10, 13, 22, 0.88) 12%, rgba(10, 13, 22, 0.68) 54%, rgba(10, 13, 22, 0.94) 100%), url(${slideBgUrl})`,
                     borderColor:
                       currentSlide.type === 'PIX'
-                        ? 'rgba(52, 211, 153, 0.36)'
+                        ? 'rgba(52, 211, 153, 0.4)'
                         : 'rgba(255, 255, 255, 0.14)',
                   }}
                 >
-                  <div className="nl-tv-carousel-body">
-                    <div className="nl-tv-carousel-copy">
-                      <span
-                        className="nl-tv-carousel-badge"
-                        style={{
-                          color: currentSlide.type === 'PIX' ? '#6ee7b7' : '#fde68a',
-                        }}
-                      >
-                        {currentSlide.type === 'PIX' ? (
-                          <QrCode size={compact ? 8 : 10} aria-hidden="true" />
-                        ) : null}
-                        {currentSlide.badge || currentSlide.type}
-                      </span>
-                      <div className="nl-tv-carousel-title">
-                        {currentSlide.title}
-                      </div>
-                      <div className="nl-tv-carousel-subtitle">
-                        {currentSlide.subtitle}
-                      </div>
+                  <div className="nl-tv-carousel-header">
+                    <span
+                      className="nl-tv-carousel-badge"
+                      style={{
+                        color: currentSlide.type === 'PIX' ? '#6ee7b7' : '#fde68a',
+                      }}
+                    >
+                      {currentSlide.type === 'PIX' ? (
+                        <QrCode size={compact ? 8 : 10} aria-hidden="true" />
+                      ) : null}
+                      {currentSlide.badge || currentSlide.type}
+                    </span>
+                    <div className="nl-tv-carousel-title">
+                      {currentSlide.title}
                     </div>
+                  </div>
 
+                  <div className="nl-tv-carousel-body">
                     {slideQrValue ? (
                       <div
                         className={`nl-tv-qr-frame nl-tv-carousel-qr ${compact ? 'nl-tv-qr-frame-compact' : ''}`}
@@ -674,9 +718,15 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
                       >
                         <QrCodeSvg
                           value={slideQrValue}
-                          size={compact ? 30 : 58}
+                          size={compact ? 36 : 74}
                           label={`QR Code ${currentSlide.badge || currentSlide.type}`}
                         />
+                      </div>
+                    ) : null}
+
+                    {showSlideSubtitle ? (
+                      <div className="nl-tv-carousel-subtitle">
+                        {slideSubtitleClean}
                       </div>
                     ) : null}
                   </div>
@@ -726,9 +776,9 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
                       <span />
                     )}
 
-                    {announcement || supportWhatsapp ? (
+                    {announcementFooter ? (
                       <span className="nl-tv-carousel-footer-text">
-                        {announcement || `Suporte: ${supportWhatsapp}`}
+                        {announcementFooter}
                       </span>
                     ) : null}
                   </div>

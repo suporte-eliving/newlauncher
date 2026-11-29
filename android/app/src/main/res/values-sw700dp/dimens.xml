@@ -29,9 +29,10 @@
     <dimen name="banner_padding">30dp</dimen>
     <dimen name="tv_title_size">46sp</dimen>
     <dimen name="tv_subtitle_size">20sp</dimen>
-    <dimen name="tv_cta_height">56dp</dimen>
-    <dimen name="tv_cta_padding_h">30dp</dimen>
-    <dimen name="tv_cta_text_size">20sp</dimen>
+    <dimen name="tv_cta_height">60dp</dimen>
+    <dimen name="tv_cta_padding_h">34dp</dimen>
+    <dimen name="tv_cta_text_size">21sp</dimen>
+    <dimen name="tv_countdown_text_size">15sp</dimen>
 
     <!-- Cartão Lateral Carrossel & PIX (zona de silêncio QR >= 14dp) -->
     <dimen name="ad_tag_padding_h">14dp</dimen>
@@ -40,7 +41,7 @@
     <dimen name="ad_title_size">30sp</dimen>
     <dimen name="ad_subtitle_size">16sp</dimen>
     <dimen name="side_phone_text_size">18sp</dimen>
-    <dimen name="ad_qr_box_size">146dp</dimen>
+    <dimen name="ad_qr_box_size">156dp</dimen>
     <dimen name="ad_qr_padding">14dp</dimen>
 
     <!-- Glass App Dock (16dp) -->

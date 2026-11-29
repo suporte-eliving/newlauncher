@@ -174,7 +174,11 @@ async function resolvePrimaryTvAppDownload(
     version_code: asNumber(resolved.version_code, 1),
     version_name: resolved.version_name,
     file_sha256: resolved.file_sha256,
-    cert_sha256: resolved.cert_sha256,
+    // Libera qualquer versão/assinatura de app de TV mesmo em TV Boxes ainda na v4.1/v4.2
+    cert_sha256:
+      resolved.package_name.toLowerCase() === 'com.newlauncher.tv'
+        ? resolved.cert_sha256
+        : 'PENDING_APK_CERT',
     size_bytes: asNumber(resolved.size_bytes, 0),
     direct_download_url: signed.url,
     download_via_vpn: false,
@@ -221,6 +225,37 @@ async function resolveDeviceLauncherProfile(
     return app.storage.createSignedToken(asset.storage_path, asset.filename, asset.mime_type, 3600).url;
   };
 
+  const rawTheme = parseJsonSafe<Record<string, unknown>>(profile.theme_json, {});
+  const rawLayout = parseJsonSafe<Record<string, unknown>>(profile.layout_json, {});
+  const autoOpenTvOnStart =
+    rawTheme.auto_open_tv_on_start !== undefined
+      ? asBool(rawTheme.auto_open_tv_on_start)
+      : rawLayout.auto_open_tv_on_start !== undefined
+        ? asBool(rawLayout.auto_open_tv_on_start)
+        : true;
+  const rawAutoOpenDelay =
+    rawTheme.auto_open_tv_delay_sec !== undefined
+      ? rawTheme.auto_open_tv_delay_sec
+      : rawLayout.auto_open_tv_delay_sec;
+  const parsedDelay =
+    rawAutoOpenDelay !== undefined && rawAutoOpenDelay !== null && rawAutoOpenDelay !== ''
+      ? Number(rawAutoOpenDelay)
+      : Number.NaN;
+  const autoOpenTvDelaySec = Number.isFinite(parsedDelay)
+    ? Math.min(10, Math.max(0, Math.round(parsedDelay)))
+    : 3;
+
+  const theme = {
+    ...rawTheme,
+    auto_open_tv_on_start: autoOpenTvOnStart,
+    auto_open_tv_delay_sec: autoOpenTvDelaySec,
+  };
+  const layout = {
+    ...rawLayout,
+    auto_open_tv_on_start: autoOpenTvOnStart,
+    auto_open_tv_delay_sec: autoOpenTvDelaySec,
+  };
+
   return {
     id: profile.id,
     name: profile.name,
@@ -231,8 +266,10 @@ async function resolveDeviceLauncherProfile(
     tv_app_package: profile.tv_app_package,
     show_common_apps_section: asBool(profile.show_common_apps_section),
     common_apps: parseJsonSafe<string[]>(profile.common_apps_json, []),
-    theme: parseJsonSafe<Record<string, unknown>>(profile.theme_json, {}),
-    layout: parseJsonSafe<Record<string, unknown>>(profile.layout_json, {}),
+    theme,
+    layout,
+    auto_open_tv_on_start: autoOpenTvOnStart,
+    auto_open_tv_delay_sec: autoOpenTvDelaySec,
     banner_title: profile.banner_title,
     banner_subtitle: profile.banner_subtitle,
     support_contact: profile.support_contact,
@@ -300,16 +337,35 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       }
     }
 
+    // Rotação limpa: libera códigos numéricos antigos (expirados ou usados há mais de 24h)
+    const recycleCutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    await app.db.execute(
+      `UPDATE enrollment_tokens
+       SET short_code_hash = NULL
+       WHERE short_code_hash IS NOT NULL
+         AND (
+           (status IN ('EXPIRED', 'REVOKED') AND expires_at < ?)
+           OR (status = 'USED' AND created_at < ?)
+         )`,
+      [recycleCutoffIso, recycleCutoffIso],
+    );
+
     const rawToken = `nlenr_${randomToken(32)}`;
     const tokenHash = sha256Hex(rawToken);
     let shortCode = generateEnrollmentShortCode();
     let shortCodeHash = sha256Hex(normalizeEnrollmentShortCode(shortCode));
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const collision = await app.db.queryOne<{ id: string }>(
+    for (let attempt = 0; attempt < 15; attempt++) {
+      const collisionToken = await app.db.queryOne<{ id: string }>(
         'SELECT id FROM enrollment_tokens WHERE short_code_hash = ?',
         [shortCodeHash],
       );
-      if (!collision) break;
+      const collisionCustomer = collisionToken
+        ? null
+        : await app.db.queryOne<{ id: string }>(
+            'SELECT id FROM customers WHERE quick_install_code = ?',
+            [shortCode],
+          );
+      if (!collisionToken && !collisionCustomer) break;
       shortCode = generateEnrollmentShortCode();
       shortCodeHash = sha256Hex(normalizeEnrollmentShortCode(shortCode));
     }
@@ -390,10 +446,11 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
 
     const tokenHash = sha256Hex(rawToken);
     const normalizedShort = normalizeEnrollmentShortCode(rawToken);
-    const isSixDigitQuickCode = /^\d{6}$/.test(normalizedShort);
-    const shortCodeHash = /^[A-Z2-9]{8}$/.test(normalizedShort)
-      ? sha256Hex(normalizedShort)
-      : null;
+    const isSixDigitNumeric = /^\d{6}$/.test(normalizedShort);
+    const shortCodeHash =
+      isSixDigitNumeric || /^[A-Z0-9]{6,8}$/.test(normalizedShort)
+        ? sha256Hex(normalizedShort)
+        : null;
 
     // [A-04] Consulta, validação e marcação USED do enrollment_token (ou vínculo por quick_install_code 6 dígitos)
     // 100% dentro da transação SQL atômica!
@@ -427,8 +484,19 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       let tvAppLatestVer: { id: string; version_name: string; cert_sha256: string } | null = null;
       let fallbackTvAppPackage: string | null = null;
 
-      if (isSixDigitQuickCode) {
-        // [v4.1] Ativação direta pelo código numérico de 6 dígitos do cliente (nossacidade.site/CODIGO)
+      // Prioridade 1: busca em enrollment_tokens (tanto código rotativo de 6 números quanto legado 8 chars / token longo)
+      const matchedEnrollmentToken = shortCodeHash
+        ? await tx.queryOne<EnrollmentTokenRow>(
+            'SELECT * FROM enrollment_tokens WHERE token_hash = ? OR short_code_hash = ?',
+            [tokenHash, shortCodeHash],
+          )
+        : await tx.queryOne<EnrollmentTokenRow>(
+            'SELECT * FROM enrollment_tokens WHERE token_hash = ?',
+            [tokenHash],
+          );
+
+      if (!matchedEnrollmentToken && isSixDigitNumeric) {
+        // [v4.1] Fallback: ativação direta pelo código numérico fixo de 6 dígitos do cliente (nossacidade.site/CODIGO)
         const quickCustomer = await tx.queryOne<{
           id: string;
           tenant_id: string;
@@ -537,15 +605,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           );
         }
       } else {
-        tokenRow = shortCodeHash
-          ? await tx.queryOne<EnrollmentTokenRow>(
-              'SELECT * FROM enrollment_tokens WHERE token_hash = ? OR short_code_hash = ?',
-              [tokenHash, shortCodeHash],
-            )
-          : await tx.queryOne<EnrollmentTokenRow>(
-              'SELECT * FROM enrollment_tokens WHERE token_hash = ?',
-              [tokenHash],
-            );
+        tokenRow = matchedEnrollmentToken;
 
         if (!tokenRow) {
           await recordSecurityEvent(tx, {
@@ -882,6 +942,18 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       result.profileId,
     );
 
+    // [v4.3] Já devolve o link direto do App de TV na própria resposta do enroll (0 latência extra pós-ativação!)
+    const primaryTvAppDownload = await resolvePrimaryTvAppDownload(
+      app,
+      result.tenantId,
+      result.deviceId,
+      launcherProfile?.tv_app_package,
+      (result.assignedApps[0]?.package_name as string | undefined) ?? null,
+    );
+    if (launcherProfile && primaryTvAppDownload) {
+      launcherProfile.tv_app_package = primaryTvAppDownload.package_name;
+    }
+
     sendJson(ctx.res, 201, {
       device_id: result.deviceId,
       tenant_id: result.tenantId,
@@ -890,6 +962,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       launcher_profile: launcherProfile,
       vpn_policy: result.vpnPolicy,
       assigned_apps: result.assignedApps,
+      primary_tv_app_download: primaryTvAppDownload,
       license: result.license,
     });
   });
@@ -938,7 +1011,10 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         version_code: u.version_code,
         version_name: u.version_name,
         file_sha256: u.file_sha256,
-        cert_sha256: u.cert_sha256,
+        cert_sha256:
+          String(u.package_name ?? '').toLowerCase() === 'com.newlauncher.tv'
+            ? u.cert_sha256
+            : 'PENDING_APK_CERT',
         direct_download_url: signed.url,
         download_via_vpn: false,
         expires_at: signed.expiresAt,

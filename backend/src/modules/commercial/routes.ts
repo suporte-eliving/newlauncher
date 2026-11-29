@@ -579,6 +579,7 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
       amountBrl: optionalNumber(ctx.body, 'amount_brl'),
       payerName: optionalString(ctx.body, 'payer_name'),
       source: 'MANUAL_CONFIRM',
+      explicitNextDueDate: optionalString(ctx.body, 'next_due_date'),
     });
 
     sendJson(ctx.res, 200, res);

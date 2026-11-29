@@ -80,16 +80,97 @@ function getDefaultDueDay(): number {
   return Math.min(28, Math.max(1, new Date().getDate()));
 }
 
+function formatDueDateParts(raw?: string | null): { iso: string; full: string; short: string } | null {
+  const clean = String(raw || '').trim();
+  if (!clean) return null;
+  const isoMatch = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    const [, yyyy, mm, dd] = isoMatch;
+    return {
+      iso: `${yyyy}-${mm}-${dd}`,
+      full: `${dd}/${mm}/${yyyy}`,
+      short: `${dd}/${mm}`,
+    };
+  }
+  const parsed = new Date(clean);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const yyyy = String(parsed.getFullYear());
+  const mm = String(parsed.getMonth() + 1).padStart(2, '0');
+  const dd = String(parsed.getDate()).padStart(2, '0');
+  return {
+    iso: `${yyyy}-${mm}-${dd}`,
+    full: `${dd}/${mm}/${yyyy}`,
+    short: `${dd}/${mm}`,
+  };
+}
+
 function getDueBadge(c: CustomerItem): { label: string; tone: BadgeTone } {
+  const dateParts = formatDueDateParts(c.next_due_date);
+  if (dateParts) {
+    if (c.due_status === 'OVERDUE') {
+      if (typeof c.days_until_due === 'number' && c.days_until_due < 0) {
+        return {
+          label: `Vencido há ${Math.abs(c.days_until_due)}d • ${dateParts.short}`,
+          tone: 'danger',
+        };
+      }
+      return { label: `Vencido • ${dateParts.full}`, tone: 'danger' };
+    }
+    if (c.due_status === 'DUE_SOON') {
+      if (c.days_until_due === 0) {
+        return { label: `Vence hoje • ${dateParts.short}`, tone: 'warning' };
+      }
+      if (typeof c.days_until_due === 'number' && c.days_until_due > 0) {
+        return { label: `Vence em ${c.days_until_due}d • ${dateParts.short}`, tone: 'warning' };
+      }
+      return { label: `Vence em breve • ${dateParts.short}`, tone: 'warning' };
+    }
+    return { label: `Pago • Próx. ${dateParts.full}`, tone: 'success' };
+  }
+
   const dayLabel = c.billing_due_day ? `Dia ${c.billing_due_day}` : 'Sem dia fixo';
   if (c.due_status === 'OVERDUE') {
     return { label: `Vencido • ${dayLabel}`, tone: 'danger' };
   }
   if (c.due_status === 'DUE_SOON') {
-    const days = typeof c.days_until_due === 'number' ? `Vence em ${c.days_until_due}d` : 'Vence em breve';
+    const days =
+      c.days_until_due === 0
+        ? 'Vence hoje'
+        : typeof c.days_until_due === 'number'
+          ? `Vence em ${c.days_until_due}d`
+          : 'Vence em breve';
     return { label: `${days} • ${dayLabel}`, tone: 'warning' };
   }
   return { label: `Em dia • ${dayLabel}`, tone: 'success' };
+}
+
+function getEditingPaymentStatusSummary(c: CustomerItem): { label: string; tone: BadgeTone } {
+  const dateParts = formatDueDateParts(c.next_due_date);
+  if (c.due_status === 'OVERDUE') {
+    return {
+      label: dateParts ? `Pendente / Vencido desde ${dateParts.full}` : 'Pendente / Vencido',
+      tone: 'danger',
+    };
+  }
+  if (c.due_status === 'DUE_SOON') {
+    if (c.days_until_due === 0) {
+      return {
+        label: dateParts ? `Pendente / Vence hoje (${dateParts.full})` : 'Pendente / Vence hoje',
+        tone: 'warning',
+      };
+    }
+    return {
+      label: dateParts ? `Vence em breve (${dateParts.full})` : 'Vence em breve',
+      tone: 'warning',
+    };
+  }
+  if (dateParts) {
+    return { label: `Pago até ${dateParts.full}`, tone: 'success' };
+  }
+  return {
+    label: c.billing_due_day ? `Em dia (Dia ${c.billing_due_day})` : 'Em dia',
+    tone: 'success',
+  };
 }
 
 function getCustomerQuickLink(c: CustomerItem): { code: string; url: string } | null {
@@ -136,6 +217,10 @@ export const PartnerCustomersPage: React.FC = () => {
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
   const [billingDueDay, setBillingDueDay] = useState(String(getDefaultDueDay()));
+  const [nextDueDateInput, setNextDueDateInput] = useState('');
+  const [markAsPaid, setMarkAsPaid] = useState(false);
+  const [modalMarkingPaid, setModalMarkingPaid] = useState(false);
+  const [modalPaidFeedback, setModalPaidFeedback] = useState<string | null>(null);
   const [monthlyPriceBrl, setMonthlyPriceBrl] = useState('35.00');
   const [showDueDateOnTv, setShowDueDateOnTv] = useState(true);
   const [autoLockOnOverdue, setAutoLockOnOverdue] = useState(false);
@@ -231,6 +316,9 @@ export const PartnerCustomersPage: React.FC = () => {
     setPhone('');
     setNotes('');
     setBillingDueDay(String(getDefaultDueDay()));
+    setNextDueDateInput('');
+    setMarkAsPaid(false);
+    setModalPaidFeedback(null);
     setMonthlyPriceBrl('35.00');
     setShowDueDateOnTv(true);
     setAutoLockOnOverdue(false);
@@ -247,6 +335,9 @@ export const PartnerCustomersPage: React.FC = () => {
     setPhone(c.phone || '');
     setNotes(c.notes || '');
     setBillingDueDay(String(c.billing_due_day ?? getDefaultDueDay()));
+    setNextDueDateInput(formatDueDateParts(c.next_due_date)?.iso ?? '');
+    setMarkAsPaid(false);
+    setModalPaidFeedback(null);
     setMonthlyPriceBrl(Number(c.monthly_price_brl ?? 35).toFixed(2));
     setShowDueDateOnTv(c.show_due_date_on_tv !== false);
     setAutoLockOnOverdue(Boolean(c.auto_lock_on_overdue));
@@ -264,27 +355,45 @@ export const PartnerCustomersPage: React.FC = () => {
     setFeedback(null);
     const dueDayNum = Number(billingDueDay);
     const priceNum = Number(monthlyPriceBrl.replace(',', '.'));
+    const validPrice = Number.isFinite(priceNum) && priceNum >= 0 ? priceNum : 35;
+    const cleanNextDueDate = nextDueDateInput.trim();
     const payload = {
       name: name.trim(),
       phone: phone.trim() || undefined,
       notes: notes.trim() || undefined,
       billing_due_day:
         Number.isFinite(dueDayNum) && dueDayNum >= 1 && dueDayNum <= 31 ? dueDayNum : undefined,
-      monthly_price_brl: Number.isFinite(priceNum) && priceNum >= 0 ? priceNum : 35,
+      ...(cleanNextDueDate ? { next_due_date: cleanNextDueDate } : {}),
+      monthly_price_brl: validPrice,
       show_due_date_on_tv: showDueDateOnTv,
       auto_lock_on_overdue: autoLockOnOverdue,
       tv_username: tvUsername.trim() || undefined,
       tv_password: tvPassword.trim() || undefined,
       protected_doc: protectedDoc.trim() || undefined,
+      ...(markAsPaid ? { mark_as_paid: true, payment_amount_brl: validPrice } : {}),
     };
 
     try {
       if (editingCustomer) {
-        await apiClient.updatePartnerCustomer(editingCustomer.id, payload);
-        setFeedback(`Cliente "${payload.name}" atualizado com sucesso.`);
+        const updated = await apiClient.updatePartnerCustomer(editingCustomer.id, payload);
+        const updatedDate = formatDueDateParts(updated?.next_due_date)?.full;
+        setFeedback(
+          markAsPaid
+            ? updatedDate
+              ? `Cliente "${payload.name}" atualizado e marcado como Pago! Novo vencimento: ${updatedDate}.`
+              : `Cliente "${payload.name}" atualizado e marcado como Pago (+1 mês)!`
+            : `Cliente "${payload.name}" atualizado com sucesso.`,
+        );
       } else {
         const created = await apiClient.createPartnerCustomer(payload);
-        setFeedback(`Cliente "${payload.name}" cadastrado com sucesso!`);
+        const createdDate = formatDueDateParts(created?.next_due_date)?.full;
+        setFeedback(
+          markAsPaid
+            ? createdDate
+              ? `Cliente "${payload.name}" cadastrado e marcado como Pago! Próximo vencimento: ${createdDate}.`
+              : `Cliente "${payload.name}" cadastrado e marcado como Pago (+1 mês)!`
+            : `Cliente "${payload.name}" cadastrado com sucesso!`,
+        );
         const quickCode = (created?.quick_install_code || '').trim();
         if (quickCode) {
           const quickUrl =
@@ -324,18 +433,67 @@ export const PartnerCustomersPage: React.FC = () => {
     setError(null);
     setFeedback(null);
     try {
-      await apiClient.markPartnerCustomerPaid(customer.id, {
+      const res = await apiClient.markPartnerCustomerPaid(customer.id, {
         amount_brl: customer.monthly_price_brl ?? 35,
         payer_name: customer.name,
       });
+      const nextDueFormatted = formatDueDateParts(
+        typeof res?.next_due_date === 'string' ? res.next_due_date : null,
+      )?.full;
       setFeedback(
-        `PIX confirmado para "${customer.name}"! Vencimento renovado em +1 mês e TV destravada automaticamente.`,
+        nextDueFormatted
+          ? `Pagamento confirmado para "${customer.name}"! Novo vencimento: ${nextDueFormatted}. TV destravada automaticamente.`
+          : `Pagamento confirmado para "${customer.name}"! Vencimento renovado em +1 mês e TV destravada automaticamente.`,
       );
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao confirmar pagamento PIX.');
     } finally {
       setBusyAction(null);
+    }
+  };
+
+  const handleModalMarkPaid = async () => {
+    if (!editingCustomer) return;
+    setModalMarkingPaid(true);
+    setError(null);
+    setModalPaidFeedback(null);
+    const priceNum = Number(monthlyPriceBrl.replace(',', '.'));
+    const validPrice = Number.isFinite(priceNum) && priceNum >= 0 ? priceNum : (editingCustomer.monthly_price_brl ?? 35);
+    const displayName = name.trim() || editingCustomer.name;
+    try {
+      const res = await apiClient.markPartnerCustomerPaid(editingCustomer.id, {
+        amount_brl: validPrice,
+        payer_name: displayName,
+      });
+      const nextDueRaw = typeof res?.next_due_date === 'string' ? res.next_due_date : null;
+      const parts = formatDueDateParts(nextDueRaw);
+      if (parts) {
+        setNextDueDateInput(parts.iso);
+      }
+      setMarkAsPaid(false);
+      setEditingCustomer((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'ACTIVE',
+              next_due_date: nextDueRaw ?? prev.next_due_date,
+              due_status: res?.due_status ?? 'OK',
+              days_until_due:
+                typeof res?.days_until_due === 'number' ? res.days_until_due : prev.days_until_due,
+            }
+          : null,
+      );
+      const msg = parts
+        ? `Pagamento confirmado para "${displayName}"! Novo vencimento: ${parts.full}.`
+        : `Pagamento confirmado para "${displayName}"! Vencimento renovado em +1 mês.`;
+      setModalPaidFeedback(msg);
+      setFeedback(msg);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao confirmar pagamento.');
+    } finally {
+      setModalMarkingPaid(false);
     }
   };
 
@@ -986,7 +1144,7 @@ export const PartnerCustomersPage: React.FC = () => {
           </section>
 
           <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <h3 style={{ margin: 0, fontSize: 14.5 }}>2. Mensalidade (já pré-preenchido)</h3>
+            <h3 style={{ margin: 0, fontSize: 14.5 }}>2. Mensalidade &amp; Situação do Pagamento</h3>
             <div className="nl-grid-2">
               <div className="nl-field">
                 <label htmlFor="c-due-day" className="nl-label">Dia de vencimento todo mês (1 a 28)</label>
@@ -1010,6 +1168,93 @@ export const PartnerCustomersPage: React.FC = () => {
                 />
               </div>
             </div>
+
+            <div
+              data-testid="customer-payment-status-section"
+              style={{
+                padding: '12px 14px',
+                borderRadius: 12,
+                border: '1px solid rgba(16, 185, 129, 0.35)',
+                background: 'rgba(16, 185, 129, 0.08)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div className="nl-between" style={{ gap: 8 }}>
+                <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
+                  Situação do Pagamento
+                </strong>
+                {editingCustomer ? (
+                  <StatusBadge tone={getEditingPaymentStatusSummary(editingCustomer).tone}>
+                    <Calendar size={11} aria-hidden="true" />{' '}
+                    {getEditingPaymentStatusSummary(editingCustomer).label}
+                  </StatusBadge>
+                ) : null}
+              </div>
+
+              {editingCustomer ? (
+                <div className="nl-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <span className="nl-helper" style={{ margin: 0 }}>
+                    Se o cliente pagou agora, confirme em 1 clique para avançar +1 mês e destravar a TV.
+                  </span>
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-success"
+                    data-testid="modal-mark-paid-btn"
+                    style={{ minHeight: 44 }}
+                    disabled={modalMarkingPaid || saving}
+                    onClick={() => void handleModalMarkPaid()}
+                  >
+                    <CheckCircle2 size={15} aria-hidden="true" />
+                    {modalMarkingPaid ? 'Confirmando...' : 'Marcar como Pago (+1 mês)'}
+                  </button>
+                </div>
+              ) : null}
+
+              {modalPaidFeedback ? (
+                <div
+                  className="nl-banner nl-banner-success"
+                  role="status"
+                  data-testid="modal-mark-paid-feedback"
+                  style={{ padding: '8px 12px', fontSize: 12.5 }}
+                >
+                  {modalPaidFeedback}
+                </div>
+              ) : null}
+
+              <label
+                htmlFor="c-mark-as-paid"
+                style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}
+              >
+                <input
+                  id="c-mark-as-paid"
+                  data-testid="customer-mark-as-paid-checkbox"
+                  type="checkbox"
+                  checked={markAsPaid}
+                  onChange={(e) => setMarkAsPaid(e.target.checked)}
+                />
+                <span>Cliente já pagou este mês (Marcar como Pago / +1 mês)</span>
+              </label>
+
+              <div className="nl-field">
+                <label htmlFor="c-next-due-date" className="nl-label">
+                  Próxima data de vencimento (opcional)
+                </label>
+                <input
+                  id="c-next-due-date"
+                  data-testid="customer-next-due-date-input"
+                  type="date"
+                  className="nl-input"
+                  value={nextDueDateInput}
+                  onChange={(e) => setNextDueDateInput(e.target.value)}
+                />
+                <span className="nl-helper">
+                  Deixe em branco para calcular automaticamente pelo dia de vencimento, ou escolha a data exata se preferir ajustar manualmente.
+                </span>
+              </div>
+            </div>
+
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
               <input
                 type="checkbox"

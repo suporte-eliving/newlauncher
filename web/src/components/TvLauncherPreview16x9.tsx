@@ -141,6 +141,14 @@ export function buildDefaultCarouselSlides(options: {
   const waReal = isRealWhatsapp(options.whatsapp);
   const waSubtitle = waReal ? String(options.whatsapp).trim() : '';
   const pixReal = isRealPix(options.pixSampleBrcode);
+  const resolvedBannerTitle =
+    options.bannerTitle === ''
+      ? ''
+      : options.bannerTitle?.trim() || options.brandName?.trim() || 'Indique um Amigo';
+  const resolvedBannerSubtitle =
+    options.bannerSubtitle === ''
+      ? ''
+      : options.bannerSubtitle?.trim() || 'Qualidade e estabilidade na sua Smart TV';
   const slides: CarouselSlide[] = [
     {
       id: 'slide-whatsapp',
@@ -148,6 +156,7 @@ export function buildDefaultCarouselSlides(options: {
       badge: 'ATENDIMENTO',
       title: 'Suporte pelo WhatsApp',
       subtitle: waSubtitle,
+      show_text: true,
       qr_content: waReal ? buildWhatsappQrUrl(options.whatsapp) : null,
       duration_sec: 8,
       enabled: true,
@@ -158,6 +167,7 @@ export function buildDefaultCarouselSlides(options: {
       badge: 'PAGAMENTO PIX',
       title: 'Renove sua TV pelo PIX',
       subtitle: 'Aponte a câmera do app do banco',
+      show_text: true,
       qr_content: pixReal ? String(options.pixSampleBrcode).trim() : null,
       duration_sec: 8,
       enabled: options.showPix !== false,
@@ -166,8 +176,9 @@ export function buildDefaultCarouselSlides(options: {
       id: 'slide-banner',
       type: 'BANNER',
       badge: 'NOVIDADES',
-      title: options.bannerTitle?.trim() || options.brandName?.trim() || 'Indique um Amigo',
-      subtitle: options.bannerSubtitle?.trim() || 'Qualidade e estabilidade na sua Smart TV',
+      title: resolvedBannerTitle,
+      subtitle: resolvedBannerSubtitle,
+      show_text: true,
       image_url: options.bannerImageUrl || null,
       duration_sec: 8,
       enabled: true,
@@ -193,7 +204,11 @@ export interface TvPreviewProps {
   samplePixBrcode?: string | null;
   resolvedLogoUrl?: string | null;
   resolvedBannerUrl?: string | null;
+  resolvedHeroBannerUrl?: string | null;
   resolvedBackgroundUrl?: string | null;
+  showHeroText?: boolean;
+  activeSlideIndex?: number;
+  onActiveSlideChange?: (index: number) => void;
 }
 
 function renderShortcutIcon(iconType: FrontShortcutItem['icon_type'], compact: boolean) {
@@ -314,7 +329,11 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
   samplePixBrcode,
   resolvedLogoUrl,
   resolvedBannerUrl,
+  resolvedHeroBannerUrl,
   resolvedBackgroundUrl,
+  showHeroText,
+  activeSlideIndex,
+  onActiveSlideChange,
 }) => {
   const theme = parseJsonSafe<LauncherThemeConfig>(profile?.theme ?? profile?.theme_json, {});
   const layout = parseJsonSafe<LauncherLayoutConfig>(profile?.layout ?? profile?.layout_json, {});
@@ -381,12 +400,31 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
   const logoSrc = resolvedLogoUrl || profile?.logo_url || null;
   const effectiveBgSrc =
     resolvedBackgroundUrl || profile?.background_url || DEFAULT_TV_BACKGROUND_URL;
-  const effectiveHeroSrc = DEFAULT_TV_HERO_BANNER_URL;
+  const heroBannersList = (profile?.hero_banners ?? theme.hero_banners ?? []).filter(
+    (item) => item && item.enabled !== false,
+  );
+  const activeHeroBanner = heroBannersList[0] ?? null;
+  const effectiveHeroSrc =
+    resolvedHeroBannerUrl ||
+    activeHeroBanner?.image_url ||
+    resolvedBannerUrl ||
+    profile?.banner_image_url ||
+    DEFAULT_TV_HERO_BANNER_URL;
   const effectivePromoSrc =
     resolvedBannerUrl || profile?.banner_image_url || DEFAULT_TV_PROMO_BANNER_URL;
+  const showHeroTextResolved =
+    showHeroText !== undefined
+      ? showHeroText
+      : activeHeroBanner?.show_text !== undefined
+        ? activeHeroBanner.show_text
+        : profile?.show_hero_text !== undefined
+          ? profile.show_hero_text
+          : theme.show_hero_text !== undefined
+            ? theme.show_hero_text
+            : true;
 
   const rawSlides = profile?.carousel_slides ?? theme.carousel_slides;
-  const activeSlides = useMemo(() => {
+  const activeSlides = useMemo<CarouselSlide[]>(() => {
     const base =
       Array.isArray(rawSlides) && rawSlides.length > 0
         ? rawSlides
@@ -439,6 +477,7 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
         title: brandName,
         subtitle: 'Configure seu WhatsApp e sua Chave PIX para ativar o QR Code na TV',
         image_url: resolvedBannerUrl || profile?.banner_image_url || null,
+        show_text: true,
         qr_content: null,
         duration_sec: 8,
         enabled: true,
@@ -456,18 +495,45 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
     showPix,
   ]);
 
-  const [slideIdx, setSlideIdx] = useState(0);
-  const safeSlideIdx = slideIdx % Math.max(1, activeSlides.length);
+  const [slideIdx, setSlideIdx] = useState(
+    typeof activeSlideIndex === 'number' && Number.isFinite(activeSlideIndex)
+      ? activeSlideIndex
+      : 0,
+  );
+
+  useEffect(() => {
+    if (typeof activeSlideIndex === 'number' && Number.isFinite(activeSlideIndex)) {
+      setSlideIdx(activeSlideIndex);
+    }
+  }, [activeSlideIndex]);
+
+  const safeSlideIdx =
+    activeSlides.length > 0
+      ? ((slideIdx % activeSlides.length) + activeSlides.length) % activeSlides.length
+      : 0;
   const currentSlide = activeSlides[safeSlideIdx] ?? activeSlides[0];
+
+  const goToSlide = (nextIndex: number) => {
+    const wrapped =
+      activeSlides.length > 0
+        ? ((nextIndex % activeSlides.length) + activeSlides.length) % activeSlides.length
+        : 0;
+    setSlideIdx(wrapped);
+    onActiveSlideChange?.(wrapped);
+  };
 
   useEffect(() => {
     if (compact || locked || activeSlides.length <= 1) return;
     const ms = Math.max(3, currentSlide?.duration_sec || 8) * 1000;
     const timer = window.setInterval(() => {
-      setSlideIdx((prev) => (prev + 1) % activeSlides.length);
+      setSlideIdx((prev) => {
+        const next = (prev + 1) % activeSlides.length;
+        onActiveSlideChange?.(next);
+        return next;
+      });
     }, ms);
     return () => window.clearInterval(timer);
-  }, [compact, locked, activeSlides.length, currentSlide?.duration_sec]);
+  }, [compact, locked, activeSlides.length, currentSlide?.duration_sec, safeSlideIdx, onActiveSlideChange]);
 
   const rawShortcuts = profile?.front_shortcuts ?? theme.front_shortcuts;
   const activeShortcuts = useMemo(() => {
@@ -509,9 +575,18 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
           }
         : { label: 'Protegida', color: '#6ee7b7', border: 'rgba(16, 185, 129, 0.44)' };
 
-  const slideBgUrl =
-    currentSlide?.type === 'BANNER'
-      ? currentSlide.image_url || effectivePromoSrc
+  const slideExplicitlyCleared =
+    Boolean(currentSlide) &&
+    Object.prototype.hasOwnProperty.call(currentSlide, 'image_asset_id') &&
+    currentSlide.image_asset_id === null &&
+    !currentSlide.image_url;
+
+  const slideBgUrl = currentSlide?.image_url
+    ? currentSlide.image_url
+    : currentSlide?.type === 'BANNER'
+      ? slideExplicitlyCleared
+        ? DEFAULT_TV_PROMO_BANNER_URL
+        : effectivePromoSrc
       : effectivePromoSrc;
 
   const slideQrValue =
@@ -537,43 +612,72 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
         ? 'minmax(0, 1fr) minmax(0, 1fr)'
         : 'minmax(0, 62fr) minmax(0, 38fr)';
 
+  const slideShowText = currentSlide?.show_text !== false;
+  const slideBadgeClean = slideShowText ? (currentSlide?.badge || '').trim() : '';
+  const slideTitleClean = slideShowText ? (currentSlide?.title || '').trim() : '';
+  const slideSubtitleClean = slideShowText ? (currentSlide?.subtitle || '').trim() : '';
+  const showSlideSubtitle =
+    Boolean(slideSubtitleClean) &&
+    slideSubtitleClean.toLowerCase() !== slideTitleClean.toLowerCase();
+  const hasSlideText = Boolean(slideBadgeClean || slideTitleClean || showSlideSubtitle);
+  const isSlideImageOnly = !hasSlideText && !slideQrValue;
+
+  const hasExplicitBannerTitle = typeof profile?.banner_title === 'string';
+  const hasExplicitBannerSubtitle = typeof profile?.banner_subtitle === 'string';
+  const explicitHeroTitle = hasExplicitBannerTitle ? profile.banner_title!.trim() : '';
+  const explicitHeroSubtitle = hasExplicitBannerSubtitle ? profile.banner_subtitle!.trim() : '';
+  const explicitEmptyHeroTexts =
+    hasExplicitBannerTitle &&
+    hasExplicitBannerSubtitle &&
+    explicitHeroTitle === '' &&
+    explicitHeroSubtitle === '';
+  const shouldShowHeroTextBlock = showHeroTextResolved && !explicitEmptyHeroTexts;
   const heroRawTitle = deviceStatus === 'PLAYING' ? 'Reproduzindo Agora' : brandName;
-  const slideTitleNorm = (currentSlide?.title || '').trim().toLowerCase();
-  const heroTitle =
+  const slideTitleNorm = slideTitleClean.toLowerCase();
+  const fallbackHeroTitle =
     slideTitleNorm && heroRawTitle.trim().toLowerCase() === slideTitleNorm
       ? `${brandName} · TV ao Vivo`
       : heroRawTitle;
-  const heroSubtitle = 'Canais ao vivo, filmes e séries · 1 clique no controle';
-  const slideSubtitleClean = (currentSlide?.subtitle || '').trim();
-  const showSlideSubtitle =
-    Boolean(slideSubtitleClean) &&
-    slideSubtitleClean.toLowerCase() !== (currentSlide?.title || '').trim().toLowerCase();
+  const heroTitle = !shouldShowHeroTextBlock
+    ? ''
+    : hasExplicitBannerTitle
+      ? explicitHeroTitle
+      : fallbackHeroTitle;
+  const heroSubtitle = !shouldShowHeroTextBlock
+    ? ''
+    : hasExplicitBannerSubtitle
+      ? explicitHeroSubtitle
+      : 'Canais ao vivo, filmes e séries · 1 clique no controle';
+  const isHeroImageOnly = !shouldShowHeroTextBlock;
+
   const announcementFooter =
+    !isSlideImageOnly &&
     announcement &&
     announcement.toLowerCase() !== slideSubtitleClean.toLowerCase() &&
-    announcement.toLowerCase() !== (currentSlide?.title || '').trim().toLowerCase()
+    announcement.toLowerCase() !== slideTitleClean.toLowerCase()
       ? announcement
       : '';
 
   return (
-    <div
-      className={`nl-tv-frame ${compact ? 'nl-tv-frame-compact' : ''}`}
-      data-testid="tv-launcher-preview-16x9"
-      data-bg-src={effectiveBgSrc}
-      data-hero-src={effectiveHeroSrc}
-      data-promo-src={slideBgUrl}
-      data-cinema-mode={locked ? 'locked' : 'home'}
-      aria-label={`Prévia 16:9 Cinema 4K do launcher ${brandName}`}
-      style={
-        {
-          backgroundColor: bgColor,
-          backgroundImage: `url(${effectiveBgSrc})`,
-          color: textColor,
-          '--nl-tv-card-radius': `${cardRadius}px`,
-          '--nl-tv-dock-radius': `${dockRadius}px`,
-        } as React.CSSProperties
-      }
-    >
+    <div style={{ width: '100%', maxWidth: '100%' }}>
+      <div
+        className={`nl-tv-frame ${compact ? 'nl-tv-frame-compact' : ''}`}
+        data-testid="tv-launcher-preview-16x9"
+        data-bg-src={effectiveBgSrc}
+        data-hero-src={effectiveHeroSrc}
+        data-promo-src={slideBgUrl}
+        data-cinema-mode={locked ? 'locked' : 'home'}
+        aria-label={`Prévia 16:9 Cinema 4K do launcher ${brandName}`}
+        style={
+          {
+            backgroundColor: bgColor,
+            backgroundImage: `url(${effectiveBgSrc})`,
+            color: textColor,
+            '--nl-tv-card-radius': `${cardRadius}px`,
+            '--nl-tv-dock-radius': `${dockRadius}px`,
+          } as React.CSSProperties
+        }
+      >
       <div className="nl-tv-frame-overlay" />
 
       <div className="nl-tv-content">
@@ -735,17 +839,27 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
               {/* Hero Cinematográfico (62%) */}
               <div
                 className="nl-tv-tile nl-tv-glass-card nl-tv-hero-card"
+                data-testid="tv-hero-card"
+                data-hero-image-only={isHeroImageOnly ? 'true' : 'false'}
                 style={{
-                  backgroundImage: `linear-gradient(112deg, rgba(6, 9, 16, 0.88) 8%, rgba(6, 9, 16, 0.36) 56%, rgba(6, 9, 16, 0.72) 100%), url(${effectiveHeroSrc})`,
+                  backgroundImage: isHeroImageOnly
+                    ? `linear-gradient(180deg, rgba(6, 9, 16, 0.02) 0%, rgba(6, 9, 16, 0.06) 62%, rgba(6, 9, 16, 0.42) 100%), url(${effectiveHeroSrc})`
+                    : `linear-gradient(112deg, rgba(6, 9, 16, 0.88) 8%, rgba(6, 9, 16, 0.36) 56%, rgba(6, 9, 16, 0.72) 100%), url(${effectiveHeroSrc})`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
                   border: `1px solid ${accentColor}88`,
                   boxShadow: `0 14px 36px rgba(0, 0, 0, 0.62), 0 0 24px ${primaryColor}33, inset 0 1px 0 rgba(255,255,255,0.16)`,
                 }}
               >
                 <div className="nl-tv-hero-top-row">
-                  <span className="nl-tv-live-badge">
-                    <span className="nl-tv-pulse-dot nl-tv-live-dot" />
-                    AO VIVO · HD
-                  </span>
+                  {shouldShowHeroTextBlock ? (
+                    <span className="nl-tv-live-badge">
+                      <span className="nl-tv-pulse-dot nl-tv-live-dot" />
+                      AO VIVO · HD
+                    </span>
+                  ) : (
+                    <span />
+                  )}
                   {autoOpenTvOnStart ? (
                     <span
                       className="nl-tv-auto-open-pill"
@@ -757,13 +871,17 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
                 </div>
 
                 <div className="nl-tv-hero-bottom">
-                  <div className="nl-tv-hero-title">
-                    {heroTitle}
-                  </div>
+                  {heroTitle ? (
+                    <div className="nl-tv-hero-title">
+                      {heroTitle}
+                    </div>
+                  ) : null}
 
-                  <div className="nl-tv-hero-pkg">
-                    {heroSubtitle}
-                  </div>
+                  {heroSubtitle ? (
+                    <div className="nl-tv-hero-pkg">
+                      {heroSubtitle}
+                    </div>
+                  ) : null}
 
                   <div
                     className="nl-tv-hero-cta"
@@ -784,51 +902,67 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
                 <div
                   className="nl-tv-tile nl-tv-glass-card nl-tv-carousel-card"
                   data-testid="tv-carousel-card"
+                  data-slide-image-only={isSlideImageOnly ? 'true' : 'false'}
+                  data-slide-bg={slideBgUrl}
                   style={{
-                    backgroundImage: `linear-gradient(160deg, rgba(10, 13, 22, 0.88) 12%, rgba(10, 13, 22, 0.68) 54%, rgba(10, 13, 22, 0.94) 100%), url(${slideBgUrl})`,
+                    backgroundImage: isSlideImageOnly
+                      ? `url(${slideBgUrl})`
+                      : `linear-gradient(160deg, rgba(10, 13, 22, 0.88) 12%, rgba(10, 13, 22, 0.68) 54%, rgba(10, 13, 22, 0.94) 100%), url(${slideBgUrl})`,
+                    backgroundSize: 'cover',
+                    backgroundPosition: 'center',
                     borderColor:
                       currentSlide.type === 'PIX'
                         ? 'rgba(52, 211, 153, 0.4)'
                         : 'rgba(255, 255, 255, 0.14)',
                   }}
                 >
-                  <div className="nl-tv-carousel-header">
-                    <span
-                      className="nl-tv-carousel-badge"
-                      style={{
-                        color: currentSlide.type === 'PIX' ? '#6ee7b7' : '#fde68a',
-                      }}
-                    >
-                      {currentSlide.type === 'PIX' ? (
-                        <QrCode size={compact ? 8 : 10} aria-hidden="true" />
+                  {slideBadgeClean || slideTitleClean ? (
+                    <div className="nl-tv-carousel-header">
+                      {slideBadgeClean ? (
+                        <span
+                          className="nl-tv-carousel-badge"
+                          style={{
+                            color: currentSlide.type === 'PIX' ? '#6ee7b7' : '#fde68a',
+                          }}
+                        >
+                          {currentSlide.type === 'PIX' ? (
+                            <QrCode size={compact ? 8 : 10} aria-hidden="true" />
+                          ) : null}
+                          {slideBadgeClean}
+                        </span>
                       ) : null}
-                      {currentSlide.badge || currentSlide.type}
-                    </span>
-                    <div className="nl-tv-carousel-title">
-                      {currentSlide.title}
+                      {slideTitleClean ? (
+                        <div className="nl-tv-carousel-title">
+                          {slideTitleClean}
+                        </div>
+                      ) : null}
                     </div>
-                  </div>
+                  ) : null}
 
-                  <div className="nl-tv-carousel-body">
-                    {slideQrValue ? (
-                      <div
-                        className={`nl-tv-qr-frame nl-tv-carousel-qr ${compact ? 'nl-tv-qr-frame-compact' : ''}`}
-                        data-testid="tv-carousel-qr-frame"
-                      >
-                        <QrCodeSvg
-                          value={slideQrValue}
-                          size={compact ? 36 : 74}
-                          label={`QR Code ${currentSlide.badge || currentSlide.type}`}
-                        />
-                      </div>
-                    ) : null}
+                  {slideQrValue || showSlideSubtitle ? (
+                    <div className="nl-tv-carousel-body">
+                      {slideQrValue ? (
+                        <div
+                          className={`nl-tv-qr-frame nl-tv-carousel-qr ${compact ? 'nl-tv-qr-frame-compact' : ''}`}
+                          data-testid="tv-carousel-qr-frame"
+                        >
+                          <QrCodeSvg
+                            value={slideQrValue}
+                            size={compact ? 36 : 74}
+                            label={`QR Code ${slideBadgeClean || currentSlide.type}`}
+                          />
+                        </div>
+                      ) : null}
 
-                    {showSlideSubtitle ? (
-                      <div className="nl-tv-carousel-subtitle">
-                        {slideSubtitleClean}
-                      </div>
-                    ) : null}
-                  </div>
+                      {showSlideSubtitle ? (
+                        <div className="nl-tv-carousel-subtitle">
+                          {slideSubtitleClean}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <div className="nl-tv-carousel-body" aria-hidden="true" />
+                  )}
 
                   <div className="nl-tv-carousel-footer">
                     {activeSlides.length > 1 ? (
@@ -838,11 +972,7 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
                             type="button"
                             className="nl-tv-carousel-nav-btn"
                             aria-label="Slide anterior do carrossel"
-                            onClick={() =>
-                              setSlideIdx(
-                                (prev) => (prev - 1 + activeSlides.length) % activeSlides.length,
-                              )
-                            }
+                            onClick={() => goToSlide(safeSlideIdx - 1)}
                           >
                             <ChevronLeft size={12} aria-hidden="true" />
                           </button>
@@ -865,7 +995,7 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
                             type="button"
                             className="nl-tv-carousel-nav-btn"
                             aria-label="Próximo slide do carrossel"
-                            onClick={() => setSlideIdx((prev) => (prev + 1) % activeSlides.length)}
+                            onClick={() => goToSlide(safeSlideIdx + 1)}
                           >
                             <ChevronRight size={12} aria-hidden="true" />
                           </button>
@@ -952,6 +1082,39 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
           </>
         )}
       </div>
+    </div>
+
+      {interactiveCarousel && !compact && !locked && activeSlides.length > 1 ? (
+        <div
+          data-testid="tv-preview-banner-pills"
+          role="group"
+          aria-label="Escolher banner exibido na prévia"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            flexWrap: 'wrap',
+            marginTop: 8,
+          }}
+        >
+          {activeSlides.map((s, idx) => {
+            const isCurrent = idx === safeSlideIdx;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                data-testid={`tv-preview-banner-pill-${idx + 1}`}
+                aria-pressed={isCurrent}
+                className={`nl-btn nl-btn-sm ${isCurrent ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+                style={{ padding: '0 10px', fontSize: 12 }}
+                onClick={() => goToSlide(idx)}
+              >
+                Banner {idx + 1}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 };

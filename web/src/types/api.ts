@@ -350,10 +350,34 @@ export interface CarouselSlide {
   badge: string;
   title: string;
   subtitle: string;
+  image_asset_id?: string | null;
   image_url?: string | null;
+  show_text?: boolean;
   qr_content?: string | null;
   duration_sec: number;
   enabled: boolean;
+}
+
+export interface HeroBannerItem {
+  id: string;
+  image_asset_id?: string | null;
+  image_url?: string | null;
+  title?: string;
+  subtitle?: string;
+  show_text?: boolean;
+  duration_sec?: number;
+  enabled?: boolean;
+}
+
+export interface MarkCustomerPaidResponse {
+  payment?: PixPaymentItem;
+  next_due_date?: string | null;
+  unlocked_devices_count?: number;
+  due_status?: CustomerDueStatus;
+  days_until_due?: number | null;
+  due_label?: string;
+  due_tone?: string;
+  [key: string]: unknown;
 }
 
 export type FrontShortcutIconType =
@@ -464,6 +488,9 @@ export interface LauncherThemeConfig {
   // Extensões v4.3 — Abertura Direta na TV (Modo Fácil no Controle Remoto)
   auto_open_tv_on_start?: boolean;
   auto_open_tv_delay_sec?: number;
+  // Extensões v4.3 — Banners livres e Modo Somente Imagem
+  show_hero_text?: boolean;
+  hero_banners?: HeroBannerItem[];
 }
 
 export interface LauncherLayoutConfig {
@@ -505,6 +532,8 @@ export interface LauncherProfile {
   cleaner_auto_boost_on_boot?: boolean;
   auto_open_tv_on_start?: boolean;
   auto_open_tv_delay_sec?: number;
+  show_hero_text?: boolean;
+  hero_banners?: HeroBannerItem[];
   banner_title?: string | null;
   banner_subtitle?: string | null;
   banner_image_asset_id?: string | null;
@@ -842,7 +871,10 @@ export interface BrandingAssetResponse {
   signed_url?: string;
   signed_url_expires_at?: string;
   url?: string;
+  created_at?: string;
 }
+
+export type BrandingAssetItem = BrandingAssetResponse;
 
 export interface RemoteCommandDefinition {
   type:
@@ -1345,6 +1377,8 @@ export interface PublicResellerPortal {
   primary_button_label: string;
   banner_title?: string | null;
   banner_subtitle?: string | null;
+  show_hero_text?: boolean;
+  hero_banners?: HeroBannerItem[];
   support_whatsapp?: string | null;
   whatsapp_url?: string | null;
   download_apk_url: string;

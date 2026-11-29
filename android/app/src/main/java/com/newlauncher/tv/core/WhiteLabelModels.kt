@@ -32,6 +32,25 @@ data class LicensedExtraApp(
     val vpnAuthorized: Boolean = false
 )
 
+data class HeroBannerItem(
+    val id: String,
+    val imageUrl: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val showText: Boolean = true,
+    val durationSec: Int = 8,
+    val enabled: Boolean = true
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("image_url", imageUrl)
+        .put("title", title)
+        .put("subtitle", subtitle)
+        .put("show_text", showText)
+        .put("duration_sec", durationSec)
+        .put("enabled", enabled)
+}
+
 /**
  * Perfil White Label com suporte offline-first (salvo em cache local para abrir
  * instantaneamente mesmo se o painel administrativo estiver inacessível).
@@ -48,8 +67,10 @@ data class WhiteLabelProfile(
     val licensedExtraApps: List<LicensedExtraApp> = emptyList(),
     val bannerTitle: String = DEFAULT_BANNER_TITLE,
     val bannerSubtitle: String = DEFAULT_BANNER_SUBTITLE,
+    val showHeroText: Boolean = true,
     val supportContact: String = "",
     val bannerImageUrl: String = "",
+    val heroBanners: List<HeroBannerItem> = emptyList(),
     val promoBannerImageUrl: String = "",
     val logoUrl: String = "",
     val backgroundUrl: String = "",
@@ -162,8 +183,14 @@ object WhiteLabelConfigParser {
         obj.put("licensed_extra_apps", extrasArr)
         obj.put("banner_title", profile.bannerTitle)
         obj.put("banner_subtitle", profile.bannerSubtitle)
+        obj.put("show_hero_text", profile.showHeroText)
         obj.put("support_contact", profile.supportContact)
         obj.put("banner_image_url", profile.bannerImageUrl)
+        if (profile.heroBanners.isNotEmpty()) {
+            val heroArr = JSONArray()
+            for (hb in profile.heroBanners) heroArr.put(hb.toJson())
+            obj.put("hero_banners", heroArr)
+        }
         obj.put("promo_banner_url", profile.promoBannerImageUrl)
         obj.put("logo_url", profile.logoUrl)
         obj.put("background_url", profile.backgroundUrl)
@@ -173,6 +200,7 @@ object WhiteLabelConfigParser {
                 .put("primary_color", profile.primaryColorHex)
                 .put("accent_color", profile.accentColorHex)
                 .put("background_color", profile.backgroundColorHex)
+                .put("show_hero_text", profile.showHeroText)
                 .put("auto_open_tv_on_start", profile.autoOpenTvOnStart)
                 .put("auto_open_tv_delay_sec", AutoOpenTvPolicy.clampDelaySec(profile.autoOpenTvDelaySec))
         )
@@ -200,7 +228,38 @@ object WhiteLabelConfigParser {
             return if (v.isEmpty() || v.equals("null", ignoreCase = true)) defaultVal else v
         }
 
+        // Preserva string vazia explícita ("") enviada pelo painel quando o revendedor apaga o texto,
+        // mantendo o fallback apenas quando a chave não existe ou é null (retrocompatibilidade total).
+        fun clearableStr(key: String, defaultVal: String): String {
+            if (!obj.has(key) || obj.isNull(key)) return defaultVal
+            val raw = obj.opt(key)
+            if (raw is String) {
+                val trimmed = raw.trim()
+                return if (trimmed.equals("null", ignoreCase = true)) defaultVal else trimmed
+            }
+            val v = obj.optString(key, "").trim()
+            return if (v.equals("null", ignoreCase = true)) defaultVal else v
+        }
+
+        fun parseFlexibleBool(src: JSONObject?, key: String): Boolean? {
+            if (src == null || !src.has(key) || src.isNull(key)) return null
+            return when (val raw = src.opt(key)) {
+                is Boolean -> raw
+                is Number -> raw.toInt() != 0
+                is String -> when (raw.trim().lowercase()) {
+                    "false", "0", "no", "off" -> false
+                    "true", "1", "yes", "on" -> true
+                    else -> null
+                }
+                else -> src.optBoolean(key, true)
+            }
+        }
+
         val theme = obj.optJSONObject("theme")
+            ?: obj.optJSONObject("theme_json")
+            ?: obj.optString("theme_json", "").trim().takeIf { it.startsWith("{") && it.endsWith("}") }?.let {
+                try { JSONObject(it) } catch (_: Exception) { null }
+            }
         fun pickThemeColor(vararg keys: String, fallbackHex: String): String {
             if (theme != null) {
                 for (k in keys) {
@@ -213,6 +272,9 @@ object WhiteLabelConfigParser {
         val primaryColor = pickThemeColor("primary_color", "primaryColor", "primary", fallbackHex = fallback.primaryColorHex)
         val accentColor = pickThemeColor("accent_color", "accentColor", "accent", fallbackHex = fallback.accentColorHex)
         val bgColor = pickThemeColor("background_color", "backgroundColor", "background", fallbackHex = fallback.backgroundColorHex)
+        val showHeroText = parseFlexibleBool(obj, "show_hero_text")
+            ?: parseFlexibleBool(theme, "show_hero_text")
+            ?: fallback.showHeroText
 
         val commonAppsArr = obj.optJSONArray("common_apps")
         val commonApps = if (commonAppsArr != null) {
@@ -247,9 +309,49 @@ object WhiteLabelConfigParser {
             fallback.licensedExtraApps
         }
 
+        val heroBannersArr = obj.optJSONArray("hero_banners") ?: theme?.optJSONArray("hero_banners")
+        val heroBanners = if (heroBannersArr != null) {
+            buildList {
+                for (i in 0 until heroBannersArr.length()) {
+                    val item = heroBannersArr.optJSONObject(i) ?: continue
+                    val rawImg = item.optString("image_url", "").trim()
+                        .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+                    val resolvedImg = if (serverBaseUrl.isBlank()) rawImg else resolveAssetUrl(rawImg, serverBaseUrl)
+                    val hbShowText = parseFlexibleBool(item, "show_text") ?: true
+                    add(
+                        HeroBannerItem(
+                            id = item.optString("id", "").trim()
+                                .takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
+                                ?: "hero-${i + 1}",
+                            imageUrl = resolvedImg,
+                            title = item.optString("title", "").trim()
+                                .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty(),
+                            subtitle = item.optString("subtitle", "").trim()
+                                .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty(),
+                            showText = hbShowText,
+                            durationSec = item.optInt("duration_sec", 8).coerceIn(3, 60),
+                            enabled = item.optBoolean("enabled", true)
+                        )
+                    )
+                    if (size >= 6) break
+                }
+            }
+        } else {
+            fallback.heroBanners
+        }
+
         val rawBannerUrl = obj.optString("hero_banner_url", "").trim()
             .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
             ?: obj.optString("banner_image_url", "")
+        val resolvedDirectBannerUrl = if (serverBaseUrl.isBlank()) {
+            rawBannerUrl.trim().takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+        } else {
+            resolveAssetUrl(rawBannerUrl, serverBaseUrl)
+        }
+        val resolvedBannerImageUrl = resolvedDirectBannerUrl.ifBlank {
+            heroBanners.firstOrNull { it.enabled && it.imageUrl.isNotBlank() }?.imageUrl.orEmpty()
+        }
+
         val rawPromoBannerUrl = obj.optString("promo_banner_url", "").trim()
             .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
             ?: obj.optString("promo_banner_image_url", "")
@@ -281,11 +383,12 @@ object WhiteLabelConfigParser {
             showCommonAppsSection = obj.optBoolean("show_common_apps_section", fallback.showCommonAppsSection),
             commonApps = commonApps,
             licensedExtraApps = extras,
-            bannerTitle = cleanStr("banner_title", fallback.bannerTitle),
-            bannerSubtitle = cleanStr("banner_subtitle", fallback.bannerSubtitle),
+            bannerTitle = clearableStr("banner_title", fallback.bannerTitle),
+            bannerSubtitle = clearableStr("banner_subtitle", fallback.bannerSubtitle),
+            showHeroText = showHeroText,
             supportContact = safeSupport,
-            bannerImageUrl = if (serverBaseUrl.isBlank()) rawBannerUrl.takeIf { it != "null" }.orEmpty()
-            else resolveAssetUrl(rawBannerUrl, serverBaseUrl),
+            bannerImageUrl = resolvedBannerImageUrl,
+            heroBanners = heroBanners,
             promoBannerImageUrl = if (serverBaseUrl.isBlank()) rawPromoBannerUrl.takeIf { it != "null" }.orEmpty()
             else resolveAssetUrl(rawPromoBannerUrl, serverBaseUrl),
             logoUrl = if (serverBaseUrl.isBlank()) rawLogoUrl.takeIf { it != "null" }.orEmpty()

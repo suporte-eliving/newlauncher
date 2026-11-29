@@ -2159,3 +2159,10 @@ body {
     padding: 16px;
   }
 }
+
+@media (min-width: 961px) {
+  .nl-wl-sticky-preview {
+    position: sticky;
+    top: 16px;
+  }
+}

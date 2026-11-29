@@ -86,6 +86,18 @@ function formatAmountPtBr(val: number): string {
   });
 }
 
+function formatDueDateBr(raw?: string | null): string | null {
+  const clean = String(raw || '').trim();
+  if (!clean) return null;
+  const match = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) {
+    return `${match[3]}/${match[2]}/${match[1]}`;
+  }
+  const d = new Date(clean);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+}
+
 function renderSourceBadge(source: PixPaymentItem['source']) {
   if (source === 'WEBHOOK') {
     return (
@@ -147,8 +159,13 @@ export const PartnerPixPage: React.FC = () => {
   const [simBusy, setSimBusy] = useState<'dry' | 'real' | null>(null);
   const [simResult, setSimResult] = useState<PixNotificationTestResponse | null>(null);
 
-  // Revisão 1-clique de PIX recebidos sem cliente vinculado (needs_review)
+  // Revisão 1-clique de PIX recebidos sem cliente vinculado (needs_review) e tabela
   const [reviewCustomerMap, setReviewCustomerMap] = useState<Record<string, string>>({});
+
+  // Registrar Pagamento Manual direto (Marcar Cliente como Pago)
+  const [manualCustomerId, setManualCustomerId] = useState('');
+  const [manualAmount, setManualAmount] = useState('35.00');
+  const [manualBusy, setManualBusy] = useState(false);
 
   // Gerar cobrança rápida
   const [chargeCustomerId, setChargeCustomerId] = useState('');
@@ -191,6 +208,14 @@ export const PartnerPixPage: React.FC = () => {
 
       if (custs.length > 0) {
         setChargeCustomerId((prev) => prev || custs[0].id);
+        setManualCustomerId((prev) => {
+          const chosenId = prev && custs.some((c) => c.id === prev) ? prev : custs[0].id;
+          const chosenCustomer = custs.find((c) => c.id === chosenId) ?? custs[0];
+          if (!prev && chosenCustomer) {
+            setManualAmount(Number(chosenCustomer.monthly_price_brl ?? cfg.default_amount_brl ?? 35).toFixed(2));
+          }
+          return chosenId;
+        });
         if (!simDirty) {
           const first = custs[0];
           const amt =
@@ -294,6 +319,39 @@ export const PartnerPixPage: React.FC = () => {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao gerar cobrança PIX.');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleManualMarkPaid = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!manualCustomerId) return;
+    const customer = customers.find((c) => c.id === manualCustomerId);
+    const parsedAmount = Number(manualAmount.replace(',', '.'));
+    const validAmount =
+      Number.isFinite(parsedAmount) && parsedAmount >= 0
+        ? parsedAmount
+        : Number(customer?.monthly_price_brl ?? config?.default_amount_brl ?? 35);
+    setManualBusy(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await apiClient.markPartnerCustomerPaid(manualCustomerId, {
+        amount_brl: validAmount,
+        payer_name: customer?.name,
+      });
+      const nextDate = formatDueDateBr(
+        typeof res?.next_due_date === 'string' ? res.next_due_date : null,
+      );
+      setFeedback(
+        nextDate
+          ? `Pagamento confirmado para "${customer?.name || 'Cliente'}"! Novo vencimento: ${nextDate}. TV destravada automaticamente.`
+          : `Pagamento confirmado para "${customer?.name || 'Cliente'}"! Vencimento renovado em +1 mês e TV destravada automaticamente.`,
+      );
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao registrar pagamento manual.');
+    } finally {
+      setManualBusy(false);
     }
   };
 
@@ -1077,6 +1135,104 @@ export const PartnerPixPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Registrar Pagamento Manual (Marcar Cliente como Pago em 1 Clique) */}
+      <section
+        className="nl-card"
+        data-testid="pix-manual-payment-card"
+        style={{
+          borderColor: 'rgba(16, 185, 129, 0.42)',
+          background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.09), rgba(24, 24, 27, 0.92))',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+        }}
+      >
+        <div className="nl-between" style={{ gap: 8 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <CheckCircle2 size={18} aria-hidden="true" style={{ color: '#34d399' }} />
+              Registrar Pagamento Manual (Marcar Cliente como Pago)
+            </h2>
+            <p className="nl-page-subtitle" style={{ marginTop: 2 }}>
+              O cliente pagou por fora (dinheiro, transferência ou PIX manual)? Escolha o cliente abaixo e confirme na hora.
+            </p>
+          </div>
+          <StatusBadge tone="success">+1 mês e destrava TV</StatusBadge>
+        </div>
+
+        {customers.length === 0 ? (
+          <p className="nl-helper" style={{ margin: 0 }}>
+            Cadastre pelo menos um cliente na aba Clientes para registrar pagamentos manuais por aqui.
+          </p>
+        ) : (
+          <form
+            onSubmit={(e) => void handleManualMarkPaid(e)}
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(210px, 100%), 1fr))',
+              gap: 12,
+              alignItems: 'end',
+            }}
+          >
+            <div className="nl-field">
+              <label htmlFor="pix-manual-customer" className="nl-label">
+                Escolha o cliente
+              </label>
+              <select
+                id="pix-manual-customer"
+                data-testid="pix-manual-customer-select"
+                className="nl-select"
+                value={manualCustomerId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setManualCustomerId(nextId);
+                  const found = customers.find((c) => c.id === nextId);
+                  if (found) {
+                    setManualAmount(Number(found.monthly_price_brl ?? 35).toFixed(2));
+                  }
+                }}
+              >
+                <option value="">Selecione um cliente...</option>
+                {customers.map((c) => {
+                  const dueDate = formatDueDateBr(c.next_due_date);
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                      {dueDate ? ` (Venc. ${dueDate})` : ''} — R${' '}
+                      {formatAmountPtBr(Number(c.monthly_price_brl ?? 35))}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            <div className="nl-field">
+              <label htmlFor="pix-manual-amount" className="nl-label">
+                Valor recebido (R$)
+              </label>
+              <input
+                id="pix-manual-amount"
+                data-testid="pix-manual-amount-input"
+                className="nl-input"
+                value={manualAmount}
+                onChange={(e) => setManualAmount(e.target.value)}
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="nl-btn nl-btn-success"
+              data-testid="pix-manual-mark-paid-btn"
+              style={{ minHeight: 44 }}
+              disabled={!manualCustomerId || manualBusy}
+            >
+              <CheckCircle2 size={15} aria-hidden="true" />
+              {manualBusy ? 'Registrando...' : 'Marcar como Pago (+1 mês)'}
+            </button>
+          </form>
+        )}
+      </section>
+
       {/* Tabela de Pagamentos Recebidos */}
       <section className="nl-card" style={{ padding: 0 }}>
         <div
@@ -1110,42 +1266,75 @@ export const PartnerPixPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {payments.map((p) => (
-                  <tr key={p.id}>
-                    <td>{formatDateTime(p.paid_at || p.created_at)}</td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{p.customer_name || p.payer_name || 'Cliente'}</div>
-                      <div className="nl-mono nl-helper">{p.txid}</div>
-                    </td>
-                    <td><strong>{formatBRL(p.amount_brl)}</strong></td>
-                    <td>{renderSourceBadge(p.source)}</td>
-                    <td>
-                      <StatusBadge tone={getHealthTone(p.status === 'PAID' ? 'ACTIVE' : p.status)}>
-                        {p.status === 'PAID'
-                          ? 'Pago'
-                          : p.status === 'PENDING'
-                            ? 'Pendente'
-                            : p.status === 'CANCELLED'
-                              ? 'Cancelado'
-                              : p.status}
-                      </StatusBadge>
-                    </td>
-                    <td>
-                      {p.status === 'PENDING' ? (
-                        <button
-                          type="button"
-                          className="nl-btn nl-btn-sm nl-btn-success"
-                          disabled={busyId === p.id}
-                          onClick={() => void handleConfirmPayment(p.id)}
-                        >
-                          <CheckCircle2 size={13} aria-hidden="true" /> Confirmar (+1 mês)
-                        </button>
-                      ) : (
-                        <span className="nl-helper">Confirmado</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {payments.map((p) => {
+                  const needsCustomerLink = p.status === 'PENDING' && !p.customer_id && customers.length > 0;
+                  const rowSelectedCustomerId = reviewCustomerMap[p.id] ?? customers[0]?.id ?? '';
+                  return (
+                    <tr key={p.id}>
+                      <td>{formatDateTime(p.paid_at || p.created_at)}</td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{p.customer_name || p.payer_name || 'Cliente'}</div>
+                        <div className="nl-mono nl-helper">{p.txid}</div>
+                      </td>
+                      <td><strong>{formatBRL(p.amount_brl)}</strong></td>
+                      <td>{renderSourceBadge(p.source)}</td>
+                      <td>
+                        <StatusBadge tone={getHealthTone(p.status === 'PAID' ? 'ACTIVE' : p.status)}>
+                          {p.status === 'PAID'
+                            ? 'Pago'
+                            : p.status === 'PENDING'
+                              ? 'Pendente'
+                              : p.status === 'CANCELLED'
+                                ? 'Cancelado'
+                                : p.status}
+                        </StatusBadge>
+                      </td>
+                      <td>
+                        {p.status === 'PENDING' ? (
+                          <div className="nl-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                            {needsCustomerLink ? (
+                              <select
+                                aria-label={`Vincular cliente ao pagamento ${p.txid}`}
+                                data-testid={`table-payment-customer-select-${p.id}`}
+                                className="nl-select"
+                                style={{ minWidth: 170, maxWidth: 220 }}
+                                value={rowSelectedCustomerId}
+                                onChange={(e) =>
+                                  setReviewCustomerMap((prev) => ({ ...prev, [p.id]: e.target.value }))
+                                }
+                              >
+                                <option value="">Sem vínculo específico</option>
+                                {customers.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.name}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="nl-btn nl-btn-sm nl-btn-success"
+                              data-testid={`table-confirm-payment-btn-${p.id}`}
+                              disabled={busyId === p.id}
+                              onClick={() =>
+                                void handleConfirmPayment(
+                                  p.id,
+                                  needsCustomerLink && rowSelectedCustomerId
+                                    ? rowSelectedCustomerId
+                                    : undefined,
+                                )
+                              }
+                            >
+                              <CheckCircle2 size={13} aria-hidden="true" /> Confirmar (+1 mês)
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="nl-helper">Confirmado</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

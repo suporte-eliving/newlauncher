@@ -1106,12 +1106,106 @@ export async function activateFixedPlanBenefitInTx(
 // =============================================================================
 // BLINDAGEM #2 — DETECÇÃO DE MUDANÇA EFETIVA E CONSUMO ATÔMICO DE COTAS/CRÉDITOS
 // =============================================================================
-function extractCarouselImageUrls(slidesRaw: unknown): string[] {
-  if (!Array.isArray(slidesRaw)) return [];
-  return slidesRaw
-    .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
-    .map((s) => (typeof s.image_url === 'string' ? s.image_url.trim() : ''))
-    .filter(Boolean);
+export function normalizeStableImageUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  // 1) URL assinada interna `/api/v1/files/<base64urlPayload>.<sig>`: extrai `relPath` estável
+  const signedFileMatch = /\/api\/v1\/files\/([A-Za-z0-9_-]+)\.[0-9a-fA-F]+(?:[?#].*)?$/.exec(
+    trimmed,
+  );
+  if (signedFileMatch && signedFileMatch[1]) {
+    try {
+      const decoded = JSON.parse(
+        Buffer.from(signedFileMatch[1], 'base64url').toString('utf8'),
+      ) as { relPath?: unknown };
+      if (typeof decoded.relPath === 'string' && decoded.relPath.trim()) {
+        return `file:${decoded.relPath.trim().toLowerCase()}`;
+      }
+    } catch {
+      // Fallback para normalização de URL abaixo
+    }
+  }
+
+  // 2) URL HTTP(S) com query mutável (?token=..., ?X-Amz-Signature=...): remove query/fragmento
+  try {
+    const parsed = new URL(trimmed);
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    return `url:${parsed.origin.toLowerCase()}${cleanPath}`;
+  } catch {
+    const withoutQuery = trimmed.split(/[?#]/)[0]?.trim() ?? '';
+    return withoutQuery ? `path:${withoutQuery.toLowerCase()}` : null;
+  }
+}
+
+interface MediaImageRefSets {
+  assetIds: Set<string>;
+  stableUrls: Set<string>;
+}
+
+function extractMediaImageRefSets(itemsRaw: unknown): MediaImageRefSets {
+  const assetIds = new Set<string>();
+  const stableUrls = new Set<string>();
+  if (!Array.isArray(itemsRaw)) {
+    return { assetIds, stableUrls };
+  }
+  for (const item of itemsRaw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const rawAssetId =
+      typeof obj.image_asset_id === 'string' && obj.image_asset_id.trim()
+        ? obj.image_asset_id.trim()
+        : null;
+    if (rawAssetId) {
+      assetIds.add(rawAssetId);
+    }
+    const rawUrl =
+      typeof obj.image_url === 'string' && obj.image_url.trim() ? obj.image_url.trim() : null;
+    if (rawUrl) {
+      const stable = normalizeStableImageUrl(rawUrl);
+      if (stable) {
+        stableUrls.add(stable);
+      }
+    }
+  }
+  return { assetIds, stableUrls };
+}
+
+function hasNewMediaCollectionImage(
+  prevItemsRaw: unknown,
+  nextItemsRaw: unknown,
+  extraAllowedAssetIds: string[] = [],
+): boolean {
+  if (!Array.isArray(nextItemsRaw)) return false;
+  const prev = extractMediaImageRefSets(prevItemsRaw);
+  for (const allowed of extraAllowedAssetIds) {
+    if (allowed) prev.assetIds.add(allowed);
+  }
+
+  for (const item of nextItemsRaw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const nextAssetId =
+      typeof obj.image_asset_id === 'string' && obj.image_asset_id.trim()
+        ? obj.image_asset_id.trim()
+        : null;
+    if (nextAssetId) {
+      // Prioriza image_asset_id: se já estava presente antes, nunca é nova imagem (mesmo com nova URL assinada)
+      if (!prev.assetIds.has(nextAssetId)) {
+        return true;
+      }
+      continue;
+    }
+    const nextUrl =
+      typeof obj.image_url === 'string' && obj.image_url.trim() ? obj.image_url.trim() : null;
+    if (nextUrl) {
+      const stable = normalizeStableImageUrl(nextUrl);
+      if (stable && !prev.stableUrls.has(stable)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function extractExternalShortcutPackages(shortcutsRaw: unknown): string[] {
@@ -1172,26 +1266,44 @@ export function detectWhiteLabelChanges(
   }
 
   const prevTheme = parseJsonSafe<Record<string, unknown>>(currentProfile?.theme_json, {});
-  const prevSlideUrls = extractCarouselImageUrls(prevTheme.carousel_slides);
+  const candidateThemeObj =
+    candidateBody.theme &&
+    typeof candidateBody.theme === 'object' &&
+    !Array.isArray(candidateBody.theme)
+      ? (candidateBody.theme as Record<string, unknown>)
+      : typeof candidateBody.theme_json === 'string'
+        ? parseJsonSafe<Record<string, unknown>>(candidateBody.theme_json, {})
+        : null;
 
   let nextSlidesCandidate: unknown = undefined;
   if (candidateBody.carousel_slides !== undefined) {
     nextSlidesCandidate = candidateBody.carousel_slides;
-  } else if (
-    candidateBody.theme &&
-    typeof candidateBody.theme === 'object' &&
-    !Array.isArray(candidateBody.theme) &&
-    (candidateBody.theme as Record<string, unknown>).carousel_slides !== undefined
-  ) {
-    nextSlidesCandidate = (candidateBody.theme as Record<string, unknown>).carousel_slides;
+  } else if (candidateThemeObj && candidateThemeObj.carousel_slides !== undefined) {
+    nextSlidesCandidate = candidateThemeObj.carousel_slides;
   }
 
   if (nextSlidesCandidate !== undefined) {
-    const nextSlideUrls = extractCarouselImageUrls(nextSlidesCandidate);
-    const prevSet = new Set(prevSlideUrls);
-    const hasNewSlideImage = nextSlideUrls.some((url) => !prevSet.has(url));
-    if (hasNewSlideImage) {
+    if (hasNewMediaCollectionImage(prevTheme.carousel_slides, nextSlidesCandidate)) {
       changedImageFields.push('carousel_slides.image_url');
+    }
+  }
+
+  let nextHeroBannersCandidate: unknown = undefined;
+  if (candidateBody.hero_banners !== undefined) {
+    nextHeroBannersCandidate = candidateBody.hero_banners;
+  } else if (candidateThemeObj && candidateThemeObj.hero_banners !== undefined) {
+    nextHeroBannersCandidate = candidateThemeObj.hero_banners;
+  }
+
+  if (nextHeroBannersCandidate !== undefined) {
+    if (
+      hasNewMediaCollectionImage(
+        prevTheme.hero_banners,
+        nextHeroBannersCandidate,
+        prevBanner ? [prevBanner] : [],
+      )
+    ) {
+      changedImageFields.push('hero_banners.image_url');
     }
   }
 

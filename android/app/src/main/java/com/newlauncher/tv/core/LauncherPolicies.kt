@@ -108,8 +108,10 @@ object LauncherCopyDeduplicator {
         bannerTitle: String,
         displayBrand: String,
         primaryTvAppName: String,
-        currentSlideTitle: String
+        currentSlideTitle: String,
+        showHeroText: Boolean = true
     ): Pair<String, Boolean> {
+        if (!showHeroText) return "" to false
         val rawBanner = bannerTitle.trim()
         val normBanner = normalize(rawBanner)
         val normSlide = normalize(currentSlideTitle)
@@ -172,6 +174,145 @@ object LauncherCopyDeduplicator {
             hasMultipleSlides -> SIDE_FOOTER_NEXT_SLIDE
             else -> ""
         }
+    }
+}
+
+data class HeroBannerPresentation(
+    val showLiveBadge: Boolean,
+    val title: String,
+    val showTitle: Boolean,
+    val message: String,
+    val showMessage: Boolean,
+    val scrimAlpha: Float
+)
+
+data class SideBannerPresentation(
+    val shouldShowText: Boolean,
+    val showTag: Boolean,
+    val tagText: String,
+    val showTitle: Boolean,
+    val titleText: String,
+    val showSubtitle: Boolean,
+    val subtitleText: String,
+    val showQr: Boolean,
+    val showFooter: Boolean,
+    val footerText: String,
+    val scrimAlpha: Float,
+    val showScrim: Boolean
+)
+
+/**
+ * Política pura de apresentação visual dos banners (Hero Esquerdo e Carrossel Direito 1..6),
+ * garantindo liberdade total de textos vazios e Modo Somente Imagem sem scrim opaco sobre a arte.
+ */
+object BannerPresentationPolicy {
+
+    const val HERO_IMAGE_ONLY_SCRIM_ALPHA: Float = 0.22f
+    const val NORMAL_SCRIM_ALPHA: Float = 1.0f
+    const val CLEAN_IMAGE_ONLY_SCRIM_ALPHA: Float = 0.0f
+
+    fun resolveHero(
+        profile: WhiteLabelProfile,
+        primaryTvAppName: String,
+        currentSlideTitle: String,
+        currentSlideSubtitle: String,
+        hasCustomHeroImage: Boolean,
+        connectionState: com.newlauncher.smartvpn.model.SmartConnectionState? = null
+    ): HeroBannerPresentation {
+        if (!profile.showHeroText) {
+            return HeroBannerPresentation(
+                showLiveBadge = false,
+                title = "",
+                showTitle = false,
+                message = "",
+                showMessage = false,
+                scrimAlpha = if (hasCustomHeroImage) HERO_IMAGE_ONLY_SCRIM_ALPHA else NORMAL_SCRIM_ALPHA
+            )
+        }
+
+        val (resolvedTitle, titleWasDeduplicated) = if (profile.bannerTitle.isBlank()) {
+            "" to false
+        } else {
+            LauncherCopyDeduplicator.resolveHeroTitle(
+                bannerTitle = profile.bannerTitle,
+                displayBrand = profile.displayBrand,
+                primaryTvAppName = primaryTvAppName,
+                currentSlideTitle = currentSlideTitle,
+                showHeroText = true
+            )
+        }
+
+        val resolvedMessage = if (profile.bannerSubtitle.isBlank()) {
+            if (connectionState != null) {
+                val mapped = ClientStatusMapper.map(connectionState, "")
+                if (mapped.tone == ClientStatusTone.OK) "" else mapped.heroMessage
+            } else {
+                ""
+            }
+        } else {
+            val deduplicatedReadySubtitle = LauncherCopyDeduplicator.resolveHeroSubtitle(
+                bannerSubtitle = profile.bannerSubtitle,
+                currentSlideTitle = currentSlideTitle,
+                currentSlideSubtitle = currentSlideSubtitle,
+                heroTitleWasDeduplicated = titleWasDeduplicated
+            )
+            if (connectionState != null) {
+                ClientStatusMapper.map(connectionState, deduplicatedReadySubtitle).heroMessage
+            } else {
+                deduplicatedReadySubtitle
+            }
+        }
+
+        return HeroBannerPresentation(
+            showLiveBadge = true,
+            title = resolvedTitle,
+            showTitle = resolvedTitle.isNotBlank(),
+            message = resolvedMessage,
+            showMessage = resolvedMessage.isNotBlank(),
+            scrimAlpha = NORMAL_SCRIM_ALPHA
+        )
+    }
+
+    fun resolveSideSlide(
+        slide: CarouselSlide,
+        hasCustomBg: Boolean,
+        qrPayload: String,
+        rawFooterText: String,
+        hasMultipleSlides: Boolean
+    ): SideBannerPresentation {
+        val hasQr = qrPayload.isNotBlank()
+        val tagText = if (slide.showText) slide.badge.trim() else ""
+        val titleText = if (slide.showText) slide.title.trim() else ""
+        val subtitleText = if (slide.showText) slide.subtitle.trim() else ""
+        val shouldShowText = slide.showText && (tagText.isNotBlank() || titleText.isNotBlank() || subtitleText.isNotBlank())
+
+        val hideFooterForImageOnly = !hasQr && (!slide.showText || (!shouldShowText && hasCustomBg))
+        val footerText = if (hideFooterForImageOnly) {
+            ""
+        } else {
+            LauncherCopyDeduplicator.resolveSideFooterText(
+                slideSubtitle = subtitleText,
+                rawFooter = rawFooterText,
+                hasQr = hasQr,
+                hasMultipleSlides = hasMultipleSlides
+            )
+        }
+
+        val isCleanImageOnly = hasCustomBg && !shouldShowText && !hasQr
+        return SideBannerPresentation(
+            shouldShowText = shouldShowText,
+            showTag = tagText.isNotBlank(),
+            tagText = tagText,
+            showTitle = titleText.isNotBlank(),
+            titleText = titleText,
+            showSubtitle = subtitleText.isNotBlank(),
+            subtitleText = subtitleText,
+            showQr = hasQr,
+            showFooter = footerText.isNotBlank(),
+            footerText = footerText,
+            scrimAlpha = if (isCleanImageOnly) CLEAN_IMAGE_ONLY_SCRIM_ALPHA else NORMAL_SCRIM_ALPHA,
+            showScrim = !isCleanImageOnly
+        )
     }
 }
 

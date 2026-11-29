@@ -21,6 +21,10 @@ import {
   parseTenantPixConfig,
   resolveCarouselSlidesForDevice,
   resolveFrontShortcutsForDevice,
+  sanitizeStoredCarouselSlides,
+  sanitizeStoredHeroBanners,
+  signCarouselSlidesAssets,
+  signHeroBannersAssets,
 } from '../commercial/service.js';
 
 export function buildPublicPortalUrl(publicBaseUrl: string, slug: string): string {
@@ -183,12 +187,32 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
         whatsapp: supportWhatsapp,
       });
 
+      const showHeroText =
+        themeRaw.show_hero_text !== undefined ? asBool(themeRaw.show_hero_text) : true;
+      const signedConfiguredSlides = Array.isArray(themeRaw.carousel_slides)
+        ? await signCarouselSlidesAssets(
+            sanitizeStoredCarouselSlides(themeRaw.carousel_slides),
+            signAsset,
+          )
+        : undefined;
+      const signedHeroBanners = Array.isArray(themeRaw.hero_banners)
+        ? await signHeroBannersAssets(sanitizeStoredHeroBanners(themeRaw.hero_banners), signAsset)
+        : [];
+
       const { slides, pixBrCode } = resolveCarouselSlidesForDevice({
-        configuredSlides: themeRaw.carousel_slides,
+        configuredSlides: signedConfiguredSlides,
         brandName: displayBrand,
-        bannerTitle: (launcherProfile?.banner_title as string | null) ?? null,
-        bannerSubtitle: (launcherProfile?.banner_subtitle as string | null) ?? null,
+        bannerTitle:
+          launcherProfile?.banner_title === null || launcherProfile?.banner_title === undefined
+            ? null
+            : String(launcherProfile.banner_title).trim(),
+        bannerSubtitle:
+          launcherProfile?.banner_subtitle === null || launcherProfile?.banner_subtitle === undefined
+            ? null
+            : String(launcherProfile.banner_subtitle).trim(),
         bannerImageUrl,
+        showHeroText,
+        respectExplicitEmpty: asBool(themeRaw.carousel_slides_explicit_empty),
         supportWhatsapp,
         pixConfig: pixCfg,
         customerAmountBrl: pixCfg.default_amount_brl,
@@ -203,6 +227,15 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
         app.config.launcherApkDownloadUrl ??
         `${basePublicUrl}/downloads/newlauncher-tv-v4.3.0-release.apk`;
 
+      const resolvedBannerTitle =
+        launcherProfile?.banner_title === null || launcherProfile?.banner_title === undefined
+          ? `Bem-vindo à ${displayBrand}`
+          : String(launcherProfile.banner_title).trim();
+      const resolvedBannerSubtitle =
+        launcherProfile?.banner_subtitle === null || launcherProfile?.banner_subtitle === undefined
+          ? 'TV Box Cinema 4K com Smart VPN seletiva e atendimento rápido.'
+          : String(launcherProfile.banner_subtitle).trim();
+
       return {
         slug: tenant.slug,
         public_url: buildPublicPortalUrl(basePublicUrl, tenant.slug),
@@ -212,13 +245,10 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
           (typeof launcherProfile?.primary_button_label === 'string' &&
             launcherProfile.primary_button_label.trim()) ||
           'Assistir TV',
-        banner_title:
-          (typeof launcherProfile?.banner_title === 'string' && launcherProfile.banner_title.trim()) ||
-          `Bem-vindo à ${displayBrand}`,
-        banner_subtitle:
-          (typeof launcherProfile?.banner_subtitle === 'string' &&
-            launcherProfile.banner_subtitle.trim()) ||
-          'TV Box Cinema 4K com Smart VPN seletiva e atendimento rápido.',
+        banner_title: resolvedBannerTitle,
+        banner_subtitle: resolvedBannerSubtitle,
+        show_hero_text: showHeroText,
+        hero_banners: signedHeroBanners,
         support_whatsapp: effectiveSupportWhatsapp,
         whatsapp_url: buildWhatsAppUrl(effectiveSupportWhatsapp),
         sample_brcode: effectiveSampleBrcode,
@@ -237,6 +267,8 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
           primary: primaryColor,
           accent: accentColor,
           background: backgroundColor,
+          show_hero_text: showHeroText,
+          hero_banners: signedHeroBanners,
         },
         carousel_slides: slides,
         front_shortcuts: frontShortcuts,

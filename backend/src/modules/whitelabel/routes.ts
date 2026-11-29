@@ -16,23 +16,54 @@ import {
   getPartnerQuotaSummary,
   previewWhiteLabelPublishCost,
 } from '../commercial/monetization.js';
-import { canonicalizeFrontShortcutsList } from '../commercial/service.js';
 import {
-  isFakeQrContent,
-  normalizeRealWhatsapp,
-  pickRealWhatsapp,
-} from '../../shared/pix-brcode.js';
+  canonicalizeFrontShortcutsList,
+  sanitizeStoredCarouselSlides,
+  sanitizeStoredHeroBanners,
+  signCarouselSlidesAssets,
+  signHeroBannersAssets,
+} from '../commercial/service.js';
+import { normalizeRealWhatsapp, pickRealWhatsapp } from '../../shared/pix-brcode.js';
 
-function sanitizeStoredCarouselSlides(raw: unknown): unknown[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.slice(0, 5).map((item) => {
-    if (!item || typeof item !== 'object') return item;
-    const obj = item as Record<string, unknown>;
-    if (isFakeQrContent(obj.qr_content)) {
-      return { ...obj, qr_content: null };
+function parseNullableEmptyPreservingString(
+  body: Record<string, unknown>,
+  key: string,
+  fallback: string | null = null,
+): string | null {
+  if (!(key in body) || body[key] === undefined) {
+    return fallback;
+  }
+  if (body[key] === null) {
+    return null;
+  }
+  if (typeof body[key] === 'string') {
+    return body[key].trim();
+  }
+  return fallback;
+}
+
+function collectMediaCollectionAssetIds(
+  body: Record<string, unknown>,
+  incomingTheme?: Record<string, unknown>,
+): string[] {
+  const ids = new Set<string>();
+  const collectFromList = (raw: unknown) => {
+    if (!Array.isArray(raw)) return;
+    for (const item of raw) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const candidate = (item as Record<string, unknown>).image_asset_id;
+      if (typeof candidate === 'string' && candidate.trim()) {
+        ids.add(candidate.trim());
+      }
     }
-    return obj;
-  });
+  };
+  collectFromList(body.carousel_slides);
+  collectFromList(body.hero_banners);
+  if (incomingTheme) {
+    collectFromList(incomingTheme.carousel_slides);
+    collectFromList(incomingTheme.hero_banners);
+  }
+  return Array.from(ids);
 }
 
 const VALID_SCOPES = ['TENANT_DEFAULT', 'GROUP', 'DEVICE'] as const;
@@ -88,6 +119,13 @@ function normalizeThemeObject(raw: unknown): Record<string, unknown> {
       : {}),
     ...(obj.auto_open_tv_delay_sec !== undefined
       ? { auto_open_tv_delay_sec: normalizeAutoOpenTvDelaySec(obj.auto_open_tv_delay_sec) }
+      : {}),
+    ...(obj.show_hero_text !== undefined ? { show_hero_text: asBool(obj.show_hero_text) } : {}),
+    ...(Array.isArray(obj.hero_banners)
+      ? { hero_banners: sanitizeStoredHeroBanners(obj.hero_banners) }
+      : {}),
+    ...(Array.isArray(obj.carousel_slides)
+      ? { carousel_slides: sanitizeStoredCarouselSlides(obj.carousel_slides) }
       : {}),
   };
 }
@@ -191,14 +229,48 @@ function mergeCommercialFieldsIntoTheme(
   previousLayout?: Record<string, unknown>,
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...themeObj };
-  if (Array.isArray(merged.carousel_slides)) {
+
+  if (body.carousel_slides !== undefined) {
+    const sanitized = sanitizeStoredCarouselSlides(body.carousel_slides);
+    merged.carousel_slides = sanitized;
+    merged.carousel_slides_explicit_empty =
+      Array.isArray(body.carousel_slides) && sanitized.length === 0;
+  } else if (incomingThemeObj && incomingThemeObj.carousel_slides !== undefined) {
+    const sanitized = sanitizeStoredCarouselSlides(incomingThemeObj.carousel_slides);
+    merged.carousel_slides = sanitized;
+    merged.carousel_slides_explicit_empty =
+      Array.isArray(incomingThemeObj.carousel_slides) && sanitized.length === 0;
+  } else if (Array.isArray(merged.carousel_slides)) {
     merged.carousel_slides = sanitizeStoredCarouselSlides(merged.carousel_slides);
+  } else if (Array.isArray(previousTheme?.carousel_slides)) {
+    merged.carousel_slides = sanitizeStoredCarouselSlides(previousTheme.carousel_slides);
+    if (previousTheme?.carousel_slides_explicit_empty !== undefined) {
+      merged.carousel_slides_explicit_empty = asBool(previousTheme.carousel_slides_explicit_empty);
+    }
   }
+
+  if (body.hero_banners !== undefined) {
+    merged.hero_banners = sanitizeStoredHeroBanners(body.hero_banners);
+  } else if (incomingThemeObj && incomingThemeObj.hero_banners !== undefined) {
+    merged.hero_banners = sanitizeStoredHeroBanners(incomingThemeObj.hero_banners);
+  } else if (Array.isArray(merged.hero_banners)) {
+    merged.hero_banners = sanitizeStoredHeroBanners(merged.hero_banners);
+  } else if (Array.isArray(previousTheme?.hero_banners)) {
+    merged.hero_banners = sanitizeStoredHeroBanners(previousTheme.hero_banners);
+  }
+
+  if (body.show_hero_text !== undefined) {
+    merged.show_hero_text = optionalBoolean(body, 'show_hero_text') ?? true;
+  } else if (incomingThemeObj && incomingThemeObj.show_hero_text !== undefined) {
+    merged.show_hero_text = asBool(incomingThemeObj.show_hero_text);
+  } else if (previousTheme && previousTheme.show_hero_text !== undefined) {
+    merged.show_hero_text = asBool(previousTheme.show_hero_text);
+  } else if (merged.show_hero_text === undefined) {
+    merged.show_hero_text = true;
+  }
+
   if (merged.support_whatsapp !== undefined) {
     merged.support_whatsapp = normalizeRealWhatsapp(merged.support_whatsapp) ?? '';
-  }
-  if (body.carousel_slides !== undefined) {
-    merged.carousel_slides = sanitizeStoredCarouselSlides(body.carousel_slides);
   }
   if (body.front_shortcuts !== undefined) {
     merged.front_shortcuts = canonicalizeFrontShortcutsList(body.front_shortcuts);
@@ -260,13 +332,19 @@ async function formatProfileRowWithSignedAssets(
   const rawTheme = normalizeThemeObject(row.theme_json);
   const rawLayout = normalizeLayoutObject(row.layout_json);
   const autoOpen = resolveAutoOpenSettings(rawTheme, rawLayout);
-  const sanitizedSlides = Array.isArray(rawTheme.carousel_slides)
-    ? sanitizeStoredCarouselSlides(rawTheme.carousel_slides)
+  const showHeroText = rawTheme.show_hero_text !== undefined ? asBool(rawTheme.show_hero_text) : true;
+  const signedSlides = Array.isArray(rawTheme.carousel_slides)
+    ? await signCarouselSlidesAssets(sanitizeStoredCarouselSlides(rawTheme.carousel_slides), signAsset)
     : undefined;
+  const signedHeroBanners = Array.isArray(rawTheme.hero_banners)
+    ? await signHeroBannersAssets(sanitizeStoredHeroBanners(rawTheme.hero_banners), signAsset)
+    : [];
   const sanitizedSupportWhatsapp = pickRealWhatsapp(rawTheme.support_whatsapp, row.support_contact);
   const theme: Record<string, unknown> = {
     ...rawTheme,
-    ...(sanitizedSlides !== undefined ? { carousel_slides: sanitizedSlides } : {}),
+    show_hero_text: showHeroText,
+    hero_banners: signedHeroBanners,
+    ...(signedSlides !== undefined ? { carousel_slides: signedSlides } : {}),
     ...(rawTheme.support_whatsapp !== undefined
       ? { support_whatsapp: sanitizedSupportWhatsapp ?? '' }
       : {}),
@@ -293,7 +371,9 @@ async function formatProfileRowWithSignedAssets(
     theme_json: JSON.stringify(theme),
     layout,
     layout_json: JSON.stringify(layout),
-    carousel_slides: Array.isArray(theme.carousel_slides) ? theme.carousel_slides : [],
+    show_hero_text: showHeroText,
+    hero_banners: signedHeroBanners,
+    carousel_slides: signedSlides ?? [],
     front_shortcuts: Array.isArray(theme.front_shortcuts)
       ? canonicalizeFrontShortcutsList(theme.front_shortcuts)
       : [],
@@ -395,27 +475,15 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
       await findTenantResourceOr404(app.db, 'devices', targetId, partner, ctx.ip, 'Dispositivo não encontrado.');
     }
 
-    // [B-10] Valida todos os asset IDs contra acesso cross-tenant
+    // [B-10] Valida todos os asset IDs (inclusive em carousel_slides e hero_banners) contra acesso cross-tenant
     const bannerAssetId = optionalString(ctx.body, 'banner_image_asset_id');
     const logoAssetId = optionalString(ctx.body, 'logo_asset_id');
     const bgAssetId = optionalString(ctx.body, 'background_asset_id');
-    for (const assetId of [bannerAssetId, logoAssetId, bgAssetId]) {
-      if (assetId) {
-        await findTenantResourceOr404(
-          app.db,
-          'branding_assets',
-          assetId,
-          partner,
-          ctx.ip,
-          'Asset White Label não encontrado.',
-        );
-      }
-    }
 
     const id = randomId();
     const now = nowIso();
     // [B-05] Aceita tanto `theme`/`layout`/`common_apps` quanto `theme_json`/`layout_json`/`common_apps_json`
-    // [v3.0] Também persiste `carousel_slides`, `front_shortcuts`, `support_whatsapp`, `show_pix_on_tv`, `show_due_date_on_tv`
+    // [v3.0/v4.3] Também persiste `carousel_slides`, `hero_banners`, `show_hero_text`, `front_shortcuts`, `support_whatsapp`, `show_pix_on_tv`, `show_due_date_on_tv`
     const commonApps = parseJsonOrValue<string[]>(ctx.body.common_apps, ctx.body.common_apps_json, []);
     const incomingTheme = normalizeThemeObject(
       parseJsonOrValue<Record<string, unknown>>(ctx.body.theme, ctx.body.theme_json, {}),
@@ -423,6 +491,23 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
     const incomingLayout = normalizeLayoutObject(
       parseJsonOrValue<Record<string, unknown>>(ctx.body.layout, ctx.body.layout_json, {}),
     );
+
+    const mediaAssetIds = collectMediaCollectionAssetIds(ctx.body, incomingTheme);
+    for (const assetId of new Set([
+      ...(bannerAssetId ? [bannerAssetId] : []),
+      ...(logoAssetId ? [logoAssetId] : []),
+      ...(bgAssetId ? [bgAssetId] : []),
+      ...mediaAssetIds,
+    ])) {
+      await findTenantResourceOr404(
+        app.db,
+        'branding_assets',
+        assetId,
+        partner,
+        ctx.ip,
+        'Asset White Label não encontrado.',
+      );
+    }
     const theme = mergeCommercialFieldsIntoTheme(
       incomingTheme,
       ctx.body,
@@ -496,8 +581,8 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
           JSON.stringify(commonApps),
           JSON.stringify(theme),
           JSON.stringify(layout),
-          optionalString(ctx.body, 'banner_title'),
-          optionalString(ctx.body, 'banner_subtitle'),
+          parseNullableEmptyPreservingString(ctx.body, 'banner_title', null),
+          parseNullableEmptyPreservingString(ctx.body, 'banner_subtitle', null),
           bannerAssetId,
           logoAssetId,
           bgAssetId,
@@ -551,22 +636,37 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
         ? optionalString(ctx.body, 'background_asset_id')
         : (current.background_asset_id as string | null);
 
-    // [B-10] Valida novos asset IDs contra acesso cross-tenant
-    for (const candidate of [
-      ctx.body.banner_image_asset_id !== undefined ? bannerAssetId : null,
-      ctx.body.logo_asset_id !== undefined ? logoAssetId : null,
-      ctx.body.background_asset_id !== undefined ? bgAssetId : null,
-    ]) {
-      if (candidate) {
-        await findTenantResourceOr404(
-          app.db,
-          'branding_assets',
-          candidate,
-          partner,
-          ctx.ip,
-          'Asset White Label não encontrado.',
-        );
-      }
+    const previousTheme = normalizeThemeObject(current.theme_json);
+    const previousLayout = normalizeLayoutObject(current.layout_json);
+    const hasIncomingTheme = ctx.body.theme !== undefined || ctx.body.theme_json !== undefined;
+    const hasIncomingLayout = ctx.body.layout !== undefined || ctx.body.layout_json !== undefined;
+    const incomingTheme = hasIncomingTheme
+      ? normalizeThemeObject(
+          parseJsonOrValue<Record<string, unknown>>(ctx.body.theme, ctx.body.theme_json, {}),
+        )
+      : undefined;
+    const incomingLayout = hasIncomingLayout
+      ? normalizeLayoutObject(
+          parseJsonOrValue<Record<string, unknown>>(ctx.body.layout, ctx.body.layout_json, {}),
+        )
+      : undefined;
+
+    // [B-10] Valida novos asset IDs (inclusive em carousel_slides e hero_banners) contra acesso cross-tenant
+    const patchMediaAssetIds = collectMediaCollectionAssetIds(ctx.body, incomingTheme);
+    for (const candidate of new Set([
+      ...(ctx.body.banner_image_asset_id !== undefined && bannerAssetId ? [bannerAssetId] : []),
+      ...(ctx.body.logo_asset_id !== undefined && logoAssetId ? [logoAssetId] : []),
+      ...(ctx.body.background_asset_id !== undefined && bgAssetId ? [bgAssetId] : []),
+      ...patchMediaAssetIds,
+    ])) {
+      await findTenantResourceOr404(
+        app.db,
+        'branding_assets',
+        candidate,
+        partner,
+        ctx.ip,
+        'Asset White Label não encontrado.',
+      );
     }
 
     const newId = randomId();
@@ -592,20 +692,6 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
       ctx.body.common_apps !== undefined || ctx.body.common_apps_json !== undefined
         ? JSON.stringify(parseJsonOrValue<string[]>(ctx.body.common_apps, ctx.body.common_apps_json, []))
         : String(current.common_apps_json ?? '[]');
-    const previousTheme = normalizeThemeObject(current.theme_json);
-    const previousLayout = normalizeLayoutObject(current.layout_json);
-    const hasIncomingTheme = ctx.body.theme !== undefined || ctx.body.theme_json !== undefined;
-    const hasIncomingLayout = ctx.body.layout !== undefined || ctx.body.layout_json !== undefined;
-    const incomingTheme = hasIncomingTheme
-      ? normalizeThemeObject(
-          parseJsonOrValue<Record<string, unknown>>(ctx.body.theme, ctx.body.theme_json, {}),
-        )
-      : undefined;
-    const incomingLayout = hasIncomingLayout
-      ? normalizeLayoutObject(
-          parseJsonOrValue<Record<string, unknown>>(ctx.body.layout, ctx.body.layout_json, {}),
-        )
-      : undefined;
 
     const mergedThemeObj = mergeCommercialFieldsIntoTheme(
       incomingTheme ?? previousTheme,
@@ -677,12 +763,16 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
           nextCommonApps,
           nextTheme,
           nextLayout,
-          ctx.body.banner_title !== undefined
-            ? optionalString(ctx.body, 'banner_title')
-            : (current.banner_title as string | null),
-          ctx.body.banner_subtitle !== undefined
-            ? optionalString(ctx.body, 'banner_subtitle')
-            : (current.banner_subtitle as string | null),
+          parseNullableEmptyPreservingString(
+            ctx.body,
+            'banner_title',
+            (current.banner_title as string | null) ?? null,
+          ),
+          parseNullableEmptyPreservingString(
+            ctx.body,
+            'banner_subtitle',
+            (current.banner_subtitle as string | null) ?? null,
+          ),
           bannerAssetId,
           logoAssetId,
           bgAssetId,
@@ -805,13 +895,23 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
     });
   });
 
-  // GET /api/v1/partner/assets
+  // GET /api/v1/partner/assets (?kind=BANNER|LOGO|BACKGROUND|ICON)
   router.get('/api/v1/partner/assets', async (ctx) => {
     const partner = await requirePartner(app, ctx);
-    const rows = await app.db.query<Record<string, unknown>>(
-      'SELECT * FROM branding_assets WHERE tenant_id = ? ORDER BY created_at DESC',
-      [partner.tenantId],
-    );
+    const rawKind = (ctx.query.get('kind') ?? '').trim().toUpperCase();
+    const validKind = VALID_ASSET_KINDS.includes(rawKind as (typeof VALID_ASSET_KINDS)[number])
+      ? rawKind
+      : null;
+
+    const rows = validKind
+      ? await app.db.query<Record<string, unknown>>(
+          'SELECT * FROM branding_assets WHERE tenant_id = ? AND kind = ? ORDER BY created_at DESC',
+          [partner.tenantId, validKind],
+        )
+      : await app.db.query<Record<string, unknown>>(
+          'SELECT * FROM branding_assets WHERE tenant_id = ? ORDER BY created_at DESC',
+          [partner.tenantId],
+        );
 
     sendJson(
       ctx.res,
@@ -830,8 +930,47 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
           signed_url_expires_at: signed.expiresAt,
         };
       }),
-      { total: rows.length },
+      { total: rows.length, ...(validKind ? { kind: validKind } : {}) },
     );
+  });
+
+  // DELETE /api/v1/partner/assets/:id (exclui asset do próprio tenant com validação cross-tenant)
+  router.delete('/api/v1/partner/assets/:id', async (ctx) => {
+    const partner = await requirePartnerOwner(app, ctx);
+    const assetId = ctx.params.id!;
+    const existing = await findTenantResourceOr404<{
+      id: string;
+      tenant_id: string;
+      kind: string;
+      filename: string;
+      storage_path: string;
+    }>(
+      app.db,
+      'branding_assets',
+      assetId,
+      partner,
+      ctx.ip,
+      'Asset White Label não encontrado.',
+    );
+
+    await app.db.execute(
+      'DELETE FROM branding_assets WHERE id = ? AND tenant_id = ?',
+      [existing.id, partner.tenantId],
+    );
+
+    try {
+      const stillReferenced = await app.db.queryOne<{ id: string }>(
+        'SELECT id FROM branding_assets WHERE tenant_id = ? AND storage_path = ? LIMIT 1',
+        [partner.tenantId, existing.storage_path],
+      );
+      if (!stillReferenced) {
+        app.storage.deleteLocalFile(existing.storage_path);
+      }
+    } catch {
+      // Limpeza de disco local é melhor esforço e nunca deve falhar o DELETE
+    }
+
+    sendJson(ctx.res, 200, { deleted: true, id: existing.id });
   });
 
   // POST /api/v1/partner/assets (upload privado de logo/banner/fundo + bloqueio de SVG XSS!)
@@ -986,23 +1125,6 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
         ? optionalString(ctx.body, 'background_asset_id')
         : ((current?.background_asset_id as string | null) ?? null);
 
-    for (const candidate of [
-      ctx.body.banner_image_asset_id !== undefined ? bannerAssetId : null,
-      ctx.body.logo_asset_id !== undefined ? logoAssetId : null,
-      ctx.body.background_asset_id !== undefined ? bgAssetId : null,
-    ]) {
-      if (candidate) {
-        await findTenantResourceOr404(
-          app.db,
-          'branding_assets',
-          candidate,
-          partner,
-          ctx.ip,
-          'Asset White Label não encontrado.',
-        );
-      }
-    }
-
     const previousTheme = normalizeThemeObject(current?.theme_json);
     const previousLayout = normalizeLayoutObject(current?.layout_json);
     const hasIncomingTheme = ctx.body.theme !== undefined || ctx.body.theme_json !== undefined;
@@ -1017,6 +1139,23 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
           parseJsonOrValue<Record<string, unknown>>(ctx.body.layout, ctx.body.layout_json, {}),
         )
       : undefined;
+
+    const upsertMediaAssetIds = collectMediaCollectionAssetIds(ctx.body, incomingTheme);
+    for (const candidate of new Set([
+      ...(ctx.body.banner_image_asset_id !== undefined && bannerAssetId ? [bannerAssetId] : []),
+      ...(ctx.body.logo_asset_id !== undefined && logoAssetId ? [logoAssetId] : []),
+      ...(ctx.body.background_asset_id !== undefined && bgAssetId ? [bgAssetId] : []),
+      ...upsertMediaAssetIds,
+    ])) {
+      await findTenantResourceOr404(
+        app.db,
+        'branding_assets',
+        candidate,
+        partner,
+        ctx.ip,
+        'Asset White Label não encontrado.',
+      );
+    }
 
     const finalTheme = mergeCommercialFieldsIntoTheme(
       incomingTheme ?? previousTheme,
@@ -1107,12 +1246,16 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
           JSON.stringify(finalCommonApps),
           JSON.stringify(finalTheme),
           JSON.stringify(finalLayout),
-          ctx.body.banner_title !== undefined
-            ? optionalString(ctx.body, 'banner_title')
-            : ((current?.banner_title as string | null) ?? null),
-          ctx.body.banner_subtitle !== undefined
-            ? optionalString(ctx.body, 'banner_subtitle')
-            : ((current?.banner_subtitle as string | null) ?? null),
+          parseNullableEmptyPreservingString(
+            ctx.body,
+            'banner_title',
+            (current?.banner_title as string | null) ?? null,
+          ),
+          parseNullableEmptyPreservingString(
+            ctx.body,
+            'banner_subtitle',
+            (current?.banner_subtitle as string | null) ?? null,
+          ),
           bannerAssetId,
           logoAssetId,
           bgAssetId,

@@ -147,7 +147,7 @@ class DirectImageLoader(
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor: ExecutorService = Executors.newFixedThreadPool(2)
-    private val memCache = object : LruCache<String, Bitmap>(4) {}
+    private val memCache = object : LruCache<String, Bitmap>(8) {}
 
     fun load(urlString: String, maxW: Int = 720, maxH: Int = 420, onResult: (Bitmap?) -> Unit) {
         val cleaned = urlString.trim()

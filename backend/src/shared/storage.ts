@@ -162,6 +162,17 @@ export class PrivateFileStorage {
     }
   }
 
+  public deleteLocalFile(relPath: string): boolean {
+    try {
+      const absPath = this.resolveSafePath(relPath);
+      if (!fs.existsSync(absPath)) return false;
+      fs.unlinkSync(absPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   public readFile(relPath: string): Buffer | null {
     const absPath = this.resolveSafePath(relPath);
     if (!fs.existsSync(absPath)) return null;

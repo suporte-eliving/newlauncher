@@ -45,6 +45,7 @@ import com.newlauncher.tv.core.AutoOpenTvPolicy
 import com.newlauncher.tv.core.AvailableUpdate
 import com.newlauncher.tv.core.BackAction
 import com.newlauncher.tv.core.BackKeyPolicy
+import com.newlauncher.tv.core.BannerPresentationPolicy
 import com.newlauncher.tv.core.CarouselSlide
 import com.newlauncher.tv.core.CarouselSlideType
 import com.newlauncher.tv.core.ClientStatusMapper
@@ -805,20 +806,29 @@ class NewLauncherActivity : AppCompatActivity() {
             binding.ivLockBrandLogo.setImageResource(R.drawable.ic_brand_logo)
         }
 
+        binding.ivHeroBannerImage.tag = profile.bannerImageUrl
         if (profile.bannerImageUrl.isNotBlank()) {
             imageLoader.load(profile.bannerImageUrl, maxW = 960, maxH = 540) { bmp ->
+                if (binding.ivHeroBannerImage.tag != profile.bannerImageUrl) return@load
                 if (bmp != null) {
                     binding.ivHeroBannerImage.setImageBitmap(bmp)
                     binding.ivHeroBannerImage.visibility = View.VISIBLE
                     binding.ivHeroDefaultArt.visibility = View.GONE
+                    binding.viewHeroScrim.alpha = if (!currentProfile.showHeroText) {
+                        BannerPresentationPolicy.HERO_IMAGE_ONLY_SCRIM_ALPHA
+                    } else {
+                        BannerPresentationPolicy.NORMAL_SCRIM_ALPHA
+                    }
                 } else {
                     binding.ivHeroBannerImage.visibility = View.GONE
                     binding.ivHeroDefaultArt.visibility = View.VISIBLE
+                    binding.viewHeroScrim.alpha = BannerPresentationPolicy.NORMAL_SCRIM_ALPHA
                 }
             }
         } else {
             binding.ivHeroBannerImage.visibility = View.GONE
             binding.ivHeroDefaultArt.visibility = View.VISIBLE
+            binding.viewHeroScrim.alpha = BannerPresentationPolicy.NORMAL_SCRIM_ALPHA
         }
 
         if (profile.backgroundUrl.isNotBlank()) {
@@ -906,27 +916,22 @@ class NewLauncherActivity : AppCompatActivity() {
         val tvPkg = currentProfile.tvAppPackage.trim()
         val primaryAppLabel = installedApps.firstOrNull { it.packageName == tvPkg }?.label
             ?: currentCommercialV3.primaryTvAppDownload?.displayName().orEmpty()
-        val (resolvedTitle, titleWasDeduplicated) = LauncherCopyDeduplicator.resolveHeroTitle(
-            bannerTitle = currentProfile.bannerTitle,
-            displayBrand = currentProfile.displayBrand,
+        val hasCustomHeroImage = currentProfile.bannerImageUrl.isNotBlank()
+        val presentation = BannerPresentationPolicy.resolveHero(
+            profile = currentProfile,
             primaryTvAppName = primaryAppLabel,
-            currentSlideTitle = currentSlide?.title.orEmpty()
+            currentSlideTitle = if (currentSlide?.showText == true) currentSlide.title else "",
+            currentSlideSubtitle = if (currentSlide?.showText == true) currentSlide.subtitle else "",
+            hasCustomHeroImage = hasCustomHeroImage,
+            connectionState = currentSnapshot?.state
         )
-        binding.tvHeroTitle.text = resolvedTitle
 
-        val snap = currentSnapshot
-        val deduplicatedReadySubtitle = LauncherCopyDeduplicator.resolveHeroSubtitle(
-            bannerSubtitle = currentProfile.bannerSubtitle,
-            currentSlideTitle = currentSlide?.title.orEmpty(),
-            currentSlideSubtitle = currentSlide?.subtitle.orEmpty(),
-            heroTitleWasDeduplicated = titleWasDeduplicated
-        )
-        if (snap != null) {
-            val friendly = ClientStatusMapper.map(snap.state, deduplicatedReadySubtitle)
-            binding.tvHeroMessage.text = friendly.heroMessage
-        } else {
-            binding.tvHeroMessage.text = deduplicatedReadySubtitle
-        }
+        binding.tvHeroLiveBadge.visibility = if (presentation.showLiveBadge) View.VISIBLE else View.GONE
+        binding.tvHeroTitle.text = presentation.title
+        binding.tvHeroTitle.visibility = if (presentation.showTitle) View.VISIBLE else View.GONE
+        binding.tvHeroMessage.text = presentation.message
+        binding.tvHeroMessage.visibility = if (presentation.showMessage) View.VISIBLE else View.GONE
+        binding.viewHeroScrim.alpha = presentation.scrimAlpha
     }
 
     private fun applyCommercialV3ToUi(v3: CommercialV3Bundle) {
@@ -999,17 +1004,8 @@ class NewLauncherActivity : AppCompatActivity() {
         val slide = effectiveCarouselSlides.getOrNull(carouselIndex) ?: return
 
         fun applySlideContent() {
-            binding.tvSideTag.text = slide.badge
-            if (slide.type == CarouselSlideType.PIX) {
-                binding.tvSideTag.setBackgroundResource(R.drawable.bg_pix_tag_pill)
-                binding.tvSideTag.setTextColor(ContextCompat.getColor(this, R.color.emerald_bright))
-            } else {
-                binding.tvSideTag.setBackgroundResource(R.drawable.bg_ad_tag_pill)
-                binding.tvSideTag.setTextColor(ContextCompat.getColor(this, R.color.gold_tag_text))
-            }
-
-            binding.tvSideTitle.text = slide.title
-            binding.tvSideSubtitle.text = slide.subtitle
+            val bgUrl = slide.imageUrl.ifBlank { currentProfile.promoBannerImageUrl }
+            val hasCustomBg = bgUrl.isNotBlank()
 
             val rawFooterText = when (slide.type) {
                 CarouselSlideType.PIX -> {
@@ -1052,17 +1048,36 @@ class NewLauncherActivity : AppCompatActivity() {
                     }
                 }
             }
-            val footerText = LauncherCopyDeduplicator.resolveSideFooterText(
-                slideSubtitle = slide.subtitle,
-                rawFooter = rawFooterText,
-                hasQr = qrPayload.isNotBlank(),
+
+            val presentation = BannerPresentationPolicy.resolveSideSlide(
+                slide = slide,
+                hasCustomBg = hasCustomBg,
+                qrPayload = qrPayload,
+                rawFooterText = rawFooterText,
                 hasMultipleSlides = effectiveCarouselSlides.size >= 2
             )
-            binding.tvSidePhone.text = footerText
-            binding.tvSidePhone.visibility = if (footerText.isBlank()) View.GONE else View.VISIBLE
+
+            binding.tvSideTag.text = presentation.tagText
+            if (slide.type == CarouselSlideType.PIX) {
+                binding.tvSideTag.setBackgroundResource(R.drawable.bg_pix_tag_pill)
+                binding.tvSideTag.setTextColor(ContextCompat.getColor(this, R.color.emerald_bright))
+            } else {
+                binding.tvSideTag.setBackgroundResource(R.drawable.bg_ad_tag_pill)
+                binding.tvSideTag.setTextColor(ContextCompat.getColor(this, R.color.gold_tag_text))
+            }
+            binding.tvSideTag.visibility = if (presentation.showTag) View.VISIBLE else View.GONE
+
+            binding.tvSideTitle.text = presentation.titleText
+            binding.tvSideTitle.visibility = if (presentation.showTitle) View.VISIBLE else View.GONE
+
+            binding.tvSideSubtitle.text = presentation.subtitleText
+            binding.tvSideSubtitle.visibility = if (presentation.showSubtitle) View.VISIBLE else View.GONE
+
+            binding.tvSidePhone.text = presentation.footerText
+            binding.tvSidePhone.visibility = if (presentation.showFooter) View.VISIBLE else View.GONE
 
             // QR Code real (PIX EMV ou WhatsApp wa.me) em alta nitidez dentro de moldura branca pura arredondada (16dp)
-            if (qrPayload.isNotBlank()) {
+            if (presentation.showQr) {
                 binding.boxSideQr.visibility = View.VISIBLE
                 if (qrPayload != lastQrPayload) {
                     lastQrPayload = qrPayload
@@ -1071,25 +1086,39 @@ class NewLauncherActivity : AppCompatActivity() {
             } else {
                 binding.boxSideQr.visibility = View.GONE
             }
+            binding.sideBodyContainer.visibility =
+                if (presentation.showSubtitle || presentation.showQr) View.VISIBLE else View.GONE
+
+            // Scrim limpo/transparente no modo somente imagem (100% brilho e nitidez para Banners 1..6),
+            // mantendo scrim WCAG AA sempre que houver texto ou QR Code!
+            binding.viewSideScrim.alpha = presentation.scrimAlpha
+            binding.viewSideScrim.visibility = if (presentation.showScrim) View.VISIBLE else View.GONE
 
             refreshHeroTexts()
 
             // Imagem de fundo do slide (baixada sempre via conexão direta fora da VPN)
-            val bgUrl = slide.imageUrl.ifBlank { currentProfile.promoBannerImageUrl }
-            if (bgUrl.isNotBlank()) {
+            binding.ivSideBannerImage.tag = bgUrl
+            if (hasCustomBg) {
                 imageLoader.load(bgUrl, maxW = 768, maxH = 512) { bmp ->
+                    if (binding.ivSideBannerImage.tag != bgUrl) return@load
                     if (bmp != null) {
                         binding.ivSideBannerImage.setImageBitmap(bmp)
                         binding.ivSideBannerImage.visibility = View.VISIBLE
                         binding.ivSideDefaultArt.visibility = View.GONE
+                        binding.viewSideScrim.alpha = presentation.scrimAlpha
+                        binding.viewSideScrim.visibility = if (presentation.showScrim) View.VISIBLE else View.GONE
                     } else {
                         binding.ivSideBannerImage.visibility = View.GONE
                         binding.ivSideDefaultArt.visibility = View.VISIBLE
+                        binding.viewSideScrim.alpha = BannerPresentationPolicy.NORMAL_SCRIM_ALPHA
+                        binding.viewSideScrim.visibility = View.VISIBLE
                     }
                 }
             } else {
                 binding.ivSideBannerImage.visibility = View.GONE
                 binding.ivSideDefaultArt.visibility = View.VISIBLE
+                binding.viewSideScrim.alpha = BannerPresentationPolicy.NORMAL_SCRIM_ALPHA
+                binding.viewSideScrim.visibility = View.VISIBLE
             }
 
             renderCarouselDots()

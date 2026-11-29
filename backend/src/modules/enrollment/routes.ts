@@ -33,7 +33,7 @@ import {
   sendJson,
   type MiniRouter,
 } from '../../shared/http.js';
-import { isFakeQrContent, pickRealWhatsapp } from '../../shared/pix-brcode.js';
+import { pickRealWhatsapp } from '../../shared/pix-brcode.js';
 import { authenticateDevice, findTenantResourceOr404, requirePartner } from '../auth/guard.js';
 import { ensureCustomerQuickInstallCode } from '../partner/routes.js';
 import {
@@ -45,6 +45,10 @@ import {
   parseTenantPixConfig,
   resolveCarouselSlidesForDevice,
   resolveFrontShortcutsForDevice,
+  sanitizeStoredCarouselSlides,
+  sanitizeStoredHeroBanners,
+  signCarouselSlidesAssets,
+  signHeroBannersAssets,
 } from '../commercial/service.js';
 import {
   applyAtomicCreditTransaction,
@@ -250,21 +254,24 @@ async function resolveDeviceLauncherProfile(
     ? Math.min(10, Math.max(0, Math.round(parsedDelay)))
     : 3;
 
+  const showHeroText =
+    rawTheme.show_hero_text !== undefined ? asBool(rawTheme.show_hero_text) : true;
   const sanitizedSupportContact = pickRealWhatsapp(profile.support_contact, rawTheme.support_whatsapp);
-  const sanitizedRawSlides = Array.isArray(rawTheme.carousel_slides)
-    ? rawTheme.carousel_slides.map((item) => {
-        if (!item || typeof item !== 'object') return item;
-        const obj = item as Record<string, unknown>;
-        if (isFakeQrContent(obj.qr_content)) {
-          return { ...obj, qr_content: null };
-        }
-        return obj;
-      })
+  const signedConfiguredSlides = Array.isArray(rawTheme.carousel_slides)
+    ? await signCarouselSlidesAssets(
+        sanitizeStoredCarouselSlides(rawTheme.carousel_slides),
+        signAsset,
+      )
     : undefined;
+  const signedHeroBanners = Array.isArray(rawTheme.hero_banners)
+    ? await signHeroBannersAssets(sanitizeStoredHeroBanners(rawTheme.hero_banners), signAsset)
+    : [];
 
   const theme = {
     ...rawTheme,
-    ...(sanitizedRawSlides !== undefined ? { carousel_slides: sanitizedRawSlides } : {}),
+    show_hero_text: showHeroText,
+    hero_banners: signedHeroBanners,
+    ...(signedConfiguredSlides !== undefined ? { carousel_slides: signedConfiguredSlides } : {}),
     ...(rawTheme.support_whatsapp !== undefined
       ? { support_whatsapp: sanitizedSupportContact ?? '' }
       : {}),
@@ -291,6 +298,8 @@ async function resolveDeviceLauncherProfile(
     common_apps: parseJsonSafe<string[]>(profile.common_apps_json, []),
     theme,
     layout,
+    show_hero_text: showHeroText,
+    hero_banners: signedHeroBanners,
     auto_open_tv_on_start: autoOpenTvOnStart,
     auto_open_tv_on_boot: autoOpenTvOnStart,
     auto_open_tv_delay_sec: autoOpenTvDelaySec,
@@ -1258,6 +1267,16 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       themeObj.show_pix_on_tv !== undefined ? asBool(themeObj.show_pix_on_tv) : pixConfig.show_pix_on_tv;
     const effectivePixConfig = { ...pixConfig, show_pix_on_tv: pixConfig.show_pix_on_tv && profileShowPix };
 
+    const profileShowHeroText =
+      launcherProfile?.show_hero_text !== undefined
+        ? asBool(launcherProfile.show_hero_text)
+        : themeObj.show_hero_text !== undefined
+          ? asBool(themeObj.show_hero_text)
+          : true;
+    const profileHeroBanners = Array.isArray(launcherProfile?.hero_banners)
+      ? launcherProfile.hero_banners
+      : [];
+
     const { slides: carouselSlides, pixBrCode } = resolveCarouselSlidesForDevice({
       configuredSlides: themeObj.carousel_slides,
       brandName:
@@ -1267,6 +1286,8 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       bannerTitle: (launcherProfile?.banner_title as string | null) ?? null,
       bannerSubtitle: (launcherProfile?.banner_subtitle as string | null) ?? null,
       bannerImageUrl: (launcherProfile?.banner_image_url as string | null) ?? null,
+      showHeroText: profileShowHeroText,
+      respectExplicitEmpty: asBool(themeObj.carousel_slides_explicit_empty),
       supportWhatsapp: effectiveSupportWhatsapp,
       pixConfig: effectivePixConfig,
       customerAmountBrl: effectivePixAmount,
@@ -1393,6 +1414,8 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       cleaner_policy: cleanerPolicy,
       customer_billing: customerBilling,
       pix_payment: pixPayment,
+      show_hero_text: profileShowHeroText,
+      hero_banners: profileHeroBanners,
       carousel_slides: carouselSlides,
       front_shortcuts: frontShortcuts,
       launcher_lock: launcherLock,

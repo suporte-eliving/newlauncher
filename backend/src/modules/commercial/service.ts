@@ -58,16 +58,168 @@ export interface TenantPixConfig {
   use_unique_cents: boolean;
 }
 
+export const MAX_CAROUSEL_SLIDES = 6;
+export const MAX_HERO_BANNERS = 6;
+
 export interface CarouselSlide {
   id: string;
   type: 'BANNER' | 'WHATSAPP' | 'PIX';
   badge: string;
   title: string;
   subtitle: string;
+  show_text: boolean;
+  image_asset_id: string | null;
   image_url: string | null;
   qr_content: string | null;
   duration_sec: number;
   enabled: boolean;
+}
+
+export interface HeroBannerItem {
+  id: string;
+  image_asset_id: string | null;
+  image_url: string | null;
+  title: string;
+  subtitle: string;
+  show_text: boolean;
+  duration_sec: number;
+  enabled: boolean;
+}
+
+export function sanitizeStoredCarouselSlides(raw: unknown): CarouselSlide[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CarouselSlide[] = [];
+  for (let i = 0; i < Math.min(MAX_CAROUSEL_SLIDES, raw.length); i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const typeRaw = String(obj.type ?? 'BANNER').toUpperCase();
+    const type: CarouselSlide['type'] =
+      typeRaw === 'PIX' || typeRaw === 'WHATSAPP' ? typeRaw : 'BANNER';
+    const showText = obj.show_text !== undefined ? asBool(obj.show_text) : true;
+    const id =
+      typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : `slide-${i + 1}`;
+    const badge = typeof obj.badge === 'string' ? obj.badge.trim() : '';
+    const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+    const subtitle = typeof obj.subtitle === 'string' ? obj.subtitle.trim() : '';
+    const imageAssetId =
+      typeof obj.image_asset_id === 'string' && obj.image_asset_id.trim()
+        ? obj.image_asset_id.trim()
+        : null;
+    const imageUrl =
+      typeof obj.image_url === 'string' && obj.image_url.trim()
+        ? obj.image_url.trim()
+        : null;
+    const rawQr =
+      typeof obj.qr_content === 'string' && obj.qr_content.trim()
+        ? obj.qr_content.trim()
+        : null;
+    const qrContent = rawQr && !isFakeQrContent(rawQr) ? rawQr : null;
+    const durationSec = Math.max(3, Math.min(60, Math.round(asNumber(obj.duration_sec, 8))));
+    const enabled = obj.enabled !== undefined ? asBool(obj.enabled) : true;
+
+    out.push({
+      id,
+      type,
+      badge,
+      title,
+      subtitle,
+      show_text: showText,
+      image_asset_id: imageAssetId,
+      image_url: imageUrl,
+      qr_content: qrContent,
+      duration_sec: durationSec,
+      enabled,
+    });
+  }
+  return out;
+}
+
+export function sanitizeStoredHeroBanners(raw: unknown): HeroBannerItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: HeroBannerItem[] = [];
+  for (let i = 0; i < Math.min(MAX_HERO_BANNERS, raw.length); i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id =
+      typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : `hero-${i + 1}`;
+    const showText = obj.show_text !== undefined ? asBool(obj.show_text) : true;
+    const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+    const subtitle = typeof obj.subtitle === 'string' ? obj.subtitle.trim() : '';
+    const imageAssetId =
+      typeof obj.image_asset_id === 'string' && obj.image_asset_id.trim()
+        ? obj.image_asset_id.trim()
+        : null;
+    const imageUrl =
+      typeof obj.image_url === 'string' && obj.image_url.trim()
+        ? obj.image_url.trim()
+        : null;
+    const durationSec = Math.max(3, Math.min(60, Math.round(asNumber(obj.duration_sec, 8))));
+    const enabled = obj.enabled !== undefined ? asBool(obj.enabled) : true;
+
+    out.push({
+      id,
+      image_asset_id: imageAssetId,
+      image_url: imageUrl,
+      title,
+      subtitle,
+      show_text: showText,
+      duration_sec: durationSec,
+      enabled,
+    });
+  }
+  return out;
+}
+
+export async function signCarouselSlidesAssets(
+  slides: CarouselSlide[],
+  signAsset: (assetId: string) => Promise<string | null>,
+): Promise<CarouselSlide[]> {
+  const cache = new Map<string, string | null>();
+  const resolveUrl = async (assetId: string): Promise<string | null> => {
+    if (cache.has(assetId)) return cache.get(assetId) ?? null;
+    const signed = await signAsset(assetId);
+    cache.set(assetId, signed);
+    return signed;
+  };
+  return Promise.all(
+    slides.map(async (slide) => {
+      if (slide.image_asset_id) {
+        const freshUrl = await resolveUrl(slide.image_asset_id);
+        return {
+          ...slide,
+          image_url: freshUrl,
+        };
+      }
+      return slide;
+    }),
+  );
+}
+
+export async function signHeroBannersAssets(
+  banners: HeroBannerItem[],
+  signAsset: (assetId: string) => Promise<string | null>,
+): Promise<HeroBannerItem[]> {
+  const cache = new Map<string, string | null>();
+  const resolveUrl = async (assetId: string): Promise<string | null> => {
+    if (cache.has(assetId)) return cache.get(assetId) ?? null;
+    const signed = await signAsset(assetId);
+    cache.set(assetId, signed);
+    return signed;
+  };
+  return Promise.all(
+    banners.map(async (banner) => {
+      if (banner.image_asset_id) {
+        const freshUrl = await resolveUrl(banner.image_asset_id);
+        return {
+          ...banner,
+          image_url: freshUrl,
+        };
+      }
+      return banner;
+    }),
+  );
 }
 
 export interface FrontShortcut {
@@ -192,6 +344,65 @@ export function canonicalizeFrontShortcutsList(rawShortcuts: unknown): FrontShor
   return list;
 }
 
+const BRT_OFFSET_MS = 3 * 60 * 60 * 1000;
+
+interface CalendarDayParts {
+  year: number;
+  month: number;
+  day: number;
+  noonUtcMs: number;
+}
+
+function getBrtCalendarDay(refDate: Date): CalendarDayParts {
+  const shifted = new Date(refDate.getTime() - BRT_OFFSET_MS);
+  const year = shifted.getUTCFullYear();
+  const month = shifted.getUTCMonth();
+  const day = shifted.getUTCDate();
+  return {
+    year,
+    month,
+    day,
+    noonUtcMs: Date.UTC(year, month, day, 12, 0, 0, 0),
+  };
+}
+
+export function normalizeDueDateInput(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  if (raw instanceof Date) {
+    return Number.isFinite(raw.getTime()) ? raw.toISOString() : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    // Converte YYYY-MM-DD para meio-dia UTC (12:00:00.000Z) para eliminar shift de dia em UTC-3 (BRT)
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const candidate = `${trimmed}T12:00:00.000Z`;
+      const parsed = Date.parse(candidate);
+      return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+    }
+    const iso = toIsoStringSafe(trimmed);
+    return iso && Number.isFinite(Date.parse(iso)) ? iso : null;
+  }
+  const iso = toIsoStringSafe(raw);
+  return iso && Number.isFinite(Date.parse(iso)) ? iso : null;
+}
+
+function getStoredDateCalendarDay(raw: unknown): CalendarDayParts | null {
+  const normalized = normalizeDueDateInput(raw);
+  if (!normalized) return null;
+  const d = new Date(normalized);
+  if (!Number.isFinite(d.getTime())) return null;
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth();
+  const day = d.getUTCDate();
+  return {
+    year,
+    month,
+    day,
+    noonUtcMs: Date.UTC(year, month, day, 12, 0, 0, 0),
+  };
+}
+
 function clampDayInMonth(year: number, monthIndex0: number, desiredDay: number): Date {
   const lastDay = new Date(Date.UTC(year, monthIndex0 + 1, 0)).getUTCDate();
   const clamped = Math.max(1, Math.min(desiredDay, lastDay));
@@ -200,12 +411,10 @@ function clampDayInMonth(year: number, monthIndex0: number, desiredDay: number):
 
 export function computeNextDueDate(dueDay: number, refDate = new Date()): string {
   const safeDay = Math.max(1, Math.min(31, Math.floor(dueDay)));
-  const year = refDate.getUTCFullYear();
-  const month = refDate.getUTCMonth();
-  let candidate = clampDayInMonth(year, month, safeDay);
-  const todayStart = Date.UTC(year, month, refDate.getUTCDate(), 0, 0, 0, 0);
-  if (candidate.getTime() < todayStart) {
-    candidate = clampDayInMonth(year, month + 1, safeDay);
+  const todayBrt = getBrtCalendarDay(refDate);
+  let candidate = clampDayInMonth(todayBrt.year, todayBrt.month, safeDay);
+  if (candidate.getTime() < todayBrt.noonUtcMs) {
+    candidate = clampDayInMonth(todayBrt.year, todayBrt.month + 1, safeDay);
   }
   return candidate.toISOString();
 }
@@ -215,18 +424,27 @@ export function advanceDueDateOneMonth(
   dueDay?: number | null,
   refDate = new Date(),
 ): string {
-  const iso = toIsoStringSafe(currentDueDate);
-  const base = iso ? new Date(iso) : refDate;
-  const effectiveBase = base.getTime() < refDate.getTime() ? refDate : base;
+  const todayBrt = getBrtCalendarDay(refDate);
+  const stored = getStoredDateCalendarDay(currentDueDate);
+  // Se o vencimento atual ainda é hoje ou futuro (em BRT), avança +1 mês a partir dele;
+  // se já venceu no passado (ou não existe), avança +1 mês a partir da data civil de hoje (BRT).
+  const effectiveBase =
+    stored && stored.noonUtcMs >= todayBrt.noonUtcMs ? stored : todayBrt;
   const targetDay =
     typeof dueDay === 'number' && Number.isFinite(dueDay) && dueDay >= 1 && dueDay <= 31
       ? Math.floor(dueDay)
-      : effectiveBase.getUTCDate();
-  return clampDayInMonth(
-    effectiveBase.getUTCFullYear(),
-    effectiveBase.getUTCMonth() + 1,
-    targetDay,
-  ).toISOString();
+      : effectiveBase.day;
+  let next = clampDayInMonth(effectiveBase.year, effectiveBase.month + 1, targetDay);
+  // Garante que pagar no próprio dia do vencimento SEMPRE avance para o mês seguinte,
+  // independente do fuso UTC vs BRT (UTC-3).
+  const minFutureNoonMs = Math.max(
+    todayBrt.noonUtcMs,
+    Date.UTC(refDate.getUTCFullYear(), refDate.getUTCMonth(), refDate.getUTCDate(), 12, 0, 0, 0),
+  );
+  if (next.getTime() <= minFutureNoonMs) {
+    next = clampDayInMonth(effectiveBase.year, effectiveBase.month + 2, targetDay);
+  }
+  return next.toISOString();
 }
 
 export function computeDueStatus(
@@ -239,34 +457,19 @@ export function computeDueStatus(
   due_label: string | null;
   due_tone: 'OK' | 'DUE_SOON' | 'OVERDUE';
 } {
-  const iso = toIsoStringSafe(nextDueDateRaw);
-  if (!iso && !dueDay) {
+  const normalizedIso = normalizeDueDateInput(nextDueDateRaw);
+  if (!normalizedIso && !dueDay) {
     return { due_status: 'OK', days_until_due: null, due_label: null, due_tone: 'OK' };
   }
 
-  const effectiveIso = iso || computeNextDueDate(dueDay!, refDate);
-  const dueMs = Date.parse(effectiveIso);
-  const refDayStart = Date.UTC(
-    refDate.getUTCFullYear(),
-    refDate.getUTCMonth(),
-    refDate.getUTCDate(),
-    0,
-    0,
-    0,
-    0,
-  );
-  const dueDateObj = new Date(dueMs);
-  const dueDayStart = Date.UTC(
-    dueDateObj.getUTCFullYear(),
-    dueDateObj.getUTCMonth(),
-    dueDateObj.getUTCDate(),
-    0,
-    0,
-    0,
-    0,
-  );
-  const days = Math.round((dueDayStart - refDayStart) / (24 * 3600_000));
-  const dayNum = dueDay && dueDay >= 1 && dueDay <= 31 ? dueDay : dueDateObj.getUTCDate();
+  const effectiveIso = normalizedIso || computeNextDueDate(dueDay!, refDate);
+  const dueParts = getStoredDateCalendarDay(effectiveIso);
+  if (!dueParts) {
+    return { due_status: 'OK', days_until_due: null, due_label: null, due_tone: 'OK' };
+  }
+  const todayBrt = getBrtCalendarDay(refDate);
+  const days = Math.round((dueParts.noonUtcMs - todayBrt.noonUtcMs) / (24 * 3600_000));
+  const dayNum = dueDay && dueDay >= 1 && dueDay <= 31 ? dueDay : dueParts.day;
 
   let status: 'OK' | 'DUE_SOON' | 'OVERDUE' = 'OK';
   let label = `Vencimento: Dia ${String(dayNum).padStart(2, '0')}`;
@@ -586,6 +789,8 @@ export function resolveCarouselSlidesForDevice(params: {
   bannerTitle?: string | null;
   bannerSubtitle?: string | null;
   bannerImageUrl?: string | null;
+  showHeroText?: boolean;
+  respectExplicitEmpty?: boolean;
   supportWhatsapp?: string | null;
   pixConfig: TenantPixConfig;
   customerAmountBrl?: number | null;
@@ -617,11 +822,23 @@ export function resolveCarouselSlidesForDevice(params: {
 
   const realWhatsapp = pickRealWhatsapp(params.supportWhatsapp, params.pixConfig.support_whatsapp);
   const waUrl = buildWhatsAppUrl(realWhatsapp);
-  const rawList = Array.isArray(params.configuredSlides) ? params.configuredSlides : [];
+  const hasConfiguredArray = Array.isArray(params.configuredSlides);
+  const rawList: unknown[] = Array.isArray(params.configuredSlides) ? params.configuredSlides : [];
+
+  if (hasConfiguredArray && rawList.length === 0 && params.respectExplicitEmpty === true) {
+    return { slides: [], pixBrCode };
+  }
 
   if (rawList.length > 0) {
+    const allExplicitlyDisabled = rawList.every(
+      (item) => item && typeof item === 'object' && (item as Record<string, unknown>).enabled === false,
+    );
+    if (allExplicitlyDisabled) {
+      return { slides: [], pixBrCode };
+    }
+
     const resolved: CarouselSlide[] = [];
-    for (let i = 0; i < Math.min(5, rawList.length); i++) {
+    for (let i = 0; i < Math.min(MAX_CAROUSEL_SLIDES, rawList.length); i++) {
       const item = rawList[i] as Record<string, unknown>;
       if (!item || typeof item !== 'object') continue;
       if (item.enabled === false) continue;
@@ -646,22 +863,51 @@ export function resolveCarouselSlidesForDevice(params: {
         qrContent = qrContent || waUrl;
       }
 
+      const showText = item.show_text !== undefined ? asBool(item.show_text) : true;
+      const hasBadgeKey = item.badge !== undefined && item.badge !== null;
+      const hasTitleKey = item.title !== undefined && item.title !== null;
+      const hasSubtitleKey = item.subtitle !== undefined && item.subtitle !== null;
+      const defaultBadge =
+        type === 'PIX' ? 'PAGAMENTO PIX' : type === 'WHATSAPP' ? 'ATENDIMENTO' : 'DESTAQUE';
+
+      const badge = !showText
+        ? hasBadgeKey
+          ? String(item.badge).trim()
+          : ''
+        : hasBadgeKey
+          ? String(item.badge).trim()
+          : defaultBadge;
+      const title = !showText
+        ? hasTitleKey
+          ? String(item.title).trim()
+          : ''
+        : hasTitleKey
+          ? String(item.title).trim()
+          : params.brandName;
+      const subtitle = hasSubtitleKey ? String(item.subtitle).trim() : '';
+
+      const imageAssetId =
+        typeof item.image_asset_id === 'string' && item.image_asset_id.trim()
+          ? item.image_asset_id.trim()
+          : null;
+      const imageUrl =
+        typeof item.image_url === 'string' && item.image_url.trim()
+          ? item.image_url.trim()
+          : item.image_url === undefined && !imageAssetId && type === 'BANNER'
+            ? params.bannerImageUrl ?? null
+            : null;
+
       resolved.push({
         id: String(item.id ?? `slide-${i + 1}`),
         type,
-        badge: String(
-          item.badge ?? (type === 'PIX' ? 'PAGAMENTO PIX' : type === 'WHATSAPP' ? 'ATENDIMENTO' : 'DESTAQUE'),
-        ),
-        title: String(item.title ?? params.brandName),
-        subtitle: String(item.subtitle ?? ''),
-        image_url:
-          typeof item.image_url === 'string' && item.image_url.trim()
-            ? item.image_url.trim()
-            : type === 'BANNER'
-              ? params.bannerImageUrl ?? null
-              : null,
+        badge,
+        title,
+        subtitle,
+        show_text: showText,
+        image_asset_id: imageAssetId,
+        image_url: imageUrl,
         qr_content: qrContent,
-        duration_sec: Math.max(3, Math.min(60, asNumber(item.duration_sec, 8))),
+        duration_sec: Math.max(3, Math.min(60, Math.round(asNumber(item.duration_sec, 8)))),
         enabled: true,
       });
     }
@@ -679,6 +925,8 @@ export function resolveCarouselSlidesForDevice(params: {
       badge: 'ATENDIMENTO',
       title: `Fale com ${params.brandName}`,
       subtitle: realWhatsapp,
+      show_text: true,
+      image_asset_id: null,
       image_url: null,
       qr_content: waUrl,
       duration_sec: 8,
@@ -692,6 +940,8 @@ export function resolveCarouselSlidesForDevice(params: {
       badge: 'PAGAMENTO PIX',
       title: `Renove por R$ ${amount.toFixed(2).replace('.', ',')}`,
       subtitle: `Chave PIX: ${realPixKey}`,
+      show_text: true,
+      image_asset_id: null,
       image_url: null,
       qr_content: pixBrCode,
       duration_sec: 10,
@@ -699,12 +949,25 @@ export function resolveCarouselSlidesForDevice(params: {
     });
   }
   if (defaults.length === 0 || params.bannerTitle || params.bannerImageUrl) {
+    const showHeroText = params.showHeroText !== false;
+    const hasExplicitEmptyTitle = params.bannerTitle === '';
+    const hasExplicitEmptySubtitle = params.bannerSubtitle === '';
     defaults.push({
       id: 'default-banner',
       type: 'BANNER',
-      badge: 'CENTRAL DO CLIENTE',
-      title: params.bannerTitle || `Bem-vindo à ${params.brandName}`,
-      subtitle: params.bannerSubtitle || 'Atendimento rápido sempre que precisar',
+      badge: showHeroText ? 'CENTRAL DO CLIENTE' : '',
+      title: !showHeroText
+        ? ''
+        : hasExplicitEmptyTitle
+          ? ''
+          : params.bannerTitle || `Bem-vindo à ${params.brandName}`,
+      subtitle: !showHeroText
+        ? ''
+        : hasExplicitEmptySubtitle
+          ? ''
+          : params.bannerSubtitle || 'Atendimento rápido sempre que precisar',
+      show_text: showHeroText,
+      image_asset_id: null,
       image_url: params.bannerImageUrl ?? null,
       qr_content: waUrl,
       duration_sec: 8,
@@ -712,7 +975,7 @@ export function resolveCarouselSlidesForDevice(params: {
     });
   }
 
-  return { slides: defaults.slice(0, 5), pixBrCode };
+  return { slides: defaults.slice(0, MAX_CAROUSEL_SLIDES), pixBrCode };
 }
 
 export function resolveFrontShortcutsForDevice(rawShortcuts: unknown): FrontShortcut[] {
@@ -790,11 +1053,16 @@ export async function markCustomerPaidAndAutoUnlock(
     payerName?: string | null;
     source: 'MANUAL_CONFIRM' | 'WEBHOOK';
     existingPaymentId?: string | null;
+    explicitNextDueDate?: string | null;
   },
 ): Promise<{
   payment: Record<string, unknown>;
   next_due_date: string;
   unlocked_devices_count: number;
+  due_status: 'OK' | 'DUE_SOON' | 'OVERDUE';
+  days_until_due: number | null;
+  due_label: string | null;
+  due_tone: 'OK' | 'DUE_SOON' | 'OVERDUE';
 }> {
   const customer = await app.db.queryOne<{
     id: string;
@@ -829,7 +1097,19 @@ export async function markCustomerPaidAndAutoUnlock(
     typeof params.amountBrl === 'number' && params.amountBrl > 0
       ? params.amountBrl
       : asNumber(customer.monthly_price_brl, pixCfg.default_amount_brl);
-  const newDueDate = advanceDueDateOneMonth(customer.next_due_date, customer.billing_due_day);
+
+  // Respeita next_due_date explícita futura quando fornecida pelo revendedor; senão avança +1 mês
+  const normalizedExplicit = params.explicitNextDueDate
+    ? normalizeDueDateInput(params.explicitNextDueDate)
+    : null;
+  const explicitDay = normalizedExplicit ? getStoredDateCalendarDay(normalizedExplicit) : null;
+  const todayBrt = getBrtCalendarDay(new Date());
+  const useExplicitFuture = Boolean(
+    normalizedExplicit && explicitDay && explicitDay.noonUtcMs > todayBrt.noonUtcMs,
+  );
+  const newDueDate = useExplicitFuture
+    ? normalizedExplicit!
+    : advanceDueDateOneMonth(customer.next_due_date, customer.billing_due_day);
 
   let paymentId = params.existingPaymentId ?? null;
   if (paymentId) {
@@ -854,16 +1134,20 @@ export async function markCustomerPaidAndAutoUnlock(
     paymentId = randomId();
     const txid = `NL${paymentId.replace(/-/g, '').slice(0, 20).toUpperCase()}`;
     const pixKey = pixCfg.pix_key || 'MANUAL';
-    const brcode =
-      pixCfg.pix_key
-        ? generatePixBrCode({
-            pixKey: pixCfg.pix_key,
-            merchantName: pixCfg.merchant_name,
-            merchantCity: pixCfg.merchant_city,
-            amountBrl: amount,
-            txid,
-          })
-        : 'CONFIRMADO_MANUALMENTE';
+    let brcode = 'CONFIRMADO_MANUALMENTE';
+    if (pixCfg.pix_key && isRealPixKey(pixCfg.pix_key)) {
+      try {
+        brcode = generatePixBrCode({
+          pixKey: pixCfg.pix_key,
+          merchantName: pixCfg.merchant_name,
+          merchantCity: pixCfg.merchant_city,
+          amountBrl: amount,
+          txid,
+        });
+      } catch {
+        brcode = 'CONFIRMADO_MANUALMENTE';
+      }
+    }
 
     await app.db.execute(
       `INSERT INTO pix_payments (
@@ -886,9 +1170,9 @@ export async function markCustomerPaidAndAutoUnlock(
     );
   }
 
-  // Avança vencimento recorrente +1 mês
+  // Avança vencimento recorrente +1 mês e garante status = 'ACTIVE' ao dar baixa
   await app.db.execute(
-    `UPDATE customers SET next_due_date = ?, updated_at = ? WHERE id = ? AND tenant_id = ?`,
+    `UPDATE customers SET status = 'ACTIVE', next_due_date = ?, updated_at = ? WHERE id = ? AND tenant_id = ?`,
     [newDueDate, now, customer.id, params.tenantId],
   );
 
@@ -924,11 +1208,16 @@ export async function markCustomerPaidAndAutoUnlock(
     'SELECT * FROM pix_payments WHERE id = ?',
     [paymentId],
   );
+  const dueInfo = computeDueStatus(newDueDate, customer.billing_due_day);
 
   return {
     payment: paymentRow ?? { id: paymentId, status: 'PAID', amount_brl: amount, paid_at: now },
     next_due_date: newDueDate,
     unlocked_devices_count: unlockedCount,
+    due_status: dueInfo.due_status,
+    days_until_due: dueInfo.days_until_due,
+    due_label: dueInfo.due_label,
+    due_tone: dueInfo.due_tone,
   };
 }
 

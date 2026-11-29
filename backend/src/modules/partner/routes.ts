@@ -36,6 +36,8 @@ import {
   deleteDeviceSafely,
   ensureCustomerPixCentCode,
   getTenantPlanSummary,
+  markCustomerPaidAndAutoUnlock,
+  normalizeDueDateInput,
   parseTenantPixConfig,
   reconcileStaleDevicesOffline,
   setDeviceLauncherLock,
@@ -213,6 +215,7 @@ function formatCustomerForPartner(
     due_status: dueInfo.due_status,
     days_until_due: dueInfo.days_until_due,
     due_label: dueInfo.due_label,
+    due_tone: dueInfo.due_tone,
     tv_username: (row.tv_username as string | null) ?? null,
     tv_password: decryptedPassword,
     protected_doc: decryptedDoc,
@@ -375,15 +378,26 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
     }
 
     const nextDueRaw = optionalString(ctx.body, 'next_due_date');
-    const nextDueDate = nextDueRaw
-      ? toIsoStringSafe(nextDueRaw)
-      : billingDueDay !== null
-        ? computeNextDueDate(billingDueDay)
-        : null;
+    let explicitNextDueDate: string | null = null;
+    if (nextDueRaw !== null) {
+      explicitNextDueDate = normalizeDueDateInput(nextDueRaw);
+      if (!explicitNextDueDate) {
+        throw new BadRequestError('next_due_date inválida. Use YYYY-MM-DD ou ISO-8601.');
+      }
+    }
+    const nextDueDate =
+      explicitNextDueDate ?? (billingDueDay !== null ? computeNextDueDate(billingDueDay) : null);
 
     const monthlyPriceBrl = optionalNumber(ctx.body, 'monthly_price_brl') ?? 35;
     if (monthlyPriceBrl < 0) {
       throw new BadRequestError('monthly_price_brl não pode ser negativo.');
+    }
+
+    const markAsPaid = optionalBoolean(ctx.body, 'mark_as_paid') === true;
+    const paymentAmountBrl =
+      optionalNumber(ctx.body, 'payment_amount_brl') ?? optionalNumber(ctx.body, 'amount_brl');
+    if (paymentAmountBrl !== null && paymentAmountBrl < 0) {
+      throw new BadRequestError('payment_amount_brl não pode ser negativo.');
     }
 
     const showDueDateOnTv = optionalBoolean(ctx.body, 'show_due_date_on_tv') ?? true;
@@ -434,9 +448,22 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       ],
     );
 
+    if (markAsPaid) {
+      await markCustomerPaidAndAutoUnlock(app, {
+        tenantId: partner.tenantId,
+        customerId: id,
+        actorUserId: partner.id,
+        ipAddress: ctx.ip,
+        amountBrl: paymentAmountBrl ?? monthlyPriceBrl,
+        payerName: name,
+        source: 'MANUAL_CONFIRM',
+        explicitNextDueDate,
+      });
+    }
+
     const created = await app.db.queryOne<Record<string, unknown>>(
-      'SELECT * FROM customers WHERE id = ?',
-      [id],
+      'SELECT * FROM customers WHERE id = ? AND tenant_id = ?',
+      [id, partner.tenantId],
     );
     sendJson(
       ctx.res,
@@ -500,7 +527,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
 
       const nextDueRaw = optionalString(item, 'next_due_date');
       const nextDueDate = nextDueRaw
-        ? toIsoStringSafe(nextDueRaw)
+        ? normalizeDueDateInput(nextDueRaw) ?? toIsoStringSafe(nextDueRaw)
         : billingDueDay !== null
           ? computeNextDueDate(billingDueDay)
           : null;
@@ -680,18 +707,46 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       billingDueDay = dayInt;
     }
 
+    const existingBillingDueDay =
+      existing.billing_due_day !== null && existing.billing_due_day !== undefined
+        ? Math.floor(asNumber(existing.billing_due_day, 0)) || null
+        : null;
+    const existingNextDueIso = existing.next_due_date
+      ? normalizeDueDateInput(existing.next_due_date)
+      : null;
+    const existingNextDueYmd = existingNextDueIso ? existingNextDueIso.slice(0, 10) : null;
+
+    let explicitNextDueDate: string | null = null;
+    let explicitNextDueChanged = false;
     let nextDueDate: string | null | undefined = undefined;
     if (ctx.body.next_due_date === null) {
       nextDueDate = null;
     } else if (optionalString(ctx.body, 'next_due_date') !== null) {
-      nextDueDate = toIsoStringSafe(optionalString(ctx.body, 'next_due_date'));
+      const rawNextDue = optionalString(ctx.body, 'next_due_date')!;
+      const normalized = normalizeDueDateInput(rawNextDue);
+      if (!normalized) {
+        throw new BadRequestError('next_due_date inválida. Use YYYY-MM-DD ou ISO-8601.');
+      }
+      explicitNextDueDate = normalized;
+      explicitNextDueChanged = normalized.slice(0, 10) !== existingNextDueYmd;
+      nextDueDate = normalized;
     } else if (typeof billingDueDay === 'number') {
-      nextDueDate = computeNextDueDate(billingDueDay);
+      // Só recalcula next_due_date se billing_due_day realmente mudou ou se ainda não existe next_due_date!
+      if (billingDueDay !== existingBillingDueDay || !existingNextDueIso) {
+        nextDueDate = computeNextDueDate(billingDueDay);
+      }
     }
 
     const monthlyPriceBrl = optionalNumber(ctx.body, 'monthly_price_brl');
     if (monthlyPriceBrl !== null && monthlyPriceBrl < 0) {
       throw new BadRequestError('monthly_price_brl não pode ser negativo.');
+    }
+
+    const markAsPaid = optionalBoolean(ctx.body, 'mark_as_paid') === true;
+    const paymentAmountBrl =
+      optionalNumber(ctx.body, 'payment_amount_brl') ?? optionalNumber(ctx.body, 'amount_brl');
+    if (paymentAmountBrl !== null && paymentAmountBrl < 0) {
+      throw new BadRequestError('payment_amount_brl não pode ser negativo.');
     }
 
     const showDueDateOnTv = optionalBoolean(ctx.body, 'show_due_date_on_tv');
@@ -740,9 +795,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
         billingDueDay !== undefined ? billingDueDay : (existing.billing_due_day as number | null),
         nextDueDate !== undefined
           ? nextDueDate
-          : existing.next_due_date
-            ? toIsoStringSafe(existing.next_due_date)
-            : null,
+          : existingNextDueIso,
         monthlyPriceBrl,
         showDueDateOnTv,
         tvUsername,
@@ -755,6 +808,19 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       ],
     );
 
+    if (markAsPaid) {
+      await markCustomerPaidAndAutoUnlock(app, {
+        tenantId: partner.tenantId,
+        customerId: id,
+        actorUserId: partner.id,
+        ipAddress: ctx.ip,
+        amountBrl: paymentAmountBrl,
+        payerName: name ?? (existing.name as string | null),
+        source: 'MANUAL_CONFIRM',
+        explicitNextDueDate: explicitNextDueChanged ? explicitNextDueDate : null,
+      });
+    }
+
     const updated = await app.db.queryOne<Record<string, unknown>>(
       'SELECT * FROM customers WHERE id = ? AND tenant_id = ?',
       [id, partner.tenantId],
@@ -762,7 +828,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
     const pixOpts = await loadTenantPixOpts(partner.tenantId);
     const linkOpts = resolvePartnerQuickLinkOptions(app);
     const linked = await app.db.query<Record<string, unknown>>(
-      `SELECT id, alias, model, online_status, vpn_status, launcher_locked, lock_message
+      `SELECT id, alias, model, local_ip, public_ip, online_status, vpn_status, launcher_locked, lock_message
        FROM devices WHERE tenant_id = ? AND customer_id = ?`,
       [partner.tenantId, id],
     );

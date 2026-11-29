@@ -74,7 +74,8 @@ data class CarouselSlide(
     val imageUrl: String = "",
     val qrContent: String = "",
     val durationSec: Int = 8,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val showText: Boolean = true
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -86,6 +87,7 @@ data class CarouselSlide(
         .put("qr_content", qrContent)
         .put("duration_sec", durationSec)
         .put("enabled", enabled)
+        .put("show_text", showText)
 }
 
 data class FrontShortcutItem(
@@ -427,25 +429,50 @@ object CommercialV3Parser {
                     if (type == CarouselSlideType.PIX && qrContent.isBlank() && pix.hasScannablePix()) {
                         qrContent = pix.brcodePayload
                     }
+                    val showText = if (item.has("show_text") && !item.isNull("show_text")) {
+                        when (val rawShow = item.opt("show_text")) {
+                            is Boolean -> rawShow
+                            is Number -> rawShow.toInt() != 0
+                            is String -> when (rawShow.trim().lowercase(Locale.US)) {
+                                "false", "0", "no", "off" -> false
+                                "true", "1", "yes", "on" -> true
+                                else -> true
+                            }
+                            else -> item.optBoolean("show_text", true)
+                        }
+                    } else {
+                        true
+                    }
                     val defaultBadge = when (type) {
                         CarouselSlideType.PIX -> "PAGAMENTO PIX"
                         CarouselSlideType.WHATSAPP -> "ATENDIMENTO"
                         CarouselSlideType.BANNER -> "DESTAQUE"
                     }
+                    val badge = if (item.has("badge") && !item.isNull("badge")) {
+                        val rawBadge = item.optString("badge", "").trim()
+                        if (rawBadge.equals("null", ignoreCase = true)) {
+                            if (showText) defaultBadge else ""
+                        } else {
+                            rawBadge
+                        }
+                    } else {
+                        if (showText) defaultBadge else ""
+                    }
                     add(
                         CarouselSlide(
                             id = cleanStr(item, "id", "slide-${i + 1}"),
                             type = type,
-                            badge = cleanStr(item, "badge", defaultBadge),
+                            badge = badge,
                             title = cleanStr(item, "title"),
                             subtitle = cleanStr(item, "subtitle"),
                             imageUrl = resolvedImg,
                             qrContent = qrContent,
                             durationSec = item.optInt("duration_sec", 8).coerceIn(3, 60),
-                            enabled = item.optBoolean("enabled", true)
+                            enabled = item.optBoolean("enabled", true),
+                            showText = showText
                         )
                     )
-                    if (size >= 5) break
+                    if (size >= 6) break
                 }
             }
         } else {
@@ -688,18 +715,30 @@ object CommercialV3Parser {
                 CarouselSlideType.WHATSAPP -> {
                     val safeQr = sanitizeWhatsappQr(slide.qrContent, profile.supportContact, "")
                     if (safeQr.isBlank()) return@mapNotNull null
-                    val safeTitle = slide.title.takeUnless {
-                        it.isBlank() || PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it)
-                    } ?: "CENTRAL DO CLIENTE"
-                    val safeSub = slide.subtitle.takeUnless {
-                        it.isBlank() || PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it)
-                    } ?: "Dúvidas, renovação ou suporte rápido pelo WhatsApp."
-                    slide.copy(
-                        badge = slide.badge.ifBlank { "ATENDIMENTO" },
-                        title = safeTitle,
-                        subtitle = safeSub,
-                        qrContent = safeQr
-                    )
+                    if (!slide.showText) {
+                        val cleanTitle = slide.title.takeUnless { PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it) }.orEmpty()
+                        val cleanSub = slide.subtitle.takeUnless { PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it) }.orEmpty()
+                        slide.copy(
+                            badge = slide.badge,
+                            title = cleanTitle,
+                            subtitle = cleanSub,
+                            qrContent = safeQr,
+                            showText = false
+                        )
+                    } else {
+                        val safeTitle = slide.title.takeUnless {
+                            it.isBlank() || PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it)
+                        } ?: "CENTRAL DO CLIENTE"
+                        val safeSub = slide.subtitle.takeUnless {
+                            it.isBlank() || PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it)
+                        } ?: "Dúvidas, renovação ou suporte rápido pelo WhatsApp."
+                        slide.copy(
+                            badge = slide.badge,
+                            title = safeTitle,
+                            subtitle = safeSub,
+                            qrContent = safeQr
+                        )
+                    }
                 }
                 CarouselSlideType.PIX -> {
                     val safeBrcode = PhoneAndQrHelper.sanitizePixBrcode(
@@ -708,20 +747,32 @@ object CommercialV3Parser {
                         declaredPixKey = v3.pixPayment.pixKey
                     )
                     if (safeBrcode.isBlank()) return@mapNotNull null
-                    val amountLabel = formatCurrencyBrl(v3.pixPayment.amountBrl)
-                    val defaultSub = buildString {
-                        if (amountLabel.isNotBlank()) append("Valor: ").append(amountLabel).append(" · ")
-                        append("Aponte a câmera do app do seu banco.")
+                    if (!slide.showText) {
+                        val cleanTitle = slide.title.takeUnless { PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it) }.orEmpty()
+                        val cleanSub = slide.subtitle.takeUnless { PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it) }.orEmpty()
+                        slide.copy(
+                            badge = slide.badge,
+                            title = cleanTitle,
+                            subtitle = cleanSub,
+                            qrContent = safeBrcode,
+                            showText = false
+                        )
+                    } else {
+                        val amountLabel = formatCurrencyBrl(v3.pixPayment.amountBrl)
+                        val defaultSub = buildString {
+                            if (amountLabel.isNotBlank()) append("Valor: ").append(amountLabel).append(" · ")
+                            append("Aponte a câmera do app do seu banco.")
+                        }
+                        val safeSub = slide.subtitle.takeUnless {
+                            it.isBlank() || PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it)
+                        } ?: defaultSub
+                        slide.copy(
+                            badge = slide.badge,
+                            title = slide.title.ifBlank { "RENOVE PELO PIX" },
+                            subtitle = safeSub,
+                            qrContent = safeBrcode
+                        )
                     }
-                    val safeSub = slide.subtitle.takeUnless {
-                        it.isBlank() || PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it)
-                    } ?: defaultSub
-                    slide.copy(
-                        badge = slide.badge.ifBlank { "PAGAMENTO PIX" },
-                        title = slide.title.ifBlank { "RENOVE PELO PIX" },
-                        subtitle = safeSub,
-                        qrContent = safeBrcode
-                    )
                 }
                 CarouselSlideType.BANNER -> {
                     val rawBannerQr = slide.qrContent.trim()
@@ -730,25 +781,42 @@ object CommercialV3Parser {
                         PhoneAndQrHelper.isValidRealPixBrcode(rawBannerQr, v3.pixPayment.pixKey) -> rawBannerQr
                         else -> PhoneAndQrHelper.resolveWhatsappQrUrl(rawBannerQr)
                     }
-                    val hasPlaceholderText = PhoneAndQrHelper.containsPlaceholderPhoneOrKey(slide.title) ||
-                        PhoneAndQrHelper.containsPlaceholderPhoneOrKey(slide.subtitle)
-                    if (hasPlaceholderText && slide.imageUrl.isBlank()) {
-                        return@mapNotNull null
-                    }
-                    val cleanTitle = slide.title.takeUnless {
-                        it.isBlank() || PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it)
-                    } ?: brand
-                    val cleanSub = if (PhoneAndQrHelper.containsPlaceholderPhoneOrKey(slide.subtitle)) {
-                        "Sua TV está pronta para assistir com qualidade e estabilidade."
+                    if (!slide.showText) {
+                        // Modo somente imagem: preserva o slide sem inventar badge, título ou subtítulo!
+                        val cleanTitle = slide.title.takeUnless { PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it) }.orEmpty()
+                        val cleanSub = slide.subtitle.takeUnless { PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it) }.orEmpty()
+                        slide.copy(
+                            badge = slide.badge,
+                            title = cleanTitle,
+                            subtitle = cleanSub,
+                            qrContent = safeBannerQr,
+                            showText = false
+                        )
+                    } else if (slide.imageUrl.isNotBlank()) {
+                        // Banner com imagem própria: respeita textos vazios sem forçar "DESTAQUE" nem inventar título!
+                        val cleanTitle = slide.title.takeUnless { PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it) }.orEmpty()
+                        val cleanSub = slide.subtitle.takeUnless { PhoneAndQrHelper.containsPlaceholderPhoneOrKey(it) }.orEmpty()
+                        slide.copy(
+                            badge = slide.badge,
+                            title = cleanTitle,
+                            subtitle = cleanSub,
+                            qrContent = safeBannerQr
+                        )
                     } else {
-                        slide.subtitle
+                        val hasPlaceholderText = PhoneAndQrHelper.containsPlaceholderPhoneOrKey(slide.title) ||
+                            PhoneAndQrHelper.containsPlaceholderPhoneOrKey(slide.subtitle)
+                        if (hasPlaceholderText) {
+                            return@mapNotNull null
+                        }
+                        val allTextEmpty = slide.badge.isBlank() && slide.title.isBlank() && slide.subtitle.isBlank()
+                        val cleanTitle = if (allTextEmpty) brand else slide.title
+                        slide.copy(
+                            badge = slide.badge,
+                            title = cleanTitle,
+                            subtitle = slide.subtitle,
+                            qrContent = safeBannerQr
+                        )
                     }
-                    slide.copy(
-                        badge = slide.badge.ifBlank { "DESTAQUE" },
-                        title = cleanTitle,
-                        subtitle = cleanSub,
-                        qrContent = safeBannerQr
-                    )
                 }
             }
         }

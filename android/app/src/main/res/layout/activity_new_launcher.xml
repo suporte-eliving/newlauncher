@@ -441,17 +441,16 @@
                         app:layout_constraintStart_toStartOf="parent"
                         app:layout_constraintTop_toTopOf="parent" />
 
-                    <!-- Indicadores minimalistas em pílula alinhados ao topo direito -->
+                    <!-- Indicadores minimalistas em pílula alinhados ao topo direito (ancorados no parent para permanecer visíveis quando tvSideTag estiver GONE) -->
                     <LinearLayout
                         android:id="@+id/carouselDotsContainer"
                         android:layout_width="wrap_content"
-                        android:layout_height="12dp"
+                        android:layout_height="20dp"
                         android:gravity="center_vertical|end"
                         android:orientation="horizontal"
                         android:visibility="gone"
-                        app:layout_constraintBottom_toBottomOf="@id/tvSideTag"
                         app:layout_constraintEnd_toEndOf="parent"
-                        app:layout_constraintTop_toTopOf="@id/tvSideTag" />
+                        app:layout_constraintTop_toTopOf="parent" />
 
                     <TextView
                         android:id="@+id/tvSideTitle"

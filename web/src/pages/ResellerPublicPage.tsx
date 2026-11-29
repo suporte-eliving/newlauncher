@@ -129,13 +129,23 @@ function buildSanitizedPortalSlides(
       enabled: true,
     });
   }
+  const resolvedTitle =
+    portal.banner_title === ''
+      ? ''
+      : portal.banner_title?.trim() || portal.display_brand;
+  const resolvedSubtitle =
+    portal.banner_subtitle === ''
+      ? ''
+      : portal.banner_subtitle?.trim() || 'Qualidade e estabilidade na sua Smart TV';
+  const showBannerText =
+    portal.show_hero_text !== false && Boolean(resolvedTitle || resolvedSubtitle);
   cleanSlides.push({
     id: 'portal-slide-banner',
     type: 'BANNER',
-    badge: 'PORTAL OFICIAL',
-    title: portal.banner_title?.trim() || portal.display_brand,
-    subtitle:
-      portal.banner_subtitle?.trim() || 'Qualidade e estabilidade na sua Smart TV',
+    badge: showBannerText ? 'PORTAL OFICIAL' : '',
+    title: showBannerText ? resolvedTitle : '',
+    subtitle: showBannerText ? resolvedSubtitle : '',
+    show_text: showBannerText,
     image_url: portal.banner_image_url || null,
     duration_sec: 8,
     enabled: true,
@@ -455,13 +465,17 @@ export const ResellerPublicPage: React.FC = () => {
                 letterSpacing: '-0.02em',
               }}
             >
-              {portal.banner_title || `Bem-vindo à ${portal.display_brand}`}
+              {portal.banner_title === ''
+                ? portal.display_brand
+                : portal.banner_title || `Bem-vindo à ${portal.display_brand}`}
             </h1>
 
-            <p style={{ margin: '0 0 22px', color: '#a1a1aa', fontSize: 15, lineHeight: 1.6 }}>
-              {portal.banner_subtitle ||
-                'Baixe o aplicativo oficial para sua TV Box Android, ative com seu código e aproveite Smart VPN seletiva sem travamentos.'}
-            </p>
+            {portal.banner_subtitle === '' ? null : (
+              <p style={{ margin: '0 0 22px', color: '#a1a1aa', fontSize: 15, lineHeight: 1.6 }}>
+                {portal.banner_subtitle ||
+                  'Baixe o aplicativo oficial para sua TV Box Android, ative com seu código e aproveite Smart VPN seletiva sem travamentos.'}
+              </p>
+            )}
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
               <a
@@ -508,6 +522,8 @@ export const ResellerPublicPage: React.FC = () => {
                 primary_button_label: portal.primary_button_label,
                 banner_title: portal.banner_title,
                 banner_subtitle: portal.banner_subtitle,
+                show_hero_text: portal.show_hero_text,
+                hero_banners: portal.hero_banners,
                 logo_url: portal.logo_url,
                 banner_image_url: portal.banner_image_url,
                 background_url: portal.background_url,
@@ -520,6 +536,8 @@ export const ResellerPublicPage: React.FC = () => {
                   primaryColor: primary,
                   accentColor: accent,
                   backgroundColor: portal.theme?.backgroundColor || '#09090b',
+                  show_hero_text: portal.show_hero_text,
+                  hero_banners: portal.hero_banners,
                   carousel_slides: sanitizedSlides,
                   front_shortcuts: portal.front_shortcuts,
                   support_whatsapp: realSupportWhatsapp ?? undefined,
@@ -527,6 +545,7 @@ export const ResellerPublicPage: React.FC = () => {
                   show_pix_on_tv: hasRealPix && portal.show_pix_on_tv !== false,
                 },
               }}
+              showHeroText={portal.show_hero_text}
               resolvedLogoUrl={portal.logo_url}
               resolvedBannerUrl={portal.banner_image_url}
               resolvedBackgroundUrl={portal.background_url}

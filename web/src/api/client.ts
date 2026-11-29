@@ -12,6 +12,7 @@ import type {
   AuthUser,
   BandwidthMetricsResponse,
   BillingMode,
+  BrandingAssetItem,
   BrandingAssetResponse,
   BulkCustomersPayload,
   BulkCustomersResponse,
@@ -26,6 +27,7 @@ import type {
   EndpointProbeTestResponse,
   EnrollmentTokenResponse,
   FrontShortcutItem,
+  HeroBannerItem,
   InstallDeviceApkRemotePayload,
   InstallationJobItem,
   LauncherLayoutConfig,
@@ -34,6 +36,7 @@ import type {
   LicenseEntitlement,
   LicenseItem,
   LoginResponseData,
+  MarkCustomerPaidResponse,
   MasterAiMetrics,
   MasterAiTestConnectionResponse,
   MasterOverview,
@@ -188,6 +191,61 @@ function extractList<T>(payload: unknown, keys: string[] = ['items', 'rows', 'da
   return [];
 }
 
+function normalizeCarouselSlides(input: unknown): CarouselSlide[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  return input
+    .filter((item) => item && typeof item === 'object')
+    .map((item, idx) => {
+      const s = item as Record<string, unknown>;
+      const rawType = String(s.type ?? 'BANNER').toUpperCase();
+      const type: CarouselSlide['type'] =
+        rawType === 'PIX' || rawType === 'WHATSAPP' ? rawType : 'BANNER';
+      const hasAssetIdKey = Object.prototype.hasOwnProperty.call(s, 'image_asset_id');
+      return {
+        id: typeof s.id === 'string' && s.id.trim() ? s.id : `slide-${idx + 1}`,
+        type,
+        badge: typeof s.badge === 'string' ? s.badge : '',
+        title: typeof s.title === 'string' ? s.title : '',
+        subtitle: typeof s.subtitle === 'string' ? s.subtitle : '',
+        ...(hasAssetIdKey
+          ? {
+              image_asset_id:
+                typeof s.image_asset_id === 'string' && s.image_asset_id.trim()
+                  ? s.image_asset_id.trim()
+                  : null,
+            }
+          : {}),
+        image_url: resolveSignedUrl(s.image_url),
+        show_text: typeof s.show_text === 'boolean' ? s.show_text : true,
+        qr_content: typeof s.qr_content === 'string' ? s.qr_content : null,
+        duration_sec: Math.min(60, Math.max(3, asNum(s.duration_sec, 8))),
+        enabled: s.enabled !== false && s.enabled !== 0,
+      };
+    });
+}
+
+function normalizeHeroBanners(input: unknown): HeroBannerItem[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  return input
+    .filter((item) => item && typeof item === 'object')
+    .map((item, idx) => {
+      const b = item as Record<string, unknown>;
+      return {
+        id: typeof b.id === 'string' && b.id.trim() ? b.id : `hero-${idx + 1}`,
+        image_asset_id:
+          typeof b.image_asset_id === 'string' && b.image_asset_id.trim()
+            ? b.image_asset_id.trim()
+            : null,
+        image_url: resolveSignedUrl(b.image_url),
+        title: typeof b.title === 'string' ? b.title : undefined,
+        subtitle: typeof b.subtitle === 'string' ? b.subtitle : undefined,
+        show_text: typeof b.show_text === 'boolean' ? b.show_text : true,
+        duration_sec: Math.min(60, Math.max(3, asNum(b.duration_sec, 8))),
+        enabled: b.enabled !== false && b.enabled !== 0,
+      };
+    });
+}
+
 export function normalizeThemeConfig(input: unknown): LauncherThemeConfig {
   const raw = parseJsonSafe<Record<string, unknown>>(input as string | Record<string, unknown>, {});
   const primaryColor = String(raw.primaryColor ?? raw.primary ?? '#0C5CAB');
@@ -210,9 +268,7 @@ export function normalizeThemeConfig(input: unknown): LauncherThemeConfig {
     primary: primaryColor,
     accent: accentColor,
     background: backgroundColor,
-    carousel_slides: Array.isArray(raw.carousel_slides)
-      ? (raw.carousel_slides as CarouselSlide[])
-      : undefined,
+    carousel_slides: normalizeCarouselSlides(raw.carousel_slides),
     front_shortcuts: Array.isArray(raw.front_shortcuts)
       ? (raw.front_shortcuts as FrontShortcutItem[])
       : undefined,
@@ -241,6 +297,8 @@ export function normalizeThemeConfig(input: unknown): LauncherThemeConfig {
       Number.isFinite(Number(raw.auto_open_tv_delay_sec))
         ? Math.min(10, Math.max(0, Math.round(Number(raw.auto_open_tv_delay_sec))))
         : undefined,
+    show_hero_text: typeof raw.show_hero_text === 'boolean' ? raw.show_hero_text : undefined,
+    hero_banners: normalizeHeroBanners(raw.hero_banners),
   };
 }
 
@@ -256,9 +314,14 @@ export function normalizeProfile(rawInput: unknown): LauncherProfile {
     ['YouTube', 'Netflix', 'Prime Video'],
   );
 
-  const carouselSlides = Array.isArray(raw.carousel_slides)
-    ? (raw.carousel_slides as CarouselSlide[])
-    : theme.carousel_slides;
+  const carouselSlides = normalizeCarouselSlides(raw.carousel_slides) ?? theme.carousel_slides;
+  const heroBanners = normalizeHeroBanners(raw.hero_banners) ?? theme.hero_banners;
+  const showHeroText =
+    typeof raw.show_hero_text === 'boolean'
+      ? raw.show_hero_text
+      : typeof theme.show_hero_text === 'boolean'
+        ? theme.show_hero_text
+        : undefined;
   const frontShortcuts = Array.isArray(raw.front_shortcuts)
     ? (raw.front_shortcuts as FrontShortcutItem[])
     : theme.front_shortcuts;
@@ -279,6 +342,19 @@ export function normalizeProfile(rawInput: unknown): LauncherProfile {
       ? Math.min(10, Math.max(0, Math.round(Number(rawAutoOpenDelay))))
       : undefined;
 
+  const resolvedBannerTitle =
+    typeof raw.banner_title === 'string'
+      ? raw.banner_title
+      : raw.banner_title === null
+        ? null
+        : undefined;
+  const resolvedBannerSubtitle =
+    typeof raw.banner_subtitle === 'string'
+      ? raw.banner_subtitle
+      : raw.banner_subtitle === null
+        ? null
+        : undefined;
+
   return {
     ...(raw as unknown as LauncherProfile),
     id: String(raw.id ?? ''),
@@ -297,6 +373,10 @@ export function normalizeProfile(rawInput: unknown): LauncherProfile {
     layout,
     layout_json: layout,
     carousel_slides: carouselSlides,
+    hero_banners: heroBanners,
+    show_hero_text: showHeroText,
+    banner_title: resolvedBannerTitle,
+    banner_subtitle: resolvedBannerSubtitle,
     front_shortcuts: frontShortcuts,
     support_whatsapp:
       (typeof raw.support_whatsapp === 'string' ? raw.support_whatsapp : theme.support_whatsapp) ??
@@ -1656,6 +1736,8 @@ class NewLauncherApiClient {
     tv_password?: string;
     protected_doc?: string;
     auto_lock_on_overdue?: boolean;
+    mark_as_paid?: boolean;
+    payment_amount_brl?: number;
   }): Promise<CustomerItem> {
     return this.request<CustomerItem>('/api/v1/partner/customers', {
       method: 'POST',
@@ -1679,6 +1761,8 @@ class NewLauncherApiClient {
       tv_password: string;
       protected_doc: string;
       auto_lock_on_overdue: boolean;
+      mark_as_paid: boolean;
+      payment_amount_brl: number;
     }>,
   ): Promise<CustomerItem> {
     return this.request<CustomerItem>(`/api/v1/partner/customers/${encodeURIComponent(id)}`, {
@@ -1700,11 +1784,14 @@ class NewLauncherApiClient {
   public markPartnerCustomerPaid(
     customerId: string,
     payload: { amount_brl?: number; payer_name?: string; notes?: string } = {},
-  ): Promise<Record<string, unknown>> {
-    return this.request(`/api/v1/partner/customers/${encodeURIComponent(customerId)}/mark-paid`, {
-      method: 'POST',
-      body: payload,
-    });
+  ): Promise<MarkCustomerPaidResponse> {
+    return this.request<MarkCustomerPaidResponse>(
+      `/api/v1/partner/customers/${encodeURIComponent(customerId)}/mark-paid`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    );
   }
 
   public createPartnerCustomerPixCharge(
@@ -2178,6 +2265,23 @@ class NewLauncherApiClient {
     };
   }
 
+  public async getPartnerAssets(kind?: string): Promise<BrandingAssetItem[]> {
+    const res = await this.request<unknown>('/api/v1/partner/assets', {
+      query: kind ? { kind } : undefined,
+    });
+    return extractList<BrandingAssetItem>(res, ['assets', 'items', 'data']).map((item) => ({
+      ...item,
+      signed_url: resolveSignedUrl(item.signed_url ?? item.url) ?? undefined,
+      url: resolveSignedUrl(item.url ?? item.signed_url) ?? undefined,
+    }));
+  }
+
+  public async deletePartnerAsset(id: string): Promise<void> {
+    await this.request<unknown>(`/api/v1/partner/assets/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
   public async getPartnerApplications(): Promise<ApplicationItem[]> {
     const res = await this.request<unknown>('/api/v1/partner/applications');
     return extractList<unknown>(res, ['applications', 'items']).map(normalizeApplication);
@@ -2630,6 +2734,14 @@ class NewLauncherApiClient {
       ),
     );
     const theme = normalizeThemeConfig(raw.theme);
+    const carouselSlides = normalizeCarouselSlides(raw.carousel_slides) ?? theme.carousel_slides;
+    const heroBanners = normalizeHeroBanners(raw.hero_banners) ?? theme.hero_banners;
+    const showHeroText =
+      typeof raw.show_hero_text === 'boolean'
+        ? raw.show_hero_text
+        : typeof theme.show_hero_text === 'boolean'
+          ? theme.show_hero_text
+          : undefined;
     return {
       ...(raw as unknown as PublicResellerPortal),
       slug: String(raw.slug ?? slug),
@@ -2637,6 +2749,21 @@ class NewLauncherApiClient {
       brand_name: String(raw.brand_name ?? raw.display_brand ?? 'NewLauncher'),
       display_brand: String(raw.display_brand ?? raw.brand_name ?? 'NewLauncher'),
       primary_button_label: String(raw.primary_button_label ?? 'Assistir TV'),
+      banner_title:
+        typeof raw.banner_title === 'string'
+          ? raw.banner_title
+          : raw.banner_title === null
+            ? null
+            : undefined,
+      banner_subtitle:
+        typeof raw.banner_subtitle === 'string'
+          ? raw.banner_subtitle
+          : raw.banner_subtitle === null
+            ? null
+            : undefined,
+      show_hero_text: showHeroText,
+      hero_banners: heroBanners,
+      carousel_slides: carouselSlides,
       download_apk_url: String(raw.download_apk_url ?? '/downloads/newlauncher-tv-v4.3.0-release.apk'),
       logo_url: resolveSignedUrl(raw.logo_url),
       banner_image_url: resolveSignedUrl(raw.banner_image_url),

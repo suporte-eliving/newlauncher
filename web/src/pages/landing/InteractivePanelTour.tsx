@@ -75,47 +75,47 @@ const TAB_VALUE_COPY: Record<
 > = {
   customers: {
     kicker: 'Gestão simplificada',
-    title: 'Controle até 100 clientes na entrada fixa de R$ 100 e expanda sob demanda',
+    title: 'Gerencie até 100 clientes em um só lugar com praticidade',
     bullets: [
-      'Cada cliente recebe um valor PIX único (ex.: R$ 35,01, R$ 35,02) exibido na TV.',
-      'Confirme o pagamento em 1 clique para renovar +1 mês e destravar a caixinha na hora.',
-      'Precisou crescer? Adicione +100 clientes por +R$ 50 (200, 300, 400+) mantendo tudo no mesmo painel.',
+      'Cada cliente recebe um link curto pronto para mandar no WhatsApp e instalar sem computador.',
+      'Valor PIX único com centavos exibido na TV para identificar o pagamento sem erro.',
+      'Confirme o pagamento em 1 clique para renovar +1 mês e destravar a TV na hora.',
     ],
   },
   ai: {
-    kicker: 'IA GPT-6 Luna • Foto em lote & Voz',
-    title: 'Cadastre 5 a 20 clientes por foto de caderno, WhatsApp, planilha ou falando no microfone',
+    kicker: 'Cadastros por IA • Foto e Voz',
+    title: 'Cadastre 5 a 20 clientes por foto de caderno, WhatsApp, planilha ou falando no celular',
     bullets: [
-      'Teste Grátis 2h inclui até 3 cadastros degustação na IA (foto ou voz) sem cartão.',
-      'Ao ativar a Entrada Fixa de R$ 100, você ganha 7 dias grátis de IA GPT-6 Luna 100% liberados.',
-      'Revisão 100% editável antes de salvar no painel — após os 7 dias, opcional por R$ 50/mês via PIX.',
+      'Fotografe seu caderno, print do WhatsApp ou planilha e organize vários clientes de uma só vez.',
+      'Dite pelo microfone do celular para preencher nome, WhatsApp, vencimento e mensalidade em segundos.',
+      'Tabela 100% editável para você revisar e ajustar qualquer campo antes de salvar no painel.',
     ],
   },
   pix: {
-    kicker: '1ª configuração grátis + zero taxa',
-    title: 'Receba no seu banco e deixe o painel renovar o cliente sozinho',
+    kicker: 'PIX automático taxa zero',
+    title: 'Receba direto no seu banco e deixe a TV destravar sozinha',
     bullets: [
-      '1ª configuração de PIX na tela e baixa automática inclusa na Entrada Fixa de R$ 100.',
       'Funciona com Nubank, Inter, Itaú, Caixa, PicPay, Mercado Pago e qualquer banco com taxa R$ 0,00.',
-      'Notificações do celular fazem match automático por centavos e destravam a TV sozinho.',
+      'O cliente paga o valor exato exibido na TV e o sistema identifica quem pagou pelos centavos.',
+      'Renovação automática de +1 mês com destravamento imediato da TV Box, sem conferir comprovante.',
     ],
   },
   apk: {
-    kicker: '1º upload grátis + prévia 16:9 ilimitada',
-    title: 'Arraste o arquivo APK e o painel lê pacote, versão e SHA-256 sozinho',
+    kicker: 'Envio de APK em 1 clique',
+    title: 'Envie o arquivo .apk em 1 clique e o painel prepara tudo automaticamente para suas TVs',
     bullets: [
-      '1 configuração/upload gratuito de App/APK incluído na 1ª Montagem Completa Grátis.',
-      'Validação automática bloqueia os 37 apps protegidos (Netflix, YouTube, Prime) de entrar na VPN.',
-      'Trocas futuras sob demanda só cobram ao publicar: R$ 20 avulsa, 3 por R$ 50 ou 6 por R$ 90.',
+      'Suba o arquivo .apk do seu app de TV e o painel identifica o aplicativo e a versão automaticamente.',
+      'Proteção inteligente mantém 37 apps como YouTube, Netflix e Prime Video sempre fora da VPN.',
+      'Deixe seu aplicativo pronto para instalação no link curto ou troca remota à distância pelo celular.',
     ],
   },
   gallery: {
-    kicker: 'Incluso na base sem custo extra',
-    title: 'Mensagens na TV, Trava Remota e Limpador On-Device em 1 clique',
+    kicker: 'Controle Total à distância',
+    title: 'Limpar TV, trocar app, mandar usuário/senha na tela, avisos e destravar em 1 clique',
     bullets: [
-      'Veja quais TV Boxes estão Online, Assistindo TV ou Travadas com visual Cinema 4K.',
-      'Dispare Limpar TV (anti-brick), Mensagem com QR ou Destravar sem pagar nada a mais por isso.',
-      'Todos os 16 comandos remotos usam assinatura HMAC-SHA256 isolada por aparelho.',
+      'Acompanhe em tempo real quais TVs estão Online, Assistindo TV ou aguardando pagamento.',
+      'Dispare o Limpar TV Turbo à distância para remover travamentos e liberar espaço em TVs Box antigas.',
+      'Troque o app de TV, envie usuário e senha direto para a tela, mande avisos e destrave em 1 clique.',
     ],
   },
 };
@@ -132,7 +132,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
   const [apkExtracted, setApkExtracted] = useState<boolean>(false);
   const [devices, setDevices] = useState<DemoDevice[]>(INITIAL_DEVICES);
 
-  // Estado interativo da nova aba Cadastro IA GPT-6 Luna
+  // Estado interativo da aba Cadastros por IA
   const [aiInputMode, setAiInputMode] = useState<'photo' | 'voice'>('photo');
   const [aiDrafts, setAiDrafts] = useState<DemoAiDraft[]>([]);
   const [aiSavedCount, setAiSavedCount] = useState<number | null>(null);
@@ -184,10 +184,10 @@ export const InteractivePanelTour: React.FC = memo(() => {
             Tour interativo ao vivo
           </span>
           <h2 id="painel-titulo" className="nl-site-h2">
-            Veja o Painel do Revendedor v4.3 por dentro antes mesmo de criar conta
+            Veja o Painel do Revendedor por dentro antes de criar sua conta
           </h2>
           <p className="nl-site-sub">
-            Clique nas abas e teste cobrança PIX, Cadastro por IA GPT-6 Luna (foto em lote e voz), extração de APK e controle remoto de TVs.
+            Clique nas abas abaixo e teste a gestão de clientes, Cadastros por IA (foto e voz), PIX automático, envio de APK e controle remoto de TVs.
           </p>
         </div>
 
@@ -223,7 +223,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                 onClick={() => setActiveTab('ai')}
               >
                 <Sparkle size={14} weight="bold" aria-hidden="true" />
-                Cadastro IA (GPT-6 Luna)
+                Cadastros por IA
               </button>
               <button
                 type="button"
@@ -268,7 +268,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                       Clientes &amp; Mensalidades (3 ativos de 100)
                     </strong>
                     <span className="nl-site-mono" style={{ fontSize: '0.72rem', color: '#6ee7b7' }}>
-                      Entrada Fixa R$ 100 • 1ª Montagem Grátis
+                      Plano Fixo • Até 100 clientes
                     </span>
                   </div>
 
@@ -350,10 +350,10 @@ export const InteractivePanelTour: React.FC = memo(() => {
                 <div data-testid="tour-ai-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                     <strong style={{ fontFamily: 'var(--nls-font-display)', fontSize: '0.96rem' }}>
-                      Cadastro Inteligente — IA GPT-6 Luna
+                      Cadastros por IA — Foto em Lote e Voz
                     </strong>
                     <span className="nl-site-mono" style={{ fontSize: '0.72rem', color: '#6ee7b7' }}>
-                      7 dias grátis • depois R$ 50/mês
+                      Foto de 5–20 clientes ou Voz
                     </span>
                   </div>
 
@@ -398,14 +398,14 @@ export const InteractivePanelTour: React.FC = memo(() => {
                   >
                     <div style={{ fontSize: '0.8rem', color: '#d1d5db' }}>
                       {aiInputMode === 'photo'
-                        ? 'Envie foto de caderno manuscrito, print do WhatsApp ou planilha (5 a 20 clientes em lote) e revise cada linha antes de salvar.'
-                        : 'Dite naturalmente: "Cadastrar Ricardo Nogueira, telefone 11 97744-5520, vence dia 12, plano 35 reais".'}
+                        ? 'Envie foto de caderno, print do WhatsApp ou planilha (5 a 20 clientes em lote) e revise cada linha antes de salvar.'
+                        : 'Dite falando normalmente: "Cadastrar Ricardo Nogueira, telefone 11 97744-5520, vence dia 12, plano 35 reais".'}
                     </div>
 
                     <button
                       type="button"
                       className="nl-site-btn nl-site-btn-primary"
-                      style={{ alignSelf: 'flex-start', minHeight: 38, padding: '0 16px', fontSize: '0.82rem' }}
+                      style={{ alignSelf: 'flex-start', minHeight: 44, padding: '0 16px', fontSize: '0.84rem' }}
                       onClick={handleRunAiExtract}
                     >
                       <MagicWand size={15} weight="bold" aria-hidden="true" />
@@ -440,7 +440,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                         <button
                           type="button"
                           className="nl-site-btn nl-site-btn-primary"
-                          style={{ minHeight: 36, padding: '0 14px', fontSize: '0.78rem' }}
+                          style={{ minHeight: 44, padding: '0 14px', fontSize: '0.8rem' }}
                           onClick={handleConfirmAiSave}
                         >
                           <CheckCircle size={14} weight="bold" aria-hidden="true" />
@@ -491,9 +491,9 @@ export const InteractivePanelTour: React.FC = memo(() => {
                       <span>Nubank • R$ 35,02</span>
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.78rem', color: '#d1d5db' }}>
-                      <span>1. Match automático por centavos identificadores (R$ 35,02)</span>
+                      <span>1. Identificação automática pelos centavos (R$ 35,02)</span>
                       <span style={{ color: '#6ee7b7', fontWeight: 600 }}>
-                        2. Cláudia Mendes renovada até próximo mês • Taxa R$ 0,00
+                        2. Cláudia Mendes renovada até o próximo mês • Taxa R$ 0,00
                       </span>
                     </div>
                   </div>
@@ -520,7 +520,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                   <button
                     type="button"
                     className="nl-site-btn nl-site-btn-primary"
-                    style={{ alignSelf: 'flex-start', minHeight: 38, padding: '0 16px', fontSize: '0.82rem' }}
+                    style={{ alignSelf: 'flex-start', minHeight: 44, padding: '0 16px', fontSize: '0.84rem' }}
                     onClick={handleSimulateNewPix}
                   >
                     <Lightning size={15} weight="bold" aria-hidden="true" />
@@ -547,7 +547,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                         PlayTV_v4.2.apk
                       </span>
                       <span className="nl-site-mono" style={{ fontSize: '0.74rem', color: 'var(--nls-text-muted)' }}>
-                        14,8 MB • Android 5–14
+                        14,8 MB • Android 5 a 14
                       </span>
                     </div>
 
@@ -557,32 +557,32 @@ export const InteractivePanelTour: React.FC = memo(() => {
                         style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}
                       >
                         <div style={{ padding: '8px 10px', borderRadius: 9, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.35)' }}>
-                          <div style={{ fontSize: '0.68rem', color: '#a7f3d0' }}>Pacote detectado</div>
+                          <div style={{ fontSize: '0.68rem', color: '#a7f3d0' }}>Identificação do app</div>
                           <div className="nl-site-mono" style={{ fontSize: '0.76rem', fontWeight: 700 }}>br.com.playtv.app</div>
                         </div>
                         <div style={{ padding: '8px 10px', borderRadius: 9, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.35)' }}>
-                          <div style={{ fontSize: '0.68rem', color: '#a7f3d0' }}>Versão extraída</div>
+                          <div style={{ fontSize: '0.68rem', color: '#a7f3d0' }}>Versão encontrada</div>
                           <div className="nl-site-mono" style={{ fontSize: '0.76rem', fontWeight: 700 }}>Versão 4.2 (420)</div>
                         </div>
                         <div style={{ padding: '8px 10px', borderRadius: 9, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.35)' }}>
-                          <div style={{ fontSize: '0.68rem', color: '#a7f3d0' }}>Integridade SHA-256</div>
-                          <div className="nl-site-mono" style={{ fontSize: '0.76rem', fontWeight: 700 }}>8f4c...b91e</div>
+                          <div style={{ fontSize: '0.68rem', color: '#a7f3d0' }}>Status do arquivo</div>
+                          <div className="nl-site-mono" style={{ fontSize: '0.76rem', fontWeight: 700 }}>Validado e pronto</div>
                         </div>
                       </div>
                     ) : (
                       <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--nls-text-muted)' }}>
-                        Arraste seu aplicativo de TV aqui. O servidor lê o manifesto Android, ABIs e hash SHA-256 automaticamente — 1º upload grátis incluso na entrada fixa.
+                        Envie o arquivo .apk em 1 clique e o painel prepara tudo automaticamente para suas TVs — identifica o aplicativo, a versão e deixa pronto para instalar.
                       </p>
                     )}
 
                     <button
                       type="button"
                       className="nl-site-btn nl-site-btn-primary"
-                      style={{ alignSelf: 'flex-start', minHeight: 38, padding: '0 16px', fontSize: '0.82rem' }}
+                      style={{ alignSelf: 'flex-start', minHeight: 44, padding: '0 16px', fontSize: '0.84rem' }}
                       onClick={() => setApkExtracted(true)}
                     >
                       <UploadSimple size={15} weight="bold" aria-hidden="true" />
-                      {apkExtracted ? 'Metadados Extraídos com Sucesso' : 'Simular Extração Automática'}
+                      {apkExtracted ? 'Aplicativo Pronto para suas TVs' : 'Simular Extração Automática'}
                     </button>
                   </div>
                 </>
@@ -592,10 +592,10 @@ export const InteractivePanelTour: React.FC = memo(() => {
                 <>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                     <strong style={{ fontFamily: 'var(--nls-font-display)', fontSize: '0.96rem' }}>
-                      Galeria 16:9 de TVs (3 aparelhos)
+                      Controle Total de TVs (3 aparelhos)
                     </strong>
                     <span className="nl-site-mono" style={{ fontSize: '0.72rem', color: '#6ee7b7' }}>
-                      16 comandos HMAC-SHA256
+                      Controle à distância em 1 clique
                     </span>
                   </div>
 
@@ -615,8 +615,8 @@ export const InteractivePanelTour: React.FC = memo(() => {
                           </strong>
                           <span className="nl-site-mono" style={{ fontSize: '0.72rem', color: device.cleaned ? '#6ee7b7' : 'var(--nls-text-muted)' }}>
                             {device.cleaned
-                              ? `TV Limpa • ${device.freedMb} MB liberados • Protegida`
-                              : 'Android TV Cinema 4K • Smart VPN pronta'}
+                              ? `TV Limpa • ${device.freedMb} MB liberados • Sem travamentos`
+                              : 'Sua marca na TV • Entra em 3s • Smart VPN pronta'}
                           </span>
                         </div>
 

@@ -1543,7 +1543,7 @@ html {
   border-color: var(--nls-accent-border);
 }
 
-/* Bento 2.0 — Card Destaque IA GPT-6 Luna + Grade Assimétrica Real */
+/* Bento 2.0 — Card Destaque Cadastros por IA + Grade Assimétrica Real */
 .nl-site-bento-ai-hero {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr);
@@ -1675,6 +1675,76 @@ html {
   margin-top: 22px;
 }
 
+.nl-site-extras-strip {
+  margin-top: 22px;
+  border-radius: 18px;
+  background: rgba(14, 17, 22, 0.72);
+  border: 1px solid var(--nls-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  padding: clamp(18px, 2.4vw, 24px);
+}
+
+.nl-site-extras-head {
+  margin: 0 0 14px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--nls-text-muted);
+}
+
+.nl-site-extras-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.nl-site-extra-item {
+  border-radius: 14px;
+  background: rgba(9, 9, 11, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition:
+    border-color 180ms var(--nls-ease-out),
+    background-color 180ms var(--nls-ease-out);
+}
+
+.nl-site-extra-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--nls-font-display);
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--nls-text);
+}
+
+.nl-site-extra-price {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nl-site-extra-price strong {
+  font-size: 1.18rem;
+  font-weight: 700;
+  color: #6ee7b7;
+}
+
+.nl-site-extra-price span {
+  font-size: 0.8rem;
+  color: var(--nls-text-muted);
+}
+
+.nl-site-extra-desc {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #b4bcc8;
+  line-height: 1.5;
+}
+
 .nl-site-pack-row {
   display: flex;
   align-items: center;
@@ -1767,14 +1837,133 @@ html {
   border-color: var(--nls-danger);
 }
 
+.nl-site-password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.nl-site-input-with-toggle {
+  padding-right: 50px;
+}
+
+.nl-site-password-toggle {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--nls-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    transform 150ms var(--nls-ease-out),
+    color 160ms var(--nls-ease-out),
+    background-color 160ms var(--nls-ease-out);
+}
+
+.nl-site-password-toggle:active:not(:disabled) {
+  transform: translateY(-50%) scale(0.97);
+}
+
+.nl-site-password-toggle:focus-visible {
+  outline: 2px solid var(--nls-accent);
+  outline-offset: 2px;
+}
+
 .nl-site-field-error {
   font-size: 0.78rem;
   color: #fca5a5;
 }
 
 /* ============================================================================
- * FAQ EDITORIAL SIDE-BY-SIDE & FOOTER
+ * FAQ ACORDEÃO INTERATIVO & FOOTER
  * ============================================================================ */
+.nl-site-faq-accordion {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 880px;
+}
+
+.nl-site-faq-row {
+  border-radius: 16px;
+  background: var(--nls-surface);
+  border: 1px solid var(--nls-border);
+  overflow: hidden;
+  transition:
+    border-color 180ms var(--nls-ease-out),
+    background-color 180ms var(--nls-ease-out);
+}
+
+.nl-site-faq-row.is-open {
+  border-color: var(--nls-accent-border);
+  background: linear-gradient(170deg, rgba(16, 185, 129, 0.07) 0%, var(--nls-surface) 60%);
+}
+
+.nl-site-faq-heading {
+  margin: 0;
+}
+
+.nl-site-faq-trigger {
+  width: 100%;
+  min-height: 54px;
+  padding: 14px 18px;
+  background: transparent;
+  border: none;
+  color: var(--nls-text);
+  font-family: var(--nls-font-display);
+  font-size: 1.03rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
+  transition:
+    transform 150ms var(--nls-ease-out),
+    color 180ms var(--nls-ease-out);
+}
+
+.nl-site-faq-trigger:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.nl-site-faq-trigger:focus-visible {
+  outline: 2px solid var(--nls-accent);
+  outline-offset: -2px;
+  border-radius: 15px;
+}
+
+.nl-site-faq-chevron {
+  flex-shrink: 0;
+  color: var(--nls-text-muted);
+  transition:
+    transform 200ms var(--nls-ease-out),
+    color 180ms var(--nls-ease-out);
+}
+
+.nl-site-faq-row.is-open .nl-site-faq-chevron {
+  transform: rotate(180deg);
+  color: #34d399;
+}
+
+.nl-site-faq-panel {
+  padding: 0 18px 18px;
+  font-size: 0.92rem;
+  color: #c4cad4;
+  line-height: 1.65;
+}
+
 .nl-site-faq-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1866,6 +2055,28 @@ html {
     border-color: rgba(16, 185, 129, 0.32);
   }
 
+  .nl-site-extra-item:hover {
+    border-color: rgba(16, 185, 129, 0.34);
+    background-color: rgba(16, 185, 129, 0.04);
+  }
+
+  .nl-site-faq-row:hover {
+    border-color: rgba(16, 185, 129, 0.36);
+  }
+
+  .nl-site-faq-trigger:hover {
+    color: #ffffff;
+  }
+
+  .nl-site-faq-trigger:hover .nl-site-faq-chevron {
+    color: #6ee7b7;
+  }
+
+  .nl-site-password-toggle:hover {
+    color: var(--nls-text);
+    background-color: rgba(255, 255, 255, 0.06);
+  }
+
   .nl-site-bento-card:hover::before {
     opacity: 1;
   }
@@ -1947,8 +2158,18 @@ html {
   .nl-site-steps-grid,
   .nl-site-plans-pair,
   .nl-site-pricing-addons,
+  .nl-site-extras-grid,
   .nl-site-faq-grid {
     grid-template-columns: 1fr;
+  }
+
+  .nl-site-faq-trigger {
+    padding: 14px 16px;
+    font-size: 0.98rem;
+  }
+
+  .nl-site-faq-panel {
+    padding: 0 16px 16px;
   }
 
   .nl-site-sim-shell {
@@ -2011,7 +2232,8 @@ html {
   .nl-site-btn,
   .nl-site-sim-tab,
   .nl-site-sim-state-btn,
-  .nl-site-footer-link {
+  .nl-site-footer-link,
+  .nl-site-password-toggle {
     min-height: 44px;
   }
 
@@ -2066,6 +2288,11 @@ html {
   .nl-site-btn,
   .nl-site-bento-card,
   .nl-site-surface,
+  .nl-site-extra-item,
+  .nl-site-faq-row,
+  .nl-site-faq-trigger,
+  .nl-site-faq-chevron,
+  .nl-site-password-toggle,
   .nl-site-sim-tab,
   .nl-site-tv-shortcut,
   .nl-site-tv-cta-pill,

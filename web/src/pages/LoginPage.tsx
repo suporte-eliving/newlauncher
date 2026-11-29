@@ -158,7 +158,7 @@ export const LoginPage: React.FC = () => {
           <div>
             <h1 style={{ margin: 0, fontSize: 22 }}>NewLauncher</h1>
             <p className="nl-page-subtitle" style={{ marginTop: 2 }}>
-              Acesso unificado Master & Revendedores (Multi-Tenant)
+              Acesso unificado Master & Revendedores
             </p>
           </div>
         </div>

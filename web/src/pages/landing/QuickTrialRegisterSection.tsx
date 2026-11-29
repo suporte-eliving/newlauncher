@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { Eye, EyeOff } from 'lucide-react';
 import {
   CheckCircle,
   Clock,
-  ShieldCheck,
+  DeviceMobile,
   SignIn,
   Sparkle,
   UserPlus,
@@ -20,6 +21,7 @@ export const QuickTrialRegisterSection: React.FC = () => {
   const [email, setEmail] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{
@@ -81,21 +83,21 @@ export const QuickTrialRegisterSection: React.FC = () => {
               Crie sua conta grátis agora e teste por 2 horas completas
             </h2>
             <p className="nl-site-sub" style={{ marginBottom: 22 }}>
-              Entre no modo demonstração com até 5 clientes, prévia 16:9 Cinema 4K ao vivo e até 3 cadastros degustação na IA GPT-6 Luna (foto ou voz). Quando decidir ativar a Entrada Fixa de R$ 100, você libera até 100 clientes, 1ª Montagem Completa Grátis e 7 dias grátis de IA.
+              Teste na prática por 2 horas com até 5 clientes, prévia da sua marca na TV ao vivo e Cadastros por IA por foto ou voz — sem precisar de cartão.
             </p>
 
             <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 22px', display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.9rem', color: '#d1d5db' }}>
               <li style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <CheckCircle size={17} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
-                Painel isolado da sua marca com prévia 16:9 Cinema 4K ao vivo
+                Painel próprio com a sua marca pronto em segundos
               </li>
               <li style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Sparkle size={17} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
-                Até 3 cadastros degustação na IA GPT-6 Luna (foto ou voz) no teste 2h
+                Teste Cadastros por IA (foto ou voz) e prévia 16:9 da TV
               </li>
               <li style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <ShieldCheck size={17} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
-                Código curto XXXX-XXXX, criptografia AES-256 e HTTPS TLS 1.3
+                <DeviceMobile size={17} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
+                Link curto para seus clientes instalarem sem computador
               </li>
             </ul>
 
@@ -180,22 +182,37 @@ export const QuickTrialRegisterSection: React.FC = () => {
               <label htmlFor="site-reg-password" className="nl-site-label">
                 Crie sua senha (mínimo 8 caracteres)
               </label>
-              <input
-                id="site-reg-password"
-                type="password"
-                autoComplete="new-password"
-                required
-                minLength={8}
-                className="nl-site-input"
-                placeholder="Mínimo 8 caracteres"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: undefined }));
-                }}
-                aria-invalid={Boolean(fieldErrors.password)}
-                aria-describedby={fieldErrors.password ? 'site-reg-password-err' : undefined}
-              />
+              <div className="nl-site-password-wrap">
+                <input
+                  id="site-reg-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  className="nl-site-input nl-site-input-with-toggle"
+                  placeholder="Mínimo 8 caracteres"
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: undefined }));
+                  }}
+                  aria-invalid={Boolean(fieldErrors.password)}
+                  aria-describedby={fieldErrors.password ? 'site-reg-password-err' : undefined}
+                />
+                <button
+                  type="button"
+                  className="nl-site-password-toggle"
+                  aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                >
+                  {showPassword ? (
+                    <EyeOff size={18} aria-hidden="true" />
+                  ) : (
+                    <Eye size={18} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
               {fieldErrors.password ? (
                 <span id="site-reg-password-err" className="nl-site-field-error">
                   {fieldErrors.password}

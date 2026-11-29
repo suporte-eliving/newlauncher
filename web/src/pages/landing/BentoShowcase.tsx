@@ -5,18 +5,18 @@ import {
   Camera,
   ChatCircleText,
   CheckCircle,
-  Desktop,
   DeviceMobile,
+  DownloadSimple,
   Key,
   Lightning,
   LockKey,
   MagicWand,
   Microphone,
   NotePencil,
+  Play,
   ShieldCheck,
   SlidersHorizontal,
   Sparkle,
-  UploadSimple,
 } from './icons';
 
 const PROTECTED_PILLS = ['Netflix', 'YouTube', 'Disney+', 'Prime Video', 'Globoplay', 'Play Store'];
@@ -93,10 +93,10 @@ export const BentoShowcase: React.FC = memo(() => {
   const reveal = prefersReducedMotion
     ? {}
     : {
-        initial: { opacity: 0, y: 16 },
+        initial: { opacity: 1, y: 0 },
         whileInView: { opacity: 1, y: 0 },
-        viewport: { once: true, amount: 0.18 },
-        transition: { duration: 0.35, ease: [0.23, 1, 0.32, 1] as const },
+        viewport: { once: true, amount: 'some' as const },
+        transition: { duration: 0.25, ease: [0.23, 1, 0.32, 1] as const },
       };
 
   return (
@@ -105,33 +105,33 @@ export const BentoShowcase: React.FC = memo(() => {
         <div className="nl-site-section-head">
           <span className="nl-site-kicker">
             <SlidersHorizontal size={14} weight="bold" aria-hidden="true" />
-            Novidades v4.3 feitas para revendedores
+            Recursos v4.3 feitos para revendedores
           </span>
           <h2 id="recursos-titulo" className="nl-site-h2">
-            Cada recurso resolve uma dor real de quem opera TV Box todo dia
+            Tudo o que você precisa para profissionalizar sua revenda
           </h2>
           <p className="nl-site-sub">
-            Cadastre lotes de clientes por foto ou voz com IA GPT-6 Luna, entregue visual Cinema 4K na TV e receba PIX automático sem taxa de gateway.
+            Cadastros por IA (foto ou voz), entrada direta na TV em 3 segundos, controle remoto total e PIX automático sem taxa.
           </p>
         </div>
 
-        {/* Destaque v4.3: Cadastro Inteligente por IA GPT-6 Luna (Foto em lote & Voz) */}
+        {/* Destaque v4.3: Cadastros por IA (Foto em lote e Cadastro por Voz) */}
         <motion.article
           className="nl-site-bento-card nl-site-bento-ai-hero"
-          data-testid="bento-ai-gpt6-luna"
+          data-testid="bento-ai-cadastros"
           onPointerMove={handleSpotlightPointerMove}
           {...reveal}
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <span className="nl-site-kicker" style={{ marginBottom: 0 }}>
               <Sparkle size={14} weight="bold" aria-hidden="true" />
-              Destaque v4.3 • IA GPT-6 Luna
+              Cadastros por IA
             </span>
             <h3 className="nl-site-bento-title" style={{ fontSize: 'clamp(1.25rem, 2.2vw, 1.65rem)', margin: 0 }}>
-              Cadastro Inteligente por IA: Foto em lote e Cadastro por Voz
+              Cadastros por IA: Foto em lote e Cadastro por Voz
             </h3>
             <p className="nl-site-bento-desc" style={{ fontSize: '0.93rem' }}>
-              Fotografe seu caderno, print do WhatsApp ou planilha com <strong>5 a 20 clientes de uma só vez</strong> — ou dite falando no celular. A IA <strong>GPT-6 Luna</strong> lê, estrutura nome, telefone, vencimento e mensalidade e mostra uma tabela editável para você revisar antes de salvar.
+              Fotografe seu caderno, print do WhatsApp ou planilha com <strong>5 a 20 clientes de uma vez</strong> — ou dite falando no celular. O sistema organiza nome, telefone, vencimento e mensalidade em uma tabela editável para você revisar antes de salvar.
             </p>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -146,7 +146,7 @@ export const BentoShowcase: React.FC = memo(() => {
                   color: '#a7f3d0',
                 }}
               >
-                7 dias grátis na entrada fixa R$ 100
+                Foto de caderno, WhatsApp ou planilha
               </span>
               <span
                 style={{
@@ -159,7 +159,7 @@ export const BentoShowcase: React.FC = memo(() => {
                   color: '#e5e7eb',
                 }}
               >
-                3 degustações no Teste Grátis 2h
+                Ditado por voz no celular
               </span>
               <span
                 style={{
@@ -172,14 +172,14 @@ export const BentoShowcase: React.FC = memo(() => {
                   color: '#d1d5db',
                 }}
               >
-                Opcional depois: R$ 50/mês via PIX
+                Revisão editável antes de salvar
               </span>
             </div>
           </div>
 
           <div className="nl-site-bento-visual">
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 }}>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} role="group" aria-label="Modo de demonstração da IA GPT-6 Luna">
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} role="group" aria-label="Modo de demonstração de Cadastros por IA">
                 <button
                   type="button"
                   className="nl-site-sim-state-btn"
@@ -227,7 +227,7 @@ export const BentoShowcase: React.FC = memo(() => {
                     Foto enviada: caderno-clientes.jpg (12 linhas lidas)
                   </span>
                   <span className="nl-site-mono" style={{ color: '#6ee7b7', fontSize: '0.7rem' }}>
-                    GPT-6 Luna • 1,8s
+                    Leitura por IA • 1,8s
                   </span>
                 </div>
 
@@ -305,7 +305,7 @@ export const BentoShowcase: React.FC = memo(() => {
           </div>
         </motion.article>
 
-        {/* Linha 1 Assimétrica (1.55fr 1fr): Smart VPN Seletiva + Limpeza On-Device */}
+        {/* Linha 1 Assimétrica (1.55fr 1fr): Smart VPN Econômica + Controle Total à Distância e Limpar TV */}
         <div className="nl-site-bento-row-1" id="smart-vpn">
           <motion.article
             className="nl-site-bento-card"
@@ -334,10 +334,10 @@ export const BentoShowcase: React.FC = memo(() => {
                   }}
                 >
                   <ShieldCheck size={16} weight="duotone" aria-hidden="true" />
-                  Roteamento Positivo Exclusivo
+                  Smart VPN Econômica
                 </span>
                 <span className="nl-site-mono" style={{ fontSize: '0.75rem', color: '#9ca3af' }}>
-                  VPS BR São Paulo • 9 ms
+                  Desligada no uso normal
                 </span>
               </div>
 
@@ -358,11 +358,11 @@ export const BentoShowcase: React.FC = memo(() => {
                   }}
                 >
                   <div style={{ fontSize: '0.72rem', color: '#6ee7b7', fontWeight: 700, marginBottom: 3 }}>
-                    SOMENTE QUANDO PRECISA
+                    LIGA SÓ QUANDO PRECISA
                   </div>
                   <div style={{ fontSize: '0.84rem', fontWeight: 700 }}>App de TV Autorizado</div>
                   <div style={{ fontSize: '0.74rem', color: '#d1fae5', marginTop: 2 }}>
-                    Tenta internet direta primeiro; entra na Smart VPN apenas se a rota cair.
+                    Fica desligada com internet boa. Só liga se a operadora bloquear e desliga na hora ao apertar Voltar ou Home.
                   </div>
                 </div>
 
@@ -375,7 +375,7 @@ export const BentoShowcase: React.FC = memo(() => {
                   }}
                 >
                   <div style={{ fontSize: '0.72rem', color: '#9ca3af', fontWeight: 700, marginBottom: 3 }}>
-                    37 APPS PROTEGIDOS FORA DA VPN
+                    37 APPS SEMPRE FORA DA VPN
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
                     {PROTECTED_PILLS.map((app) => (
@@ -400,9 +400,9 @@ export const BentoShowcase: React.FC = memo(() => {
             </div>
 
             <div>
-              <h3 className="nl-site-bento-title">Smart VPN Seletiva (nunca trava YouTube ou Netflix)</h3>
+              <h3 className="nl-site-bento-title">Smart VPN Econômica (YouTube e Netflix sempre livres)</h3>
               <p className="nl-site-bento-desc">
-                Lista positiva estrita no núcleo WireGuard. Apenas o aplicativo de TV autorizado pode usar o túnel sob demanda — streaming, bancos e sistema permanecem 100% na internet direta da casa.
+                Fica desligada quando a internet direta está boa, gerando economia real. Só liga no seu app de TV se a operadora bloquear e desliga na hora ao sair (Voltar ou Home), mantendo 37 apps (YouTube, Netflix, Prime Video, Globoplay, Disney+ e Play Store) sempre fora da VPN.
               </p>
             </div>
           </motion.article>
@@ -413,10 +413,10 @@ export const BentoShowcase: React.FC = memo(() => {
             {...reveal}
           >
             <div className="nl-site-bento-visual">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.8rem', fontWeight: 700 }}>
                   <Broom size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
-                  Limpeza On-Device
+                  Controle Total à Distância
                 </span>
                 <span
                   style={{
@@ -429,36 +429,40 @@ export const BentoShowcase: React.FC = memo(() => {
                     color: '#6ee7b7',
                   }}
                 >
-                  Sem custo extra
+                  Em 1 clique
                 </span>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.8rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#d1d5db' }}>
-                  <span>Compatibilidade</span>
-                  <strong className="nl-site-mono">MXQ Android 5–14</strong>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.78rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', color: '#d1d5db' }}>
+                  <strong style={{ color: '#f4f5f7' }}>Limpar TV Turbo</strong>
+                  <span style={{ color: '#a7f3d0' }}>Remove vírus e travamentos</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#d1d5db' }}>
-                  <span>Proteção anti-brick</span>
-                  <strong style={{ color: '#6ee7b7' }}>Firmware intacto</strong>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', color: '#d1d5db' }}>
+                  <strong style={{ color: '#f4f5f7' }}>Troca de App remota</strong>
+                  <span style={{ color: '#a7f3d0' }}>Exclui antigos e instala novo APK</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#d1d5db' }}>
-                  <span>Incluso na base</span>
-                  <strong className="nl-site-mono">1 clique no painel</strong>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', color: '#d1d5db' }}>
+                  <strong style={{ color: '#f4f5f7' }}>Login direto na TV</strong>
+                  <span style={{ color: '#a7f3d0' }}>Envia Usuário e Senha na tela</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', color: '#d1d5db' }}>
+                  <strong style={{ color: '#f4f5f7' }}>Trava e Avisos</strong>
+                  <span style={{ color: '#a7f3d0' }}>Destrava na hora ao pagar</span>
                 </div>
               </div>
             </div>
 
             <div>
-              <h3 className="nl-site-bento-title">Limpeza segura feita para TV Box antiga</h3>
+              <h3 className="nl-site-bento-title">Controle à distância e Limpar TV em 1 clique</h3>
               <p className="nl-site-bento-desc">
-                Incluída na base sem custo extra junto com Mensagens na TV e Trava Remota. Neutraliza adware e lixo acumulado sem tocar no YouTube, Netflix, Play Store ou no seu app de TV.
+                Resolva tudo pelo celular sem ir na casa do cliente: limpe caixinhas MXQ antigas, remova apps velhos, instale novo app de TV e envie usuário e senha direto para a tela.
               </p>
             </div>
           </motion.article>
         </div>
 
-        {/* Linha 2 Assimétrica (1fr 1.15fr 1.35fr): PIX Automático Grátis + Ativação 30s + Painel Cinema 4K */}
+        {/* Linha 2 Assimétrica (1fr 1.15fr 1.35fr): PIX Taxa Zero + Link Curto + Sua Marca em 3s */}
         <div className="nl-site-bento-row-2">
           <motion.article
             className="nl-site-bento-card"
@@ -468,15 +472,15 @@ export const BentoShowcase: React.FC = memo(() => {
             <div className="nl-site-bento-visual">
               <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.76rem', color: '#6ee7b7', fontWeight: 700, marginBottom: 10 }}>
                 <DeviceMobile size={15} weight="duotone" aria-hidden="true" />
-                Nubank, Inter, Itaú, Caixa, PicPay
+                Nubank, Inter, Itaú, Caixa, PicPay, Mercado Pago
               </div>
               <LivePixNotificationTicker />
             </div>
 
             <div>
-              <h3 className="nl-site-bento-title">PIX Automático 100% Grátis</h3>
+              <h3 className="nl-site-bento-title">PIX Automático Taxa Zero</h3>
               <p className="nl-site-bento-desc">
-                1ª configuração de PIX na tela inclusa na montagem grátis. Receba direto no seu banco com R$ 0,00 de taxa e baixa automática por centavos identificadores.
+                Receba direto na sua conta (Nubank, Inter, Itaú, Caixa, PicPay ou Mercado Pago) com taxa R$ 0,00. O sistema identifica quem pagou pelos centavos e destrava a TV sozinho.
               </p>
             </div>
           </motion.article>
@@ -488,41 +492,57 @@ export const BentoShowcase: React.FC = memo(() => {
           >
             <div className="nl-site-bento-visual">
               <div style={{ fontSize: '0.74rem', color: '#9ca3af', marginBottom: 8, fontWeight: 600 }}>
-                Código curto direto na TV Box (sem PC)
+                Link pronto para mandar no WhatsApp
               </div>
               <div
-                className="nl-site-mono"
                 style={{
-                  fontSize: '1.45rem',
-                  fontWeight: 700,
-                  letterSpacing: '0.16em',
                   textAlign: 'center',
                   padding: '10px 12px',
                   borderRadius: 10,
                   background: 'rgba(16, 185, 129, 0.12)',
                   border: '1px solid rgba(16, 185, 129, 0.38)',
-                  color: '#f4f5f7',
                   marginBottom: 10,
                 }}
               >
-                A7K4-9M2P
+                <div
+                  className="nl-site-mono"
+                  style={{
+                    fontSize: 'clamp(0.95rem, 1.3vw, 1.12rem)',
+                    fontWeight: 700,
+                    color: '#f4f5f7',
+                    overflowWrap: 'anywhere',
+                  }}
+                >
+                  nossacidade.site/482915
+                </div>
+                <div
+                  className="nl-site-mono"
+                  style={{
+                    fontSize: '0.74rem',
+                    fontWeight: 600,
+                    color: '#a7f3d0',
+                    marginTop: 4,
+                  }}
+                >
+                  Código na TV: 482 915
+                </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: '0.74rem', color: '#9ca3af' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, fontSize: '0.74rem', color: '#9ca3af' }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   <Key size={13} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
-                  Digita no controle
+                  Instala sem PC
                 </span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Desktop size={13} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
-                  Ou Installer Windows
+                  <DownloadSimple size={13} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
+                  Ou pelo Pendrive
                 </span>
               </div>
             </div>
 
             <div>
-              <h3 className="nl-site-bento-title">Ativação em 30s — Sem PC ou Com PC</h3>
+              <h3 className="nl-site-bento-title">Link curto do cliente — instala sem PC ou no Pendrive</h3>
               <p className="nl-site-bento-desc">
-                Instale o APK Cinema 4K v4.3 e digite o código curto na própria TV Box — ou use o NewLauncher Installer Windows via Wi-Fi para configurar em lote.
+                Ao cadastrar o cliente, o link sai pronto na hora. Ele abre no celular ou na TV Box, clica em baixar e digita 6 números — ou você instala pelo Pendrive em segundos.
               </p>
             </div>
           </motion.article>
@@ -535,32 +555,32 @@ export const BentoShowcase: React.FC = memo(() => {
             <div className="nl-site-bento-visual">
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
                 <div style={{ padding: '9px 10px', borderRadius: 9, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', fontSize: '0.76rem' }}>
-                  <UploadSimple size={15} weight="duotone" aria-hidden="true" style={{ color: '#34d399', marginBottom: 4 }} />
-                  <div style={{ fontWeight: 700 }}>1ª Montagem Grátis</div>
-                  <div style={{ color: '#9ca3af', fontSize: '0.7rem' }}>Imagem, APK e PIX na entrada</div>
+                  <Play size={15} weight="duotone" aria-hidden="true" style={{ color: '#34d399', marginBottom: 4 }} />
+                  <div style={{ fontWeight: 700 }}>Entra na TV em 3s</div>
+                  <div style={{ color: '#9ca3af', fontSize: '0.7rem' }}>Modo Fácil para idosos e leigos</div>
                 </div>
                 <div style={{ padding: '9px 10px', borderRadius: 9, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', fontSize: '0.76rem' }}>
                   <ChatCircleText size={15} weight="duotone" aria-hidden="true" style={{ color: '#34d399', marginBottom: 4 }} />
                   <div style={{ fontWeight: 700 }}>Mensagem na TV</div>
-                  <div style={{ color: '#9ca3af', fontSize: '0.7rem' }}>Inclusa sem custo extra</div>
+                  <div style={{ color: '#9ca3af', fontSize: '0.7rem' }}>Avisos claros direto na tela</div>
                 </div>
                 <div style={{ padding: '9px 10px', borderRadius: 9, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', fontSize: '0.76rem' }}>
                   <LockKey size={15} weight="duotone" aria-hidden="true" style={{ color: '#34d399', marginBottom: 4 }} />
                   <div style={{ fontWeight: 700 }}>Trava Remota</div>
-                  <div style={{ color: '#9ca3af', fontSize: '0.7rem' }}>Inclusa com QR PIX 3m</div>
+                  <div style={{ color: '#9ca3af', fontSize: '0.7rem' }}>Com QR PIX legível a 3m</div>
                 </div>
                 <div style={{ padding: '9px 10px', borderRadius: 9, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', fontSize: '0.76rem' }}>
                   <SlidersHorizontal size={15} weight="duotone" aria-hidden="true" style={{ color: '#34d399', marginBottom: 4 }} />
-                  <div style={{ fontWeight: 700 }}>Prévia 16:9 Grátis</div>
-                  <div style={{ color: '#9ca3af', fontSize: '0.7rem' }}>Teste tudo antes de publicar</div>
+                  <div style={{ fontWeight: 700 }}>Prévia 16:9 ao Vivo</div>
+                  <div style={{ color: '#9ca3af', fontSize: '0.7rem' }}>Teste cores e logo na hora</div>
                 </div>
               </div>
             </div>
 
             <div>
-              <h3 className="nl-site-bento-title">Prévia 16:9 ilimitada + Controle total</h3>
+              <h3 className="nl-site-bento-title">Sua marca na TV + Entrada direta em 3 segundos</h3>
               <p className="nl-site-bento-desc">
-                Simule cores, logo, carrossel e atalhos na prévia Cinema 4K quantas vezes quiser sem pagar nada. Você só consome crédito de alteração quando decidir publicar uma troca futura.
+                Simule cores, logo, banners e atalhos na prévia 16:9 ao vivo quantas vezes quiser. Ative o Modo Fácil e a TV Box já abre direto nos canais 3 segundos após ligar.
               </p>
             </div>
           </motion.article>

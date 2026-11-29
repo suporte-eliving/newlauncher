@@ -12,9 +12,9 @@ const EMOJI_REGEX = /\p{Extended_Pictographic}/u;
 const LANDING_DIR = path.resolve(__dirname, '../pages/landing');
 const INDEX_HTML_PATH = path.resolve(__dirname, '../../index.html');
 
-describe('NewLauncher v4.0 — Site Comercial (Landing Page) e Simulador Cinema 4K', () => {
-  it('renderiza a LandingPage com toda a tabela comercial v4.0 e calculadora com expansão +100 clientes e IA opcional', () => {
-    render(
+describe('NewLauncher v4.3 — Site Comercial (Landing Page) e Simulador Cinema 4K', () => {
+  it('renderiza a LandingPage com copy positiva (sem GPT-6 Luna), planos claros, calculadora, FAQ acordeão e olho de senha', () => {
+    const { container } = render(
       <MemoryRouter initialEntries={['/']}>
         <AuthProvider initialUser={null}>
           <LandingPage />
@@ -25,42 +25,42 @@ describe('NewLauncher v4.0 — Site Comercial (Landing Page) e Simulador Cinema 
     const root = screen.getByTestId('landing-page-root');
     expect(root).toBeInTheDocument();
 
-    // 1. Teste Grátis 2h (5 clientes, prévia 16:9 ao vivo e 3 cadastros degustação na IA)
+    // 0. Zero menções a "GPT-6" ou "Luna" no site inteiro (apenas Cadastros por IA)
+    const fullText = container.textContent || '';
+    expect(fullText).not.toMatch(/GPT-6|\bLuna\b/i);
+    expect(fullText).toMatch(/Cadastros por IA/i);
+    expect(fullText).toMatch(/nossacidade\.site\/482915/i);
+
+    // 1. Teste Grátis 2h (5 clientes, prévia 16:9 ao vivo e Cadastros por IA)
     const trialCard = screen.getByTestId('plan-card-trial');
     expect(trialCard).toHaveTextContent(/Teste Grátis \(2 horas\)/i);
     expect(trialCard).toHaveTextContent(/5 clientes/i);
-    expect(trialCard).toHaveTextContent(/prévia 16:9 Cinema 4K ao vivo/i);
-    expect(trialCard).toHaveTextContent(/3 cadastros degustação na IA GPT-6 Luna/i);
+    expect(trialCard).toHaveTextContent(/Prévia 16:9 ao vivo/i);
+    expect(trialCard).toHaveTextContent(/Cadastros por IA/i);
 
-    // 2. Entrada Fixa R$ 100 (até 100 clientes) + 1ª Montagem Completa Grátis + 7 dias grátis IA GPT-6 Luna
+    // 2. Plano Revendedor R$ 100 (até 100 clientes) com copy positiva
     const fixedCard = screen.getByTestId('plan-card-fixed');
-    expect(fixedCard).toHaveTextContent(/1ª Montagem Completa Grátis/i);
+    expect(fixedCard).toHaveTextContent(/Plano Revendedor/i);
     expect(fixedCard).toHaveTextContent(/R\$ 100/);
     expect(fixedCard).toHaveTextContent(/até 100 clientes/i);
-    expect(fixedCard).toHaveTextContent(/1 imagem gratuita/i);
-    expect(fixedCard).toHaveTextContent(/1 configuração\/upload gratuito de App\/APK/i);
-    expect(fixedCard).toHaveTextContent(/1ª configuração gratuita de PIX na tela/i);
-    expect(fixedCard).toHaveTextContent(/7 dias grátis de Cadastro por IA \(GPT-6 Luna/i);
+    expect(fixedCard).toHaveTextContent(/Montagem inicial completa inclusa/i);
+    expect(fixedCard).toHaveTextContent(/Cadastros por IA/i);
+    expect(fixedCard).toHaveTextContent(/Controle Total à distância/i);
 
-    // 3. Trocas sob demanda (R$ 20 / R$ 50 / R$ 90), IA mensal opcional (R$ 50/mês) e Expansão (+R$ 50 por +100 clientes)
+    // 3. Bloco compacto de expansão (+R$ 50 / +100 clientes), IA mensal opcional e atualizações sob demanda
     const addons = screen.getByTestId('landing-v4-pricing-addons');
-    expect(addons).toHaveTextContent(/1 alteração avulsa/i);
-    expect(addons).toHaveTextContent(/R\$ 20/);
-    expect(addons).toHaveTextContent(/Pacote 3 alterações/i);
-    expect(addons).toHaveTextContent(/economize R\$ 10/i);
-    expect(addons).toHaveTextContent(/R\$ 50/);
-    expect(addons).toHaveTextContent(/Pacote 6 alterações/i);
-    expect(addons).toHaveTextContent(/economize R\$ 30/i);
-    expect(addons).toHaveTextContent(/R\$ 90/);
-    expect(addons).toHaveTextContent(/\/mês via PIX/i);
     expect(addons).toHaveTextContent(/\+R\$ 50/);
     expect(addons).toHaveTextContent(/\+100 clientes/i);
+    expect(addons).toHaveTextContent(/R\$ 50/);
+    expect(addons).toHaveTextContent(/R\$ 20/);
+    expect(addons).toHaveTextContent(/R\$ 90/);
 
-    // 4. Inclusos na base sem custo extra
+    // 4. Sempre inclusos sem custo extra
     const baseIncluded = screen.getByTestId('landing-base-included');
     expect(baseIncluded).toHaveTextContent(/Mensagens na TV/i);
     expect(baseIncluded).toHaveTextContent(/Trava Remota/i);
-    expect(baseIncluded).toHaveTextContent(/Limpador On-Device/i);
+    expect(baseIncluded).toHaveTextContent(/Limpar TV Turbo/i);
+    expect(baseIncluded).toHaveTextContent(/Controle à Distância/i);
 
     // 5. Calculadora dinâmica (escopada com within para evitar varredura global do DOM)
     const calculator = screen.getByTestId('landing-profit-calculator');
@@ -70,21 +70,22 @@ describe('NewLauncher v4.0 — Site Comercial (Landing Page) e Simulador Cinema 
     expect(calcScope.getByTestId('calc-clients-value')).toHaveTextContent('200 clientes');
     expect(calcScope.getByTestId('calc-platform-cost')).toHaveTextContent(/150,00/);
 
-    fireEvent.click(calcScope.getByLabelText(/Incluir Cadastro por IA GPT-6 Luna opcional/i));
+    fireEvent.click(calcScope.getByLabelText(/Incluir pacote mensal de Cadastros por IA opcional/i));
     expect(calcScope.getByTestId('calc-platform-cost')).toHaveTextContent(/200,00/);
 
-    // 6. Destaque IA GPT-6 Luna no Bento (escopado com within)
-    const bentoAi = screen.getByTestId('bento-ai-gpt6-luna');
+    // 6. Destaque Cadastros por IA no Bento (escopado com within)
+    const bentoAi = screen.getByTestId('bento-ai-cadastros');
     const bentoScope = within(bentoAi);
-    expect(bentoAi).toHaveTextContent(/GPT-6 Luna/i);
+    expect(bentoAi).toHaveTextContent(/Cadastros por IA/i);
     expect(bentoAi).toHaveTextContent(/5 a 20 clientes/i);
+    expect(bentoAi).not.toHaveTextContent(/GPT-6|\bLuna\b/i);
     fireEvent.click(bentoScope.getByRole('button', { name: /Cadastro por voz/i }));
     expect(bentoScope.getByTestId('bento-ai-voice-preview')).toHaveTextContent(/Roberto Alves/i);
 
-    // 7. Aba Cadastro IA no Tour do Painel (escopado com within)
+    // 7. Aba Cadastros por IA no Tour do Painel (escopado com within)
     const tourShell = screen.getByTestId('landing-panel-tour');
     const tourScope = within(tourShell);
-    fireEvent.click(tourScope.getByRole('tab', { name: /Cadastro IA \(GPT-6 Luna\)/i }));
+    fireEvent.click(tourScope.getByRole('tab', { name: /Cadastros por IA/i }));
     fireEvent.click(tourScope.getByRole('button', { name: /Simular Leitura de Foto \(5 clientes\)/i }));
     expect(tourScope.getByTestId('tour-ai-review-list')).toHaveTextContent(
       /Revisão editável antes de salvar \(5 clientes\)/i,
@@ -96,6 +97,22 @@ describe('NewLauncher v4.0 — Site Comercial (Landing Page) e Simulador Cinema 
     expect(tourScope.getByTestId('tour-ai-saved-status')).toHaveTextContent(
       /5 clientes salvos com sucesso/i,
     );
+
+    // 8. FAQ Acordeão interativo
+    const faqAccordion = screen.getByTestId('landing-faq-accordion');
+    const faqButtons = within(faqAccordion).getAllByRole('button');
+    expect(faqButtons.length).toBe(6);
+    expect(faqButtons[0]).toHaveAttribute('aria-expanded', 'true');
+    expect(faqButtons[1]).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(faqButtons[1]);
+    expect(faqButtons[1]).toHaveAttribute('aria-expanded', 'true');
+
+    // 9. Botão Mostrar/Ocultar senha no formulário de cadastro rápido
+    const regForm = screen.getByTestId('landing-trial-register-form');
+    const pwdInput = within(regForm).getByLabelText(/Crie sua senha/i);
+    expect(pwdInput).toHaveAttribute('type', 'password');
+    fireEvent.click(within(regForm).getByRole('button', { name: /Mostrar senha/i }));
+    expect(pwdInput).toHaveAttribute('type', 'text');
   }, 45_000);
 
   it('renderiza o Simulador Cinema 4K alternando estados normal / VPN / vencimento / trava PIX, zona branca QR e micro-etiquetas', () => {
@@ -236,7 +253,8 @@ describe('NewLauncher v4.0 — Site Comercial (Landing Page) e Simulador Cinema 
 
     const prices = appNode.offers.map((o: { price: string }) => o.price);
     expect(prices).toEqual(expect.arrayContaining(['0', '100', '20', '50', '90']));
-    expect(JSON.stringify(appNode.offers)).toContain('GPT-6 Luna');
+    expect(html).not.toMatch(/GPT-6|\bLuna\b/i);
+    expect(JSON.stringify(appNode.offers)).toContain('Cadastros por IA');
     expect(JSON.stringify(appNode.offers)).toContain('+100 clientes');
   });
 });

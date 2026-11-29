@@ -5,7 +5,7 @@ import {
   ArrowRight,
   Bank,
   Cpu,
-  Database,
+  DownloadSimple,
   List,
   ShieldCheck,
   SignIn,
@@ -32,16 +32,16 @@ const NAV_LINKS = [
   { id: 'comparativo', href: '#comparativo', label: 'Comparativo' },
   { id: 'recursos', href: '#recursos', label: 'Recursos' },
   { id: 'painel', href: '#painel', label: 'Painel' },
-  { id: 'preco', href: '#preco', label: 'Preço' },
+  { id: 'preco', href: '#preco', label: 'Planos' },
   { id: 'duvidas', href: '#duvidas', label: 'Dúvidas' },
 ] as const;
 
 const TRUST_ITEMS = [
   { icon: Cpu, strong: 'MXQ, TX3, HTV', rest: '(Android 5–14)' },
-  { icon: ShieldCheck, strong: 'WireGuard BR', rest: '(9 ms · 37 apps fora)' },
-  { icon: Bank, strong: 'PIX Banco Central', rest: '(R$ 0,00 taxa)' },
-  { icon: Sparkle, strong: 'IA GPT-6 Luna', rest: '(Foto em lote & Voz)' },
-  { icon: Database, strong: 'PostgreSQL 16 RLS', rest: '+ AES-256' },
+  { icon: ShieldCheck, strong: 'Smart VPN', rest: '(YouTube livre)' },
+  { icon: Bank, strong: 'PIX no Banco', rest: '(Taxa R$ 0,00)' },
+  { icon: Sparkle, strong: 'Cadastros por IA', rest: '(Foto e Voz)' },
+  { icon: DownloadSimple, strong: 'Sem PC', rest: '(Link ou Pendrive)' },
 ] as const;
 
 const NewLauncherLogoMark: React.FC = () => (
@@ -236,28 +236,28 @@ export const LandingPage: React.FC = () => {
       ) : null}
 
       <main id="conteudo-principal" tabIndex={-1}>
-        {/* 1. Hero Assimétrico 50/50 + Simulador Cinema 4K v4.3 */}
+        {/* 1. Hero Assimétrico 50/50 + Simulador da TV Box v4.3 */}
         <section id="topo" className="nl-site-hero" aria-labelledby="hero-headline">
           <div className="nl-site-hero-backdrop" aria-hidden="true" />
           <div className="nl-site-container nl-site-hero-grid">
             <div>
               <div className="nl-site-eyebrow">
                 <span className="nl-site-pulse-dot" aria-hidden="true" />
-                NewLauncher v4.3 • Cinema 4K &amp; IA GPT-6 Luna
+                NewLauncher v4.3 • Sua marca na TV Box do cliente
               </div>
 
               <h1 id="hero-headline" className="nl-site-h1">
-                Launcher Cinema 4K com sua marca,{' '}
-                <span className="nl-site-h1-accent">PIX automático grátis</span> e Cadastro por IA.
+                Sua marca na TV Box,{' '}
+                <span className="nl-site-h1-accent">PIX automático sem taxa</span> e Cadastros por IA.
               </h1>
 
               <p className="nl-site-lead">
-                Entrada fixa de <strong>R$ 100 para até 100 clientes</strong> com 1ª montagem completa grátis (imagem, app/APK e PIX na tela) e <strong>7 dias grátis de IA GPT-6 Luna</strong> (foto em lote e voz). Smart VPN seletiva que preserva YouTube e Netflix.
+                Transforme qualquer TV Box antiga em uma TV profissional com a sua marca. O cliente liga a TV e já entra nos canais em 3 segundos, você cadastra clientes por foto ou voz com IA, controla os aparelhos à distância e recebe PIX direto na sua conta.
               </p>
 
               <div className="nl-site-cta-row">
                 <a href="#testar-gratis" className="nl-site-btn nl-site-btn-primary nl-site-btn-lg">
-                  Testar Grátis 2h (5 clientes)
+                  Testar Grátis 2h (sem cartão)
                   <ArrowRight size={17} weight="bold" aria-hidden="true" />
                 </a>
                 <Link to={panelPath} className="nl-site-btn nl-site-btn-secondary nl-site-btn-lg">
@@ -265,22 +265,22 @@ export const LandingPage: React.FC = () => {
                 </Link>
               </div>
 
-              <div className="nl-site-metrics-strip" aria-label="Números reais da plataforma">
+              <div className="nl-site-metrics-strip" aria-label="Principais diferenciais da plataforma">
                 <div>
-                  <div className="nl-site-metric-val">R$ 100</div>
-                  <div className="nl-site-metric-lbl">Entrada fixa até 100 clientes</div>
+                  <div className="nl-site-metric-val">R$ 100/mês</div>
+                  <div className="nl-site-metric-lbl">Plano fixo até 100 clientes</div>
                 </div>
                 <div>
-                  <div className="nl-site-metric-val">1ª Montagem</div>
-                  <div className="nl-site-metric-lbl">Imagem, APK e PIX grátis</div>
+                  <div className="nl-site-metric-val">3 segundos</div>
+                  <div className="nl-site-metric-lbl">Entra direto na TV ao ligar</div>
                 </div>
                 <div>
-                  <div className="nl-site-metric-val">7 dias IA</div>
-                  <div className="nl-site-metric-lbl">GPT-6 Luna foto e voz grátis</div>
+                  <div className="nl-site-metric-val">Foto ou Voz</div>
+                  <div className="nl-site-metric-lbl">Cadastros por IA em lote</div>
                 </div>
                 <div>
-                  <div className="nl-site-metric-val">R$ 0,00</div>
-                  <div className="nl-site-metric-lbl">Taxa no PIX automático</div>
+                  <div className="nl-site-metric-val">Taxa R$ 0,00</div>
+                  <div className="nl-site-metric-lbl">PIX direto no seu banco</div>
                 </div>
               </div>
             </div>
@@ -289,7 +289,7 @@ export const LandingPage: React.FC = () => {
           </div>
         </section>
 
-        {/* 2. Faixa de Compatibilidade & Confiança Técnica */}
+        {/* 2. Faixa de Compatibilidade e Segurança Técnica */}
         <section className="nl-site-trust-bar" aria-label="Compatibilidade e segurança técnica">
           <div className="nl-site-container">
             <ul className="nl-site-trust-list">
@@ -308,16 +308,16 @@ export const LandingPage: React.FC = () => {
         {/* 3. Comparativo Antes vs Com NewLauncher (#comparativo) */}
         <LandingComparisonSection />
 
-        {/* 4. Bento Grid 2.0 + IA GPT-6 Luna (#recursos / #smart-vpn) */}
+        {/* 4. Bento Grid 2.0 + Cadastros por IA (#recursos / #smart-vpn) */}
         <BentoShowcase />
 
-        {/* 5. Tour Interativo do Painel Partner (#painel) */}
+        {/* 5. Tour Interativo do Painel do Revendedor (#painel) */}
         <InteractivePanelTour />
 
         {/* 6. Como começar em 3 Passos (#como-funciona) */}
         <LandingStepsSection />
 
-        {/* 7. Calculadora Interativa de Lucro + Tabela Comercial Oficial v4.3 (#preco) */}
+        {/* 7. Calculadora Interativa de Lucro + Planos v4.3 (#preco) */}
         <ProfitCalculatorPricing />
 
         {/* 8. FAQ Editorial Side-by-Side (#duvidas) */}

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ChevronDown } from 'lucide-react';
 import {
   CheckCircle,
   DownloadSimple,
@@ -12,71 +13,63 @@ import {
 const APK_RELEASE_URL = 'https://nossacidade.site/tv';
 
 const BEFORE_ITEMS = [
-  'Tela inicial bagunçada com anúncios chineses e cliente perdido no controle remoto.',
-  'Horas digitando clientes um por um do caderno, WhatsApp ou planilha no computador.',
-  'VPN global travando YouTube, Netflix e Globoplay — gerando reclamação todo dia.',
+  'Tela inicial bagunçada com anúncios e cliente idoso perdido no controle remoto.',
+  'Horas digitando clientes um por um do caderno, WhatsApp ou planilha.',
+  'VPN comum travando YouTube, Netflix e Globoplay e gerando reclamação todo dia.',
   'Cobrança manual conferindo foto de comprovante PIX um por um no celular.',
-  'Custo variável por crédito ou aparelho que consome sua margem conforme você cresce.',
+  'Precisar ir na casa do cliente para limpar a TV Box, trocar app ou digitar senha.',
 ];
 
 const AFTER_ITEMS = [
-  'Launcher Cinema 4K & Obsidian Glass com sua marca, botão Assistir TV em pílula e QR legível a 3m.',
-  'Cadastro por IA GPT-6 Luna: foto em lote (5–20 clientes) ou voz com revisão editável (7 dias grátis na ativação).',
-  'Smart VPN seletiva em lista positiva: 37 apps protegidos ficam 100% na internet direta da casa.',
-  'PIX automático taxa R$ 0,00 com 1ª configuração grátis e baixa +1 mês destravando a TV na hora.',
-  'Entrada fixa de R$ 100 (até 100 clientes) com 1ª montagem grátis e expansão de +R$ 50 a cada +100 clientes.',
+  'Tela limpa com a sua marca que entra direto nos canais em 3 segundos ao ligar a TV.',
+  'Cadastros por IA: fotografe o caderno ou fale no celular e revise 5 a 20 clientes prontos.',
+  'Smart VPN Econômica: fica desligada com internet normal e deixa YouTube e Netflix sempre livres.',
+  'PIX automático taxa R$ 0,00 direto no seu banco, renovando +1 mês e destravando a TV na hora.',
+  'Controle Total à distância: limpe a TV, troque o app, envie login na tela e mande avisos em 1 clique.',
 ];
 
 const STEPS = [
   {
     num: '01',
-    title: 'Teste Grátis 2h sem cartão',
-    desc: 'Entre agora no modo demonstração com até 5 clientes, prévia 16:9 Cinema 4K ao vivo e até 3 cadastros degustação na IA GPT-6 Luna (foto ou voz).',
+    title: 'Crie sua conta e suba seu App de TV',
+    desc: 'Comece no Teste Grátis de 2 horas sem cartão, envie o arquivo do seu app de TV em 1 clique e veja a prévia 16:9 da sua marca ao vivo.',
   },
   {
     num: '02',
-    title: 'Ative R$ 100 com 1ª Montagem Grátis',
-    desc: 'Libere até 100 clientes com 1 imagem grátis, 1 upload/configuração de App/APK grátis, 1ª config de PIX na tela grátis e 7 dias grátis de IA GPT-6 Luna.',
+    title: 'Cadastre seus clientes em segundos com IA',
+    desc: 'Coloque seu WhatsApp e sua chave PIX taxa zero, e traga seus clientes por foto do caderno, print do WhatsApp, voz ou cadastro manual.',
   },
   {
     num: '03',
-    title: 'Escale sob demanda sem surpresas',
-    desc: 'Mensagens na TV, Trava Remota e Limpador On-Device sempre inclusos. Pague trocas futuras só ao publicar (R$ 20, 3 por R$ 50 ou 6 por R$ 90) e +R$ 50 por +100 clientes.',
+    title: 'Mande o link curto e automatize tudo',
+    desc: 'Envie nossacidade.site/CODIGO no WhatsApp do cliente. Ele instala sem PC (ou pelo Pendrive), a TV abre em 3 segundos e o PIX renova sozinho.',
   },
 ];
 
 const FAQ_ITEMS = [
   {
-    q: 'O que está incluído na Entrada Fixa de R$ 100 para até 100 clientes?',
-    a: 'Você recebe até 100 clientes ativos e a 1ª Montagem Completa Grátis: 1 imagem gratuita na TV (logo, banner, fundo ou carrossel), 1 configuração/upload gratuito de App/APK (app principal, APK direto ou atalhos da frente), 1ª configuração gratuita de PIX na tela com baixa automática e 7 dias grátis de Cadastro por IA GPT-6 Luna (foto em lote e voz). Mensagens na TV, Trava Remota e Limpador On-Device ficam incluídos na base sem custo extra.',
+    q: 'O que está incluído no Plano Revendedor de R$ 100?',
+    a: 'Até 100 clientes ativos sem taxa por aparelho, configuração inicial completa (sua marca na TV, seu app de TV e PIX automático taxa zero), primeira semana de Cadastros por IA liberada para trazer sua carteira, além de Controle Total à distância, Mensagens na TV, Trava Remota e Limpar TV inclusos.',
   },
   {
-    q: 'Como funcionam as trocas futuras sob demanda de imagem, app ou PIX?',
-    a: 'Você pode testar infinitas combinações gratuitamente na prévia 16:9 Cinema 4K ao vivo. Só consome crédito quando decidir publicar uma troca futura em produção: 1 alteração avulsa custa R$ 20, o pacote de 3 alterações custa R$ 50 (economize R$ 10) e o pacote de 6 alterações custa R$ 90 (economize R$ 30).',
+    q: 'Como funcionam os Cadastros por IA por foto e voz?',
+    a: 'Basta tirar foto de um caderno, print do WhatsApp ou planilha (de 5 a 20 clientes de uma vez) ou ditar pelo microfone do celular. O sistema preenche tudo automaticamente para você revisar antes de salvar. Você já experimenta no teste grátis de 2 horas, ganha a primeira semana liberada ao ativar o plano e, se quiser continuar usando todos os meses depois, pode ativar o pacote opcional de R$ 50/mês sem fidelidade.',
   },
   {
-    q: 'Como funciona o Cadastro por IA GPT-6 Luna (foto em lote e voz)?',
-    a: 'Basta enviar a foto de um caderno, print de WhatsApp ou planilha (inclusive com 5 a 20 clientes em lote) ou ditar pelo microfone. A IA extrai os campos e abre uma revisão editável antes de salvar. No Teste Grátis 2h você tem 3 cadastros degustação; ao ativar a Entrada Fixa de R$ 100 ganha 7 dias grátis 100% liberados; depois, se quiser continuar usando, custa R$ 50/mês opcional via PIX.',
+    q: 'Funciona em TV Box MXQ antiga e a Smart VPN trava YouTube ou Netflix?',
+    a: 'Sim! Foi feito leve justamente para MXQ, TX3, HTV e TV Boxes Android 5 a 14, com limpeza segura que protege o aparelho. A Smart VPN Econômica fica desligada quando a internet está normal e nunca passa por YouTube, Netflix, Prime Video, Globoplay, Disney+ ou Play Store.',
   },
   {
-    q: 'Como funciona a expansão quando eu passar de 100 clientes?',
-    a: 'Sem burocracia: adicione +R$ 50 a cada pacote extra de +100 clientes (200, 300, 400 ou mais) direto no painel via PIX, mantendo Mensagens na TV, Trava Remota, Limpador On-Device e baixa automática de PIX taxa zero.',
+    q: 'O PIX cai direto na minha conta sem taxa?',
+    a: 'Sim, taxa R$ 0,00. O cliente paga direto na sua chave PIX (Nubank, Inter, Itaú, Caixa, PicPay, Mercado Pago ou qualquer banco). O sistema identifica o pagamento pelos centavos e renova e destrava a TV automaticamente.',
   },
   {
-    q: 'Funciona em TV Box MXQ antiga (Android 5 ao 14)?',
-    a: 'Sim. O NewLauncher TV Cinema 4K foi construído leve (multi-ABI arm64/armeabi-v7a) pensado para MXQ, TX3, HTV e caixinhas Android 5 a 14, com proteção anti-brick e contra RAM falsa de firmware.',
+    q: 'Cliente idoso ou leigo consegue instalar e usar sozinho?',
+    a: 'Sim! Cada cliente recebe um link curto (nossacidade.site/CODIGO) com botão gigante para baixar e um código de 6 números — ou você instala via Pendrive. Com o Modo Fácil ativado, o cliente liga a TV e em 3 segundos já entra direto nos canais.',
   },
   {
-    q: 'A Smart VPN vai travar ou bloquear YouTube, Netflix e Prime Video?',
-    a: 'Nunca. O núcleo WireGuard opera em lista positiva estrita: somente o pacote do seu aplicativo de TV autorizado entra na VPN quando a rota direta falha. 37 apps oficiais (YouTube, Netflix, Prime, Globoplay, Disney+, Play Store e sistema) nunca entram no túnel.',
-  },
-  {
-    q: 'Preciso pagar taxa de gateway para ter baixa automática de PIX?',
-    a: 'Não. O dinheiro cai direto na sua chave PIX no seu banco (Nubank, Inter, Itaú, Caixa, PicPay, Mercado Pago ou outro) com R$ 0,00 de taxa. O painel usa centavos identificadores (ex.: R$ 35,02) e lê o aviso automático via MacroDroid ou Atalhos do iPhone.',
-  },
-  {
-    q: 'Preciso de computador para instalar na casa do cliente?',
-    a: 'Não é obrigatório. Instale o APK direto na TV Box, abra Vincular TV e digite o código curto de 8 dígitos gerado no painel. Para bancada em lote, também disponibilizamos o NewLauncher Installer Windows via Wi-Fi.',
+    q: 'E se eu crescer acima de 100 clientes ou quiser mudar minha arte/app depois?',
+    a: 'Tudo cresce com você sem trocar de plataforma: adicione +100 clientes sempre que precisar por +R$ 50. Na prévia 16:9 você testa mudanças de visual de graça quantas vezes quiser e, quando decidir publicar novas artes ou um novo app no futuro, há pacotes sob demanda super acessíveis (R$ 20 avulsa, 3 por R$ 50 ou 6 por R$ 90).',
   },
 ];
 
@@ -86,7 +79,7 @@ export const LandingComparisonSection: React.FC = () => (
       <div className="nl-site-section-head">
         <span className="nl-site-kicker">Operação na prática</span>
         <h2 id="comparativo-titulo" className="nl-site-h2">
-          A diferença entre apagar incêndio no WhatsApp e operar com padrão Cinema 4K
+          A diferença entre apagar incêndio no WhatsApp e ter uma revenda profissional
         </h2>
       </div>
 
@@ -133,9 +126,9 @@ export const LandingStepsSection: React.FC = () => (
   <section id="como-funciona" className="nl-site-section" aria-labelledby="passos-titulo">
     <div className="nl-site-container">
       <div className="nl-site-section-head">
-        <span className="nl-site-kicker">Do teste grátis à operação em escala</span>
+        <span className="nl-site-kicker">Do teste grátis à sua marca no ar</span>
         <h2 id="passos-titulo" className="nl-site-h2">
-          Como colocar sua marca Cinema 4K no ar em 3 passos simples
+          Como colocar sua marca no ar em 3 passos simples
         </h2>
       </div>
 
@@ -156,34 +149,67 @@ export const LandingStepsSection: React.FC = () => (
   </section>
 );
 
-export const LandingFaqSection: React.FC = () => (
-  <section id="duvidas" className="nl-site-section" aria-labelledby="faq-titulo">
-    <div className="nl-site-container">
-      <div className="nl-site-section-head">
-        <span className="nl-site-kicker">
-          <Question size={14} weight="bold" aria-hidden="true" />
-          Dúvidas frequentes
-        </span>
-        <h2 id="faq-titulo" className="nl-site-h2">
-          Respostas diretas antes de começar seu teste grátis
-        </h2>
-      </div>
+export const LandingFaqSection: React.FC = () => {
+  const [openIndex, setOpenIndex] = useState<number | null>(0);
 
-      <div className="nl-site-faq-grid">
-        {FAQ_ITEMS.map((item) => (
-          <article key={item.q} className="nl-site-faq-item">
-            <h3 style={{ fontFamily: 'var(--nls-font-display)', fontSize: '1.05rem', margin: '0 0 8px', color: 'var(--nls-text)' }}>
-              {item.q}
-            </h3>
-            <p style={{ fontSize: '0.9rem', color: 'var(--nls-text-muted)', margin: 0, lineHeight: 1.6 }}>
-              {item.a}
-            </p>
-          </article>
-        ))}
+  return (
+    <section id="duvidas" className="nl-site-section" aria-labelledby="faq-titulo">
+      <div className="nl-site-container">
+        <div className="nl-site-section-head">
+          <span className="nl-site-kicker">
+            <Question size={14} weight="bold" aria-hidden="true" />
+            Dúvidas frequentes
+          </span>
+          <h2 id="faq-titulo" className="nl-site-h2">
+            Respostas diretas antes de começar seu teste grátis
+          </h2>
+        </div>
+
+        <div className="nl-site-faq-accordion" data-testid="landing-faq-accordion">
+          {FAQ_ITEMS.map((item, index) => {
+            const isOpen = openIndex === index;
+            const triggerId = `nl-faq-trigger-${index}`;
+            const panelId = `nl-faq-panel-${index}`;
+
+            return (
+              <article
+                key={item.q}
+                className={`nl-site-faq-row${isOpen ? ' is-open' : ''}`}
+              >
+                <h3 className="nl-site-faq-heading">
+                  <button
+                    id={triggerId}
+                    type="button"
+                    className="nl-site-faq-trigger"
+                    aria-expanded={isOpen}
+                    aria-controls={panelId}
+                    onClick={() => setOpenIndex((prev) => (prev === index ? null : index))}
+                  >
+                    <span>{item.q}</span>
+                    <ChevronDown
+                      size={20}
+                      aria-hidden="true"
+                      className="nl-site-faq-chevron"
+                    />
+                  </button>
+                </h3>
+                <div
+                  id={panelId}
+                  role="region"
+                  aria-labelledby={triggerId}
+                  className="nl-site-faq-panel"
+                  hidden={!isOpen}
+                >
+                  <p style={{ margin: 0 }}>{item.a}</p>
+                </div>
+              </article>
+            );
+          })}
+        </div>
       </div>
-    </div>
-  </section>
-);
+    </section>
+  );
+};
 
 export const LandingFooter: React.FC = () => {
   const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
@@ -206,7 +232,7 @@ export const LandingFooter: React.FC = () => {
               NewLauncher v4.3
             </div>
             <div style={{ fontSize: '0.82rem', color: 'var(--nls-text-subtle)', marginTop: 3 }}>
-              Launcher Cinema 4K para TV Box, Smart VPN seletiva, PIX automático grátis e IA GPT-6 Luna.
+              Sua marca na TV Box, PIX automático sem taxa, Controle à Distância e Cadastros por IA.
             </div>
           </div>
 
@@ -288,25 +314,25 @@ export const LandingFooter: React.FC = () => {
             {legalModal === 'terms' ? (
               <div style={{ fontSize: '0.9rem', color: 'var(--nls-text-muted)', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <p style={{ margin: 0 }}>
-                  O NewLauncher fornece infraestrutura de interface Cinema 4K White Label para dispositivos Android TV, gerenciamento multi-tenant de revendedores, limpeza segura on-device, Cadastro Inteligente por IA GPT-6 Luna e roteamento Smart VPN seletivo sob demanda.
+                  O NewLauncher fornece infraestrutura de interface personalizada com a marca do revendedor para dispositivos Android TV, painel isolado de gestão de contas, limpeza segura do aparelho, Cadastros por IA e roteamento Smart VPN seletivo sob demanda.
                 </p>
                 <p style={{ margin: 0 }}>
                   Cada revendedor é integralmente responsável pelos aplicativos comerciais cadastrados em sua conta, pelas cobranças PIX emitidas em sua própria conta bancária e pelo relacionamento com seus clientes finais.
                 </p>
                 <p style={{ margin: 0 }}>
-                  Condições comerciais v4.3: Teste Grátis de 2 horas (até 5 clientes, prévia 16:9 ao vivo e até 3 cadastros degustação na IA); Entrada Fixa de R$ 100 (até 100 clientes) com 1ª Montagem Completa Grátis (1 imagem, 1 configuração/upload de App/APK, 1ª configuração PIX e 7 dias grátis de IA GPT-6 Luna); trocas futuras sob demanda (R$ 20 avulsa, R$ 50 pacote 3, R$ 90 pacote 6); IA mensal opcional R$ 50/mês via PIX após os 7 dias grátis; expansão +R$ 50 por +100 clientes. Mensagens na TV, Trava Remota e Limpador On-Device inclusos na base sem custo extra.
+                  Condições comerciais v4.3: Teste Grátis de 2 horas (até 5 clientes, prévia 16:9 ao vivo e degustação de Cadastros por IA); Plano Revendedor de R$ 100 (até 100 clientes ativos) com configuração inicial completa (visual da marca, App de TV e PIX automático taxa zero) e primeira semana liberada de Cadastros por IA; expansão de +100 clientes por +R$ 50; pacote opcional contínuo de Cadastros por IA por R$ 50/mês via PIX sem fidelidade; atualizações futuras de marca ou APK sob demanda (R$ 20 avulsa, 3 por R$ 50 ou 6 por R$ 90). Mensagens na TV, Trava Remota, Limpar TV Turbo, Controle à Distância e PIX taxa zero estão sempre inclusos.
                 </p>
               </div>
             ) : (
               <div style={{ fontSize: '0.9rem', color: 'var(--nls-text-muted)', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <p style={{ margin: 0 }}>
-                  Em conformidade com a LGPD, cada revendedor opera em isolamento estrito de tenant (Row Level Security no PostgreSQL 16). Dados sensíveis opcionais de acesso dos clientes são protegidos em repouso com criptografia AES-256-GCM.
+                  Em conformidade com a LGPD, cada revendedor opera em ambiente de dados estritamente isolado por conta. Dados opcionais de acesso dos clientes são protegidos em repouso com criptografia forte e tráfego criptografado de ponta a ponta.
                 </p>
                 <p style={{ margin: 0 }}>
-                  O aplicativo NewLauncher TV não intercepta tráfego de aplicativos protegidos (YouTube, Netflix, Prime Video, bancos, navegadores e sistema Android) e não armazena histórico de navegação pessoal dos usuários finais.
+                  O aplicativo NewLauncher TV não intercepta tráfego de aplicativos protegidos (YouTube, Netflix, Prime Video, Globoplay, Disney+, bancos, navegadores e sistema Android) e não armazena histórico de navegação pessoal dos usuários finais.
                 </p>
                 <p style={{ margin: 0 }}>
-                  Os comandos remotos e políticas de rede utilizam assinatura HMAC-SHA256 isolada por dispositivo com proteção contra replay. Fotos e áudios enviados para a IA GPT-6 Luna são usados exclusivamente para extração dos campos revisados pelo próprio revendedor.
+                  Os comandos remotos e políticas de rede utilizam assinatura criptográfica isolada por dispositivo com proteção contra reenvio indevido. Fotos e áudios enviados para os Cadastros por IA são usados exclusivamente para extração dos campos cadastrais revisados pelo próprio revendedor.
                 </p>
               </div>
             )}

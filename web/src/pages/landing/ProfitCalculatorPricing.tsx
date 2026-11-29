@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import {
   ArrowRight,
+  Bank,
   Broom,
   ChatCircleText,
   CheckCircle,
   CurrencyCircleDollar,
-  Image,
   LockKey,
   PlusCircle,
+  SlidersHorizontal,
   Sparkle,
   Stack,
   TrendUp,
@@ -39,13 +40,13 @@ export const ProfitCalculatorPricing: React.FC = () => {
         <div className="nl-site-section-head">
           <span className="nl-site-kicker">
             <CurrencyCircleDollar size={14} weight="bold" aria-hidden="true" />
-            Proposta Comercial Oficial v4.3
+            Planos simples e transparentes
           </span>
           <h2 id="preco-titulo" className="nl-site-h2">
-            Entrada fixa de R$ 100 para até 100 clientes com 1ª montagem completa grátis
+            Plano fixo que cresce junto com a sua revenda
           </h2>
           <p className="nl-site-sub">
-            Comece no Teste Grátis de 2 horas sem cartão. Ao ativar, você ganha imagem, app/APK, PIX na tela e 7 dias grátis de IA GPT-6 Luna — e só paga trocas futuras quando publicar mudanças.
+            Comece testando grátis por 2 horas sem cartão. Sem cobrar por aparelho, sem taxa no seu PIX e com tudo pronto para profissionalizar suas TV Boxes.
           </p>
         </div>
 
@@ -121,6 +122,7 @@ export const ProfitCalculatorPricing: React.FC = () => {
                       display: 'flex',
                       alignItems: 'center',
                       gap: 10,
+                      minHeight: 44,
                       padding: '10px 12px',
                       borderRadius: 12,
                       background: includeAiMonthly ? 'rgba(16, 185, 129, 0.12)' : 'rgba(255, 255, 255, 0.03)',
@@ -135,10 +137,10 @@ export const ProfitCalculatorPricing: React.FC = () => {
                       type="checkbox"
                       checked={includeAiMonthly}
                       onChange={(e) => setIncludeAiMonthly(e.target.checked)}
-                      style={{ accentColor: '#10b981', width: 16, height: 16, flexShrink: 0 }}
+                      style={{ accentColor: '#10b981', width: 18, height: 18, flexShrink: 0 }}
                     />
                     <span>
-                      Incluir Cadastro por IA GPT-6 Luna opcional (<strong>+R$ 50/mês</strong> após 7 dias grátis)
+                      Incluir pacote mensal de Cadastros por IA opcional (<strong>+R$ 50/mês</strong>)
                     </span>
                   </label>
                 </div>
@@ -192,7 +194,7 @@ export const ProfitCalculatorPricing: React.FC = () => {
                 <div style={{ fontSize: '0.78rem', color: '#9ca3af' }}>
                   {monthlySavings > 0 ? (
                     <>
-                      Economia estimada de <strong className="nl-site-mono" style={{ color: '#6ee7b7' }}>{formatBrl(monthlySavings)}/mês</strong> frente a plataformas que cobram R$ 5 por crédito/aparelho.
+                      Economia estimada de <strong className="nl-site-mono" style={{ color: '#6ee7b7' }}>{formatBrl(monthlySavings)}/mês</strong> frente a plataformas que cobram R$ 5 por aparelho.
                     </>
                   ) : (
                     'Sem taxa sobre PIX: 100% do valor pago pelo cliente cai direto na sua conta.'
@@ -202,12 +204,12 @@ export const ProfitCalculatorPricing: React.FC = () => {
             </div>
           </div>
 
-          {/* 2 Planos Principais v4.3 */}
+          {/* 2 Cartões Principais */}
           <div className="nl-site-plans-pair">
             <article className="nl-site-plan-card" data-testid="plan-card-trial">
               <div>
                 <span className="nl-site-kicker" style={{ marginBottom: 6 }}>
-                  Sem cartão • Modo demonstração
+                  Sem cartão • Liberação na hora
                 </span>
                 <h3 style={{ fontFamily: 'var(--nls-font-display)', fontSize: '1.32rem', margin: '0 0 8px' }}>
                   Teste Grátis (2 horas)
@@ -222,19 +224,19 @@ export const ProfitCalculatorPricing: React.FC = () => {
                 <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.86rem', color: '#d1d5db' }}>
                   <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                     <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span>Até <strong>5 clientes</strong> ativos para validar na prática sem cadastrar cartão</span>
+                    <span>Até <strong>5 clientes</strong> ativos para testar tudo na prática sem cartão</span>
                   </li>
                   <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                     <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span>Modo demonstração com <strong>prévia 16:9 Cinema 4K ao vivo</strong></span>
+                    <span><strong>Prévia 16:9 ao vivo</strong> da sua marca na TV antes de publicar</span>
                   </li>
                   <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                     <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span>Até <strong>3 cadastros degustação na IA GPT-6 Luna</strong> (foto ou voz)</span>
+                    <span>Experimente <strong>Cadastros por IA</strong> por foto ou voz na hora</span>
                   </li>
                   <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                     <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span>Ative uma TV Box real com código curto em 30 segundos</span>
+                    <span>Ative uma TV Box real com link curto e código de 6 números</span>
                   </li>
                 </ul>
               </div>
@@ -249,10 +251,10 @@ export const ProfitCalculatorPricing: React.FC = () => {
               <div>
                 <span className="nl-site-kicker" style={{ marginBottom: 6 }}>
                   <Sparkle size={13} weight="bold" aria-hidden="true" />
-                  1ª Montagem Completa Grátis
+                  Mais escolhido • Tudo pronto para vender
                 </span>
                 <h3 style={{ fontFamily: 'var(--nls-font-display)', fontSize: '1.32rem', margin: '0 0 8px' }}>
-                  Entrada Fixa Revendedor
+                  Plano Revendedor
                 </h3>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 14 }}>
                   <span className="nl-site-mono" style={{ fontSize: '2.1rem', fontWeight: 700, color: '#6ee7b7' }}>
@@ -261,116 +263,91 @@ export const ProfitCalculatorPricing: React.FC = () => {
                   <span style={{ fontSize: '0.85rem', color: 'var(--nls-text-muted)' }}>até 100 clientes</span>
                 </div>
 
-                <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 9, fontSize: '0.85rem', color: '#e5e7eb' }}>
+                <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.86rem', color: '#e5e7eb' }}>
                   <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                    <Image size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span><strong>1 imagem gratuita</strong> no dashboard / tela da TV (logo, banner, fundo ou carrossel)</span>
+                    <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
+                    <span>Até <strong>100 clientes ativos</strong> em plano fixo (zero cobrança por TV)</span>
                   </li>
                   <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                     <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span><strong>1 configuração/upload gratuito de App/APK</strong> (app principal, APK direto ou atalhos da frente)</span>
-                  </li>
-                  <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                    <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span><strong>1ª configuração gratuita de PIX na tela</strong> e baixa automática (taxa R$ 0,00)</span>
+                    <span><strong>Montagem inicial completa inclusa:</strong> visual da sua marca, seu App de TV e PIX automático taxa R$ 0,00</span>
                   </li>
                   <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                     <Sparkle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span><strong>7 dias grátis de Cadastro por IA (GPT-6 Luna — Foto em lote e Fala)</strong> 100% liberado</span>
+                    <span><strong>Cadastros por IA</strong> liberados na primeira semana para importar sua carteira por foto ou voz</span>
+                  </li>
+                  <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                    <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
+                    <span><strong>Controle Total à distância incluso:</strong> Limpar TV, trocar app, enviar login na tela, avisos e trava remota</span>
                   </li>
                 </ul>
               </div>
 
               <a href="#testar-gratis" className="nl-site-btn nl-site-btn-primary" style={{ width: '100%' }}>
-                Testar 2h e Ativar Entrada Fixa
+                Testar 2h Grátis e Começar Agora
                 <ArrowRight size={15} weight="bold" aria-hidden="true" />
               </a>
             </article>
           </div>
         </div>
 
-        {/* Tabela Transparente v4.3: Trocas Sob Demanda + IA Mensal Opcional + Expansão +100 Clientes */}
-        <div className="nl-site-pricing-addons" data-testid="landing-v4-pricing-addons">
-          <article className="nl-site-surface">
-            <span className="nl-site-kicker">
-              <Stack size={14} weight="bold" aria-hidden="true" />
-              Trocas futuras sob demanda
-            </span>
-            <h3 style={{ fontFamily: 'var(--nls-font-display)', fontSize: '1.15rem', margin: '0 0 8px' }}>
-              Teste ilimitado na prévia 16:9 — pague só ao publicar
-            </h3>
-            <p style={{ fontSize: '0.84rem', color: 'var(--nls-text-muted)', margin: '0 0 14px', lineHeight: 1.5 }}>
-              Após usar sua 1ª montagem grátis, só consome crédito quando publicar nova imagem, app/APK ou alteração de PIX em produção:
-            </p>
+        {/* Bloco Compacto & Elegante de Expansão e Recursos Sob Demanda */}
+        <div className="nl-site-extras-strip" data-testid="landing-v4-pricing-addons">
+          <p className="nl-site-extras-head">
+            Precisa crescer acima de 100 clientes ou adicionar extras depois? Sem fidelidade:
+          </p>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div className="nl-site-pack-row">
-                <span>1 alteração avulsa</span>
-                <strong className="nl-site-mono" style={{ color: '#f4f5f7' }}>R$ 20</strong>
+          <div className="nl-site-extras-grid">
+            <div className="nl-site-extra-item">
+              <div className="nl-site-extra-title">
+                <TrendUp size={15} weight="bold" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
+                <span>Expandir carteira</span>
               </div>
-              <div className="nl-site-pack-row nl-site-pack-row-highlight">
-                <span>
-                  Pacote 3 alterações{' '}
-                  <small style={{ color: '#6ee7b7', fontWeight: 600 }}>(economize R$ 10)</small>
-                </span>
-                <strong className="nl-site-mono" style={{ color: '#6ee7b7' }}>R$ 50</strong>
+              <div className="nl-site-extra-price">
+                <strong className="nl-site-mono">+R$ 50</strong>
+                <span>/ +100 clientes</span>
               </div>
-              <div className="nl-site-pack-row nl-site-pack-row-highlight">
-                <span>
-                  Pacote 6 alterações{' '}
-                  <small style={{ color: '#6ee7b7', fontWeight: 600 }}>(economize R$ 30)</small>
-                </span>
-                <strong className="nl-site-mono" style={{ color: '#6ee7b7' }}>R$ 90</strong>
-              </div>
+              <p className="nl-site-extra-desc">
+                200, 300, 400+ clientes direto no painel
+              </p>
             </div>
-          </article>
 
-          <article className="nl-site-surface">
-            <span className="nl-site-kicker">
-              <Sparkle size={14} weight="bold" aria-hidden="true" />
-              IA GPT-6 Luna mensal opcional
-            </span>
-            <h3 style={{ fontFamily: 'var(--nls-font-display)', fontSize: '1.15rem', margin: '0 0 8px' }}>
-              Continue usando foto em lote e voz após os 7 dias grátis
-            </h3>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, margin: '10px 0 12px' }}>
-              <span className="nl-site-mono" style={{ fontSize: '1.85rem', fontWeight: 700, color: '#6ee7b7' }}>
-                R$ 50
-              </span>
-              <span style={{ fontSize: '0.84rem', color: 'var(--nls-text-muted)' }}>/mês via PIX (opcional)</span>
+            <div className="nl-site-extra-item">
+              <div className="nl-site-extra-title">
+                <Sparkle size={15} weight="bold" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
+                <span>Cadastros por IA contínuo (opcional)</span>
+              </div>
+              <div className="nl-site-extra-price">
+                <strong className="nl-site-mono">R$ 50</strong>
+                <span>/ mês via PIX</span>
+              </div>
+              <p className="nl-site-extra-desc">
+                Ative só nos meses em que quiser importar novas listas por foto ou voz
+              </p>
             </div>
-            <p style={{ fontSize: '0.84rem', color: 'var(--nls-text-muted)', margin: 0, lineHeight: 1.55 }}>
-              Sem fidelidade: renove apenas nos meses em que quiser cadastrar clientes por foto de caderno/WhatsApp/planilha (5–20 em lote) ou comando de voz.
-            </p>
-          </article>
 
-          <article className="nl-site-surface">
-            <span className="nl-site-kicker">
-              <TrendUp size={14} weight="bold" aria-hidden="true" />
-              Expansão de carteira
-            </span>
-            <h3 style={{ fontFamily: 'var(--nls-font-display)', fontSize: '1.15rem', margin: '0 0 8px' }}>
-              Escale sua base sem trocar de plataforma
-            </h3>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, margin: '10px 0 12px' }}>
-              <span className="nl-site-mono" style={{ fontSize: '1.85rem', fontWeight: 700, color: '#6ee7b7' }}>
-                +R$ 50
-              </span>
-              <span style={{ fontSize: '0.84rem', color: 'var(--nls-text-muted)' }}>por +100 clientes</span>
+            <div className="nl-site-extra-item">
+              <div className="nl-site-extra-title">
+                <Stack size={15} weight="bold" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
+                <span>Atualizações extras de marca ou APK</span>
+              </div>
+              <div className="nl-site-extra-price">
+                <strong className="nl-site-mono">Sob demanda</strong>
+              </div>
+              <p className="nl-site-extra-desc">
+                Prévia 16:9 sempre grátis · ao publicar nova versão: R$ 20 avulsa, 3 por R$ 50 ou 6 por R$ 90
+              </p>
             </div>
-            <p style={{ fontSize: '0.84rem', color: 'var(--nls-text-muted)', margin: 0, lineHeight: 1.55 }}>
-              Pacotes adicionais de <strong>+100 clientes</strong> (200, 300, 400...) liberados direto via PIX no painel — sem crédito por TV e sem taxa de recebimento.
-            </p>
-          </article>
+          </div>
         </div>
 
-        {/* Faixa de recursos sempre inclusos na base sem custo extra */}
+        {/* Faixa de recursos sempre inclusos sem custo extra */}
         <div className="nl-site-base-included-bar" data-testid="landing-base-included">
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 700, color: '#a7f3d0' }}>
             <PlusCircle size={17} weight="duotone" aria-hidden="true" />
-            Incluídos na base sem custo extra:
+            Sempre inclusos sem custo extra:
           </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, color: '#e5e7eb', fontWeight: 600 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px 18px', color: '#e5e7eb', fontWeight: 600 }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <ChatCircleText size={15} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
               Mensagens na TV
@@ -381,7 +358,15 @@ export const ProfitCalculatorPricing: React.FC = () => {
             </span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <Broom size={15} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
-              Limpador On-Device
+              Limpar TV Turbo
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <SlidersHorizontal size={15} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
+              Controle à Distância
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Bank size={15} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
+              PIX Taxa Zero
             </span>
           </div>
         </div>

@@ -16,6 +16,8 @@ import {
 } from './icons';
 import { getHomePathForRole, useAuth } from '../../auth/AuthContext';
 import '../../styles/landing.css';
+import '../../styles/landing-showcase.css';
+import '../../styles/landing-conversion.css';
 import { BentoShowcase } from './BentoShowcase';
 import { InteractivePanelTour } from './InteractivePanelTour';
 import { InteractiveTvSimulator } from './InteractiveTvSimulator';
@@ -37,24 +39,23 @@ const NAV_LINKS = [
 ] as const;
 
 const TRUST_ITEMS = [
-  { icon: Cpu, strong: 'Multi-Marca Android 5–14', rest: '(Mi Box, Fire TV, Google TV, TV Box e Smart TVs)' },
-  { icon: ShieldCheck, strong: 'Smart VPN', rest: '(YouTube livre)' },
+  {
+    icon: Cpu,
+    strong: 'Multi-Marca Android 5–14',
+    rest: '(Mi Box, Fire TV, Google TV, TV Box e Smart TVs)',
+  },
+  { icon: ShieldCheck, strong: 'Smart VPN', rest: '(127 apps oficiais livres)' },
   { icon: Bank, strong: 'PIX no Banco', rest: '(Taxa R$ 0,00)' },
   { icon: Sparkle, strong: 'Cadastros por IA', rest: '(Foto e Voz)' },
   { icon: DownloadSimple, strong: 'Sem PC', rest: '(Link ou Pendrive)' },
 ] as const;
 
 const NewLauncherLogoMark: React.FC = () => (
-  <svg
-    width="20"
-    height="20"
-    viewBox="0 0 24 24"
-    fill="none"
-    aria-hidden="true"
-  >
-    <rect x="2.5" y="4.5" width="19" height="13" rx="3" stroke="#10b981" strokeWidth="2" />
-    <path d="M9.5 8.5L15 11L9.5 13.5V8.5Z" fill="#f4f5f7" />
-    <path d="M8 20.5H16" stroke="#10b981" strokeWidth="2" strokeLinecap="round" />
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="2.5" y="4.5" width="19" height="13" rx="3" stroke="#f8fafc" strokeWidth="1.8" />
+    <path d="M9.75 8.5L15 11L9.75 13.5V8.5Z" fill="#f8fafc" />
+    <circle cx="18.25" cy="7.75" r="1.35" fill="#10b981" />
+    <path d="M8.5 20.5H15.5" stroke="#94a3b8" strokeWidth="1.8" strokeLinecap="round" />
   </svg>
 );
 
@@ -115,7 +116,7 @@ export const LandingPage: React.FC = () => {
         Pular para o conteúdo principal
       </a>
 
-      {/* Navbar Sticky Liquid Glass + Barra de Progresso + Scroll-Spy */}
+      {/* Navbar Apple-Style Vidro Fosco + Scroll-Spy + Progresso */}
       <header className="nl-site-nav">
         <div className="nl-site-container nl-site-nav-inner">
           <a href="#topo" className="nl-site-brand">
@@ -123,6 +124,7 @@ export const LandingPage: React.FC = () => {
               <NewLauncherLogoMark />
             </span>
             <span>NewLauncher</span>
+            <span className="nl-site-brand-version nl-site-mono">v4.3</span>
           </a>
 
           <nav aria-label="Navegação principal do site">
@@ -201,7 +203,15 @@ export const LandingPage: React.FC = () => {
               {item.label}
             </a>
           ))}
-          <div style={{ borderTop: '1px solid var(--nls-border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div
+            style={{
+              borderTop: '1px solid var(--nls-border)',
+              paddingTop: 14,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
             {user ? (
               <Link
                 to={panelPath}
@@ -236,23 +246,18 @@ export const LandingPage: React.FC = () => {
       ) : null}
 
       <main id="conteudo-principal" tabIndex={-1}>
-        {/* 1. Hero Assimétrico 50/50 + Simulador da TV Box v4.3 */}
+        {/* 1. Hero Assimétrico (0.92fr / 1.08fr) + Palco Smart TV OLED 4K */}
         <section id="topo" className="nl-site-hero" aria-labelledby="hero-headline">
           <div className="nl-site-hero-backdrop" aria-hidden="true" />
           <div className="nl-site-container nl-site-hero-grid">
-            <div>
-              <div className="nl-site-eyebrow">
-                <span className="nl-site-pulse-dot" aria-hidden="true" />
-                NewLauncher v4.3 • Sua marca em qualquer TV Box, Stick ou Android TV
-              </div>
-
+            <div className="nl-site-hero-copy">
               <h1 id="hero-headline" className="nl-site-h1">
-                Sua marca na TV Box e Android TV,{' '}
-                <span className="nl-site-h1-accent">PIX automático sem taxa</span> e Cadastros por IA.
+                Sua marca na TV Box e Android TV.{' '}
+                <span className="nl-site-h1-secondary">PIX taxa zero e gestão pelo celular.</span>
               </h1>
 
               <p className="nl-site-lead">
-                Transforme qualquer TV Box, Fire TV Stick, Mi Box, Google TV ou Smart TV Android (5 a 14) em uma TV profissional com a sua marca. O cliente liga a TV e já entra nos canais em 3 segundos, você cadastra clientes por foto ou voz com IA, controla os aparelhos à distância e recebe PIX direto na sua conta.
+                Multi-Marca Android 5–14 para Mi Box, Fire TV Stick, Google TV, TV Box e Smart TVs. O cliente liga a TV e entra nos canais em 3 segundos, você importa carteiras com Cadastros por IA por foto ou voz, mantém a rota estável com Smart VPN e recebe PIX direto no seu banco.
               </p>
 
               <div className="nl-site-cta-row">
@@ -266,19 +271,19 @@ export const LandingPage: React.FC = () => {
               </div>
 
               <div className="nl-site-metrics-strip" aria-label="Principais diferenciais da plataforma">
-                <div>
+                <div className="nl-site-metric-cell">
                   <div className="nl-site-metric-val">R$ 100/mês</div>
                   <div className="nl-site-metric-lbl">Plano fixo até 100 clientes</div>
                 </div>
-                <div>
+                <div className="nl-site-metric-cell">
                   <div className="nl-site-metric-val">3 segundos</div>
                   <div className="nl-site-metric-lbl">Entra direto na TV ao ligar</div>
                 </div>
-                <div>
+                <div className="nl-site-metric-cell">
                   <div className="nl-site-metric-val">Foto ou Voz</div>
                   <div className="nl-site-metric-lbl">Cadastros por IA em lote</div>
                 </div>
-                <div>
+                <div className="nl-site-metric-cell">
                   <div className="nl-site-metric-val">Taxa R$ 0,00</div>
                   <div className="nl-site-metric-lbl">PIX direto no seu banco</div>
                 </div>
@@ -289,15 +294,18 @@ export const LandingPage: React.FC = () => {
           </div>
         </section>
 
-        {/* 2. Faixa de Compatibilidade e Segurança Técnica */}
+        {/* 2. Faixa de Compatibilidade e Segurança Técnica (Grid estrito 5 colunas) */}
         <section className="nl-site-trust-bar" aria-label="Compatibilidade e segurança técnica">
           <div className="nl-site-container">
             <ul className="nl-site-trust-list">
               {TRUST_ITEMS.map(({ icon: Icon, strong, rest }) => (
                 <li key={strong} className="nl-site-trust-item">
-                  <Icon size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
-                  <span>
-                    <strong>{strong}</strong> {rest}
+                  <span className="nl-site-trust-icon" aria-hidden="true">
+                    <Icon size={15} weight="duotone" />
+                  </span>
+                  <span className="nl-site-trust-copy">
+                    <strong className="nl-site-trust-title">{strong}</strong>{' '}
+                    <span className="nl-site-trust-sub">{rest}</span>
                   </span>
                 </li>
               ))}

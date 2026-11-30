@@ -1,39 +1,76 @@
 /* ============================================================================
- * NewLauncher — Site Comercial de Última Geração (Design Engineering 2026)
+ * NewLauncher — Broadcast Obsidian & Titanium Precision (Design Foundation)
  * Escopo 100% isolado via prefixo `.nl-site-*` (zero impacto em /master e /partner).
- * Regras aplicadas:
- * - Apenas transições explícitas (transform, opacity, border-color, background-color, color, box-shadow)
- * - Zero `#000000`, zero roxo/lilás AI-slop, 1 único acento calibrado (#10b981)
- * - Tipografia autoral: Outfit (Display) + Plus Jakarta Sans (Body) + JetBrains Mono (Dados)
- * - min-height: 100dvh, Liquid Glass, Spotlight borders, hover gate @media(hover:hover)
- * - Acessibilidade WCAG AA + prefers-reduced-motion + Mobile-first (393x852) sem overflow
+ *
+ * Fundamentos de Engenharia de Interface:
+ * - Fundo obsidiana profundo (#05070b), zero roxo/lilás, apenas transições explícitas, zero gradiente em texto
+ * - Tipografia autoral: Sora (Display) + Manrope (Body) + JetBrains Mono (Dados/Telemetria)
+ * - CTA Primário Branco Titânio (#f8fafc / #06090f) + superfícies obsidiana especulares
+ * - Polimento de superfície do navegador (::selection, scrollbar, tabular-nums, caret-color)
+ * - Acessibilidade WCAG AA, hover gating @media (hover: hover) and (pointer: fine),
+ *   prefers-reduced-motion, prefers-reduced-transparency e alvos >= 44px em mobile.
  * ============================================================================ */
 
 :root {
-  --nls-bg: #09090b;
-  --nls-surface: #0e1116;
-  --nls-surface-2: #141922;
-  --nls-glass: rgba(14, 17, 22, 0.76);
+  --nls-bg: #05070b;
+  --nls-bg-alt: #080c13;
+  --nls-surface: #0c111b;
+  --nls-surface-2: #111826;
+  --nls-surface-titanium: #f8fafc;
+  --nls-ink-titanium: #090e17;
+  --nls-ink-titanium-muted: #475569;
+  --nls-glass: rgba(11, 15, 24, 0.78);
   --nls-border: rgba(255, 255, 255, 0.085);
   --nls-border-strong: rgba(255, 255, 255, 0.16);
-  --nls-text: #f4f5f7;
-  --nls-text-muted: #9ca3af;
-  --nls-text-subtle: #6b7280;
+  --nls-specular: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --nls-text: #f3f6fb;
+  --nls-text-muted: #94a3b8;
+  --nls-text-subtle: #64748b;
+  --nls-cta-bg: #f8fafc;
+  --nls-cta-hover: #ffffff;
+  --nls-cta-ink: #06090f;
   --nls-accent: #10b981;
-  --nls-accent-hover: #059669;
+  --nls-accent-hover: #34d399;
   --nls-accent-soft: rgba(16, 185, 129, 0.12);
   --nls-accent-border: rgba(16, 185, 129, 0.34);
-  --nls-danger: #ef4444;
-  --nls-danger-soft: rgba(239, 68, 68, 0.12);
+  --nls-cyan: #38bdf8;
+  --nls-cyan-soft: rgba(56, 189, 248, 0.12);
+  --nls-cyan-border: rgba(56, 189, 248, 0.34);
+  --nls-warn: #f59e0b;
   --nls-warning: #f59e0b;
+  --nls-danger: #f87171;
+  --nls-danger-soft: rgba(248, 113, 113, 0.10);
+  --nls-danger-border: rgba(248, 113, 113, 0.28);
+  --nls-font-display: 'Sora', system-ui, -apple-system, sans-serif;
+  --nls-font-body: 'Manrope', system-ui, -apple-system, sans-serif;
+  --nls-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   --nls-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --nls-font-display: 'Outfit', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  --nls-font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  --nls-font-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, monospace;
+  --nls-container-max: 1220px;
 }
 
 html {
   scroll-behavior: smooth;
+  scrollbar-color: rgba(148, 163, 184, 0.28) var(--nls-bg);
+  scrollbar-width: thin;
+}
+
+html::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+html::-webkit-scrollbar-track {
+  background: var(--nls-bg);
+}
+
+html::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border: 2px solid var(--nls-bg);
+  border-radius: 999px;
+}
+
+html::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
 }
 
 .nl-site-root {
@@ -45,44 +82,59 @@ html {
   line-height: 1.6;
   overflow-x: clip;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* Textura micro-grain fixa e leve (zero custo de repaint em scroll) */
+.nl-site-root ::selection {
+  background-color: rgba(56, 189, 248, 0.28);
+  color: #f8fafc;
+}
+
+/* Textura micro-dot sutil de estúdio broadcast (fixa, zero custo de repaint em scroll) */
 .nl-site-grain {
   position: fixed;
   inset: 0;
   z-index: 40;
   pointer-events: none;
-  opacity: 0.032;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.65) 0.5px, transparent 0.5px);
-  background-size: 3px 3px;
+  opacity: 0.022;
+  background-image: radial-gradient(rgba(248, 250, 252, 0.72) 0.5px, transparent 0.5px);
+  background-size: 4px 4px;
 }
 
 /* Skip to content acessível para teclado */
 .nl-site-skip {
   position: fixed;
-  top: -100px;
+  top: 16px;
   left: 16px;
   z-index: 90;
   padding: 10px 16px;
   border-radius: 10px;
-  background: var(--nls-accent);
-  color: #04130d;
+  background-color: var(--nls-cta-bg);
+  color: var(--nls-cta-ink);
+  font-family: var(--nls-font-body);
   font-weight: 700;
   font-size: 0.875rem;
   text-decoration: none;
-  transition: transform 180ms var(--nls-ease-out);
+  box-shadow: 0 12px 28px rgba(2, 4, 9, 0.6);
+  transform: translateY(-220%);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 180ms var(--nls-ease-out),
+    opacity 160ms var(--nls-ease-out);
 }
 
 .nl-site-skip:focus {
-  top: 16px;
-  outline: 2px solid #ffffff;
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+  outline: 2px solid var(--nls-cyan);
   outline-offset: 2px;
 }
 
 .nl-site-container {
   width: 100%;
-  max-width: 1280px;
+  max-width: var(--nls-container-max);
   margin-inline: auto;
   padding-inline: clamp(16px, 4vw, 32px);
 }
@@ -93,15 +145,75 @@ html {
 }
 
 /* ============================================================================
- * NAVBAR STICKY LIQUID GLASS
+ * PRIMITIVOS COMPARTILHADOS DE SEÇÃO, TIPOGRAFIA & SUPERFÍCIES
+ * ============================================================================ */
+.nl-site-section {
+  scroll-margin-top: 84px;
+  padding-block: clamp(64px, 7.5vw, 112px);
+  background-color: var(--nls-bg);
+  border-bottom: 1px solid var(--nls-border);
+}
+
+.nl-site-section-alt {
+  background-color: var(--nls-bg-alt);
+}
+
+.nl-site-section-head {
+  max-width: 700px;
+  margin-bottom: clamp(32px, 4vw, 52px);
+}
+
+.nl-site-h2 {
+  font-family: var(--nls-font-display);
+  font-size: clamp(1.7rem, 3.1vw, 2.55rem);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.032em;
+  color: var(--nls-text);
+  margin: 0 0 14px;
+  text-wrap: balance;
+}
+
+.nl-site-sub {
+  font-size: clamp(0.97rem, 1.2vw, 1.07rem);
+  color: var(--nls-text-muted);
+  max-width: 62ch;
+  margin: 0;
+  line-height: 1.62;
+  text-wrap: pretty;
+}
+
+.nl-site-surface {
+  position: relative;
+  border-radius: 16px;
+  background-color: var(--nls-surface);
+  border: 1px solid var(--nls-border);
+  box-shadow: var(--nls-specular);
+  padding: clamp(20px, 3vw, 30px);
+  transition:
+    border-color 200ms var(--nls-ease-out),
+    background-color 200ms var(--nls-ease-out),
+    transform 200ms var(--nls-ease-out);
+}
+
+.nl-site-surface-accent {
+  background: linear-gradient(165deg, rgba(17, 24, 38, 0.96) 0%, var(--nls-surface) 64%);
+  border-color: var(--nls-border-strong);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 20px 48px -28px rgba(2, 4, 9, 0.8);
+}
+
+/* ============================================================================
+ * NAVBAR APPLE-STYLE VIDRO FOSCO OBSIDIANA + SCROLL PROGRESS
  * ============================================================================ */
 .nl-site-nav {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: rgba(9, 9, 11, 0.8);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background-color: rgba(5, 7, 11, 0.8);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   border-bottom: 1px solid var(--nls-border);
 }
 
@@ -110,16 +222,16 @@ html {
   left: 0;
   right: 0;
   bottom: -1px;
-  height: 2px;
-  background: var(--nls-accent);
+  height: 1.5px;
+  background: linear-gradient(90deg, rgba(248, 250, 252, 0.72) 0%, var(--nls-cyan) 62%, var(--nls-accent) 100%);
   transform-origin: left center;
   pointer-events: none;
 }
 
 .nl-site-nav-inner {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 16px;
   height: 68px;
 }
@@ -132,42 +244,66 @@ html {
   text-decoration: none;
   font-family: var(--nls-font-display);
   font-weight: 700;
-  font-size: 1.15rem;
+  font-size: 1.08rem;
   letter-spacing: -0.025em;
   flex-shrink: 0;
+  justify-self: start;
+}
+
+.nl-site-brand:focus-visible {
+  outline: 2px solid var(--nls-cyan);
+  outline-offset: 4px;
+  border-radius: 8px;
 }
 
 .nl-site-brand-badge {
   width: 34px;
   height: 34px;
   border-radius: 10px;
-  background: linear-gradient(155deg, #12171f 0%, #090c10 100%);
-  border: 1px solid var(--nls-accent-border);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  background: linear-gradient(160deg, #161f2f 0%, #0a0f18 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   display: grid;
   place-items: center;
+}
+
+.nl-site-brand-version {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--nls-border);
+  color: var(--nls-text-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
 }
 
 .nl-site-nav-links {
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 26px;
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
 .nl-site-nav-link {
+  position: relative;
   color: var(--nls-text-muted);
   text-decoration: none;
-  font-size: 0.9rem;
+  text-underline-offset: 4px;
+  font-size: 0.88rem;
   font-weight: 500;
+  padding-block: 4px;
   transition: color 160ms var(--nls-ease-out);
 }
 
 .nl-site-nav-link.nl-site-nav-link-active {
   color: var(--nls-text);
-  position: relative;
+  font-weight: 600;
 }
 
 .nl-site-nav-link.nl-site-nav-link-active::after {
@@ -175,14 +311,14 @@ html {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -8px;
-  height: 2px;
+  bottom: -6px;
+  height: 1.5px;
   border-radius: 999px;
-  background: var(--nls-accent);
+  background-color: var(--nls-cta-bg);
 }
 
 .nl-site-nav-link:focus-visible {
-  outline: 2px solid var(--nls-accent);
+  outline: 2px solid var(--nls-cyan);
   outline-offset: 4px;
   border-radius: 6px;
 }
@@ -190,29 +326,41 @@ html {
 .nl-site-nav-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 10px;
+  justify-self: end;
 }
 
 .nl-site-mobile-toggle {
   display: none;
   align-items: center;
   justify-content: center;
+  justify-self: end;
   width: 44px;
   height: 44px;
   border-radius: 10px;
-  border: 1px solid var(--nls-border);
-  background: var(--nls-surface);
+  border: 1px solid var(--nls-border-strong);
+  background-color: var(--nls-surface);
   color: var(--nls-text);
   cursor: pointer;
-  transition: transform 140ms var(--nls-ease-out), border-color 160ms var(--nls-ease-out);
+  transition:
+    transform 140ms var(--nls-ease-out),
+    border-color 160ms var(--nls-ease-out),
+    background-color 160ms var(--nls-ease-out);
 }
 
 .nl-site-mobile-toggle:active:not(:disabled) {
   transform: scale(0.97);
 }
 
+.nl-site-mobile-toggle:focus-visible {
+  outline: 2px solid var(--nls-cyan);
+  outline-offset: 2px;
+}
+
 /* ============================================================================
  * BOTÕES COM RESPOSTA TÁTIL (Emil Kowalski: scale(0.97) em :active)
+ * CTA Primário Branco Titânio + Secundário Vidro Fosco + Dark para cards claros
  * ============================================================================ */
 .nl-site-btn {
   display: inline-flex;
@@ -223,8 +371,9 @@ html {
   padding: 0 20px;
   border-radius: 12px;
   font-family: var(--nls-font-body);
-  font-size: 0.92rem;
+  font-size: 0.91rem;
   font-weight: 600;
+  letter-spacing: -0.005em;
   text-decoration: none;
   cursor: pointer;
   border: 1px solid transparent;
@@ -242,21 +391,35 @@ html {
 }
 
 .nl-site-btn:focus-visible {
-  outline: 2px solid var(--nls-accent);
+  outline: 2px solid var(--nls-cyan);
   outline-offset: 3px;
 }
 
 .nl-site-btn-primary {
-  background-color: var(--nls-accent);
-  color: #04130d;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  background-color: var(--nls-cta-bg);
+  color: var(--nls-cta-ink);
+  font-weight: 700;
+  border-color: rgba(255, 255, 255, 0.82);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 10px 26px -12px rgba(248, 250, 252, 0.34);
 }
 
 .nl-site-btn-secondary {
   background-color: rgba(255, 255, 255, 0.04);
   color: var(--nls-text);
-  border-color: var(--nls-border-strong);
+  border-color: rgba(255, 255, 255, 0.14);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.nl-site-btn-dark {
+  background-color: var(--nls-ink-titanium);
+  color: var(--nls-surface-titanium);
+  font-weight: 700;
+  border-color: rgba(9, 14, 23, 0.88);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 10px 24px -12px rgba(9, 14, 23, 0.55);
 }
 
 .nl-site-btn-ghost {
@@ -268,24 +431,118 @@ html {
 .nl-site-btn-lg {
   min-height: 50px;
   padding: 0 26px;
-  font-size: 0.97rem;
-  border-radius: 14px;
+  font-size: 0.96rem;
+  border-radius: 13px;
 }
 
 .nl-site-btn:disabled {
-  opacity: 0.58;
+  opacity: 0.56;
   cursor: not-allowed;
 }
 
 /* ============================================================================
- * HERO ASSIMÉTRICO 50/50 + FUNDO EDITORIAL CINEMATOGRÁFICO
+ * INPUTS & PRIMITIVOS DE FORMULÁRIO COMPARTILHADOS
+ * ============================================================================ */
+.nl-site-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nl-site-label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.nl-site-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 11px;
+  border: 1px solid var(--nls-border-strong);
+  background-color: #080c13;
+  color: var(--nls-text);
+  caret-color: var(--nls-cta-bg);
+  font-family: var(--nls-font-body);
+  font-size: 0.94rem;
+  transition:
+    border-color 160ms var(--nls-ease-out),
+    background-color 160ms var(--nls-ease-out),
+    box-shadow 160ms var(--nls-ease-out);
+}
+
+.nl-site-input::placeholder {
+  color: #64748b;
+}
+
+.nl-site-input:focus {
+  outline: none;
+  border-color: rgba(248, 250, 252, 0.44);
+  background-color: #0c121e;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.14);
+}
+
+.nl-site-input[aria-invalid='true'] {
+  border-color: var(--nls-danger);
+}
+
+.nl-site-password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.nl-site-input-with-toggle {
+  padding-right: 50px;
+}
+
+.nl-site-password-toggle {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  background-color: transparent;
+  color: var(--nls-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    transform 150ms var(--nls-ease-out),
+    color 160ms var(--nls-ease-out),
+    background-color 160ms var(--nls-ease-out);
+}
+
+.nl-site-password-toggle:active:not(:disabled) {
+  transform: translateY(-50%) scale(0.97);
+}
+
+.nl-site-password-toggle:focus-visible {
+  outline: 2px solid var(--nls-cyan);
+  outline-offset: 2px;
+}
+
+.nl-site-field-error {
+  font-size: 0.79rem;
+  color: #fca5a5;
+}
+
+/* ============================================================================
+ * HERO ASSIMÉTRICO (0.92fr / 1.08fr) — PALCO PROTAGONISTA OLED 4K
  * ============================================================================ */
 .nl-site-hero {
   position: relative;
   min-height: calc(100dvh - 68px);
   display: flex;
   align-items: center;
-  padding-block: clamp(40px, 6vw, 84px);
+  padding-block: clamp(44px, 6.2vw, 84px);
+  background-color: var(--nls-bg);
   border-bottom: 1px solid var(--nls-border);
   overflow: hidden;
 }
@@ -296,8 +553,9 @@ html {
   z-index: 0;
   pointer-events: none;
   background-image:
-    linear-gradient(105deg, rgba(9, 9, 11, 0.94) 18%, rgba(9, 9, 11, 0.78) 54%, rgba(9, 9, 11, 0.88) 100%),
-    linear-gradient(180deg, rgba(9, 9, 11, 0.2) 0%, rgba(9, 9, 11, 0.98) 96%),
+    radial-gradient(ellipse 68% 58% at 74% 38%, rgba(56, 189, 248, 0.08) 0%, transparent 72%),
+    linear-gradient(104deg, rgba(5, 7, 11, 0.96) 24%, rgba(5, 7, 11, 0.84) 58%, rgba(5, 7, 11, 0.92) 100%),
+    linear-gradient(180deg, rgba(5, 7, 11, 0.24) 0%, rgba(5, 7, 11, 0.98) 96%),
     url('/site/hero-ambiente.webp');
   background-size: cover;
   background-position: center right;
@@ -307,66 +565,37 @@ html {
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.18fr);
-  gap: clamp(28px, 4vw, 56px);
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  gap: clamp(28px, 4vw, 52px);
   align-items: center;
 }
 
-.nl-site-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: 8px;
-  background: var(--nls-accent-soft);
-  border: 1px solid var(--nls-accent-border);
-  color: #6ee7b7;
-  font-size: 0.8rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  margin-bottom: 20px;
-}
-
-.nl-site-pulse-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--nls-accent);
-  animation: nlsPulse 2.4s ease-in-out infinite;
-}
-
-@keyframes nlsPulse {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.86);
-  }
+.nl-site-hero-copy {
+  min-width: 0;
 }
 
 .nl-site-h1 {
   font-family: var(--nls-font-display);
-  font-size: clamp(2.15rem, 4.3vw, 3.65rem);
+  font-size: clamp(2.15rem, 3.85vw, 3.35rem);
   font-weight: 700;
-  line-height: 1.05;
+  line-height: 1.06;
   letter-spacing: -0.035em;
   color: var(--nls-text);
-  margin: 0 0 18px;
+  margin: 0 0 20px;
   text-wrap: balance;
 }
 
-.nl-site-h1-accent {
-  color: #34d399;
+.nl-site-h1-secondary {
+  color: #a8b6c8;
+  font-weight: 600;
 }
 
 .nl-site-lead {
-  font-size: clamp(1rem, 1.35vw, 1.14rem);
+  font-size: clamp(0.99rem, 1.25vw, 1.1rem);
   color: var(--nls-text-muted);
-  max-width: 56ch;
+  max-width: 54ch;
   margin: 0 0 28px;
-  line-height: 1.65;
+  line-height: 1.66;
   text-wrap: pretty;
 }
 
@@ -375,45 +604,130 @@ html {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  margin-bottom: 28px;
+  margin-bottom: 32px;
 }
 
 .nl-site-metrics-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
   padding-top: 22px;
   border-top: 1px solid var(--nls-border);
+}
+
+.nl-site-metric-cell {
+  min-width: 0;
+  padding-right: 12px;
+}
+
+.nl-site-metric-cell + .nl-site-metric-cell {
+  padding-left: 14px;
+  border-left: 1px solid var(--nls-border);
 }
 
 .nl-site-metric-val {
   font-family: var(--nls-font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 1.12rem;
+  font-size: 1.02rem;
   font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--nls-text);
-  line-height: 1.2;
+  line-height: 1.22;
 }
 
 .nl-site-metric-lbl {
-  font-size: 0.77rem;
+  font-size: 0.74rem;
   color: var(--nls-text-muted);
-  margin-top: 3px;
+  margin-top: 4px;
+  line-height: 1.35;
 }
 
 /* ============================================================================
- * SIMULADOR INTERATIVO REAL DA TV BOX 16:9
+ * FAIXA DE COMPATIBILIDADE & CONFIANÇA TÉCNICA (GRID ESTRITO 5 COLUNAS)
+ * ============================================================================ */
+.nl-site-trust-bar {
+  background-color: var(--nls-bg-alt);
+  border-bottom: 1px solid var(--nls-border);
+}
+
+.nl-site-trust-list {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.nl-site-trust-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 18px 16px;
+  font-size: 0.8rem;
+  line-height: 1.42;
+  color: var(--nls-text-muted);
+  min-width: 0;
+}
+
+.nl-site-trust-item:first-child {
+  padding-left: 0;
+}
+
+.nl-site-trust-item:last-child {
+  padding-right: 0;
+}
+
+.nl-site-trust-item + .nl-site-trust-item {
+  border-left: 1px solid var(--nls-border);
+}
+
+.nl-site-trust-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--nls-border);
+  color: #cbd5e1;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.nl-site-trust-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.nl-site-trust-title {
+  color: var(--nls-text);
+  font-weight: 600;
+  font-size: 0.82rem;
+  letter-spacing: -0.01em;
+}
+
+.nl-site-trust-sub {
+  color: var(--nls-text-muted);
+  font-size: 0.74rem;
+  line-height: 1.38;
+}
+
+/* ============================================================================
+ * SIMULADOR INTERATIVO SMART TV OLED 4K — HARDWARE DE BROADCAST
  * ============================================================================ */
 .nl-site-sim-shell {
-  border-radius: 22px;
-  background: var(--nls-glass);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  border-radius: 20px;
+  background-color: var(--nls-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--nls-border-strong);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 28px 64px -24px rgba(0, 0, 0, 0.78);
-  padding: 16px;
+    0 32px 72px -26px rgba(2, 4, 9, 0.86),
+    0 10px 26px -14px rgba(2, 4, 9, 0.65);
+  padding: 15px;
+  min-width: 0;
 }
 
 .nl-site-sim-toolbar {
@@ -429,21 +743,28 @@ html {
   display: flex;
   align-items: center;
   gap: 8px;
-  background: rgba(9, 9, 11, 0.75);
+  background-color: rgba(5, 7, 11, 0.82);
   border: 1px solid var(--nls-border);
   border-radius: 10px;
-  padding: 4px 10px;
-  flex: 1 1 180px;
+  padding: 3px 10px;
+  flex: 1 1 168px;
   min-width: 0;
+  transition: border-color 160ms var(--nls-ease-out);
+}
+
+.nl-site-sim-brand-input-wrap:focus-within {
+  border-color: rgba(248, 250, 252, 0.36);
 }
 
 .nl-site-sim-brand-input {
   background: transparent;
   border: none;
   color: var(--nls-text);
+  caret-color: var(--nls-cta-bg);
   font-family: var(--nls-font-mono);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 600;
+  letter-spacing: 0.01em;
   width: 100%;
   min-width: 0;
   padding: 5px 0;
@@ -454,24 +775,32 @@ html {
 }
 
 .nl-site-sim-tabs {
-  display: flex;
+  display: inline-flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 11px;
+  background-color: rgba(5, 7, 11, 0.78);
+  border: 1px solid var(--nls-border);
 }
 
 .nl-site-sim-tab {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  min-height: 36px;
+  min-height: 34px;
   padding: 0 11px;
-  border-radius: 9px;
-  border: 1px solid var(--nls-border);
-  background: rgba(255, 255, 255, 0.03);
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background-color: transparent;
   color: var(--nls-text-muted);
-  font-size: 0.78rem;
+  font-family: var(--nls-font-body);
+  font-size: 0.76rem;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
   transition:
     transform 140ms var(--nls-ease-out),
     background-color 160ms var(--nls-ease-out),
@@ -483,34 +812,47 @@ html {
   transform: scale(0.97);
 }
 
-.nl-site-sim-tab[aria-selected='true'] {
-  background: var(--nls-accent-soft);
-  border-color: var(--nls-accent-border);
-  color: #6ee7b7;
+.nl-site-sim-tab:focus-visible {
+  outline: 2px solid var(--nls-cyan);
+  outline-offset: 2px;
 }
 
-/* Chassi Smart TV OLED 4K com moldura ultrafina realista */
+.nl-site-sim-tab[aria-selected='true'] {
+  background-color: rgba(248, 250, 252, 0.12);
+  border-color: rgba(248, 250, 252, 0.22);
+  color: #f8fafc;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Chassi Smart TV OLED 4K em alumínio titânio usinado */
 .nl-site-tv-chassis {
   position: relative;
-  border-radius: 20px;
+  border-radius: 18px;
   padding: 5px 5px 0;
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.2) 0%, rgba(28, 34, 46, 0.92) 32%, rgba(9, 11, 16, 0.98) 100%);
+  background: linear-gradient(
+    162deg,
+    rgba(226, 232, 240, 0.26) 0%,
+    rgba(51, 65, 85, 0.72) 14%,
+    rgba(17, 24, 38, 0.96) 44%,
+    rgba(8, 12, 19, 1) 100%
+  );
   box-shadow:
-    0 28px 60px -22px rgba(0, 0, 0, 0.92),
-    0 0 0 1px rgba(255, 255, 255, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    0 28px 60px -22px rgba(2, 4, 9, 0.94),
+    0 8px 20px -10px rgba(2, 4, 9, 0.72),
+    0 0 0 1px rgba(255, 255, 255, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .nl-site-tv-chin {
-  height: 11px;
+  height: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .nl-site-tv-led {
-  width: 18px;
-  height: 2.5px;
+  width: 16px;
+  height: 2px;
   border-radius: 999px;
   transition: background-color 200ms var(--nls-ease-out);
 }
@@ -519,30 +861,29 @@ html {
   position: relative;
   aspect-ratio: 16 / 9;
   width: 100%;
-  border-radius: 15px;
+  border-radius: 13px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background-color: #06080d;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: #05070b;
   background-image:
-    radial-gradient(circle at 24% 16%, rgba(16, 185, 129, 0.14), transparent 54%),
-    radial-gradient(ellipse at center, transparent 48%, rgba(5, 7, 11, 0.72) 100%),
-    linear-gradient(125deg, rgba(6, 9, 15, 0.72) 0%, rgba(6, 9, 15, 0.36) 52%, rgba(6, 9, 15, 0.74) 100%),
+    radial-gradient(ellipse at center, transparent 48%, rgba(4, 6, 11, 0.78) 100%),
+    linear-gradient(125deg, rgba(5, 7, 11, 0.8) 0%, rgba(5, 7, 11, 0.44) 52%, rgba(5, 7, 11, 0.82) 100%),
     url('/tv-defaults/bg_tv_cinema_default.webp?v=43');
   background-size: cover;
   background-position: center;
-  padding: clamp(10px, 1.6vw, 16px);
+  padding: clamp(10px, 1.5vw, 15px);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 8px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
 .nl-site-tv-panel-stack {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 8px;
+  gap: 7px;
   height: 100%;
   min-height: 0;
 }
@@ -554,30 +895,31 @@ html {
   gap: 8px;
   padding: 5px 9px;
   border-radius: 999px;
-  background: rgba(10, 13, 20, 0.76);
+  background-color: rgba(8, 12, 19, 0.8);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   min-width: 0;
 }
 
 .nl-site-tv-brand-icon {
   width: 22px;
   height: 22px;
-  border-radius: 7px;
-  background: linear-gradient(135deg, rgba(16, 185, 129, 0.3), rgba(6, 182, 212, 0.18));
-  border: 1px solid rgba(16, 185, 129, 0.52);
+  border-radius: 6px;
+  background: linear-gradient(145deg, rgba(248, 250, 252, 0.14), rgba(148, 163, 184, 0.08));
+  border: 1px solid rgba(255, 255, 255, 0.18);
   display: grid;
   place-items: center;
-  color: #6ee7b7;
+  color: #f8fafc;
   flex-shrink: 0;
 }
 
 .nl-site-tv-brand-text {
   font-family: var(--nls-font-display);
-  font-size: 0.84rem;
+  font-size: 0.8rem;
+  font-weight: 700;
   letter-spacing: -0.015em;
-  color: #ffffff;
+  color: #f8fafc;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -598,45 +940,45 @@ html {
   gap: 5px;
   padding: 3px 8px;
   border-radius: 999px;
-  background: rgba(16, 20, 28, 0.84);
+  background-color: rgba(14, 20, 31, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  font-size: 0.66rem;
+  font-size: 0.65rem;
   font-weight: 600;
   color: var(--nls-text);
   white-space: nowrap;
 }
 
 .nl-site-tv-pill-ok {
-  background: rgba(16, 185, 129, 0.18);
-  border-color: rgba(16, 185, 129, 0.46);
+  background-color: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.36);
   color: #a7f3d0;
 }
 
 .nl-site-tv-pill-warn {
-  background: rgba(245, 158, 11, 0.2);
-  border-color: rgba(245, 158, 11, 0.5);
+  background-color: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.44);
   color: #fde68a;
 }
 
 .nl-site-tv-pill-danger {
-  background: rgba(239, 68, 68, 0.22);
-  border-color: rgba(239, 68, 68, 0.52);
+  background-color: rgba(248, 113, 113, 0.16);
+  border-color: rgba(248, 113, 113, 0.42);
   color: #fecaca;
 }
 
 .nl-site-tv-pill-vpn {
-  background: rgba(56, 189, 248, 0.18);
-  border-color: rgba(56, 189, 248, 0.48);
+  background-color: rgba(56, 189, 248, 0.15);
+  border-color: rgba(56, 189, 248, 0.42);
   color: #bae6fd;
 }
 
 .nl-site-tv-clock {
   font-family: var(--nls-font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 0.72rem;
-  font-weight: 700;
+  font-size: 0.71rem;
+  font-weight: 600;
   letter-spacing: 0.02em;
-  color: #f4f5f7;
+  color: #e2e8f0;
   padding-inline: 4px;
 }
 
@@ -651,6 +993,18 @@ html {
   animation: nlsPulse 2.4s ease-in-out infinite;
 }
 
+@keyframes nlsPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.86);
+  }
+}
+
 /* Toasts / cards internos na própria Smart TV */
 .nl-site-tv-inline-toast {
   display: flex;
@@ -658,23 +1012,24 @@ html {
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
-  border-radius: 11px;
-  background: rgba(10, 14, 22, 0.9);
-  border: 1px solid rgba(52, 211, 153, 0.48);
-  font-size: 0.7rem;
-  color: #d1fae5;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.52);
+  border-radius: 10px;
+  background-color: rgba(9, 14, 23, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 0.69rem;
+  color: #e2e8f0;
+  box-shadow: 0 10px 24px rgba(2, 4, 9, 0.56);
 }
 
 .nl-site-tv-inline-toast-ok {
-  background: rgba(16, 185, 129, 0.22);
-  border-color: rgba(16, 185, 129, 0.55);
+  background-color: rgba(12, 24, 21, 0.94);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #d1fae5;
   font-weight: 600;
 }
 
 .nl-site-tv-inline-toast-easy {
-  background: linear-gradient(135deg, rgba(12, 92, 171, 0.34), rgba(16, 185, 129, 0.24));
-  border-color: rgba(56, 189, 248, 0.5);
+  background-color: rgba(10, 18, 31, 0.94);
+  border-color: rgba(56, 189, 248, 0.42);
 }
 
 .nl-site-tv-toast-action {
@@ -684,14 +1039,16 @@ html {
   min-height: 26px;
   padding: 0 10px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: var(--nls-accent);
-  color: #03150e;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  background-color: var(--nls-cta-bg);
+  color: var(--nls-cta-ink);
   font-size: 0.66rem;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
-  transition: transform 150ms var(--nls-ease-out), background-color 160ms var(--nls-ease-out);
+  transition:
+    transform 150ms var(--nls-ease-out),
+    background-color 160ms var(--nls-ease-out);
 }
 
 .nl-site-tv-toast-action:active {
@@ -706,14 +1063,16 @@ html {
   min-height: 24px;
   padding: 2px 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background-color: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #e5e7eb;
-  font-size: 0.66rem;
+  color: #e2e8f0;
+  font-size: 0.65rem;
   font-weight: 700;
   cursor: pointer;
   flex-shrink: 0;
-  transition: transform 140ms var(--nls-ease-out), background-color 160ms var(--nls-ease-out);
+  transition:
+    transform 140ms var(--nls-ease-out),
+    background-color 160ms var(--nls-ease-out);
 }
 
 .nl-site-tv-toast-close:active {
@@ -731,10 +1090,10 @@ html {
 
 .nl-site-tv-hero-card {
   position: relative;
-  border-radius: 16px;
-  border: 1.5px solid rgba(16, 185, 129, 0.72);
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
   background-image:
-    linear-gradient(108deg, rgba(6, 9, 15, 0.9) 8%, rgba(6, 9, 15, 0.34) 56%, rgba(6, 9, 15, 0.72) 100%),
+    linear-gradient(108deg, rgba(5, 7, 11, 0.92) 10%, rgba(5, 7, 11, 0.42) 56%, rgba(5, 7, 11, 0.78) 100%),
     url('/tv-defaults/banner_tv_hero_default.webp?v=43');
   background-size: cover;
   background-position: center;
@@ -745,9 +1104,17 @@ html {
   gap: 8px;
   min-width: 0;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 12px 28px -12px rgba(0, 0, 0, 0.78),
-    0 0 22px rgba(16, 185, 129, 0.16);
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 14px 28px -14px rgba(2, 4, 9, 0.84);
+  transition: border-color 180ms var(--nls-ease-out);
+}
+
+.nl-site-tv-hero-card-vpn {
+  border-color: rgba(56, 189, 248, 0.44);
+}
+
+.nl-site-tv-hero-card-due {
+  border-color: rgba(245, 158, 11, 0.44);
 }
 
 .nl-site-tv-hero-head {
@@ -764,10 +1131,10 @@ html {
   gap: 5px;
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(16, 185, 129, 0.24);
-  border: 1px solid rgba(16, 185, 129, 0.56);
-  color: #a7f3d0;
-  font-size: 0.62rem;
+  background-color: rgba(8, 12, 19, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  font-size: 0.61rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   white-space: nowrap;
@@ -779,16 +1146,19 @@ html {
   gap: 5px;
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(10, 14, 22, 0.8);
-  border: 1px solid rgba(52, 211, 153, 0.44);
-  color: #d1fae5;
+  background-color: rgba(8, 12, 19, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
   font-family: var(--nls-font-body);
-  font-size: 0.62rem;
+  font-size: 0.61rem;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
   max-width: 100%;
-  transition: transform 150ms var(--nls-ease-out), border-color 160ms var(--nls-ease-out), background-color 160ms var(--nls-ease-out);
+  transition:
+    transform 150ms var(--nls-ease-out),
+    border-color 160ms var(--nls-ease-out),
+    background-color 160ms var(--nls-ease-out);
 }
 
 .nl-site-tv-easy-badge:active {
@@ -801,35 +1171,36 @@ html {
 
 .nl-site-tv-hero-title {
   font-family: var(--nls-font-display);
-  font-size: clamp(1rem, 1.8vw, 1.3rem);
+  font-size: clamp(0.98rem, 1.65vw, 1.24rem);
   font-weight: 700;
-  line-height: 1.14;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
   color: #ffffff;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.84);
+  text-shadow: 0 2px 10px rgba(2, 4, 9, 0.82);
   margin-bottom: 3px;
 }
 
 .nl-site-tv-hero-sub {
-  font-size: 0.7rem;
-  color: #e5e7eb;
-  margin-bottom: 9px;
-  line-height: 1.35;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.78);
+  font-size: 0.69rem;
+  color: #cbd5e1;
+  margin-bottom: 10px;
+  line-height: 1.38;
+  text-shadow: 0 1px 6px rgba(2, 4, 9, 0.78);
 }
 
 .nl-site-tv-hero-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .nl-site-tv-route-hint {
-  font-size: 0.62rem;
-  color: #d1fae5;
+  font-size: 0.61rem;
+  color: #cbd5e1;
   padding: 3px 8px;
   border-radius: 999px;
-  background: rgba(8, 11, 18, 0.72);
+  background-color: rgba(8, 12, 19, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
@@ -837,43 +1208,45 @@ html {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  min-height: 35px;
-  padding: 0 15px;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 14px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.26);
-  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-  color: #03150e;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  background-color: var(--nls-cta-bg);
+  color: var(--nls-cta-ink);
   font-family: var(--nls-font-body);
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 700;
   cursor: pointer;
   box-shadow:
-    0 8px 20px -6px rgba(16, 185, 129, 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  transition: transform 150ms var(--nls-ease-out), background-color 160ms var(--nls-ease-out);
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 8px 18px -6px rgba(2, 4, 9, 0.72);
+  transition:
+    transform 150ms var(--nls-ease-out),
+    background-color 160ms var(--nls-ease-out);
 }
 
 .nl-site-tv-cta-pill:active {
   transform: scale(0.97);
 }
 
-/* Cartão Lateral 38%: Carrossel com QR Code Centralizado sem buracos */
+/* Cartão Lateral 38%: Carrossel com QR Code Centralizado */
 .nl-site-tv-side-card {
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
   background-image:
-    linear-gradient(155deg, rgba(10, 14, 22, 0.88) 12%, rgba(10, 14, 22, 0.68) 54%, rgba(10, 14, 22, 0.94) 100%),
+    linear-gradient(155deg, rgba(8, 12, 19, 0.9) 12%, rgba(12, 17, 27, 0.74) 56%, rgba(6, 9, 15, 0.95) 100%),
     url('/tv-defaults/banner_promo_default.webp');
   background-size: cover;
   background-position: center;
-  padding: 9px 11px;
+  padding: 9px 10px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 6px;
   min-width: 0;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .nl-site-tv-side-head {
@@ -884,7 +1257,7 @@ html {
 }
 
 .nl-site-tv-side-badge {
-  font-size: 0.6rem;
+  font-size: 0.59rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -897,14 +1270,17 @@ html {
   gap: 4px;
   padding: 2px 7px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.09);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  color: #f4f5f7;
+  background-color: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: #f3f6fb;
   font-family: var(--nls-font-body);
-  font-size: 0.6rem;
+  font-size: 0.59rem;
   font-weight: 600;
   cursor: pointer;
-  transition: transform 140ms var(--nls-ease-out), background-color 160ms var(--nls-ease-out), border-color 160ms var(--nls-ease-out);
+  transition:
+    transform 140ms var(--nls-ease-out),
+    background-color 160ms var(--nls-ease-out),
+    border-color 160ms var(--nls-ease-out);
 }
 
 .nl-site-tv-side-toggle:active {
@@ -933,16 +1309,23 @@ html {
   transform: scale(0.97);
 }
 
+.nl-site-tv-side-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .nl-site-tv-side-title {
   font-weight: 700;
-  font-size: 0.74rem;
-  line-height: 1.18;
-  color: #ffffff;
+  font-size: 0.72rem;
+  line-height: 1.2;
+  color: #f8fafc;
 }
 
 .nl-site-tv-side-sub {
-  font-size: 0.63rem;
-  color: #d1d5db;
+  font-size: 0.62rem;
+  color: #94a3b8;
   line-height: 1.25;
 }
 
@@ -954,7 +1337,7 @@ html {
 }
 
 .nl-site-tv-side-dot {
-  height: 5px;
+  height: 4px;
   border-radius: 999px;
   transition: background-color 180ms var(--nls-ease-out);
 }
@@ -964,11 +1347,11 @@ html {
   position: relative;
   flex: 1;
   height: 100%;
-  border-radius: 13px;
+  border-radius: 11px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   background-image:
-    linear-gradient(180deg, rgba(6, 9, 15, 0.86) 0%, rgba(6, 9, 15, 0.36) 44%, rgba(6, 9, 15, 0.9) 100%),
+    linear-gradient(180deg, rgba(5, 7, 11, 0.88) 0%, rgba(5, 7, 11, 0.42) 44%, rgba(5, 7, 11, 0.92) 100%),
     url('/tv-defaults/banner_tv_hero_default.webp?v=43');
   background-size: cover;
   background-position: center;
@@ -993,10 +1376,10 @@ html {
   gap: 5px;
   padding: 3px 8px;
   border-radius: 999px;
-  background: rgba(239, 68, 68, 0.22);
-  border: 1px solid rgba(248, 113, 113, 0.5);
+  background-color: rgba(248, 113, 113, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.44);
   color: #fecaca;
-  font-size: 0.62rem;
+  font-size: 0.61rem;
   font-weight: 700;
   letter-spacing: 0.05em;
   white-space: nowrap;
@@ -1004,9 +1387,9 @@ html {
 
 .nl-site-tv-live-channel {
   font-family: var(--nls-font-display);
-  font-size: 0.82rem;
-  color: #ffffff;
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.85);
+  font-size: 0.8rem;
+  color: #f8fafc;
+  text-shadow: 0 1px 8px rgba(2, 4, 9, 0.85);
 }
 
 .nl-site-tv-live-center {
@@ -1018,39 +1401,39 @@ html {
 
 .nl-site-tv-live-network-card {
   width: 100%;
-  border-radius: 14px;
+  border-radius: 13px;
   padding: 12px 14px;
-  background: rgba(8, 12, 19, 0.86);
+  background-color: rgba(8, 12, 19, 0.88);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(16, 185, 129, 0.5);
+  border: 1px solid rgba(16, 185, 129, 0.42);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
 .nl-site-tv-live-network-card-warn {
-  border-color: rgba(245, 158, 11, 0.6);
+  border-color: rgba(245, 158, 11, 0.56);
 }
 
 .nl-site-tv-live-network-card-vpn {
-  border-color: rgba(56, 189, 248, 0.6);
-  background: rgba(8, 14, 24, 0.9);
+  border-color: rgba(56, 189, 248, 0.52);
+  background-color: rgba(7, 13, 24, 0.92);
 }
 
 .nl-site-tv-live-heading {
   font-family: var(--nls-font-display);
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 700;
   line-height: 1.24;
-  color: #ffffff;
+  color: #f8fafc;
 }
 
 .nl-site-tv-live-desc {
   margin: 0;
-  font-size: 0.72rem;
-  line-height: 1.42;
-  color: #d1d5db;
+  font-size: 0.71rem;
+  line-height: 1.44;
+  color: #cbd5e1;
 }
 
 .nl-site-tv-live-actions {
@@ -1069,14 +1452,17 @@ html {
   min-height: 34px;
   padding: 0 13px;
   border-radius: 999px;
-  border: 1px solid rgba(251, 191, 36, 0.56);
-  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(245, 158, 11, 0.52);
+  background-color: rgba(245, 158, 11, 0.18);
   color: #fef3c7;
   font-family: var(--nls-font-body);
-  font-size: 0.74rem;
+  font-size: 0.73rem;
   font-weight: 700;
   cursor: pointer;
-  transition: transform 150ms var(--nls-ease-out), background-color 160ms var(--nls-ease-out), border-color 160ms var(--nls-ease-out);
+  transition:
+    transform 150ms var(--nls-ease-out),
+    background-color 160ms var(--nls-ease-out),
+    border-color 160ms var(--nls-ease-out);
 }
 
 .nl-site-tv-live-action-warn:active {
@@ -1092,13 +1478,16 @@ html {
   padding: 0 12px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.06);
-  color: #f4f5f7;
+  background-color: rgba(255, 255, 255, 0.06);
+  color: #f3f6fb;
   font-family: var(--nls-font-body);
-  font-size: 0.73rem;
+  font-size: 0.72rem;
   font-weight: 600;
   cursor: pointer;
-  transition: transform 150ms var(--nls-ease-out), background-color 160ms var(--nls-ease-out), border-color 160ms var(--nls-ease-out);
+  transition:
+    transform 150ms var(--nls-ease-out),
+    background-color 160ms var(--nls-ease-out),
+    border-color 160ms var(--nls-ease-out);
 }
 
 .nl-site-tv-live-action-ghost:active {
@@ -1113,12 +1502,87 @@ html {
   flex-wrap: wrap;
 }
 
+/* Diagrama SVG de Roteamento Split-Tunnel na aba Smart VPN */
+.nl-site-tv-split-diagram {
+  border-radius: 11px;
+  background-color: rgba(5, 7, 11, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nl-site-tv-split-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.nl-site-tv-split-flow {
+  stroke-dasharray: 4 4;
+  animation: nlsSplitDash 1.4s linear infinite;
+}
+
+@keyframes nlsSplitDash {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+
+.nl-site-tv-vpn-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.12fr);
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.nl-site-tv-vpn-panel {
+  border-radius: 13px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nl-site-tv-vpn-panel-tunnel {
+  background-color: rgba(7, 15, 27, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+}
+
+.nl-site-tv-vpn-panel-direct {
+  background-color: rgba(8, 12, 19, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+.nl-site-tv-vpn-app-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nl-site-tv-vpn-app-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.66rem;
+  padding: 2.5px 7px;
+  border-radius: 7px;
+  background-color: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.14);
+}
+
 /* Radar de Limpeza Turbo dentro da TV OLED */
 .nl-site-tv-clean-card {
   flex: 1;
-  border-radius: 15px;
-  background: rgba(10, 14, 20, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 13px;
+  background-color: rgba(8, 12, 19, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   padding: 13px 14px;
   display: flex;
   align-items: center;
@@ -1126,7 +1590,7 @@ html {
 }
 
 .nl-site-tv-clean-card-done {
-  border-color: rgba(16, 185, 129, 0.56);
+  border-color: rgba(16, 185, 129, 0.48);
 }
 
 .nl-site-tv-clean-grid {
@@ -1146,26 +1610,26 @@ html {
 
 .nl-site-tv-radar-ring {
   position: relative;
-  width: 72px;
-  height: 72px;
+  width: 70px;
+  height: 70px;
   border-radius: 999px;
-  border: 1.5px solid rgba(52, 211, 153, 0.36);
-  background: radial-gradient(circle, rgba(16, 185, 129, 0.14) 0%, rgba(10, 14, 20, 0.9) 70%);
+  border: 1.5px solid rgba(56, 189, 248, 0.34);
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.12) 0%, rgba(8, 12, 19, 0.92) 70%);
   display: grid;
   place-items: center;
   overflow: hidden;
 }
 
 .nl-site-tv-radar-ring.is-done {
-  border-color: rgba(16, 185, 129, 0.8);
-  background: radial-gradient(circle, rgba(16, 185, 129, 0.24) 0%, rgba(10, 14, 20, 0.9) 72%);
+  border-color: rgba(16, 185, 129, 0.72);
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.2) 0%, rgba(8, 12, 19, 0.92) 72%);
 }
 
 .nl-site-tv-radar-sweep {
   position: absolute;
   inset: 0;
   border-radius: 999px;
-  background: conic-gradient(from 0deg, rgba(16, 185, 129, 0.52) 0deg, transparent 78deg, transparent 360deg);
+  background: conic-gradient(from 0deg, rgba(56, 189, 248, 0.56) 0deg, transparent 78deg, transparent 360deg);
   opacity: 0;
   transition: opacity 180ms var(--nls-ease-out);
 }
@@ -1187,45 +1651,45 @@ html {
 .nl-site-tv-radar-core {
   position: relative;
   z-index: 1;
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   border-radius: 999px;
-  background: rgba(10, 14, 20, 0.92);
-  border: 1px solid rgba(52, 211, 153, 0.45);
-  color: #6ee7b7;
+  background-color: rgba(8, 12, 19, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
   display: grid;
   place-items: center;
 }
 
 /* Moldura branca generosa ao redor do QR Code para leitura instantânea a 3m */
 .nl-site-tv-qr-frame {
-  background: #ffffff;
-  border-radius: 12px;
-  padding: 7px;
+  background-color: #ffffff;
+  border-radius: 11px;
+  padding: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 8px 20px rgba(2, 4, 9, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.92);
 }
 
 .nl-site-tv-qr-frame-lg {
-  padding: 12px;
-  border-radius: 14px;
+  padding: 10px;
+  border-radius: 13px;
 }
 
 /* Glass App Dock inferior flutuante */
 .nl-site-tv-bottom {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 7px;
   padding: 5px;
-  border-radius: 14px;
-  background: rgba(10, 13, 20, 0.74);
+  border-radius: 13px;
+  background-color: rgba(8, 12, 19, 0.78);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .nl-site-tv-shortcut {
@@ -1233,16 +1697,19 @@ html {
   align-items: center;
   gap: 8px;
   padding: 6px 9px;
-  border-radius: 11px;
-  background: rgba(20, 25, 34, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background-color: rgba(17, 24, 38, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   color: var(--nls-text);
-  font-size: 0.72rem;
+  font-size: 0.71rem;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
   min-width: 0;
-  transition: transform 150ms var(--nls-ease-out), border-color 160ms var(--nls-ease-out), background-color 160ms var(--nls-ease-out);
+  transition:
+    transform 150ms var(--nls-ease-out),
+    border-color 160ms var(--nls-ease-out),
+    background-color 160ms var(--nls-ease-out);
 }
 
 .nl-site-tv-shortcut:active {
@@ -1250,80 +1717,18 @@ html {
 }
 
 .nl-site-tv-shortcut-clean {
-  border-color: rgba(16, 185, 129, 0.44);
-  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.34);
+  background-color: rgba(16, 185, 129, 0.1);
 }
 
 .nl-site-tv-dock-capsule {
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
   display: grid;
   place-items: center;
   flex-shrink: 0;
   border: 1px solid rgba(255, 255, 255, 0.12);
-}
-
-.nl-site-sim-state-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--nls-border);
-}
-
-.nl-site-sim-state-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.nl-site-sim-state-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--nls-border);
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--nls-text-muted);
-  font-size: 0.72rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: transform 140ms var(--nls-ease-out), border-color 150ms var(--nls-ease-out), background-color 150ms var(--nls-ease-out), color 150ms var(--nls-ease-out);
-}
-
-.nl-site-sim-state-btn:active {
-  transform: scale(0.97);
-}
-
-.nl-site-sim-state-btn[aria-pressed='true'] {
-  background: var(--nls-accent-soft);
-  border-color: var(--nls-accent-border);
-  color: #6ee7b7;
-}
-
-.nl-site-sim-caption {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 10px;
-  font-size: 0.78rem;
-  color: var(--nls-text-muted);
-}
-
-/* Grids internos responsivos do Simulador TV (Smart VPN & Trava PIX) */
-.nl-site-tv-vpn-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: 10px;
-  flex: 1;
-  align-items: stretch;
 }
 
 .nl-site-tv-lock-body {
@@ -1333,716 +1738,134 @@ html {
   flex: 1;
 }
 
-/* ============================================================================
- * FAIXA DE COMPATIBILIDADE & CONFIANÇA TÉCNICA
- * ============================================================================ */
-.nl-site-trust-bar {
-  padding-block: 18px;
-  border-bottom: 1px solid var(--nls-border);
-  background: rgba(14, 17, 22, 0.55);
-}
-
-.nl-site-trust-list {
+/* Barra segmentada inferior de estados Cinema 4K */
+.nl-site-sim-state-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px 24px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.nl-site-trust-item {
-  display: inline-flex;
-  align-items: center;
   gap: 8px;
-  font-size: 0.82rem;
-  font-weight: 600;
+  margin-top: 11px;
+  padding-top: 11px;
+  border-top: 1px solid var(--nls-border);
+}
+
+.nl-site-sim-state-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background-color: rgba(5, 7, 11, 0.78);
+  border: 1px solid var(--nls-border);
+}
+
+.nl-site-sim-state-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background-color: transparent;
   color: var(--nls-text-muted);
-}
-
-.nl-site-trust-item strong {
-  color: var(--nls-text);
+  font-family: var(--nls-font-body);
+  font-size: 0.71rem;
   font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    transform 140ms var(--nls-ease-out),
+    border-color 150ms var(--nls-ease-out),
+    background-color 150ms var(--nls-ease-out),
+    color 150ms var(--nls-ease-out);
 }
 
-/* Spotlight Border nos cards Bento (ativo somente em pointer fine) */
-.nl-site-bento-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 1px;
-  background: radial-gradient(
-    420px circle at var(--spot-x, 50%) var(--spot-y, 0%),
-    rgba(16, 185, 129, 0.34),
-    transparent 55%
-  );
-  -webkit-mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 220ms var(--nls-ease-out);
+.nl-site-sim-state-btn:active {
+  transform: scale(0.97);
+}
+
+.nl-site-sim-state-btn:focus-visible {
+  outline: 2px solid var(--nls-cyan);
+  outline-offset: 2px;
+}
+
+.nl-site-sim-state-btn[aria-pressed='true'] {
+  background-color: rgba(248, 250, 252, 0.12);
+  border-color: rgba(248, 250, 252, 0.22);
+  color: #f8fafc;
+}
+
+.nl-site-sim-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 9px;
+  font-size: 0.76rem;
+  color: var(--nls-text-muted);
+  line-height: 1.45;
 }
 
 /* ============================================================================
- * TOUR INTERATIVO DO PAINEL PARTNER (#painel)
+ * PÁGINA 404, MENU MOBILE DRAWER & STICKY CTA MOBILE
  * ============================================================================ */
-.nl-site-tour-shell {
-  border-radius: 24px;
-  background: var(--nls-surface);
-  border: 1px solid var(--nls-border-strong);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 24px 60px -28px rgba(0, 0, 0, 0.72);
-  overflow: hidden;
-}
-
-.nl-site-tour-topbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--nls-border);
-  background: rgba(9, 9, 11, 0.72);
-}
-
-.nl-site-tour-dots {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.nl-site-tour-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.16);
-}
-
-.nl-site-tour-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.nl-site-tour-body {
-  padding: clamp(18px, 3vw, 28px);
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
-  gap: 22px;
-  align-items: start;
-}
-
-.nl-site-tour-mockup {
-  border-radius: 16px;
-  background: #0a0c10;
-  border: 1px solid var(--nls-border);
-  padding: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.nl-site-tour-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 11px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  flex-wrap: wrap;
-}
-
-/* Página 404 elegante */
 .nl-site-notfound {
   min-height: 100dvh;
   display: grid;
   place-items: center;
   padding: 24px;
-  background: var(--nls-bg);
+  background-color: var(--nls-bg);
   color: var(--nls-text);
   font-family: var(--nls-font-body);
   overflow-x: clip;
   max-width: 100%;
 }
 
-/* ============================================================================
- * SEÇÕES EDITORIAIS & BENTO GRID ASSIMÉTRICO 2.0
- * ============================================================================ */
-.nl-site-section {
-  scroll-margin-top: 84px;
-  padding-block: clamp(56px, 7vw, 108px);
-  border-bottom: 1px solid var(--nls-border);
-}
-
-.nl-site-section-head {
-  max-width: 720px;
-  margin-bottom: clamp(28px, 4vw, 48px);
-}
-
-.nl-site-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-family: var(--nls-font-mono);
-  font-size: 0.76rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: #34d399;
-  margin-bottom: 10px;
-}
-
-.nl-site-h2 {
-  font-family: var(--nls-font-display);
-  font-size: clamp(1.65rem, 3.1vw, 2.55rem);
-  font-weight: 700;
-  line-height: 1.12;
-  letter-spacing: -0.03em;
-  color: var(--nls-text);
-  margin: 0 0 12px;
-  text-wrap: balance;
-}
-
-.nl-site-sub {
-  font-size: clamp(0.96rem, 1.25vw, 1.06rem);
-  color: var(--nls-text-muted);
-  max-width: 64ch;
-  margin: 0;
-  text-wrap: pretty;
-}
-
-/* Comparativo Antes vs Depois (Assimétrico 2 colunas) */
-.nl-site-compare-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px;
-}
-
-.nl-site-surface {
-  position: relative;
-  border-radius: 20px;
-  background: var(--nls-surface);
-  border: 1px solid var(--nls-border);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  padding: clamp(20px, 3vw, 30px);
-  transition: border-color 200ms var(--nls-ease-out), transform 200ms var(--nls-ease-out);
-}
-
-.nl-site-surface-accent {
-  background: linear-gradient(165deg, rgba(16, 185, 129, 0.08) 0%, var(--nls-surface) 58%);
-  border-color: var(--nls-accent-border);
-}
-
-/* Bento 2.0 — Card Destaque Cadastros por IA + Grade Assimétrica Real */
-.nl-site-bento-ai-hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr);
-  gap: 22px;
-  align-items: center;
-  margin-bottom: 18px;
-  background: linear-gradient(145deg, rgba(16, 185, 129, 0.1) 0%, var(--nls-surface) 54%, #0c1017 100%);
-  border-color: var(--nls-accent-border);
-}
-
-.nl-site-bento-row-1 {
-  display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-  gap: 18px;
-  margin-bottom: 18px;
-}
-
-.nl-site-bento-row-2 {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.35fr);
-  gap: 18px;
-}
-
-.nl-site-bento-card {
-  position: relative;
-  border-radius: 22px;
-  background: var(--nls-surface);
-  border: 1px solid var(--nls-border);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  padding: clamp(20px, 2.5vw, 28px);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 18px;
-  overflow: hidden;
-  transition: border-color 220ms var(--nls-ease-out), transform 220ms var(--nls-ease-out);
-}
-
-.nl-site-bento-visual {
-  border-radius: 14px;
-  background: rgba(9, 9, 11, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  padding: 16px;
-}
-
-.nl-site-bento-title {
-  font-family: var(--nls-font-display);
-  font-size: 1.18rem;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--nls-text);
-  margin: 0 0 6px;
-}
-
-.nl-site-bento-desc {
-  font-size: 0.9rem;
-  color: var(--nls-text-muted);
-  margin: 0;
-  line-height: 1.55;
-}
-
-/* Fluxo 3 Passos */
-.nl-site-steps-grid {
-  display: grid;
-  grid-template-columns: 1fr 1.15fr 1fr;
-  gap: 18px;
-}
-
-.nl-site-step-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  background: var(--nls-accent-soft);
-  border: 1px solid var(--nls-accent-border);
-  color: #6ee7b7;
-  font-family: var(--nls-font-mono);
-  font-weight: 700;
-  font-size: 0.86rem;
-  margin-bottom: 14px;
-}
-
-/* ============================================================================
- * CALCULADORA DE LUCRO + PLANOS TRANSPARENTES
- * ============================================================================ */
-.nl-site-pricing-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr);
-  gap: 22px;
-  align-items: stretch;
-}
-
-.nl-site-plans-pair {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-}
-
-.nl-site-plan-card {
-  border-radius: 22px;
-  background: var(--nls-surface);
-  border: 1px solid var(--nls-border);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  padding: 26px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 20px;
-}
-
-.nl-site-plan-card-featured {
-  background: linear-gradient(170deg, rgba(16, 185, 129, 0.11) 0%, var(--nls-surface) 52%);
-  border-color: var(--nls-accent-border);
-}
-
-.nl-site-range {
-  width: 100%;
-  accent-color: var(--nls-accent);
-  height: 6px;
-  cursor: pointer;
-}
-
-.nl-site-pricing-addons {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr);
-  gap: 18px;
-  margin-top: 22px;
-}
-
-.nl-site-extras-strip {
-  margin-top: 22px;
-  border-radius: 18px;
-  background: rgba(14, 17, 22, 0.72);
-  border: 1px solid var(--nls-border);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  padding: clamp(18px, 2.4vw, 24px);
-}
-
-.nl-site-extras-head {
-  margin: 0 0 14px;
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: var(--nls-text-muted);
-}
-
-.nl-site-extras-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.nl-site-extra-item {
-  border-radius: 14px;
-  background: rgba(9, 9, 11, 0.62);
-  border: 1px solid rgba(255, 255, 255, 0.075);
-  padding: 15px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  transition:
-    border-color 180ms var(--nls-ease-out),
-    background-color 180ms var(--nls-ease-out);
-}
-
-.nl-site-extra-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-family: var(--nls-font-display);
-  font-size: 0.94rem;
-  font-weight: 600;
-  color: var(--nls-text);
-}
-
-.nl-site-extra-price {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.nl-site-extra-price strong {
-  font-size: 1.18rem;
-  font-weight: 700;
-  color: #6ee7b7;
-}
-
-.nl-site-extra-price span {
-  font-size: 0.8rem;
-  color: var(--nls-text-muted);
-}
-
-.nl-site-extra-desc {
-  margin: 0;
-  font-size: 0.82rem;
-  color: #b4bcc8;
-  line-height: 1.5;
-}
-
-.nl-site-pack-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 12px;
-  border-radius: 11px;
-  background: rgba(9, 9, 11, 0.72);
-  border: 1px solid var(--nls-border);
-  font-size: 0.84rem;
-}
-
-.nl-site-pack-row-highlight {
-  border-color: var(--nls-accent-border);
-  background: rgba(16, 185, 129, 0.1);
-}
-
-.nl-site-base-included-bar {
-  margin-top: 18px;
-  border-radius: 16px;
-  padding: 14px 18px;
-  background: rgba(16, 185, 129, 0.08);
-  border: 1px solid var(--nls-accent-border);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 20px;
-  font-size: 0.86rem;
-}
-
-/* ============================================================================
- * CADASTRO GRÁTIS INTEGRADO (CONVERSÃO DIRETA)
- * ============================================================================ */
-.nl-site-register-wrap {
-  scroll-margin-top: 84px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-  gap: clamp(24px, 4vw, 52px);
-  align-items: center;
-  border-radius: 26px;
-  background: linear-gradient(145deg, rgba(16, 185, 129, 0.09) 0%, var(--nls-surface) 48%, #0c0f15 100%);
-  border: 1px solid var(--nls-accent-border);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  padding: clamp(22px, 4vw, 44px);
-}
-
-.nl-site-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  background: rgba(9, 9, 11, 0.72);
-  border: 1px solid var(--nls-border);
-  border-radius: 18px;
-  padding: clamp(18px, 3vw, 26px);
-}
-
-.nl-site-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.nl-site-label {
-  font-size: 0.84rem;
-  font-weight: 600;
-  color: #e5e7eb;
-}
-
-.nl-site-input {
-  width: 100%;
-  min-height: 44px;
-  padding: 0 14px;
-  border-radius: 11px;
-  border: 1px solid var(--nls-border-strong);
-  background: #0d1016;
-  color: var(--nls-text);
-  font-family: var(--nls-font-body);
-  font-size: 0.94rem;
-  transition: border-color 160ms var(--nls-ease-out), background-color 160ms var(--nls-ease-out);
-}
-
-.nl-site-input:focus {
-  outline: none;
-  border-color: var(--nls-accent);
-  background: #10151d;
-}
-
-.nl-site-input[aria-invalid='true'] {
-  border-color: var(--nls-danger);
-}
-
-.nl-site-password-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.nl-site-input-with-toggle {
-  padding-right: 50px;
-}
-
-.nl-site-password-toggle {
-  position: absolute;
-  right: 2px;
-  top: 50%;
-  transform: translateY(-50%);
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0;
-  border: none;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--nls-text-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition:
-    transform 150ms var(--nls-ease-out),
-    color 160ms var(--nls-ease-out),
-    background-color 160ms var(--nls-ease-out);
-}
-
-.nl-site-password-toggle:active:not(:disabled) {
-  transform: translateY(-50%) scale(0.97);
-}
-
-.nl-site-password-toggle:focus-visible {
-  outline: 2px solid var(--nls-accent);
-  outline-offset: 2px;
-}
-
-.nl-site-field-error {
-  font-size: 0.78rem;
-  color: #fca5a5;
-}
-
-/* ============================================================================
- * FAQ ACORDEÃO INTERATIVO & FOOTER
- * ============================================================================ */
-.nl-site-faq-accordion {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  max-width: 880px;
-}
-
-.nl-site-faq-row {
-  border-radius: 16px;
-  background: var(--nls-surface);
-  border: 1px solid var(--nls-border);
-  overflow: hidden;
-  transition:
-    border-color 180ms var(--nls-ease-out),
-    background-color 180ms var(--nls-ease-out);
-}
-
-.nl-site-faq-row.is-open {
-  border-color: var(--nls-accent-border);
-  background: linear-gradient(170deg, rgba(16, 185, 129, 0.07) 0%, var(--nls-surface) 60%);
-}
-
-.nl-site-faq-heading {
-  margin: 0;
-}
-
-.nl-site-faq-trigger {
-  width: 100%;
-  min-height: 54px;
-  padding: 14px 18px;
-  background: transparent;
-  border: none;
-  color: var(--nls-text);
-  font-family: var(--nls-font-display);
-  font-size: 1.03rem;
-  font-weight: 600;
-  line-height: 1.35;
-  text-align: left;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  cursor: pointer;
-  transition:
-    transform 150ms var(--nls-ease-out),
-    color 180ms var(--nls-ease-out);
-}
-
-.nl-site-faq-trigger:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.nl-site-faq-trigger:focus-visible {
-  outline: 2px solid var(--nls-accent);
-  outline-offset: -2px;
-  border-radius: 15px;
-}
-
-.nl-site-faq-chevron {
-  flex-shrink: 0;
-  color: var(--nls-text-muted);
-  transition:
-    transform 200ms var(--nls-ease-out),
-    color 180ms var(--nls-ease-out);
-}
-
-.nl-site-faq-row.is-open .nl-site-faq-chevron {
-  transform: rotate(180deg);
-  color: #34d399;
-}
-
-.nl-site-faq-panel {
-  padding: 0 18px 18px;
-  font-size: 0.92rem;
-  color: #c4cad4;
-  line-height: 1.65;
-}
-
-.nl-site-faq-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px 28px;
-}
-
-.nl-site-faq-item {
-  padding-top: 18px;
-  border-top: 1px solid var(--nls-border);
-}
-
-.nl-site-footer {
-  padding-block: 42px 52px;
-  background: #07080a;
-}
-
-.nl-site-footer-inner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-}
-
-.nl-site-footer-links {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 18px;
-}
-
-.nl-site-footer-link {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--nls-text-muted);
-  font-size: 0.86rem;
-  font-family: var(--nls-font-body);
-  text-decoration: none;
-  cursor: pointer;
-  transition: color 160ms var(--nls-ease-out);
-}
-
-/* Barra CTA fixa na zona do polegar (somente mobile) */
 .nl-site-mobile-sticky-cta {
   display: none;
 }
 
-/* Menu Mobile Drawer */
 .nl-site-mobile-drawer {
   position: fixed;
   inset: 68px 0 0 0;
   z-index: 60;
-  background: rgba(9, 9, 11, 0.96);
+  background-color: rgba(5, 7, 11, 0.96);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  padding: 24px 20px;
+  padding: 22px 18px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+  overflow-y: auto;
 }
 
 /* ============================================================================
  * HOVER STATES PROTEGIDOS CONTRA TOUCH (@media hover:hover)
  * ============================================================================ */
 @media (hover: hover) and (pointer: fine) {
-  .nl-site-nav-link:hover,
-  .nl-site-footer-link:hover {
+  .nl-site-nav-link:hover {
     color: var(--nls-text);
   }
 
   .nl-site-btn-primary:hover:not(:disabled) {
-    background-color: var(--nls-accent-hover);
+    background-color: var(--nls-cta-hover);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 1),
+      0 14px 32px -12px rgba(248, 250, 252, 0.44);
     transform: translateY(-1px);
   }
 
   .nl-site-btn-secondary:hover:not(:disabled) {
     background-color: rgba(255, 255, 255, 0.08);
-    border-color: rgba(255, 255, 255, 0.28);
+    border-color: rgba(255, 255, 255, 0.26);
+    transform: translateY(-1px);
+  }
+
+  .nl-site-btn-dark:hover:not(:disabled) {
+    background-color: #111826;
     transform: translateY(-1px);
   }
 
@@ -2050,26 +1873,18 @@ html {
     color: var(--nls-text);
   }
 
-  .nl-site-bento-card:hover,
   .nl-site-surface:hover {
-    border-color: rgba(16, 185, 129, 0.32);
+    border-color: var(--nls-border-strong);
   }
 
-  .nl-site-extra-item:hover {
-    border-color: rgba(16, 185, 129, 0.34);
-    background-color: rgba(16, 185, 129, 0.04);
+  .nl-site-sim-tab:hover:not([aria-selected='true']) {
+    color: var(--nls-text);
+    background-color: rgba(255, 255, 255, 0.05);
   }
 
-  .nl-site-faq-row:hover {
-    border-color: rgba(16, 185, 129, 0.36);
-  }
-
-  .nl-site-faq-trigger:hover {
-    color: #ffffff;
-  }
-
-  .nl-site-faq-trigger:hover .nl-site-faq-chevron {
-    color: #6ee7b7;
+  .nl-site-sim-state-btn:hover:not([aria-pressed='true']) {
+    color: var(--nls-text);
+    background-color: rgba(255, 255, 255, 0.05);
   }
 
   .nl-site-password-toggle:hover {
@@ -2077,38 +1892,34 @@ html {
     background-color: rgba(255, 255, 255, 0.06);
   }
 
-  .nl-site-bento-card:hover::before {
-    opacity: 1;
-  }
-
   .nl-site-tv-shortcut:hover {
-    border-color: rgba(16, 185, 129, 0.55);
-    background-color: rgba(24, 32, 44, 0.92);
+    border-color: rgba(248, 250, 252, 0.28);
+    background-color: rgba(24, 33, 50, 0.92);
   }
 
   .nl-site-tv-easy-badge:hover {
-    border-color: rgba(52, 211, 153, 0.78);
-    background-color: rgba(16, 185, 129, 0.22);
+    border-color: rgba(248, 250, 252, 0.34);
+    background-color: rgba(17, 24, 38, 0.92);
   }
 
   .nl-site-tv-side-toggle:hover {
-    background-color: rgba(255, 255, 255, 0.16);
-    border-color: rgba(255, 255, 255, 0.34);
+    background-color: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.3);
   }
 
   .nl-site-tv-cta-pill:hover {
-    background: linear-gradient(135deg, #34d399 0%, #059669 100%);
+    background-color: var(--nls-cta-hover);
     transform: translateY(-1px);
   }
 
   .nl-site-tv-live-action-warn:hover {
-    background-color: rgba(245, 158, 11, 0.32);
-    border-color: rgba(251, 191, 36, 0.85);
+    background-color: rgba(245, 158, 11, 0.28);
+    border-color: rgba(251, 191, 36, 0.8);
   }
 
   .nl-site-tv-live-action-ghost:hover {
     background-color: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.32);
+    border-color: rgba(255, 255, 255, 0.3);
   }
 }
 
@@ -2116,23 +1927,54 @@ html {
  * RESPONSIVO TABLET & MOBILE-FIRST (393x852 SEM OVERFLOW HORIZONTAL)
  * ============================================================================ */
 @media (max-width: 1080px) {
-  .nl-site-hero-grid,
-  .nl-site-pricing-layout,
-  .nl-site-pricing-addons,
-  .nl-site-register-wrap,
-  .nl-site-tour-body,
-  .nl-site-bento-ai-hero {
+  .nl-site-hero-grid {
     grid-template-columns: 1fr;
   }
 
-  .nl-site-bento-row-1,
-  .nl-site-bento-row-2,
-  .nl-site-steps-grid {
-    grid-template-columns: 1fr 1fr;
+  .nl-site-trust-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .nl-site-trust-item {
+    padding: 15px 14px;
+    border-bottom: 1px solid var(--nls-border);
+  }
+
+  .nl-site-trust-item:first-child {
+    grid-column: 1 / -1;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  .nl-site-trust-item + .nl-site-trust-item {
+    border-left: none;
+  }
+
+  .nl-site-trust-item:nth-child(3),
+  .nl-site-trust-item:nth-child(5) {
+    border-left: 1px solid var(--nls-border);
+  }
+
+  .nl-site-trust-item:nth-child(2),
+  .nl-site-trust-item:nth-child(4) {
+    padding-left: 0;
+  }
+
+  .nl-site-trust-item:nth-child(4),
+  .nl-site-trust-item:nth-child(5) {
+    border-bottom: none;
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 860px) {
+  .nl-site-nav-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 64px;
+  }
+
+  .nl-site-nav-inner > nav,
   .nl-site-nav-links,
   .nl-site-nav-actions {
     display: none;
@@ -2141,49 +1983,85 @@ html {
   .nl-site-mobile-toggle {
     display: inline-flex;
   }
+}
 
+@media (max-width: 768px) {
   .nl-site-hero {
     min-height: auto;
-    padding-top: 28px;
-    padding-bottom: 44px;
+    padding-top: 24px;
+    padding-bottom: 40px;
+  }
+
+  .nl-site-h1 {
+    font-size: clamp(1.92rem, 7.6vw, 2.45rem);
   }
 
   .nl-site-metrics-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 12px;
   }
 
-  .nl-site-compare-grid,
-  .nl-site-bento-row-1,
-  .nl-site-bento-row-2,
-  .nl-site-steps-grid,
-  .nl-site-plans-pair,
-  .nl-site-pricing-addons,
-  .nl-site-extras-grid,
-  .nl-site-faq-grid {
+  .nl-site-metric-cell,
+  .nl-site-metric-cell + .nl-site-metric-cell {
+    padding: 0;
+    border-left: none;
+  }
+
+  .nl-site-trust-list {
     grid-template-columns: 1fr;
   }
 
-  .nl-site-faq-trigger {
-    padding: 14px 16px;
-    font-size: 0.98rem;
+  .nl-site-trust-item,
+  .nl-site-trust-item:first-child,
+  .nl-site-trust-item:nth-child(2),
+  .nl-site-trust-item:nth-child(3),
+  .nl-site-trust-item:nth-child(4),
+  .nl-site-trust-item:nth-child(5) {
+    grid-column: auto;
+    padding: 13px 0;
+    border-left: none;
+    border-bottom: 1px solid var(--nls-border);
   }
 
-  .nl-site-faq-panel {
-    padding: 0 16px 16px;
+  .nl-site-trust-item:last-child {
+    border-bottom: none;
   }
 
+  /* Simulador TV compacto, proporcional e sem overflow em 393x852 */
   .nl-site-sim-shell {
-    padding: 12px;
+    padding: 11px;
+    border-radius: 16px;
+  }
+
+  .nl-site-sim-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .nl-site-sim-brand-input-wrap {
+    flex: 0 0 auto;
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .nl-site-sim-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 4px;
   }
 
   .nl-site-tv-bezel {
     aspect-ratio: auto;
-    min-height: 290px;
+    min-height: 280px;
+    padding: 10px;
   }
 
   .nl-site-tv-top {
-    border-radius: 14px;
+    border-radius: 12px;
     flex-wrap: wrap;
+    padding: 6px 8px;
   }
 
   .nl-site-tv-hud-right {
@@ -2194,6 +2072,45 @@ html {
   .nl-site-tv-vpn-grid,
   .nl-site-tv-clean-grid {
     grid-template-columns: 1fr;
+  }
+
+  /* Cartão lateral QR compacto em linha no celular */
+  .nl-site-tv-side-stage-btn {
+    flex-direction: row;
+    text-align: left;
+    justify-content: flex-start;
+    gap: 10px;
+  }
+
+  .nl-site-tv-qr-frame {
+    padding: 5px;
+    border-radius: 9px;
+  }
+
+  .nl-site-tv-qr-frame svg {
+    width: 58px;
+    height: 58px;
+  }
+
+  .nl-site-tv-qr-frame-lg svg {
+    width: 68px;
+    height: 68px;
+  }
+
+  /* Dock compacto 3 colunas horizontal na TV mobile */
+  .nl-site-tv-bottom {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+    padding: 4px;
+  }
+
+  .nl-site-tv-shortcut {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 4px;
+    padding: 7px 4px;
+    font-size: 0.67rem;
   }
 
   .nl-site-tv-radar-wrap {
@@ -2207,17 +2124,26 @@ html {
   }
 
   .nl-site-tv-lock-body {
-    flex-direction: column;
+    flex-direction: row;
     align-items: flex-start;
+    gap: 10px;
   }
 
-  .nl-site-trust-list {
-    justify-content: flex-start;
-    gap: 10px 16px;
+  .nl-site-sim-state-bar {
+    flex-direction: column;
+    align-items: stretch;
   }
 
-  .nl-site-tv-bottom {
-    grid-template-columns: 1fr;
+  .nl-site-sim-state-pills {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-radius: 12px;
+    width: 100%;
+    gap: 4px;
+  }
+
+  .nl-site-sim-state-btn {
+    border-radius: 9px;
   }
 
   .nl-site-cta-row {
@@ -2232,14 +2158,8 @@ html {
   .nl-site-btn,
   .nl-site-sim-tab,
   .nl-site-sim-state-btn,
-  .nl-site-footer-link,
   .nl-site-password-toggle {
     min-height: 44px;
-  }
-
-  .nl-site-footer-link {
-    display: inline-flex;
-    align-items: center;
   }
 
   .nl-site-footer {
@@ -2256,15 +2176,15 @@ html {
     align-items: center;
     gap: 10px;
     padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
-    background: rgba(9, 9, 11, 0.92);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    background-color: rgba(5, 7, 11, 0.92);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
     border-top: 1px solid var(--nls-border-strong);
   }
 }
 
 /* ============================================================================
- * ACESSIBILIDADE: REDUCED MOTION
+ * ACESSIBILIDADE: REDUCED MOTION & REDUCED TRANSPARENCY (Apple HIG)
  * ============================================================================ */
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -2279,19 +2199,14 @@ html {
     transition-duration: 0.01ms !important;
   }
 
-  .nl-site-pulse-dot,
   .nl-site-tv-status-dot-pulse,
+  .nl-site-tv-split-flow,
   .nl-site-tv-radar-ring.is-scanning .nl-site-tv-radar-sweep {
     animation: none;
   }
 
   .nl-site-btn,
-  .nl-site-bento-card,
   .nl-site-surface,
-  .nl-site-extra-item,
-  .nl-site-faq-row,
-  .nl-site-faq-trigger,
-  .nl-site-faq-chevron,
   .nl-site-password-toggle,
   .nl-site-sim-tab,
   .nl-site-tv-shortcut,
@@ -2305,5 +2220,19 @@ html {
   .nl-site-tv-toast-close,
   .nl-site-sim-state-btn {
     transition-duration: 0.01ms !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .nl-site-nav,
+  .nl-site-sim-shell,
+  .nl-site-tv-top,
+  .nl-site-tv-bottom,
+  .nl-site-tv-live-network-card,
+  .nl-site-mobile-drawer,
+  .nl-site-mobile-sticky-cta {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background-color: var(--nls-surface);
   }
 }

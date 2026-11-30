@@ -42,6 +42,113 @@ const DIRECT_PROTECTED_APPS = [
   { name: 'Play Store', note: 'Atualização direta' },
 ];
 
+interface SplitTunnelDiagramProps {
+  protectedCount: number;
+  reducedMotion: boolean;
+}
+
+const SplitTunnelDiagram: React.FC<SplitTunnelDiagramProps> = ({ protectedCount, reducedMotion }) => (
+  <div className="nl-site-tv-split-diagram" data-testid="sim-vpn-split-diagram">
+    <svg
+      className="nl-site-tv-split-svg"
+      viewBox="0 0 560 58"
+      fill="none"
+      role="img"
+      aria-label={`Diagrama Split-Tunnel: TV Box divide tráfego entre App TV via WireGuard BR 9 ms MTU 1280 e ${protectedCount} Apps Oficiais em Fibra Direta 0 ms`}
+    >
+      {/* Nó Origem: TV Box */}
+      <rect x="2" y="15" width="76" height="28" rx="7" fill="#0c111b" stroke="rgba(248,250,252,0.24)" strokeWidth="1" />
+      <circle cx="14" cy="29" r="3" fill="#f8fafc" />
+      <text
+        x="23"
+        y="32.5"
+        fill="#f8fafc"
+        fontSize="10.5"
+        fontWeight="700"
+        fontFamily="JetBrains Mono, ui-monospace, monospace"
+      >
+        TV Box
+      </text>
+
+      {/* Tronco até o divisor Split-Tunnel */}
+      <line x1="78" y1="29" x2="142" y2="29" stroke="rgba(148,163,184,0.45)" strokeWidth="1.5" />
+      <rect x="142" y="17" width="66" height="24" rx="6" fill="#111826" stroke="rgba(255,255,255,0.16)" strokeWidth="1" />
+      <text
+        x="175"
+        y="32"
+        textAnchor="middle"
+        fill="#cbd5e1"
+        fontSize="8.8"
+        fontWeight="600"
+        fontFamily="JetBrains Mono, ui-monospace, monospace"
+      >
+        SPLIT IP
+      </text>
+
+      {/* Ramo Superior: App TV -> WireGuard BR 9 ms MTU 1280 */}
+      <path
+        d="M 208 25 C 232 25, 236 14, 266 14"
+        stroke="#38bdf8"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        className={reducedMotion ? undefined : 'nl-site-tv-split-flow'}
+      />
+      <polygon points="265,10.5 272,14 265,17.5" fill="#38bdf8" />
+      <rect
+        x="275"
+        y="2"
+        width="283"
+        height="24"
+        rx="7"
+        fill="rgba(56,189,248,0.11)"
+        stroke="rgba(56,189,248,0.42)"
+        strokeWidth="1"
+      />
+      <circle cx="288" cy="14" r="3" fill="#38bdf8" />
+      <text
+        x="297"
+        y="17.5"
+        fill="#e0f2fe"
+        fontSize="9.6"
+        fontWeight="600"
+        fontFamily="JetBrains Mono, ui-monospace, monospace"
+      >
+        App TV (WireGuard BR · 9 ms · MTU 1280)
+      </text>
+
+      {/* Ramo Inferior: 127 Apps Oficiais -> Fibra Direta 0 ms */}
+      <path
+        d="M 208 33 C 232 33, 236 44, 266 44"
+        stroke="#10b981"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+      <polygon points="265,40.5 272,44 265,47.5" fill="#10b981" />
+      <rect
+        x="275"
+        y="32"
+        width="283"
+        height="24"
+        rx="7"
+        fill="rgba(16,185,129,0.1)"
+        stroke="rgba(16,185,129,0.38)"
+        strokeWidth="1"
+      />
+      <circle cx="288" cy="44" r="3" fill="#10b981" />
+      <text
+        x="297"
+        y="47.5"
+        fill="#d1fae5"
+        fontSize="9.6"
+        fontWeight="600"
+        fontFamily="JetBrains Mono, ui-monospace, monospace"
+      >
+        {protectedCount} Apps Oficiais (Fibra Direta · 0 ms)
+      </text>
+    </svg>
+  </div>
+);
+
 export const InteractiveTvSimulator: React.FC = memo(() => {
   const prefersReducedMotion = useReducedMotion();
   const [brandName, setBrandName] = useState('SUA TV PRO');
@@ -204,12 +311,19 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
         ? '#38bdf8'
         : '#10b981';
 
+  const heroCardStateClass =
+    homeState === 'vpn'
+      ? ' nl-site-tv-hero-card-vpn'
+      : homeState === 'due'
+        ? ' nl-site-tv-hero-card-due'
+        : '';
+
   return (
     <div className="nl-site-sim-shell" data-testid="landing-tv-simulator">
-      {/* Barra superior: input de marca ao vivo + 4 abas interativas */}
+      {/* Barra superior: input de marca ao vivo + controle segmentado de 4 abas */}
       <div className="nl-site-sim-toolbar">
         <div className="nl-site-sim-brand-input-wrap">
-          <Television size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
+          <Television size={15} weight="duotone" aria-hidden="true" style={{ color: '#94a3b8', flexShrink: 0 }} />
           <label
             htmlFor="nl-sim-brand"
             className="nl-site-label"
@@ -273,7 +387,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
         </div>
       </div>
 
-      {/* Chassi realista de Smart TV OLED 4K com borda ultrafina */}
+      {/* Chassi industrial de Smart TV OLED 4K em alumínio titânio usinado */}
       <div className="nl-site-tv-chassis">
         <div
           className="nl-site-tv-bezel"
@@ -296,7 +410,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                   <span className="nl-site-tv-live-rec">
                     <span
                       className={`nl-site-tv-status-dot${prefersReducedMotion ? '' : ' nl-site-tv-status-dot-pulse'}`}
-                      style={{ background: '#ef4444' }}
+                      style={{ background: '#f87171' }}
                       aria-hidden="true"
                     />
                     AO VIVO · FULL HD
@@ -402,12 +516,12 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
               </div>
 
               <div className="nl-site-tv-live-footer">
-                <span className="nl-site-mono" style={{ fontSize: '0.64rem', color: '#e5e7eb' }}>
+                <span className="nl-site-mono" style={{ fontSize: '0.63rem', color: '#cbd5e1' }}>
                   {tvPlayerMode === 'live_vpn'
                     ? 'ROTA: WIREGUARD BR 9 ms (SOMENTE APP TV)'
                     : 'ROTA: DIRETA RESIDENCIAL · 0 MB NA VPS'}
                 </span>
-                <span className="nl-site-mono" style={{ fontSize: '0.64rem', color: '#9ca3af' }}>
+                <span className="nl-site-mono" style={{ fontSize: '0.63rem', color: '#94a3b8' }}>
                   1080p60 · H.265
                 </span>
               </div>
@@ -417,7 +531,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
           {activeTab === 'home' && tvPlayerMode === 'menu' ? (
             <motion.div
               key="home"
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 5 }}
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               transition={panelTransition}
               className="nl-site-tv-panel-stack"
@@ -428,10 +542,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                   <span className="nl-site-tv-brand-icon">
                     <Television size={13} weight="bold" aria-hidden="true" />
                   </span>
-                  <strong
-                    data-testid="sim-tv-brand-display"
-                    className="nl-site-tv-brand-text"
-                  >
+                  <strong data-testid="sim-tv-brand-display" className="nl-site-tv-brand-text">
                     {displayBrand}
                   </strong>
                 </div>
@@ -451,7 +562,12 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                     {vpnPillLabel}
                   </span>
                   <span className="nl-site-tv-clock" data-testid="sim-tv-clock" aria-label="Relógio da TV">
-                    <Clock size={11} weight="bold" aria-hidden="true" style={{ display: 'inline', marginRight: 3, verticalAlign: '-1px', color: '#9ca3af' }} />
+                    <Clock
+                      size={11}
+                      weight="bold"
+                      aria-hidden="true"
+                      style={{ display: 'inline', marginRight: 3, verticalAlign: '-1px', color: '#94a3b8' }}
+                    />
                     20:45
                   </span>
                 </div>
@@ -491,10 +607,10 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                   className="nl-site-tv-inline-toast"
                 >
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, color: '#ffffff', fontSize: '0.73rem' }}>
+                    <div style={{ fontWeight: 700, color: '#f8fafc', fontSize: '0.72rem' }}>
                       {dockInfoToast.title}
                     </div>
-                    <div style={{ fontSize: '0.65rem', color: '#a7f3d0', marginTop: 1 }}>
+                    <div style={{ fontSize: '0.64rem', color: '#94a3b8', marginTop: 1 }}>
                       {dockInfoToast.detail}
                     </div>
                   </div>
@@ -516,10 +632,10 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                   className="nl-site-tv-inline-toast nl-site-tv-inline-toast-easy"
                 >
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, color: '#ffffff', fontSize: '0.73rem' }}>
+                    <div style={{ fontWeight: 700, color: '#f8fafc', fontSize: '0.72rem' }}>
                       Modo Fácil: feito para clientes idosos e leigos no controle
                     </div>
-                    <div style={{ fontSize: '0.65rem', color: '#d1fae5', marginTop: 1 }}>
+                    <div style={{ fontSize: '0.64rem', color: '#cbd5e1', marginTop: 1 }}>
                       Ao ligar a TV Box, a marca {displayBrand} aparece e abre os canais sozinha em 3s. Apertar Voltar ou as setas mantém no menu.
                     </div>
                   </div>
@@ -545,7 +661,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
 
               {/* Palco Assimétrico 62% Hero / 38% Carrossel & QR */}
               <div className="nl-site-tv-main-grid" data-testid="sim-tv-cinema-stage">
-                <div className="nl-site-tv-hero-card">
+                <div className={`nl-site-tv-hero-card${heroCardStateClass}`}>
                   <div className="nl-site-tv-hero-head">
                     <span className="nl-site-tv-live-pill">
                       <span
@@ -566,7 +682,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                         setEasyModeOpen((prev) => !prev);
                       }}
                     >
-                      <Sparkle size={11} weight="bold" aria-hidden="true" />
+                      <Sparkle size={11} weight="bold" aria-hidden="true" style={{ color: '#38bdf8' }} />
                       Modo Fácil: entra na TV em 3s
                     </button>
                   </div>
@@ -600,16 +716,13 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                   </div>
                 </div>
 
-                {/* Cartão Lateral 38%: Carrossel Clicável com QR Code Centralizado (zero buraco vazio) */}
-                <div
-                  className="nl-site-tv-side-card"
-                  data-testid="sim-tv-side-carousel"
-                >
+                {/* Cartão Lateral 38%: Carrossel Clicável com QR Code Centralizado */}
+                <div className="nl-site-tv-side-card" data-testid="sim-tv-side-carousel">
                   <div className="nl-site-tv-side-head">
                     <span
                       className="nl-site-tv-side-badge"
                       style={{
-                        color: carouselMode === 'pix' ? '#6ee7b7' : '#fde68a',
+                        color: carouselMode === 'pix' ? '#e2e8f0' : '#bae6fd',
                       }}
                     >
                       {carouselMode === 'pix' ? 'PIX Automático' : 'WhatsApp'}
@@ -638,7 +751,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                     <div className="nl-site-tv-qr-frame" data-testid="sim-tv-qr-frame">
                       <QrCodeSvg
                         value={carouselMode === 'pix' ? DEMO_PIX_EMV : DEMO_WHATSAPP_URL}
-                        size={74}
+                        size={72}
                         label={
                           carouselMode === 'pix'
                             ? 'QR Code PIX EMV demonstrativo na TV legível a 3 metros'
@@ -646,13 +759,15 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                         }
                       />
                     </div>
-                    <div className="nl-site-tv-side-title">
-                      {carouselMode === 'pix' ? 'R$ 35,02 · Baixa na hora' : 'WhatsApp do Revendedor'}
-                    </div>
-                    <div className="nl-site-tv-side-sub">
-                      {carouselMode === 'pix'
-                        ? 'QR demonstrativo · Aponte o celular'
-                        : 'Exemplo demonstração · Suporte direto'}
+                    <div className="nl-site-tv-side-copy">
+                      <div className="nl-site-tv-side-title">
+                        {carouselMode === 'pix' ? 'R$ 35,02 · Baixa na hora' : 'WhatsApp do Revendedor'}
+                      </div>
+                      <div className="nl-site-tv-side-sub">
+                        {carouselMode === 'pix'
+                          ? 'QR demonstrativo · Aponte o celular'
+                          : 'Exemplo demonstração · Suporte direto'}
+                      </div>
                     </div>
                   </button>
 
@@ -662,18 +777,18 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                         className="nl-site-tv-side-dot"
                         style={{
                           width: carouselMode === 'pix' ? 16 : 6,
-                          background: carouselMode === 'pix' ? '#10b981' : 'rgba(255,255,255,0.28)',
+                          background: carouselMode === 'pix' ? '#f8fafc' : 'rgba(255,255,255,0.24)',
                         }}
                       />
                       <span
                         className="nl-site-tv-side-dot"
                         style={{
                           width: carouselMode === 'whatsapp' ? 16 : 6,
-                          background: carouselMode === 'whatsapp' ? '#10b981' : 'rgba(255,255,255,0.28)',
+                          background: carouselMode === 'whatsapp' ? '#f8fafc' : 'rgba(255,255,255,0.24)',
                         }}
                       />
                     </div>
-                    <span className="nl-site-mono" style={{ fontSize: '0.6rem', color: '#9ca3af' }}>
+                    <span className="nl-site-mono" style={{ fontSize: '0.59rem', color: '#94a3b8' }}>
                       Toque para girar
                     </span>
                   </div>
@@ -689,13 +804,17 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                 >
                   <span
                     className="nl-site-tv-dock-capsule"
-                    style={{ background: 'rgba(239, 68, 68, 0.2)', color: '#f87171', borderColor: 'rgba(239, 68, 68, 0.35)' }}
+                    style={{
+                      backgroundColor: 'rgba(248, 113, 113, 0.16)',
+                      color: '#fca5a5',
+                      borderColor: 'rgba(248, 113, 113, 0.3)',
+                    }}
                   >
-                    <YoutubeLogo size={15} weight="duotone" aria-hidden="true" />
+                    <YoutubeLogo size={14} weight="duotone" aria-hidden="true" />
                   </span>
                   <div style={{ minWidth: 0 }}>
                     <div>YouTube</div>
-                    <div style={{ fontSize: '0.63rem', color: '#9ca3af', fontWeight: 500 }}>Internet direta</div>
+                    <div style={{ fontSize: '0.62rem', color: '#94a3b8', fontWeight: 500 }}>Internet direta</div>
                   </div>
                 </button>
 
@@ -706,13 +825,17 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                 >
                   <span
                     className="nl-site-tv-dock-capsule"
-                    style={{ background: 'rgba(16, 185, 129, 0.22)', color: '#6ee7b7', borderColor: 'rgba(16, 185, 129, 0.42)' }}
+                    style={{
+                      backgroundColor: 'rgba(16, 185, 129, 0.18)',
+                      color: '#6ee7b7',
+                      borderColor: 'rgba(16, 185, 129, 0.38)',
+                    }}
                   >
-                    <Broom size={15} weight="duotone" aria-hidden="true" />
+                    <Broom size={14} weight="duotone" aria-hidden="true" />
                   </span>
                   <div style={{ minWidth: 0 }}>
                     <div>Limpar TV</div>
-                    <div style={{ fontSize: '0.63rem', color: '#6ee7b7', fontWeight: 600 }}>Protegida</div>
+                    <div style={{ fontSize: '0.62rem', color: '#a7f3d0', fontWeight: 600 }}>Protegida</div>
                   </div>
                 </button>
 
@@ -723,13 +846,17 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                 >
                   <span
                     className="nl-site-tv-dock-capsule"
-                    style={{ background: 'rgba(56, 189, 248, 0.18)', color: '#7dd3fc', borderColor: 'rgba(56, 189, 248, 0.35)' }}
+                    style={{
+                      backgroundColor: 'rgba(56, 189, 248, 0.15)',
+                      color: '#7dd3fc',
+                      borderColor: 'rgba(56, 189, 248, 0.3)',
+                    }}
                   >
-                    <SquaresFour size={15} weight="duotone" aria-hidden="true" />
+                    <SquaresFour size={14} weight="duotone" aria-hidden="true" />
                   </span>
                   <div style={{ minWidth: 0 }}>
                     <div>Mais Apps</div>
-                    <div style={{ fontSize: '0.63rem', color: '#9ca3af', fontWeight: 500 }}>Fora da VPN</div>
+                    <div style={{ fontSize: '0.62rem', color: '#94a3b8', fontWeight: 500 }}>Fora da VPN</div>
                   </div>
                 </button>
               </div>
@@ -739,87 +866,59 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
           {activeTab === 'vpn' ? (
             <motion.div
               key="vpn"
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 5 }}
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               transition={panelTransition}
               className="nl-site-tv-panel-stack"
             >
               <div className="nl-site-tv-top">
-                <span className="nl-site-tv-pill nl-site-tv-pill-ok">
-                  <ShieldCheck size={13} weight="bold" aria-hidden="true" />
+                <span className="nl-site-tv-pill nl-site-tv-pill-vpn">
+                  <ShieldCheck size={12} weight="bold" aria-hidden="true" />
                   Smart VPN Seletiva • Lista Positiva Estrita
                 </span>
-                <span className="nl-site-tv-pill nl-site-tv-pill-vpn nl-site-mono">VPS BR • 9 ms</span>
+                <span className="nl-site-tv-pill nl-site-mono">VPS BR • 9 ms</span>
               </div>
 
+              {/* Diagrama SVG de Roteamento Split-Tunnel */}
+              <SplitTunnelDiagram
+                protectedCount={NEVER_ROUTE_THROUGH_VPN_PACKAGES.length}
+                reducedMotion={Boolean(prefersReducedMotion)}
+              />
+
               <div className="nl-site-tv-vpn-grid">
-                <div
-                  style={{
-                    borderRadius: 16,
-                    background: 'rgba(16, 185, 129, 0.14)',
-                    border: '1px solid rgba(16, 185, 129, 0.45)',
-                    padding: 12,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                    <Lightning size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
-                    <strong style={{ fontSize: '0.82rem' }}>App de TV Autorizado</strong>
+                <div className="nl-site-tv-vpn-panel nl-site-tv-vpn-panel-tunnel">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Lightning size={15} weight="duotone" aria-hidden="true" style={{ color: '#38bdf8' }} />
+                    <strong style={{ fontSize: '0.78rem', color: '#f8fafc' }}>App de TV Autorizado</strong>
                   </div>
-                  <div style={{ fontSize: '0.73rem', color: '#d1fae5', lineHeight: 1.45 }}>
+                  <div style={{ fontSize: '0.68rem', color: '#cbd5e1', lineHeight: 1.4 }}>
                     <strong>{displayBrand}</strong> tenta primeiro a internet direta. Só entra no túnel WireGuard BR (9 ms) se a rota da operadora falhar.
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <span className="nl-site-mono" style={{ fontSize: '0.66rem', color: '#6ee7b7' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                    <span className="nl-site-mono" style={{ fontSize: '0.62rem', color: '#7dd3fc' }}>
                       addAllowedApplication(appTV)
                     </span>
                     <button
                       type="button"
                       className="nl-site-tv-cta-pill"
-                      style={{ minHeight: 30, padding: '0 12px', fontSize: '0.7rem' }}
+                      style={{ minHeight: 28, padding: '0 10px', fontSize: '0.67rem' }}
                       onClick={handleOpenLiveTv}
                     >
-                      <Play size={11} weight="bold" aria-hidden="true" />
+                      <Play size={10} weight="bold" aria-hidden="true" />
                       Testar no Canal Ao Vivo
                     </button>
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    borderRadius: 16,
-                    background: 'rgba(11, 14, 20, 0.88)',
-                    border: '1px solid rgba(255, 255, 255, 0.12)',
-                    padding: 11,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    gap: 6,
-                  }}
-                >
-                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#f4f5f7' }}>
+                <div className="nl-site-tv-vpn-panel nl-site-tv-vpn-panel-direct">
+                  <div style={{ fontSize: '0.71rem', fontWeight: 700, color: '#f8fafc' }}>
                     {NEVER_ROUTE_THROUGH_VPN_PACKAGES.length} apps protegidos — 100% Internet Direta da casa
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <div className="nl-site-tv-vpn-app-list">
                     {DIRECT_PROTECTED_APPS.map((app) => (
-                      <div
-                        key={app.name}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 8,
-                          fontSize: '0.7rem',
-                          padding: '3px 7px',
-                          borderRadius: 8,
-                          background: 'rgba(16, 185, 129, 0.08)',
-                        }}
-                      >
-                        <span style={{ fontWeight: 600 }}>{app.name}</span>
-                        <span style={{ color: '#6ee7b7', fontSize: '0.66rem' }}>{app.note}</span>
+                      <div key={app.name} className="nl-site-tv-vpn-app-row">
+                        <span style={{ fontWeight: 600, color: '#f3f6fb' }}>{app.name}</span>
+                        <span style={{ color: '#6ee7b7', fontSize: '0.62rem' }}>{app.note}</span>
                       </div>
                     ))}
                   </div>
@@ -831,14 +930,14 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
           {activeTab === 'clean' ? (
             <motion.div
               key="clean"
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 5 }}
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               transition={panelTransition}
               className="nl-site-tv-panel-stack"
             >
               <div className="nl-site-tv-top">
                 <span className="nl-site-tv-pill nl-site-tv-pill-ok">
-                  <Broom size={13} weight="bold" aria-hidden="true" />
+                  <Broom size={12} weight="bold" aria-hidden="true" />
                   Radar de Limpeza Turbo • Multi-Marca Android 5–14
                 </span>
                 <span className="nl-site-tv-pill">Incluso na base</span>
@@ -858,13 +957,16 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                       <span className="nl-site-tv-radar-sweep" />
                       <span className="nl-site-tv-radar-core">
                         {cleanState === 'done' ? (
-                          <CheckCircle size={22} weight="bold" />
+                          <CheckCircle size={20} weight="bold" style={{ color: '#34d399' }} />
                         ) : (
-                          <ShieldCheck size={22} weight="duotone" />
+                          <ShieldCheck size={20} weight="duotone" style={{ color: '#38bdf8' }} />
                         )}
                       </span>
                     </div>
-                    <span className="nl-site-mono" style={{ fontSize: '0.64rem', color: cleanState === 'done' ? '#6ee7b7' : '#9ca3af' }}>
+                    <span
+                      className="nl-site-mono"
+                      style={{ fontSize: '0.63rem', color: cleanState === 'done' ? '#6ee7b7' : '#94a3b8' }}
+                    >
                       {cleanState === 'done'
                         ? '+180 MB RAM'
                         : cleanState === 'scanning'
@@ -875,14 +977,22 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
 
                   <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10, minWidth: 0 }}>
                     <div>
-                      <div style={{ fontFamily: 'var(--nls-font-display)', fontWeight: 700, fontSize: '0.96rem', marginBottom: 4, color: '#ffffff' }}>
+                      <div
+                        style={{
+                          fontFamily: 'var(--nls-font-display)',
+                          fontWeight: 700,
+                          fontSize: '0.93rem',
+                          marginBottom: 4,
+                          color: '#f8fafc',
+                        }}
+                      >
                         {cleanState === 'done'
                           ? 'TV Protegida · +180 MB livres'
                           : cleanState === 'scanning'
                             ? 'Verificando pacotes suspeitos e liberando RAM...'
                             : 'Radar de Limpeza Turbo para TV Box e Android TV'}
                       </div>
-                      <div style={{ fontSize: '0.73rem', color: '#d1d5db', lineHeight: 1.45 }}>
+                      <div style={{ fontSize: '0.72rem', color: '#cbd5e1', lineHeight: 1.45 }}>
                         {cleanState === 'done'
                           ? '2 pacotes de risco neutralizados (adware/fota) • +180 MB livres • YouTube, Netflix e App de TV intactos.'
                           : 'Lista de proteção rigorosa impede desinstalar YouTube, Netflix, Google Play, configurações ou o aplicativo de TV do cliente.'}
@@ -893,7 +1003,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                       <button
                         type="button"
                         className="nl-site-btn nl-site-btn-primary"
-                        style={{ minHeight: 36, padding: '0 15px', fontSize: '0.78rem' }}
+                        style={{ minHeight: 36, padding: '0 14px', fontSize: '0.76rem' }}
                         disabled={cleanState === 'scanning'}
                         onClick={handleRunClean}
                       >
@@ -912,7 +1022,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: 5,
-                            fontSize: '0.72rem',
+                            fontSize: '0.71rem',
                             fontWeight: 700,
                             color: '#6ee7b7',
                           }}
@@ -931,7 +1041,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
           {activeTab === 'lock' ? (
             <motion.div
               key="lock"
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 5 }}
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               transition={panelTransition}
               data-testid="sim-tv-lock-screen"
@@ -942,15 +1052,15 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                 gap: 10,
                 height: '100%',
                 background:
-                  'radial-gradient(circle at top right, rgba(239, 68, 68, 0.16), transparent 55%), rgba(9, 11, 16, 0.94)',
-                borderRadius: 14,
-                padding: 13,
-                border: '1px solid rgba(239, 68, 68, 0.45)',
+                  'radial-gradient(circle at top right, rgba(248, 113, 113, 0.14), transparent 55%), rgba(7, 10, 16, 0.95)',
+                borderRadius: 12,
+                padding: 12,
+                border: '1px solid rgba(248, 113, 113, 0.36)',
               }}
             >
               <div className="nl-site-tv-top">
                 <span className="nl-site-tv-pill nl-site-tv-pill-danger">
-                  <LockKey size={13} weight="bold" aria-hidden="true" />
+                  <LockKey size={12} weight="bold" aria-hidden="true" />
                   Mensalidade vencida · Trava PIX Premium
                 </span>
                 <span className="nl-site-tv-pill">{displayBrand}</span>
@@ -960,28 +1070,48 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                 <div className="nl-site-tv-qr-frame nl-site-tv-qr-frame-lg" data-testid="sim-lock-qr-frame">
                   <QrCodeSvg
                     value={DEMO_PIX_EMV}
-                    size={84}
+                    size={80}
                     label="QR Code PIX na tela de bloqueio da TV Box com moldura branca"
                   />
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-                  <div style={{ fontFamily: 'var(--nls-font-display)', fontWeight: 700, fontSize: '0.94rem', color: '#ffffff' }}>
+                  <div
+                    style={{
+                      fontFamily: 'var(--nls-font-display)',
+                      fontWeight: 700,
+                      fontSize: '0.9rem',
+                      color: '#f8fafc',
+                      lineHeight: 1.25,
+                    }}
+                  >
                     Sua mensalidade venceu. Pague pelo PIX para liberar na hora.
                   </div>
-                  <div style={{ fontSize: '0.73rem', color: '#d1d5db', lineHeight: 1.4 }}>
-                    Valor identificador: <strong className="nl-site-mono" style={{ color: '#6ee7b7' }}>R$ 35,02</strong>. Assim que o PIX cair na conta do revendedor, a TV destrava sozinha.
+                  <div style={{ fontSize: '0.72rem', color: '#cbd5e1', lineHeight: 1.4 }}>
+                    Valor identificador:{' '}
+                    <strong className="nl-site-mono" style={{ color: '#f8fafc' }}>
+                      R$ 35,02
+                    </strong>
+                    . Assim que o PIX cair na conta do revendedor, a TV destrava sozinha.
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
                     <button
                       type="button"
                       className="nl-site-btn nl-site-btn-primary"
-                      style={{ minHeight: 36, padding: '0 14px', fontSize: '0.76rem', borderRadius: 999 }}
+                      style={{ minHeight: 36, padding: '0 14px', fontSize: '0.75rem', borderRadius: 999 }}
                       onClick={handleSimulatePixUnlock}
                     >
                       <LockKeyOpen size={14} weight="bold" aria-hidden="true" />
                       Simular PIX Recebido (R$ 35,02)
                     </button>
-                    <span style={{ fontSize: '0.68rem', color: '#9ca3af', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <span
+                      style={{
+                        fontSize: '0.67rem',
+                        color: '#94a3b8',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
                       <WhatsappLogo size={13} weight="duotone" aria-hidden="true" />
                       Wi-Fi / Suporte preservado
                     </span>
@@ -992,16 +1122,16 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
           ) : null}
         </div>
 
-        {/* Queixo ultrafino da Smart TV OLED com LED indicador de status */}
+        {/* Queixo ultrafino da Smart TV OLED com LED indicador sutil */}
         <div className="nl-site-tv-chin" aria-hidden="true">
           <span
             className="nl-site-tv-led"
-            style={{ backgroundColor: ledColor, boxShadow: `0 0 8px ${ledColor}` }}
+            style={{ backgroundColor: ledColor, opacity: 0.9 }}
           />
         </div>
       </div>
 
-      {/* Alternador rápido de estado Cinema 4K (Normal / VPN / Vencimento / Trava PIX) */}
+      {/* Alternador segmentado de estado Cinema 4K (Normal / VPN / Vencimento / Trava PIX) */}
       <div className="nl-site-sim-state-bar" aria-label="Alternar estado ao vivo da TV Cinema 4K">
         <div className="nl-site-sim-state-pills">
           <button
@@ -1038,14 +1168,14 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
           </button>
         </div>
 
-        <span className="nl-site-mono" style={{ fontSize: '0.72rem', color: '#6ee7b7' }}>
+        <span className="nl-site-mono" style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
           OLED 4K v4.3 · Android 5–14
         </span>
       </div>
 
       <div className="nl-site-sim-caption">
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <QrCode size={14} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
+          <QrCode size={14} weight="duotone" aria-hidden="true" style={{ color: '#94a3b8', flexShrink: 0 }} />
           Simulador interativo (dados demonstrativos): clique em Assistir TV, YouTube, Limpar TV ou no QR Code para testar ao vivo.
         </span>
       </div>

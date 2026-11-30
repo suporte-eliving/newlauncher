@@ -5,7 +5,6 @@ import {
   Broom,
   Camera,
   CheckCircle,
-  Desktop,
   FileZip,
   Lightning,
   LockKeyOpen,
@@ -19,6 +18,7 @@ import {
   Users,
 } from './icons';
 import { NEVER_ROUTE_THROUGH_VPN_PACKAGES } from '../../security/protectedApps';
+import '../../styles/landing-showcase.css';
 
 type TourTab = 'customers' | 'ai' | 'pix' | 'apk' | 'gallery';
 
@@ -70,12 +70,16 @@ const AI_VOICE_DRAFTS: DemoAiDraft[] = [
   { id: 'aiv1', name: 'Ricardo Nogueira', phone: '(11) 97744-5520', dueDay: 'Dia 12', price: 'R$ 35,00' },
 ];
 
-const TAB_VALUE_COPY: Record<
-  TourTab,
-  { kicker: string; title: string; bullets: string[] }
-> = {
+const NAV_TABS = [
+  { id: 'customers' as TourTab, label: 'Clientes & Mensalidades', icon: Users },
+  { id: 'ai' as TourTab, label: 'Cadastros por IA', icon: Sparkle },
+  { id: 'pix' as TourTab, label: 'PIX Grátis ao Vivo', icon: QrCode },
+  { id: 'apk' as TourTab, label: 'Upload APK 1-Clique', icon: UploadSimple },
+  { id: 'gallery' as TourTab, label: 'Galeria 16:9 de TVs', icon: Television },
+] as const;
+
+const TAB_VALUE_COPY: Record<TourTab, { title: string; bullets: string[] }> = {
   customers: {
-    kicker: 'Gestão simplificada',
     title: 'Gerencie até 100 clientes em um só lugar com praticidade',
     bullets: [
       'Cada cliente recebe um link curto pronto para mandar no WhatsApp e instalar sem computador.',
@@ -84,7 +88,6 @@ const TAB_VALUE_COPY: Record<
     ],
   },
   ai: {
-    kicker: 'Cadastros por IA • Foto e Voz',
     title: 'Cadastre 5 a 20 clientes por foto de caderno, WhatsApp, planilha ou falando no celular',
     bullets: [
       'Fotografe seu caderno, print do WhatsApp ou planilha e organize vários clientes de uma só vez.',
@@ -93,7 +96,6 @@ const TAB_VALUE_COPY: Record<
     ],
   },
   pix: {
-    kicker: 'PIX automático taxa zero',
     title: 'Receba direto no seu banco e deixe a TV destravar sozinha',
     bullets: [
       'Funciona com Nubank, Inter, Itaú, Caixa, PicPay, Mercado Pago e qualquer banco com taxa R$ 0,00.',
@@ -102,7 +104,6 @@ const TAB_VALUE_COPY: Record<
     ],
   },
   apk: {
-    kicker: 'Envio de APK em 1 clique',
     title: 'Envie o arquivo .apk em 1 clique e o painel prepara tudo automaticamente para suas TVs',
     bullets: [
       'Suba o arquivo .apk do seu app de TV e o painel identifica o aplicativo e a versão automaticamente.',
@@ -111,7 +112,6 @@ const TAB_VALUE_COPY: Record<
     ],
   },
   gallery: {
-    kicker: 'Controle Total à distância',
     title: 'Limpar TV, trocar app, mandar usuário/senha na tela, avisos e destravar em 1 clique',
     bullets: [
       'Acompanhe em tempo real quais TVs estão Online, Assistindo TV ou aguardando pagamento.',
@@ -133,7 +133,6 @@ export const InteractivePanelTour: React.FC = memo(() => {
   const [apkExtracted, setApkExtracted] = useState<boolean>(false);
   const [devices, setDevices] = useState<DemoDevice[]>(INITIAL_DEVICES);
 
-  // Estado interativo da aba Cadastros por IA
   const [aiInputMode, setAiInputMode] = useState<'photo' | 'voice'>('photo');
   const [aiDrafts, setAiDrafts] = useState<DemoAiDraft[]>([]);
   const [aiSavedCount, setAiSavedCount] = useState<number | null>(null);
@@ -163,11 +162,17 @@ export const InteractivePanelTour: React.FC = memo(() => {
 
   const handleRunAiExtract = () => {
     setAiSavedCount(null);
-    setAiDrafts(aiInputMode === 'photo' ? AI_PHOTO_DRAFTS.map((item) => ({ ...item })) : AI_VOICE_DRAFTS.map((item) => ({ ...item })));
+    setAiDrafts(
+      aiInputMode === 'photo'
+        ? AI_PHOTO_DRAFTS.map((item) => ({ ...item }))
+        : AI_VOICE_DRAFTS.map((item) => ({ ...item })),
+    );
   };
 
   const handleEditDraftName = (id: string, nextName: string) => {
-    setAiDrafts((prev) => prev.map((item) => (item.id === id ? { ...item, name: nextName } : item)));
+    setAiDrafts((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, name: nextName } : item)),
+    );
   };
 
   const handleConfirmAiSave = () => {
@@ -175,276 +180,235 @@ export const InteractivePanelTour: React.FC = memo(() => {
   };
 
   const rightCopy = TAB_VALUE_COPY[activeTab];
+  const protectedCount = NEVER_ROUTE_THROUGH_VPN_PACKAGES.length;
 
   return (
     <section id="painel" className="nl-site-section" aria-labelledby="painel-titulo">
       <div className="nl-site-container">
         <div className="nl-site-section-head">
-          <span className="nl-site-kicker">
-            <Desktop size={14} weight="bold" aria-hidden="true" />
-            Tour interativo ao vivo
-          </span>
           <h2 id="painel-titulo" className="nl-site-h2">
             Veja o Painel do Revendedor por dentro antes de criar sua conta
           </h2>
           <p className="nl-site-sub">
-            Clique nas abas abaixo e teste a gestão de clientes, Cadastros por IA (foto e voz), PIX automático, envio de APK e controle remoto de TVs.
+            Navegue pela estação de trabalho interativa abaixo e teste gestão de clientes, Cadastros por IA (foto e voz), PIX automático, envio de APK e controle remoto de TVs.
           </p>
         </div>
 
-        <div className="nl-site-tour-shell" data-testid="landing-panel-tour">
-          <div className="nl-site-tour-topbar">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <span className="nl-site-tour-dots" aria-hidden="true">
-                <span className="nl-site-tour-dot" />
-                <span className="nl-site-tour-dot" />
-                <span className="nl-site-tour-dot" />
+        <div className="nl-cmd-shell" data-testid="landing-panel-tour">
+          {/* Top Chrome Bar estilo macOS / Linear */}
+          <div className="nl-cmd-topbar">
+            <div className="nl-cmd-chrome-left">
+              <span className="nl-cmd-window-dots" aria-hidden="true">
+                <span className="nl-cmd-window-dot" />
+                <span className="nl-cmd-window-dot" />
+                <span className="nl-cmd-window-dot" />
               </span>
-              <span className="nl-site-mono" style={{ fontSize: '0.76rem', color: 'var(--nls-text-muted)' }}>
+              <span className="nl-cmd-window-title">
                 NewLauncher Partner v4.3 • Sua Conta Isolada
               </span>
             </div>
 
-            <div className="nl-site-tour-tabs" role="tablist" aria-label="Telas do Painel do Revendedor">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'customers'}
-                className="nl-site-sim-tab"
-                onClick={() => setActiveTab('customers')}
-              >
-                <Users size={14} weight="bold" aria-hidden="true" />
-                Clientes &amp; Mensalidades
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'ai'}
-                className="nl-site-sim-tab"
-                onClick={() => setActiveTab('ai')}
-              >
-                <Sparkle size={14} weight="bold" aria-hidden="true" />
-                Cadastros por IA
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'pix'}
-                className="nl-site-sim-tab"
-                onClick={() => setActiveTab('pix')}
-              >
-                <QrCode size={14} weight="bold" aria-hidden="true" />
-                PIX Grátis ao Vivo
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'apk'}
-                className="nl-site-sim-tab"
-                onClick={() => setActiveTab('apk')}
-              >
-                <UploadSimple size={14} weight="bold" aria-hidden="true" />
-                Upload APK 1-Clique
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'gallery'}
-                className="nl-site-sim-tab"
-                onClick={() => setActiveTab('gallery')}
-              >
-                <Television size={14} weight="bold" aria-hidden="true" />
-                Galeria 16:9 de TVs
-              </button>
-            </div>
+            <span className="nl-cmd-demo-badge">
+              <span className="nl-sc-dot nl-sc-dot-emerald" aria-hidden="true" />
+              Demo interativa
+            </span>
           </div>
 
-          <div className="nl-site-tour-body">
-            {/* Coluna esquerda: Mockup interativo clicável */}
-            <div className="nl-site-tour-mockup" role="tabpanel" aria-label={`Tela do painel: ${activeTab}`}>
+          {/* 3 Colunas: Sidebar Rail | Área Central Interativa | Contexto & Conversão */}
+          <div className="nl-cmd-body">
+            {/* 1. Rail Lateral Esquerda */}
+            <aside className="nl-cmd-sidebar">
+              <div
+                className="nl-cmd-rail-list"
+                role="tablist"
+                aria-label="Telas do Painel do Revendedor"
+              >
+                {NAV_TABS.map(({ id, label, icon: Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === id}
+                    className="nl-cmd-tab"
+                    onClick={() => setActiveTab(id)}
+                  >
+                    <Icon size={16} weight="duotone" className="nl-cmd-tab-icon" aria-hidden={true} />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="nl-cmd-sidebar-foot">
+                <ShieldCheck size={14} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
+                <span>Sync 2s · Taxa PIX R$ 0,00</span>
+              </div>
+            </aside>
+
+            {/* 2. Área Central (role="tabpanel") */}
+            <div className="nl-cmd-stage" role="tabpanel" aria-label={`Tela do painel: ${activeTab}`}>
               {activeTab === 'customers' ? (
                 <>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                    <strong style={{ fontFamily: 'var(--nls-font-display)', fontSize: '0.96rem' }}>
+                  <div className="nl-cmd-stage-head">
+                    <strong className="nl-cmd-stage-title">
                       Clientes &amp; Mensalidades (3 ativos de 100)
                     </strong>
-                    <span className="nl-site-mono" style={{ fontSize: '0.72rem', color: '#6ee7b7' }}>
-                      Plano Fixo • Até 100 clientes
-                    </span>
+                    <span className="nl-cmd-stage-meta">Plano Fixo · Até 100 clientes</span>
                   </div>
 
-                  {customers.map((customer) => {
-                    const statusLabel =
-                      customer.status === 'paid_now'
-                        ? 'PAGO +1 mês • Destravada'
-                        : customer.status === 'ok'
-                          ? 'Em dia'
+                  <div className="nl-cmd-list">
+                    {customers.map((customer) => {
+                      const statusLabel =
+                        customer.status === 'paid_now'
+                          ? 'PAGO +1 mês • Destravada'
+                          : customer.status === 'ok'
+                            ? 'Em dia'
+                            : customer.status === 'due_today'
+                              ? 'Vence hoje'
+                              : 'Travada';
+
+                      const statusClass =
+                        customer.status === 'paid_now' || customer.status === 'ok'
+                          ? 'nl-cmd-status nl-cmd-status-ok'
                           : customer.status === 'due_today'
-                            ? 'Vence hoje'
-                            : 'Travada';
+                            ? 'nl-cmd-status nl-cmd-status-warn'
+                            : 'nl-cmd-status nl-cmd-status-danger';
 
-                    const badgeStyle =
-                      customer.status === 'paid_now' || customer.status === 'ok'
-                        ? {
-                            background: 'rgba(16, 185, 129, 0.16)',
-                            border: '1px solid rgba(16, 185, 129, 0.42)',
-                            color: '#6ee7b7',
-                          }
-                        : customer.status === 'due_today'
-                          ? {
-                              background: 'rgba(245, 158, 11, 0.16)',
-                              border: '1px solid rgba(245, 158, 11, 0.42)',
-                              color: '#fcd34d',
-                            }
-                          : {
-                              background: 'rgba(239, 68, 68, 0.16)',
-                              border: '1px solid rgba(239, 68, 68, 0.45)',
-                              color: '#fca5a5',
-                            };
+                      const dotClass =
+                        customer.status === 'paid_now' || customer.status === 'ok'
+                          ? 'nl-sc-dot nl-sc-dot-emerald'
+                          : customer.status === 'due_today'
+                            ? 'nl-sc-dot nl-sc-dot-warn'
+                            : 'nl-sc-dot nl-sc-dot-danger';
 
-                    return (
-                      <div
-                        key={customer.id}
-                        className="nl-site-tour-row"
-                        data-testid={`tour-customer-${customer.id}`}
-                      >
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
-                          <strong style={{ fontSize: '0.88rem' }}>{customer.name}</strong>
-                          <span className="nl-site-mono" style={{ fontSize: '0.74rem', color: 'var(--nls-text-muted)' }}>
-                            {customer.dueDay} · PIX TV {customer.pixAmount}
-                          </span>
+                      return (
+                        <div
+                          key={customer.id}
+                          className={`nl-cmd-row${customer.status === 'paid_now' ? ' nl-cmd-row-highlight' : ''}`}
+                          data-testid={`tour-customer-${customer.id}`}
+                        >
+                          <div className="nl-cmd-row-main">
+                            <strong className="nl-cmd-row-name">{customer.name}</strong>
+                            <span className="nl-cmd-row-sub">
+                              {customer.dueDay} · PIX TV {customer.pixAmount}
+                            </span>
+                          </div>
+
+                          <div className="nl-cmd-row-actions">
+                            <span className={statusClass}>
+                              <span className={dotClass} aria-hidden="true" />
+                              {statusLabel}
+                            </span>
+
+                            {customer.status !== 'ok' && customer.status !== 'paid_now' ? (
+                              <button
+                                type="button"
+                                className="nl-site-btn nl-site-btn-primary nl-cmd-btn-compact"
+                                onClick={() => handleConfirmCustomerPix(customer.id)}
+                                aria-label={`Confirmar PIX de ${customer.name}`}
+                              >
+                                <CheckCircle size={14} weight="bold" aria-hidden="true" />
+                                Confirmar PIX
+                              </button>
+                            ) : null}
+                          </div>
                         </div>
-
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <span
-                            style={{
-                              ...badgeStyle,
-                              fontSize: '0.72rem',
-                              fontWeight: 700,
-                              padding: '3px 9px',
-                              borderRadius: 999,
-                            }}
-                          >
-                            {statusLabel}
-                          </span>
-
-                          {customer.status !== 'ok' && customer.status !== 'paid_now' ? (
-                            <button
-                              type="button"
-                              className="nl-site-btn nl-site-btn-primary"
-                              style={{ minHeight: 34, padding: '0 12px', fontSize: '0.76rem', borderRadius: 9 }}
-                              onClick={() => handleConfirmCustomerPix(customer.id)}
-                              aria-label={`Confirmar PIX de ${customer.name}`}
-                            >
-                              <CheckCircle size={14} weight="bold" aria-hidden="true" />
-                              Confirmar PIX
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </>
               ) : null}
 
               {activeTab === 'ai' ? (
-                <div data-testid="tour-ai-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                    <strong style={{ fontFamily: 'var(--nls-font-display)', fontSize: '0.96rem' }}>
+                <div data-testid="tour-ai-panel" style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
+                  <div className="nl-cmd-stage-head">
+                    <strong className="nl-cmd-stage-title">
                       Cadastros por IA — Foto em Lote e Voz
                     </strong>
-                    <span className="nl-site-mono" style={{ fontSize: '0.72rem', color: '#6ee7b7' }}>
-                      Foto de 5–20 clientes ou Voz
-                    </span>
+                    <span className="nl-cmd-stage-meta">Foto de 5–20 clientes ou Voz</span>
                   </div>
 
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="nl-site-sim-state-btn"
-                      aria-pressed={aiInputMode === 'photo'}
-                      onClick={() => {
-                        setAiInputMode('photo');
-                        setAiDrafts([]);
-                        setAiSavedCount(null);
-                      }}
-                    >
-                      <Camera size={13} weight="bold" aria-hidden="true" />
-                      Foto em Lote (Caderno / WhatsApp / Planilha)
-                    </button>
-                    <button
-                      type="button"
-                      className="nl-site-sim-state-btn"
-                      aria-pressed={aiInputMode === 'voice'}
-                      onClick={() => {
-                        setAiInputMode('voice');
-                        setAiDrafts([]);
-                        setAiSavedCount(null);
-                      }}
-                    >
-                      <Microphone size={13} weight="bold" aria-hidden="true" />
-                      Cadastro por Voz
-                    </button>
-                  </div>
-
-                  <div
-                    className="nl-site-tour-row"
-                    style={{
-                      flexDirection: 'column',
-                      alignItems: 'stretch',
-                      gap: 10,
-                      borderStyle: 'dashed',
-                      borderColor: aiDrafts.length > 0 ? 'rgba(16, 185, 129, 0.55)' : 'rgba(255, 255, 255, 0.18)',
-                    }}
-                  >
-                    <div style={{ fontSize: '0.8rem', color: '#d1d5db' }}>
-                      {aiInputMode === 'photo'
-                        ? 'Envie foto de caderno, print do WhatsApp ou planilha (5 a 20 clientes em lote) e revise cada linha antes de salvar.'
-                        : 'Dite falando normalmente: "Cadastrar Ricardo Nogueira, telefone 11 97744-5520, vence dia 12, plano 35 reais".'}
+                  <div className="nl-cmd-pad">
+                    <div className="nl-sc-segmented" role="group" aria-label="Origem dos Cadastros por IA">
+                      <button
+                        type="button"
+                        className="nl-sc-seg-btn nl-sc-seg-btn-emerald"
+                        aria-pressed={aiInputMode === 'photo'}
+                        onClick={() => {
+                          setAiInputMode('photo');
+                          setAiDrafts([]);
+                          setAiSavedCount(null);
+                        }}
+                      >
+                        <Camera size={14} weight="bold" aria-hidden="true" />
+                        Foto em Lote (Caderno / WhatsApp / Planilha)
+                      </button>
+                      <button
+                        type="button"
+                        className="nl-sc-seg-btn nl-sc-seg-btn-emerald"
+                        aria-pressed={aiInputMode === 'voice'}
+                        onClick={() => {
+                          setAiInputMode('voice');
+                          setAiDrafts([]);
+                          setAiSavedCount(null);
+                        }}
+                      >
+                        <Microphone size={14} weight="bold" aria-hidden="true" />
+                        Cadastro por Voz
+                      </button>
                     </div>
 
-                    <button
-                      type="button"
-                      className="nl-site-btn nl-site-btn-primary"
-                      style={{ alignSelf: 'flex-start', minHeight: 44, padding: '0 16px', fontSize: '0.84rem' }}
-                      onClick={handleRunAiExtract}
+                    <div
+                      className={`nl-cmd-dropzone${aiDrafts.length > 0 ? ' nl-cmd-dropzone-active' : ''}`}
                     >
-                      <MagicWand size={15} weight="bold" aria-hidden="true" />
-                      {aiInputMode === 'photo'
-                        ? 'Simular Leitura de Foto (5 clientes)'
-                        : 'Simular Transcrição de Voz'}
-                    </button>
+                      <p className="nl-cmd-helper">
+                        {aiInputMode === 'photo'
+                          ? 'Envie foto de caderno, print do WhatsApp ou planilha (5 a 20 clientes em lote) e revise cada linha antes de salvar.'
+                          : 'Dite falando normalmente: "Cadastrar Ricardo Nogueira, telefone 11 97744-5520, vence dia 12, plano 35 reais".'}
+                      </p>
+
+                      <button
+                        type="button"
+                        className="nl-site-btn nl-site-btn-primary"
+                        style={{ alignSelf: 'flex-start' }}
+                        onClick={handleRunAiExtract}
+                      >
+                        <MagicWand size={15} weight="bold" aria-hidden="true" />
+                        {aiInputMode === 'photo'
+                          ? 'Simular Leitura de Foto (5 clientes)'
+                          : 'Simular Transcrição de Voz'}
+                      </button>
+                    </div>
                   </div>
 
                   {aiDrafts.length > 0 ? (
-                    <div data-testid="tour-ai-review-list" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#6ee7b7' }}>
-                        Revisão editável antes de salvar ({aiDrafts.length} {aiDrafts.length === 1 ? 'cliente' : 'clientes'}):
+                    <div className="nl-cmd-ai-review" data-testid="tour-ai-review-list">
+                      <div className="nl-cmd-ai-review-head">
+                        Revisão editável antes de salvar ({aiDrafts.length}{' '}
+                        {aiDrafts.length === 1 ? 'cliente' : 'clientes'}):
                       </div>
+
                       {aiDrafts.map((draft) => (
-                        <div key={draft.id} className="nl-site-tour-row" style={{ gap: 8 }}>
+                        <div key={draft.id} className="nl-cmd-row">
                           <input
                             type="text"
                             aria-label={`Editar nome do cliente ${draft.id}`}
                             value={draft.name}
                             onChange={(e) => handleEditDraftName(draft.id, e.target.value)}
-                            className="nl-site-input"
-                            style={{ minHeight: 34, padding: '0 10px', fontSize: '0.8rem', flex: '1 1 160px' }}
+                            className="nl-site-input nl-cmd-inline-input"
                           />
-                          <span className="nl-site-mono" style={{ fontSize: '0.73rem', color: '#d1d5db' }}>
+                          <span className="nl-cmd-row-sub">
                             {draft.phone} · {draft.dueDay} · {draft.price}
                           </span>
                         </div>
                       ))}
 
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                      <div className="nl-cmd-ai-savebar">
                         <button
                           type="button"
                           className="nl-site-btn nl-site-btn-primary"
-                          style={{ minHeight: 44, padding: '0 14px', fontSize: '0.8rem' }}
                           onClick={handleConfirmAiSave}
                         >
-                          <CheckCircle size={14} weight="bold" aria-hidden="true" />
+                          <CheckCircle size={15} weight="bold" aria-hidden="true" />
                           Confirmar e Salvar no Painel
                         </button>
 
@@ -452,7 +416,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                           <span
                             role="status"
                             data-testid="tour-ai-saved-status"
-                            style={{ fontSize: '0.76rem', fontWeight: 700, color: '#6ee7b7' }}
+                            className="nl-cmd-saved-msg"
                           >
                             {aiSavedCount} {aiSavedCount === 1 ? 'cliente salvo' : 'clientes salvos'} com sucesso
                           </span>
@@ -465,213 +429,232 @@ export const InteractivePanelTour: React.FC = memo(() => {
 
               {activeTab === 'pix' ? (
                 <>
-                  <div
-                    className="nl-site-tour-row"
-                    style={{ background: 'rgba(16, 185, 129, 0.1)', borderColor: 'rgba(16, 185, 129, 0.35)' }}
-                  >
+                  <div className="nl-cmd-pix-kpi">
                     <div>
-                      <div style={{ fontSize: '0.74rem', color: '#a7f3d0', fontWeight: 600 }}>
+                      <div className="nl-cmd-pix-kpi-label">
                         Recebido no mês (direto no seu banco)
                       </div>
-                      <strong
-                        className="nl-site-mono"
-                        data-testid="tour-pix-total"
-                        style={{ fontSize: '1.35rem', color: '#f4f5f7' }}
-                      >
+                      <strong className="nl-cmd-pix-kpi-val" data-testid="tour-pix-total">
                         {formatBrl(monthlyReceived)}
                       </strong>
                     </div>
-                    <span className="nl-site-mono" style={{ fontSize: '0.75rem', color: '#6ee7b7', fontWeight: 700 }}>
-                      Taxa: R$ 0,00
-                    </span>
+                    <span className="nl-sc-tag nl-sc-tag-emerald">Taxa: R$ 0,00</span>
                   </div>
 
-                  <div className="nl-site-tour-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', fontWeight: 700 }}>
-                      <BellRinging size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
-                      <span>Nubank • R$ 35,02</span>
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.78rem', color: '#d1d5db' }}>
-                      <span>1. Identificação automática pelos centavos (R$ 35,02)</span>
-                      <span style={{ color: '#6ee7b7', fontWeight: 600 }}>
-                        2. Cláudia Mendes renovada até o próximo mês • Taxa R$ 0,00
-                      </span>
-                    </div>
-                  </div>
-
-                  {extraPixCount > 0 ? (
-                    <div
-                      className="nl-site-tour-row"
-                      role="status"
-                      data-testid="tour-pix-simulated-event"
-                      style={{ borderColor: 'rgba(16, 185, 129, 0.45)', background: 'rgba(16, 185, 129, 0.08)' }}
-                    >
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                        <strong style={{ fontSize: '0.82rem', color: '#6ee7b7' }}>
-                          Banco Inter • R$ 35,01 confirmado ({extraPixCount}x)
-                        </strong>
-                        <span style={{ fontSize: '0.74rem', color: '#d1fae5' }}>
-                          Roberto Alves renovado +1 mês • TV Box liberada automaticamente
+                  <div className="nl-cmd-list">
+                    <div className="nl-cmd-row" style={{ alignItems: 'flex-start', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.86rem', fontWeight: 700, color: 'var(--nls-text, #f3f6fb)' }}>
+                        <BellRinging size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
+                        <span>Nubank • R$ 35,02</span>
+                      </div>
+                      <div className="nl-cmd-pix-steps">
+                        <span>1. Identificação automática pelos centavos (R$ 35,02)</span>
+                        <span style={{ color: '#6ee7b7', fontWeight: 600 }}>
+                          2. Cláudia Mendes renovada até o próximo mês • Taxa R$ 0,00
                         </span>
                       </div>
-                      <Lightning size={16} weight="bold" aria-hidden="true" style={{ color: '#34d399' }} />
                     </div>
-                  ) : null}
 
-                  <button
-                    type="button"
-                    className="nl-site-btn nl-site-btn-primary"
-                    style={{ alignSelf: 'flex-start', minHeight: 44, padding: '0 16px', fontSize: '0.84rem' }}
-                    onClick={handleSimulateNewPix}
-                  >
-                    <Lightning size={15} weight="bold" aria-hidden="true" />
-                    Simular Novo PIX (Inter R$ 35,01)
-                  </button>
+                    {extraPixCount > 0 ? (
+                      <div
+                        className="nl-cmd-row nl-cmd-row-highlight"
+                        role="status"
+                        data-testid="tour-pix-simulated-event"
+                      >
+                        <div className="nl-cmd-row-main">
+                          <strong className="nl-cmd-row-name" style={{ color: '#6ee7b7' }}>
+                            Banco Inter • R$ 35,01 confirmado ({extraPixCount}x)
+                          </strong>
+                          <span className="nl-cmd-row-sub nl-cmd-row-sub-ok">
+                            Roberto Alves renovado +1 mês • TV Box liberada automaticamente
+                          </span>
+                        </div>
+                        <Lightning size={16} weight="bold" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
+                      </div>
+                    ) : null}
+
+                    <div className="nl-cmd-pad">
+                      <button
+                        type="button"
+                        className="nl-site-btn nl-site-btn-primary"
+                        style={{ alignSelf: 'flex-start' }}
+                        onClick={handleSimulateNewPix}
+                      >
+                        <Lightning size={15} weight="bold" aria-hidden="true" />
+                        Simular Novo PIX (Inter R$ 35,01)
+                      </button>
+                    </div>
+                  </div>
                 </>
               ) : null}
 
               {activeTab === 'apk' ? (
                 <>
-                  <div
-                    className="nl-site-tour-row"
-                    style={{
-                      flexDirection: 'column',
-                      alignItems: 'stretch',
-                      gap: 10,
-                      borderStyle: 'dashed',
-                      borderColor: apkExtracted ? 'rgba(16, 185, 129, 0.55)' : 'rgba(255, 255, 255, 0.18)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: '0.88rem' }}>
-                        <FileZip size={18} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
-                        PlayTV_v4.2.apk
-                      </span>
-                      <span className="nl-site-mono" style={{ fontSize: '0.74rem', color: 'var(--nls-text-muted)' }}>
-                        14,8 MB • Android 5 a 14
-                      </span>
-                    </div>
+                  <div className="nl-cmd-stage-head">
+                    <strong className="nl-cmd-stage-title">Upload APK 1-Clique</strong>
+                    <span className="nl-cmd-stage-meta">14,8 MB · Android 5 a 14</span>
+                  </div>
 
-                    {apkExtracted ? (
-                      <div
-                        data-testid="tour-apk-extracted"
-                        style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}
-                      >
-                        <div style={{ padding: '8px 10px', borderRadius: 9, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.35)' }}>
-                          <div style={{ fontSize: '0.68rem', color: '#a7f3d0' }}>Identificação do app</div>
-                          <div className="nl-site-mono" style={{ fontSize: '0.76rem', fontWeight: 700 }}>br.com.playtv.app</div>
-                        </div>
-                        <div style={{ padding: '8px 10px', borderRadius: 9, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.35)' }}>
-                          <div style={{ fontSize: '0.68rem', color: '#a7f3d0' }}>Versão encontrada</div>
-                          <div className="nl-site-mono" style={{ fontSize: '0.76rem', fontWeight: 700 }}>Versão 4.2 (420)</div>
-                        </div>
-                        <div style={{ padding: '8px 10px', borderRadius: 9, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.35)' }}>
-                          <div style={{ fontSize: '0.68rem', color: '#a7f3d0' }}>Status do arquivo</div>
-                          <div className="nl-site-mono" style={{ fontSize: '0.76rem', fontWeight: 700 }}>Validado e pronto</div>
-                        </div>
-                      </div>
-                    ) : (
-                      <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--nls-text-muted)' }}>
-                        Envie o arquivo .apk em 1 clique e o painel prepara tudo automaticamente para suas TVs — identifica o aplicativo, a versão e deixa pronto para instalar.
-                      </p>
-                    )}
-
-                    <button
-                      type="button"
-                      className="nl-site-btn nl-site-btn-primary"
-                      style={{ alignSelf: 'flex-start', minHeight: 44, padding: '0 16px', fontSize: '0.84rem' }}
-                      onClick={() => setApkExtracted(true)}
+                  <div className="nl-cmd-pad" style={{ flex: 1 }}>
+                    <div
+                      className={`nl-cmd-dropzone${apkExtracted ? ' nl-cmd-dropzone-active' : ''}`}
                     >
-                      <UploadSimple size={15} weight="bold" aria-hidden="true" />
-                      {apkExtracted ? 'Aplicativo Pronto para suas TVs' : 'Simular Extração Automática'}
-                    </button>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: '0.88rem', color: 'var(--nls-text, #f3f6fb)' }}>
+                          <FileZip size={18} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
+                          PlayTV_v4.2.apk
+                        </span>
+                        <span className={`nl-sc-tag${apkExtracted ? ' nl-sc-tag-emerald' : ''}`}>
+                          {apkExtracted ? 'Validado' : 'Aguardando extração'}
+                        </span>
+                      </div>
+
+                      {apkExtracted ? (
+                        <div className="nl-cmd-apk-specs" data-testid="tour-apk-extracted">
+                          <div className="nl-cmd-apk-spec">
+                            <span className="nl-cmd-apk-k">Identificação do app</span>
+                            <strong className="nl-cmd-apk-v">br.com.playtv.app</strong>
+                          </div>
+                          <div className="nl-cmd-apk-spec">
+                            <span className="nl-cmd-apk-k">Versão encontrada</span>
+                            <strong className="nl-cmd-apk-v">Versão 4.2 (420)</strong>
+                          </div>
+                          <div className="nl-cmd-apk-spec">
+                            <span className="nl-cmd-apk-k">Status do arquivo</span>
+                            <strong className="nl-cmd-apk-v">Validado e pronto</strong>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="nl-cmd-helper">
+                          Envie o arquivo .apk em 1 clique e o painel prepara tudo automaticamente para suas TVs — identifica o aplicativo, a versão e deixa pronto para instalar.
+                        </p>
+                      )}
+
+                      <button
+                        type="button"
+                        className="nl-site-btn nl-site-btn-primary"
+                        style={{ alignSelf: 'flex-start' }}
+                        onClick={() => setApkExtracted(true)}
+                      >
+                        <UploadSimple size={15} weight="bold" aria-hidden="true" />
+                        {apkExtracted ? 'Aplicativo Pronto para suas TVs' : 'Simular Extração Automática'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="nl-cmd-apk-shield-note">
+                    <ShieldCheck size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 1 }} />
+                    <span>
+                      Lista positiva ativa: <strong style={{ color: 'var(--nls-text, #f3f6fb)' }}>{protectedCount} apps oficiais</strong> (YouTube, Netflix, Prime Video, Globoplay, Disney+, Max, bancos e lojas) permanecem sempre fora da VPN.
+                    </span>
                   </div>
                 </>
               ) : null}
 
               {activeTab === 'gallery' ? (
                 <>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                    <strong style={{ fontFamily: 'var(--nls-font-display)', fontSize: '0.96rem' }}>
+                  <div className="nl-cmd-stage-head">
+                    <strong className="nl-cmd-stage-title">
                       Controle Total de TVs (3 aparelhos)
                     </strong>
-                    <span className="nl-site-mono" style={{ fontSize: '0.72rem', color: '#6ee7b7' }}>
-                      Controle à distância em 1 clique
-                    </span>
+                    <span className="nl-cmd-stage-meta">Controle à distância em 1 clique</span>
                   </div>
 
-                  {devices.map((device) => {
-                    const statusText =
-                      device.status === 'online'
-                        ? 'Online'
-                        : device.status === 'playing'
-                          ? 'Assistindo TV'
-                          : 'Travada';
+                  <div className="nl-cmd-list">
+                    {devices.map((device) => {
+                      const statusText =
+                        device.status === 'online'
+                          ? 'Online'
+                          : device.status === 'playing'
+                            ? 'Assistindo TV'
+                            : 'Travada';
 
-                    return (
-                      <div key={device.id} className="nl-site-tour-row" data-testid={`tour-device-${device.id}`}>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                          <strong style={{ fontSize: '0.86rem' }}>
-                            {device.name} • {statusText}
-                          </strong>
-                          <span className="nl-site-mono" style={{ fontSize: '0.72rem', color: device.cleaned ? '#6ee7b7' : 'var(--nls-text-muted)' }}>
-                            {device.cleaned
-                              ? `TV Limpa • ${device.freedMb} MB liberados • Sem travamentos`
-                              : 'Sua marca na TV • Entra em 3s • Smart VPN pronta'}
-                          </span>
-                        </div>
+                      const thumbClass =
+                        device.status === 'online'
+                          ? 'nl-cmd-tv-thumb nl-cmd-tv-thumb-online'
+                          : device.status === 'playing'
+                            ? 'nl-cmd-tv-thumb nl-cmd-tv-thumb-playing'
+                            : 'nl-cmd-tv-thumb nl-cmd-tv-thumb-locked';
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <button
-                            type="button"
-                            className="nl-site-btn nl-site-btn-secondary"
-                            style={{ minHeight: 34, padding: '0 10px', fontSize: '0.74rem', borderRadius: 9 }}
-                            onClick={() => handleCleanDevice(device.id)}
-                          >
-                            <Broom size={13} weight="bold" aria-hidden="true" />
-                            {device.cleaned ? 'Limpa' : 'Limpar TV'}
-                          </button>
+                      const dotClass =
+                        device.status === 'online'
+                          ? 'nl-sc-dot nl-sc-dot-emerald'
+                          : device.status === 'playing'
+                            ? 'nl-sc-dot nl-sc-dot-cyan'
+                            : 'nl-sc-dot nl-sc-dot-danger';
 
-                          {device.status === 'locked' ? (
+                      return (
+                        <div
+                          key={device.id}
+                          className="nl-cmd-row"
+                          data-testid={`tour-device-${device.id}`}
+                        >
+                          <div className="nl-cmd-device-lead">
+                            <span className={thumbClass} aria-hidden="true">
+                              <span className={dotClass} />
+                            </span>
+
+                            <div className="nl-cmd-row-main">
+                              <strong className="nl-cmd-row-name">
+                                {device.name} • {statusText}
+                              </strong>
+                              <span className={`nl-cmd-row-sub${device.cleaned ? ' nl-cmd-row-sub-ok' : ''}`}>
+                                {device.cleaned
+                                  ? `TV Limpa • ${device.freedMb} MB liberados • Sem travamentos`
+                                  : 'Sua marca na TV • Entra em 3s • Smart VPN pronta'}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="nl-cmd-row-actions">
                             <button
                               type="button"
-                              className="nl-site-btn nl-site-btn-primary"
-                              style={{ minHeight: 34, padding: '0 10px', fontSize: '0.74rem', borderRadius: 9 }}
-                              onClick={() => handleUnlockDevice(device.id)}
+                              className="nl-site-btn nl-site-btn-secondary nl-cmd-btn-compact"
+                              onClick={() => handleCleanDevice(device.id)}
                             >
-                              <LockKeyOpen size={13} weight="bold" aria-hidden="true" />
-                              Destravar
+                              <Broom size={13} weight="bold" aria-hidden="true" />
+                              {device.cleaned ? 'Limpa' : 'Limpar TV'}
                             </button>
-                          ) : null}
+
+                            {device.status === 'locked' ? (
+                              <button
+                                type="button"
+                                className="nl-site-btn nl-site-btn-primary nl-cmd-btn-compact"
+                                onClick={() => handleUnlockDevice(device.id)}
+                              >
+                                <LockKeyOpen size={13} weight="bold" aria-hidden="true" />
+                                Destravar
+                              </button>
+                            ) : null}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </>
               ) : null}
             </div>
 
-            {/* Coluna direita: Explicação objetiva + CTA de conversão */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <div>
-                <span className="nl-site-kicker" style={{ marginBottom: 6 }}>
-                  <ShieldCheck size={13} weight="bold" aria-hidden="true" />
-                  {rightCopy.kicker}
-                </span>
-                <h3 style={{ fontFamily: 'var(--nls-font-display)', fontSize: '1.25rem', lineHeight: 1.2, margin: '0 0 12px' }}>
-                  {rightCopy.title}
-                </h3>
-                <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.88rem', color: '#d1d5db' }}>
+            {/* 3. Coluna Direita: Contexto & Conversão (ZERO eyebrow acima do h3!) */}
+            <div className="nl-cmd-aside">
+              <div className="nl-cmd-aside-content">
+                <h3 className="nl-cmd-aside-title">{rightCopy.title}</h3>
+                <ul className="nl-cmd-aside-bullets">
                   {rightCopy.bullets.map((bullet) => (
-                    <li key={bullet} style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                      <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 3 }} />
+                    <li key={bullet} className="nl-cmd-aside-bullet">
+                      <CheckCircle
+                        size={16}
+                        weight="duotone"
+                        aria-hidden="true"
+                        className="nl-cmd-aside-bullet-icon"
+                      />
                       <span>{bullet}</span>
                     </li>
                   ))}
                 </ul>
               </div>
 
-              <a href="#testar-gratis" className="nl-site-btn nl-site-btn-primary" style={{ alignSelf: 'flex-start' }}>
+              <a href="#testar-gratis" className="nl-site-btn nl-site-btn-primary nl-cmd-aside-cta">
                 Testar esse painel grátis por 2h
                 <ArrowRight size={15} weight="bold" aria-hidden="true" />
               </a>

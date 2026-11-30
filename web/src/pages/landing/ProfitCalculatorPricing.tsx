@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
+import '../../styles/landing-conversion.css';
 import {
   ArrowRight,
   Bank,
   Broom,
   ChatCircleText,
   CheckCircle,
-  CurrencyCircleDollar,
   LockKey,
-  PlusCircle,
   SlidersHorizontal,
   Sparkle,
   Stack,
@@ -30,18 +29,20 @@ export const ProfitCalculatorPricing: React.FC = () => {
 
   const grossRevenue = clients * monthlyPrice;
   const netProfit = Math.max(0, grossRevenue - totalPlatformCost);
-  // Comparativo honesto frente a plataformas que cobram ~R$ 5/mês por crédito/aparelho
+  const retentionPercent =
+    grossRevenue > 0
+      ? Math.min(100, Math.max(0, Math.round((netProfit / grossRevenue) * 100)))
+      : 0;
   const perDeviceCompetitorCost = clients * 5;
   const monthlySavings = Math.max(0, perDeviceCompetitorCost - totalPlatformCost);
+
+  const clientsPct = `${((clients - 5) / (400 - 5)) * 100}%`;
+  const pricePct = `${((monthlyPrice - 20) / (80 - 20)) * 100}%`;
 
   return (
     <section id="preco" className="nl-site-section" aria-labelledby="preco-titulo">
       <div className="nl-site-container">
         <div className="nl-site-section-head">
-          <span className="nl-site-kicker">
-            <CurrencyCircleDollar size={14} weight="bold" aria-hidden="true" />
-            Planos simples e transparentes
-          </span>
           <h2 id="preco-titulo" className="nl-site-h2">
             Plano fixo que cresce junto com a sua revenda
           </h2>
@@ -50,324 +51,330 @@ export const ProfitCalculatorPricing: React.FC = () => {
           </p>
         </div>
 
-        <div className="nl-site-pricing-layout">
-          {/* Calculadora Interativa de Lucro v4.3 */}
-          <div className="nl-site-surface" data-testid="landing-profit-calculator">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 20, height: '100%', justifyContent: 'space-between' }}>
+        <div className="nl-conv-pricing-stack">
+          {/* Faixa 1 — Comparacao Direta de Planos (2 colunas generosas) */}
+          <div className="nl-conv-plans-grid">
+            <article className="nl-conv-plan nl-conv-plan-obsidian" data-testid="plan-card-trial">
               <div>
-                <h3 style={{ fontFamily: 'var(--nls-font-display)', fontSize: '1.22rem', margin: '0 0 6px' }}>
-                  Calculadora de Lucro do Revendedor
-                </h3>
-                <p style={{ fontSize: '0.88rem', color: 'var(--nls-text-muted)', margin: '0 0 20px' }}>
-                  Simule sua carteira até 400 clientes (+R$ 50 a cada +100 clientes) e veja quanto sobra no bolso.
-                </p>
+                <div className="nl-conv-plan-head">
+                  <h3 className="nl-conv-plan-name">Teste Grátis (2 horas)</h3>
+                </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-                  <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
-                      <label htmlFor="calc-clients" className="nl-site-label">
-                        Clientes ativos na sua revenda
-                      </label>
-                      <span className="nl-site-mono" data-testid="calc-clients-value" style={{ fontSize: '1.05rem', fontWeight: 700, color: '#6ee7b7' }}>
-                        {clients} clientes
-                      </span>
-                    </div>
-                    <input
-                      id="calc-clients"
-                      type="range"
-                      min={5}
-                      max={400}
-                      step={1}
-                      className="nl-site-range"
-                      value={clients}
-                      onChange={(e) => setClients(Number(e.target.value))}
-                    />
-                    <div className="nl-site-mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: 'var(--nls-text-subtle)', marginTop: 4 }}>
-                      <span>5</span>
-                      <span>100 (R$ 100)</span>
-                      <span>200 (R$ 150)</span>
-                      <span>400 (R$ 250)</span>
-                    </div>
-                  </div>
+                <div className="nl-conv-plan-price-row">
+                  <span className="nl-conv-plan-price">R$ 0</span>
+                  <span className="nl-conv-plan-period">/ 2 horas · até 5 clientes</span>
+                </div>
+                <p className="nl-conv-plan-sub">Sem cartão de crédito • Liberação na hora</p>
 
-                  <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
-                      <label htmlFor="calc-price" className="nl-site-label">
-                        Mensalidade cobrada por cliente
-                      </label>
-                      <span className="nl-site-mono" data-testid="calc-price-value" style={{ fontSize: '1.05rem', fontWeight: 700, color: '#f4f5f7' }}>
-                        {formatBrl(monthlyPrice)}
-                      </span>
-                    </div>
-                    <input
-                      id="calc-price"
-                      type="range"
-                      min={20}
-                      max={80}
-                      step={1}
-                      className="nl-site-range"
-                      value={monthlyPrice}
-                      onChange={(e) => setMonthlyPrice(Number(e.target.value))}
-                    />
-                    <div className="nl-site-mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: 'var(--nls-text-subtle)', marginTop: 4 }}>
-                      <span>R$ 20</span>
-                      <span>R$ 35</span>
-                      <span>R$ 80</span>
-                    </div>
-                  </div>
-
-                  <label
-                    htmlFor="calc-include-ai"
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 10,
-                      minHeight: 44,
-                      padding: '10px 12px',
-                      borderRadius: 12,
-                      background: includeAiMonthly ? 'rgba(16, 185, 129, 0.12)' : 'rgba(255, 255, 255, 0.03)',
-                      border: includeAiMonthly ? '1px solid rgba(16, 185, 129, 0.42)' : '1px solid var(--nls-border)',
-                      cursor: 'pointer',
-                      fontSize: '0.82rem',
-                      color: '#e5e7eb',
-                    }}
-                  >
-                    <input
-                      id="calc-include-ai"
-                      type="checkbox"
-                      checked={includeAiMonthly}
-                      onChange={(e) => setIncludeAiMonthly(e.target.checked)}
-                      style={{ accentColor: '#10b981', width: 18, height: 18, flexShrink: 0 }}
-                    />
+                <ul className="nl-conv-plan-list">
+                  <li className="nl-conv-plan-item">
+                    <CheckCircle size={18} weight="duotone" aria-hidden="true" className="nl-conv-plan-check-obsidian" />
                     <span>
-                      Incluir pacote mensal de Cadastros por IA opcional (<strong>+R$ 50/mês</strong>)
+                      Até <strong>5 clientes</strong> ativos para validar sua operação sem compromisso
                     </span>
+                  </li>
+                  <li className="nl-conv-plan-item">
+                    <CheckCircle size={18} weight="duotone" aria-hidden="true" className="nl-conv-plan-check-obsidian" />
+                    <span>
+                      <strong>Prévia 16:9 ao vivo</strong> da sua marca na TV antes de publicar
+                    </span>
+                  </li>
+                  <li className="nl-conv-plan-item">
+                    <CheckCircle size={18} weight="duotone" aria-hidden="true" className="nl-conv-plan-check-obsidian" />
+                    <span>
+                      Experimente <strong>Cadastros por IA</strong> por foto ou voz na hora
+                    </span>
+                  </li>
+                  <li className="nl-conv-plan-item">
+                    <CheckCircle size={18} weight="duotone" aria-hidden="true" className="nl-conv-plan-check-obsidian" />
+                    <span>Link curto pronto para instalar sem PC e controle remoto completo</span>
+                  </li>
+                </ul>
+              </div>
+
+              <a href="#testar-gratis" className="nl-site-btn nl-site-btn-secondary nl-site-btn-lg nl-conv-plan-cta">
+                Começar Teste Grátis 2h
+                <ArrowRight size={16} weight="bold" aria-hidden="true" />
+              </a>
+            </article>
+
+            <article className="nl-conv-plan nl-conv-plan-titanium" data-testid="plan-card-fixed">
+              <div>
+                <div className="nl-conv-plan-head">
+                  <h3 className="nl-conv-plan-name">Plano Revendedor</h3>
+                  <span className="nl-conv-plan-tag">Mais escolhido</span>
+                </div>
+
+                <div className="nl-conv-plan-price-row">
+                  <span className="nl-conv-plan-price">R$ 100</span>
+                  <span className="nl-conv-plan-period">/mês fixo · até 100 clientes</span>
+                </div>
+                <p className="nl-conv-plan-sub">Zero cobrança por TV ativa • Sem fidelidade</p>
+
+                <ul className="nl-conv-plan-list">
+                  <li className="nl-conv-plan-item">
+                    <CheckCircle size={18} weight="fill" aria-hidden="true" className="nl-conv-plan-check-titanium" />
+                    <span>
+                      Carteira com <strong>até 100 clientes</strong> ativos em valor fixo mensal
+                    </span>
+                  </li>
+                  <li className="nl-conv-plan-item">
+                    <CheckCircle size={18} weight="fill" aria-hidden="true" className="nl-conv-plan-check-titanium" />
+                    <span>
+                      <strong>Montagem inicial completa inclusa:</strong> visual da sua marca e seu App de TV
+                    </span>
+                  </li>
+                  <li className="nl-conv-plan-item">
+                    <CheckCircle size={18} weight="fill" aria-hidden="true" className="nl-conv-plan-check-titanium" />
+                    <span>
+                      <strong>Cadastros por IA</strong> liberados na primeira semana para importar sua base
+                    </span>
+                  </li>
+                  <li className="nl-conv-plan-item">
+                    <CheckCircle size={18} weight="fill" aria-hidden="true" className="nl-conv-plan-check-titanium" />
+                    <span>
+                      <strong>Controle Total à distância:</strong> limpar TV, trocar app, login na tela e trava
+                    </span>
+                  </li>
+                  <li className="nl-conv-plan-item">
+                    <CheckCircle size={18} weight="fill" aria-hidden="true" className="nl-conv-plan-check-titanium" />
+                    <span>
+                      <strong>PIX automático taxa zero</strong> caindo direto na sua conta bancária
+                    </span>
+                  </li>
+                  <li className="nl-conv-plan-item">
+                    <CheckCircle size={18} weight="fill" aria-hidden="true" className="nl-conv-plan-check-titanium" />
+                    <span>
+                      <strong>Smart VPN econômica</strong> que mantém YouTube, Netflix e bancos fora do túnel
+                    </span>
+                  </li>
+                </ul>
+              </div>
+
+              <a href="#testar-gratis" className="nl-site-btn nl-site-btn-dark nl-site-btn-lg nl-conv-plan-cta">
+                Ativar Plano Revendedor
+                <ArrowRight size={16} weight="bold" aria-hidden="true" />
+              </a>
+            </article>
+          </div>
+
+          {/* Faixa 2 — Calculadora Interativa de Lucro (Largura total, 2 colunas) */}
+          <div className="nl-conv-calc" data-testid="landing-profit-calculator">
+            <div className="nl-conv-calc-controls">
+              <div>
+                <h3 className="nl-conv-calc-title">Simule seu lucro mensal</h3>
+                <p className="nl-conv-calc-sub">
+                  Ajuste sua carteira até 400 clientes (+R$ 50 a cada +100 clientes) e veja quanto fica livre no seu bolso.
+                </p>
+              </div>
+
+              <div className="nl-conv-slider-group">
+                <div className="nl-conv-slider-head">
+                  <label htmlFor="calc-clients" className="nl-conv-slider-label">
+                    Clientes ativos na sua revenda
                   </label>
+                  <span className="nl-conv-slider-badge nl-conv-slider-badge-accent" data-testid="calc-clients-value">
+                    {clients} clientes
+                  </span>
+                </div>
+                <input
+                  id="calc-clients"
+                  type="range"
+                  min={5}
+                  max={400}
+                  step={1}
+                  className="nl-conv-range"
+                  style={{ '--nl-range-pct': clientsPct } as React.CSSProperties}
+                  value={clients}
+                  onChange={(e) => setClients(Number(e.target.value))}
+                />
+                <div className="nl-conv-range-ticks">
+                  <span>5</span>
+                  <span>100 (R$ 100)</span>
+                  <span>200 (R$ 150)</span>
+                  <span>400 (R$ 250)</span>
                 </div>
               </div>
 
-              <div
-                style={{
-                  borderRadius: 14,
-                  background: 'rgba(9, 9, 11, 0.78)',
-                  border: '1px solid var(--nls-border)',
-                  padding: 16,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
-                  <span style={{ color: 'var(--nls-text-muted)' }}>Faturamento mensal bruto</span>
-                  <strong className="nl-site-mono" data-testid="calc-gross-revenue">
+              <div className="nl-conv-slider-group">
+                <div className="nl-conv-slider-head">
+                  <label htmlFor="calc-price" className="nl-conv-slider-label">
+                    Mensalidade média por cliente
+                  </label>
+                  <span className="nl-conv-slider-badge" data-testid="calc-price-value">
+                    {formatBrl(monthlyPrice)}
+                  </span>
+                </div>
+                <input
+                  id="calc-price"
+                  type="range"
+                  min={20}
+                  max={80}
+                  step={1}
+                  className="nl-conv-range"
+                  style={{ '--nl-range-pct': pricePct } as React.CSSProperties}
+                  value={monthlyPrice}
+                  onChange={(e) => setMonthlyPrice(Number(e.target.value))}
+                />
+                <div className="nl-conv-range-ticks">
+                  <span>R$ 20</span>
+                  <span>R$ 35</span>
+                  <span>R$ 80</span>
+                </div>
+              </div>
+
+              <label htmlFor="calc-include-ai" className="nl-conv-ai-toggle">
+                <input
+                  id="calc-include-ai"
+                  type="checkbox"
+                  className="nl-conv-ai-checkbox"
+                  checked={includeAiMonthly}
+                  onChange={(e) => setIncludeAiMonthly(e.target.checked)}
+                />
+                <span>
+                  Incluir pacote mensal de Cadastros por IA opcional{' '}
+                  <span className="nl-conv-ai-price">(+R$ 50/mês)</span>
+                </span>
+              </label>
+            </div>
+
+            <div className="nl-conv-calc-results">
+              <div className="nl-conv-calc-pair">
+                <div className="nl-conv-calc-metric">
+                  <span className="nl-conv-calc-metric-label">Faturamento bruto</span>
+                  <strong className="nl-conv-calc-metric-value" data-testid="calc-gross-revenue">
                     {formatBrl(grossRevenue)}
                   </strong>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', gap: 10 }}>
-                  <span style={{ color: 'var(--nls-text-muted)' }}>
-                    Plataforma NewLauncher
-                    {extraPacks > 0 ? ` (+${extraPacks * 100} clientes)` : ' (até 100 clientes)'}
-                    {includeAiMonthly ? ' + IA' : ''}
+                  <span className="nl-conv-calc-metric-meta">
+                    {clients} × {formatBrl(monthlyPrice)}
                   </span>
-                  <strong className="nl-site-mono" data-testid="calc-platform-cost">
+                </div>
+
+                <div className="nl-conv-calc-metric">
+                  <span className="nl-conv-calc-metric-label">Custo fixo da plataforma</span>
+                  <strong className="nl-conv-calc-metric-value" data-testid="calc-platform-cost">
                     {formatBrl(totalPlatformCost)}/mês
                   </strong>
+                  <span className="nl-conv-calc-metric-meta">
+                    {extraPacks > 0 ? `Base + ${extraPacks * 100} clientes` : 'Até 100 clientes'}
+                    {includeAiMonthly ? ' + IA' : ''}
+                  </span>
                 </div>
-                <div
-                  style={{
-                    borderTop: '1px solid var(--nls-border)',
-                    paddingTop: 10,
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'baseline',
-                  }}
-                >
-                  <span style={{ fontWeight: 700, fontSize: '0.94rem' }}>Lucro líquido retido</span>
-                  <strong
-                    className="nl-site-mono"
-                    data-testid="calc-net-profit"
-                    style={{ fontSize: '1.45rem', color: '#34d399' }}
+              </div>
+
+              <div className="nl-conv-calc-hero-result">
+                <span className="nl-conv-calc-net-label">Lucro líquido no seu bolso</span>
+                <strong className="nl-conv-calc-net-value" data-testid="calc-net-profit">
+                  {formatBrl(netProfit)}
+                </strong>
+
+                <div className="nl-conv-margin-block">
+                  <div
+                    className="nl-conv-margin-track"
+                    role="progressbar"
+                    aria-label="Percentual do faturamento retido"
+                    aria-valuenow={retentionPercent}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
                   >
-                    {formatBrl(netProfit)}
-                  </strong>
+                    <div
+                      className="nl-conv-margin-fill"
+                      style={{ transform: `scaleX(${retentionPercent / 100})` }}
+                    />
+                  </div>
+                  <p className="nl-conv-margin-caption">
+                    <strong>{retentionPercent}%</strong> do faturamento que fica 100% com você
+                  </p>
                 </div>
-                <div style={{ fontSize: '0.78rem', color: '#9ca3af' }}>
-                  {monthlySavings > 0 ? (
-                    <>
-                      Economia estimada de <strong className="nl-site-mono" style={{ color: '#6ee7b7' }}>{formatBrl(monthlySavings)}/mês</strong> frente a plataformas que cobram R$ 5 por aparelho.
-                    </>
-                  ) : (
-                    'Sem taxa sobre PIX: 100% do valor pago pelo cliente cai direto na sua conta.'
-                  )}
-                </div>
+              </div>
+
+              <div className="nl-conv-calc-footnote">
+                {monthlySavings > 0 ? (
+                  <>
+                    Economia estimada de <strong>{formatBrl(monthlySavings)}/mês</strong> frente a plataformas que cobram R$ 5 por aparelho.
+                  </>
+                ) : (
+                  'Sem taxa sobre PIX: 100% do pagamento do cliente cai direto na sua conta bancária.'
+                )}
               </div>
             </div>
           </div>
 
-          {/* 2 Cartões Principais */}
-          <div className="nl-site-plans-pair">
-            <article className="nl-site-plan-card" data-testid="plan-card-trial">
-              <div>
-                <span className="nl-site-kicker" style={{ marginBottom: 6 }}>
-                  Sem cartão • Liberação na hora
-                </span>
-                <h3 style={{ fontFamily: 'var(--nls-font-display)', fontSize: '1.32rem', margin: '0 0 8px' }}>
-                  Teste Grátis (2 horas)
-                </h3>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 14 }}>
-                  <span className="nl-site-mono" style={{ fontSize: '2.1rem', fontWeight: 700 }}>
-                    R$ 0
-                  </span>
-                  <span style={{ fontSize: '0.85rem', color: 'var(--nls-text-muted)' }}>/ 2 horas · até 5 clientes</span>
+          {/* Faixa 3 — Expansao e Itens Sempre Inclusos (hairlines limpas, sem cards aninhados) */}
+          <div className="nl-conv-addons-band" data-testid="landing-v4-pricing-addons">
+            <p className="nl-conv-addons-caption">
+              Expansão transparente quando sua revenda crescer — sem fidelidade:
+            </p>
+
+            <div className="nl-conv-addons-grid">
+              <div className="nl-conv-addon-col">
+                <div className="nl-conv-addon-title">
+                  <TrendUp size={16} weight="bold" aria-hidden="true" className="nl-conv-addon-icon" />
+                  <span>Expansão de carteira</span>
                 </div>
-
-                <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.86rem', color: '#d1d5db' }}>
-                  <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                    <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span>Até <strong>5 clientes</strong> ativos para testar tudo na prática sem cartão</span>
-                  </li>
-                  <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                    <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span><strong>Prévia 16:9 ao vivo</strong> da sua marca na TV antes de publicar</span>
-                  </li>
-                  <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                    <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span>Experimente <strong>Cadastros por IA</strong> por foto ou voz na hora</span>
-                  </li>
-                  <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                    <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span>Ative uma TV Box real com link curto e código de 6 números</span>
-                  </li>
-                </ul>
-              </div>
-
-              <a href="#testar-gratis" className="nl-site-btn nl-site-btn-secondary" style={{ width: '100%' }}>
-                Começar Teste Grátis 2h
-                <ArrowRight size={15} weight="bold" aria-hidden="true" />
-              </a>
-            </article>
-
-            <article className="nl-site-plan-card nl-site-plan-card-featured" data-testid="plan-card-fixed">
-              <div>
-                <span className="nl-site-kicker" style={{ marginBottom: 6 }}>
-                  <Sparkle size={13} weight="bold" aria-hidden="true" />
-                  Mais escolhido • Tudo pronto para vender
-                </span>
-                <h3 style={{ fontFamily: 'var(--nls-font-display)', fontSize: '1.32rem', margin: '0 0 8px' }}>
-                  Plano Revendedor
-                </h3>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 14 }}>
-                  <span className="nl-site-mono" style={{ fontSize: '2.1rem', fontWeight: 700, color: '#6ee7b7' }}>
-                    R$ 100
-                  </span>
-                  <span style={{ fontSize: '0.85rem', color: 'var(--nls-text-muted)' }}>até 100 clientes</span>
+                <div className="nl-conv-addon-price">
+                  <strong>+R$ 50</strong>
+                  <span>por +100 clientes</span>
                 </div>
-
-                <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 10, fontSize: '0.86rem', color: '#e5e7eb' }}>
-                  <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                    <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span>Até <strong>100 clientes ativos</strong> em plano fixo (zero cobrança por TV)</span>
-                  </li>
-                  <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                    <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span><strong>Montagem inicial completa inclusa:</strong> visual da sua marca, seu App de TV e PIX automático taxa R$ 0,00</span>
-                  </li>
-                  <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                    <Sparkle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span><strong>Cadastros por IA</strong> liberados na primeira semana para importar sua carteira por foto ou voz</span>
-                  </li>
-                  <li style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-                    <CheckCircle size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 2 }} />
-                    <span><strong>Controle Total à distância incluso:</strong> Limpar TV, trocar app, enviar login na tela, avisos e trava remota</span>
-                  </li>
-                </ul>
+                <p className="nl-conv-addon-desc">
+                  Escale para 200, 300, 400+ clientes direto no painel, mantendo o custo fixo previsível.
+                </p>
               </div>
 
-              <a href="#testar-gratis" className="nl-site-btn nl-site-btn-primary" style={{ width: '100%' }}>
-                Testar 2h Grátis e Começar Agora
-                <ArrowRight size={15} weight="bold" aria-hidden="true" />
-              </a>
-            </article>
-          </div>
-        </div>
+              <div className="nl-conv-addon-col">
+                <div className="nl-conv-addon-title">
+                  <Sparkle size={16} weight="bold" aria-hidden="true" className="nl-conv-addon-icon" />
+                  <span>Cadastros por IA (opcional após 1ª semana)</span>
+                </div>
+                <div className="nl-conv-addon-price">
+                  <strong>R$ 50</strong>
+                  <span>/mês</span>
+                </div>
+                <p className="nl-conv-addon-desc">
+                  Ative somente nos meses em que quiser importar novas listas por foto ou voz.
+                </p>
+              </div>
 
-        {/* Bloco Compacto & Elegante de Expansão e Recursos Sob Demanda */}
-        <div className="nl-site-extras-strip" data-testid="landing-v4-pricing-addons">
-          <p className="nl-site-extras-head">
-            Precisa crescer acima de 100 clientes ou adicionar extras depois? Sem fidelidade:
-          </p>
-
-          <div className="nl-site-extras-grid">
-            <div className="nl-site-extra-item">
-              <div className="nl-site-extra-title">
-                <TrendUp size={15} weight="bold" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
-                <span>Expandir carteira</span>
+              <div className="nl-conv-addon-col">
+                <div className="nl-conv-addon-title">
+                  <Stack size={16} weight="bold" aria-hidden="true" className="nl-conv-addon-icon" />
+                  <span>Atualizações extras sob demanda</span>
+                </div>
+                <div className="nl-conv-addon-price">
+                  <strong>R$ 20</strong>
+                  <span>avulsa · 3 por R$ 50 · 6 por R$ 90</span>
+                </div>
+                <p className="nl-conv-addon-desc">
+                  Prévia 16:9 sempre grátis para testar novas artes ou APK antes de publicar.
+                </p>
               </div>
-              <div className="nl-site-extra-price">
-                <strong className="nl-site-mono">+R$ 50</strong>
-                <span>/ +100 clientes</span>
-              </div>
-              <p className="nl-site-extra-desc">
-                200, 300, 400+ clientes direto no painel
-              </p>
-            </div>
-
-            <div className="nl-site-extra-item">
-              <div className="nl-site-extra-title">
-                <Sparkle size={15} weight="bold" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
-                <span>Cadastros por IA contínuo (opcional)</span>
-              </div>
-              <div className="nl-site-extra-price">
-                <strong className="nl-site-mono">R$ 50</strong>
-                <span>/ mês via PIX</span>
-              </div>
-              <p className="nl-site-extra-desc">
-                Ative só nos meses em que quiser importar novas listas por foto ou voz
-              </p>
-            </div>
-
-            <div className="nl-site-extra-item">
-              <div className="nl-site-extra-title">
-                <Stack size={15} weight="bold" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
-                <span>Atualizações extras de marca ou APK</span>
-              </div>
-              <div className="nl-site-extra-price">
-                <strong className="nl-site-mono">Sob demanda</strong>
-              </div>
-              <p className="nl-site-extra-desc">
-                Prévia 16:9 sempre grátis · ao publicar nova versão: R$ 20 avulsa, 3 por R$ 50 ou 6 por R$ 90
-              </p>
             </div>
           </div>
-        </div>
 
-        {/* Faixa de recursos sempre inclusos sem custo extra */}
-        <div className="nl-site-base-included-bar" data-testid="landing-base-included">
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 700, color: '#a7f3d0' }}>
-            <PlusCircle size={17} weight="duotone" aria-hidden="true" />
-            Sempre inclusos sem custo extra:
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px 18px', color: '#e5e7eb', fontWeight: 600 }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <ChatCircleText size={15} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
-              Mensagens na TV
-            </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <LockKey size={15} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
-              Trava Remota
-            </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Broom size={15} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
-              Limpar TV Turbo
-            </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <SlidersHorizontal size={15} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
-              Controle à Distância
-            </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Bank size={15} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
-              PIX Taxa Zero
-            </span>
+          <div className="nl-conv-included-strip" data-testid="landing-base-included">
+            <span className="nl-conv-included-title">Sempre inclusos sem custo extra:</span>
+            <div className="nl-conv-included-list">
+              <span className="nl-conv-included-item">
+                <ChatCircleText size={16} weight="duotone" aria-hidden="true" className="nl-conv-included-icon" />
+                Mensagens na TV
+              </span>
+              <span className="nl-conv-included-item">
+                <LockKey size={16} weight="duotone" aria-hidden="true" className="nl-conv-included-icon" />
+                Trava Remota
+              </span>
+              <span className="nl-conv-included-item">
+                <Broom size={16} weight="duotone" aria-hidden="true" className="nl-conv-included-icon" />
+                Limpar TV Turbo
+              </span>
+              <span className="nl-conv-included-item">
+                <SlidersHorizontal size={16} weight="duotone" aria-hidden="true" className="nl-conv-included-icon" />
+                Controle à Distância
+              </span>
+              <span className="nl-conv-included-item">
+                <Bank size={16} weight="duotone" aria-hidden="true" className="nl-conv-included-icon" />
+                PIX Taxa Zero
+              </span>
+            </div>
           </div>
         </div>
       </div>

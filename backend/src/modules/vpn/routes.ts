@@ -455,6 +455,9 @@ export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
       [server.id],
     );
 
+    const activeKeySet = new Set(activePeers.map((p) => p.client_public_key));
+    const filteredRevokedPeers = revokedPeers.filter((r) => !activeKeySet.has(r.client_public_key));
+
     sendJson(ctx.res, 200, {
       server_id: server.id,
       health_status: finalHealth,
@@ -466,7 +469,7 @@ export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
         operational_limit_percent: asNumber(server.operational_limit_percent, 85),
       },
       authorized_peers: activePeers,
-      revoked_peers: revokedPeers,
+      revoked_peers: filteredRevokedPeers,
     });
   });
 }

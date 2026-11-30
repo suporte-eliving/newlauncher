@@ -288,8 +288,8 @@ describe('Auditoria Final v4.3 — Prontidão de Lançamento ("Pronto para Vende
     assert.equal(installRes.json.data!.support_whatsapp, null);
     assert.equal(installRes.json.data!.whatsapp_url, null);
     assert.equal(installRes.json.data!.sample_brcode, null);
-    assert.equal(installRes.json.data!.apk_version_name, '4.3.1');
-    assert.ok(installRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.3.1-release.apk'));
+    assert.equal(installRes.json.data!.apk_version_name, '4.3.2');
+    assert.ok(installRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.3.2-release.apk'));
     assert.equal(installRes.rawText.includes('999990000'), false);
 
     // 6. TV Box /api/v1/device/config -> ZERO QR falso, slides WA/PIX ocultos, BANNER com brand_name real
@@ -846,8 +846,8 @@ describe('Auditoria Final v4.3 — Prontidão de Lançamento ("Pronto para Vende
     assert.ok(nginxConf.includes('location = /tv'));
     assert.ok(nginxConf.includes('location = /apk'));
     assert.ok(
-      nginxConf.includes('https://media.nossacidade.site/releases/newlauncher-tv-v4.3.1-release.apk'),
-      'nginx.hostinger.conf deve apontar /tv e /apk para v4.3.1',
+      nginxConf.includes('https://media.nossacidade.site/releases/newlauncher-tv-v4.3.2-release.apk'),
+      'nginx.hostinger.conf deve apontar /tv e /apk para v4.3.2',
     );
   });
 });

@@ -201,7 +201,7 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
 
         <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, lineHeight: 1.45 }}>
           <li>
-            Instale o aplicativo oficial <strong>NewLauncher TV v4.3.1</strong> na TV Box usando o link abaixo.
+            Instale o aplicativo oficial <strong>NewLauncher TV v4.3.2</strong> na TV Box ou Android TV usando o link abaixo.
           </li>
           <li>
             Abra o app na TV e digite apenas os 6 números <strong className="nl-mono">{primaryCode}</strong> — ela ativa e já começa a baixar o app de TV automaticamente!
@@ -393,7 +393,7 @@ export const EnrollmentActivationModal: React.FC<EnrollmentActivationModalProps>
           <EnrollmentTokenDetails tokenInfo={tokenInfo} customerName={customerName} />
         ) : (
           <div className="nl-banner nl-banner-info">
-            Selecione o cliente acima e clique em <strong>Gerar Código de Ativação</strong> para obter o código rápido de 6 números sem letras (ex.: <code className="nl-mono">482915</code>) e o link do APK v4.3.1.
+            Selecione o cliente acima e clique em <strong>Gerar Código de Ativação</strong> para obter o código rápido de 6 números sem letras (ex.: <code className="nl-mono">482915</code>) e o link do APK v4.3.2.
           </div>
         )}
 

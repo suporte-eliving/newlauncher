@@ -248,7 +248,7 @@ class DeviceCleanerDialog(
         binding.btnCleanerPrimary.isEnabled = false
         binding.btnCleanerSecondary.isEnabled = false
 
-        runtime.ioExecutor.execute {
+        runtime.telemetryExecutor.execute {
             // 1. Executa limpeza turbo super rápida (80ms por etapa)
             val baseReport = runtime.cleanerEngine.executeClean(
                 triggeredBy = "USER_CLICK",
@@ -486,7 +486,7 @@ class DeviceCleanerDialog(
         binding.btnCleanerSecondary.isEnabled = false
 
         val candidates = initialGuidedPackages
-        runtime.ioExecutor.execute {
+        runtime.telemetryExecutor.execute {
             val finalReport = runtime.cleanerEngine.finalizeAfterGuidedUninstall(
                 initialRemovedCandidatePackages = candidates,
                 triggeredBy = "USER_CLICK"

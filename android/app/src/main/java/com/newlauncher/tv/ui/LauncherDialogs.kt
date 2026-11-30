@@ -393,7 +393,7 @@ class TechDiagnosticsDialog(
 
         binding.btnTechCheckDirect.setOnClickListener {
             Toast.makeText(context, "Executando diagnóstico leve de rota direta…", Toast.LENGTH_SHORT).show()
-            runtime.ioExecutor.execute {
+            runtime.vpnControlExecutor.execute {
                 val pkg = runtime.profileFlow.value.tvAppPackage
                 runtime.engine.evaluateExternalTvAppHealth(pkg, forceProbe = true, triggerHint = "TECH_DIAGNOSTIC")
                 mainHandler.post { if (isShowing) renderReport() }

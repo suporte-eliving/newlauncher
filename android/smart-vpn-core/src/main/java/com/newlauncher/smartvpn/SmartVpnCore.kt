@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.TrafficStats as AndroidTrafficStats
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import com.newlauncher.smartvpn.engine.ClockProvider
 import com.newlauncher.smartvpn.engine.SmartConnectionConfig
 import com.newlauncher.smartvpn.engine.SmartConnectionEngine
@@ -14,6 +16,7 @@ import com.newlauncher.smartvpn.engine.VpnSessionCoordinator
 import com.newlauncher.smartvpn.model.DeviceCapabilities
 import com.newlauncher.smartvpn.model.LicenseSnapshot
 import com.newlauncher.smartvpn.model.SignedVpnPolicy
+import com.newlauncher.smartvpn.model.SmartConnectionState
 import com.newlauncher.smartvpn.model.TrafficStats
 import com.newlauncher.smartvpn.model.VpnEndReason
 import com.newlauncher.smartvpn.model.VpnPeerConfig
@@ -42,6 +45,7 @@ import java.util.concurrent.atomic.AtomicReference
 object SmartVpnCore {
 
     private val registeredIpcReceiver = AtomicReference<BroadcastReceiver?>(null)
+    private val ipcReceiverThread = AtomicReference<HandlerThread?>(null)
 
     /**
      * Cria uma instância de produção do [SmartConnectionEngine] conectada ao:
@@ -101,7 +105,7 @@ object SmartVpnCore {
             clock = clock
         )
 
-        // [B-12] Despachante IPC multi-processo (:vpn -> :app) protegido por permissão signature
+        // [B-12 / P0-1 / P0-3 / P0-9] Despachante IPC multi-processo (:vpn -> :app) protegido por permissão signature
         val ipcDispatcher = VpnIpcEventDispatcher(
             engine = engine,
             onRemoteTunnelStateChanged = { active, allowed, event ->
@@ -109,7 +113,8 @@ object SmartVpnCore {
                     active = active,
                     allowedPackages = allowed,
                     rxBytes = event.rxBytes,
-                    txBytes = event.txBytes
+                    txBytes = event.txBytes,
+                    event = event
                 )
             }
         )
@@ -138,6 +143,11 @@ object SmartVpnCore {
 
             override fun onTunnelStopped(reason: com.newlauncher.smartvpn.model.VpnEndReason) {
                 tunnelAdapter.onRemoteIpcStateChanged(false, emptySet())
+                if (engine.state == SmartConnectionState.VPN_ACTIVE ||
+                    engine.state == SmartConnectionState.DIRECT_RECOVERY_CHECK
+                ) {
+                    engine.onRemoteTunnelStoppedUnexpectedly(reason)
+                }
             }
         }
 
@@ -148,11 +158,17 @@ object SmartVpnCore {
      * Desregistra explicitamente o receptor IPC quando o ciclo de vida da aplicação encerrar (opcional).
      */
     fun unregisterIpcReceiver(context: Context) {
-        val old = registeredIpcReceiver.getAndSet(null) ?: return
-        try {
-            context.applicationContext.unregisterReceiver(old)
-        } catch (_: Throwable) {
-            // Já desregistrado
+        val old = registeredIpcReceiver.getAndSet(null)
+        if (old != null) {
+            try {
+                context.applicationContext.unregisterReceiver(old)
+            } catch (_: Throwable) {
+                // Já desregistrado
+            }
+        }
+        val oldThread = ipcReceiverThread.getAndSet(null)
+        if (oldThread != null) {
+            runCatching { oldThread.quitSafely() }
         }
     }
 
@@ -167,29 +183,48 @@ object SmartVpnCore {
         }
         val filter = IntentFilter(SmartVpnIpcProtocol.ACTION_VPN_IPC_EVENT)
         val permission = SmartVpnIpcProtocol.ipcPermission(appContext)
+        // Handler dedicado evita deadlock caso startSelectiveTunnel aguarde CountDownLatch IPC
+        val handler: Handler? = runCatching {
+            val thread = HandlerThread("nl-vpn-ipc-rx").apply {
+                isDaemon = true
+                start()
+            }
+            val looper = thread.looper
+            if (looper != null) {
+                ipcReceiverThread.set(thread)
+                Handler(looper)
+            } else {
+                thread.quitSafely()
+                null
+            }
+        }.getOrNull()
+
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appContext.registerReceiver(receiver, filter, permission, null, Context.RECEIVER_NOT_EXPORTED)
+                appContext.registerReceiver(receiver, filter, permission, handler, Context.RECEIVER_NOT_EXPORTED)
             } else {
-                appContext.registerReceiver(receiver, filter, permission, null)
+                appContext.registerReceiver(receiver, filter, permission, handler)
             }
             registeredIpcReceiver.set(receiver)
         } catch (_: Throwable) {
             // Ambiente de teste JVM sem contexto Android real
+            ipcReceiverThread.getAndSet(null)?.let { runCatching { it.quitSafely() } }
         }
     }
 
     /**
-     * Wrapper leve para produção multi-processo (`:app` -> `:vpn`) que assegura leitura ao vivo
-     * de tráfego (UID do app autorizado ou tráfego total do aparelho) quando o `:vpn` ainda não
-     * emitiu atualização IPC intermediária de `rxBytes`/`txBytes`, evitando falsos desligamentos
-     * em [SmartConnectionEngine.checkIdleTrafficShutdown].
+     * Wrapper leve para produção multi-processo (`:app` -> `:vpn`) que prioriza os contadores
+     * reais de `GoBackend.getStatistics(tunnel)` entregues periodicamente por IPC (`ON_TRAFFIC_STATS`,
+     * imunes às restrições de `TrafficStats` no Android 10–15 — [P0-9]), com fallback para leitura
+     * local enquanto o primeiro broadcast periódico ainda não chegou.
      */
     private class AndroidTrafficAwareTunnelAdapter(
         private val appContext: Context,
         private val delegate: WireGuardGoTunnelAdapter
     ) : VpnTunnelAdapter {
         private var lastDelegateSum: Long = 0L
+        @Volatile
+        private var hasAuthoritativeIpcStats: Boolean = false
 
         override fun startSelectiveTunnel(
             peerConfig: VpnPeerConfig,
@@ -201,6 +236,7 @@ object SmartVpnCore {
             controlPlaneOffline: Boolean
         ): TunnelStartResult {
             lastDelegateSum = 0L
+            hasAuthoritativeIpcStats = false
             return delegate.startSelectiveTunnel(
                 peerConfig = peerConfig,
                 policy = policy,
@@ -214,6 +250,7 @@ object SmartVpnCore {
 
         override fun stopTunnel(reason: VpnEndReason): TrafficStats {
             lastDelegateSum = 0L
+            hasAuthoritativeIpcStats = false
             return delegate.stopTunnel(reason)
         }
 
@@ -224,11 +261,12 @@ object SmartVpnCore {
         override fun getTrafficStats(): TrafficStats {
             val ipcStats = delegate.getTrafficStats()
             val ipcSum = (ipcStats.rxBytes + ipcStats.txBytes).coerceAtLeast(0L)
-            if (ipcSum > lastDelegateSum) {
-                lastDelegateSum = ipcSum
+            if (delegate.hasLiveIpcTrafficStats() || ipcSum > lastDelegateSum) {
+                lastDelegateSum = maxOf(lastDelegateSum, ipcSum)
+                hasAuthoritativeIpcStats = true
                 return ipcStats
             }
-            if (!delegate.isTunnelActive()) {
+            if (hasAuthoritativeIpcStats || !delegate.isTunnelActive()) {
                 return ipcStats
             }
             return readLiveAndroidTrafficStats(delegate.getActiveAllowedPackages()) ?: ipcStats

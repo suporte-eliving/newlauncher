@@ -47,17 +47,24 @@ data class LicenseSnapshot(
     /**
      * Valida se a licença permite operação/ativação no instante [nowEpochMs].
      * Licenças SUSPENDED, EXPIRED ou REVOKED são sempre recusadas imediatamente.
+     * Inclui tolerância de skew de relógio de 5 minutos ([CLOCK_SKEW_TOLERANCE_MS]) em `startsAtEpochMs`
+     * para evitar falsas recusas em TV Boxes recém-enroladas com leve atraso de RTC ([P0-6]).
      * Quando o painel está inacessível ([controlPlaneOffline] == true), respeita a carência offline configurada.
      */
     fun isValid(nowEpochMs: Long, controlPlaneOffline: Boolean = false): Boolean {
         if (status != LicenseStatus.ACTIVE) return false
-        if (nowEpochMs < startsAtEpochMs) return false
+        if (nowEpochMs + CLOCK_SKEW_TOLERANCE_MS < startsAtEpochMs) return false
         if (nowEpochMs > expiresAtEpochMs) return false
         if (controlPlaneOffline) {
             val graceLimitMs = lastVerifiedOnlineEpochMs + (offlineGraceHours.coerceAtLeast(0) * 3_600_000L)
             if (nowEpochMs > graceLimitMs) return false
         }
         return true
+    }
+
+    companion object {
+        /** Tolerância de skew de 5 minutos para `startsAtEpochMs` em TV Boxes com relógio atrasado. */
+        const val CLOCK_SKEW_TOLERANCE_MS: Long = 300_000L
     }
 }
 
@@ -134,8 +141,9 @@ data class VpnPeerConfig(
     val dnsV4: String = "1.1.1.1",
     val dnsV6: String? = null,
     val mtu: Int = 1280,
-    val persistentKeepaliveSeconds: Int = 25,
-    val allowedIps: List<String> = listOf("0.0.0.0/0", "::/0")
+    val persistentKeepaliveSeconds: Int = 15,
+    val allowedIps: List<String> = listOf("0.0.0.0/0", "::/0"),
+    val dnsV4Secondary: String? = "9.9.9.9"
 )
 
 /**

@@ -2724,9 +2724,9 @@ class NewLauncherApiClient {
           ? raw.whatsapp_url.trim()
           : null,
       download_apk_url: String(
-        raw.download_apk_url ?? '/downloads/newlauncher-tv-v4.3.1-release.apk',
+        raw.download_apk_url ?? '/downloads/newlauncher-tv-v4.3.2-release.apk',
       ),
-      apk_version_name: String(raw.apk_version_name ?? '4.3.1'),
+      apk_version_name: String(raw.apk_version_name ?? '4.3.2'),
       tv_app_name:
         typeof raw.tv_app_name === 'string' && raw.tv_app_name.trim()
           ? raw.tv_app_name.trim()
@@ -2778,7 +2778,7 @@ class NewLauncherApiClient {
       show_hero_text: showHeroText,
       hero_banners: heroBanners,
       carousel_slides: carouselSlides,
-      download_apk_url: String(raw.download_apk_url ?? '/downloads/newlauncher-tv-v4.3.1-release.apk'),
+      download_apk_url: String(raw.download_apk_url ?? '/downloads/newlauncher-tv-v4.3.2-release.apk'),
       logo_url: resolveSignedUrl(raw.logo_url),
       banner_image_url: resolveSignedUrl(raw.banner_image_url),
       background_url: resolveSignedUrl(raw.background_url),

@@ -249,7 +249,7 @@ describe('NewLauncher v4.3 — Site Comercial (Landing Page) e Simulador Cinema 
     expect(jsonLdMatch).not.toBeNull();
     const parsed = JSON.parse(jsonLdMatch![1]);
     const appNode = parsed['@graph'].find((n: { '@type': string }) => n['@type'] === 'SoftwareApplication');
-    expect(appNode.softwareVersion).toBe('4.3.1');
+    expect(appNode.softwareVersion).toBe('4.3.2');
 
     const prices = appNode.offers.map((o: { price: string }) => o.price);
     expect(prices).toEqual(expect.arrayContaining(['0', '100', '20', '50', '90']));

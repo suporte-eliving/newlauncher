@@ -924,7 +924,8 @@ describe('Smart VPN v4.3.1 — Certificado X.509 real, Auto-Provisionamento, Aut
     const setupSh = fs.readFileSync(path.join(hostingerDir, 'setup-hostinger-coexist.sh'), 'utf8');
     const nginxConf = fs.readFileSync(path.join(hostingerDir, 'nginx.hostinger.conf'), 'utf8');
 
-    assert.ok(composeYml.includes('NL_SYNC_INTERVAL_SECONDS: "3"'));
+    assert.ok(composeYml.includes('NL_SYNC_INTERVAL_SECONDS: "2"'));
+    assert.ok(composeYml.includes('NL_WG_PEER_MAX_MBPS: "25"'));
     assert.ok(
       nftConf.includes(
         'iifname "wg1" ip6 saddr { fd90:4e4c::/64, fd90:4e4c:1::/64 } oifname "eth0" counter masquerade comment "newlauncher: IPv6 NAT66 masquerade wg1"',
@@ -932,7 +933,7 @@ describe('Smart VPN v4.3.1 — Certificado X.509 real, Auto-Provisionamento, Aut
     );
     assert.ok(setupSh.includes('Address = 10.90.1.1/24, fd90:4e4c::1/64, fd90:4e4c:1::1/64'));
     assert.ok(
-      nginxConf.includes('https://media.nossacidade.site/releases/newlauncher-tv-v4.3.1-release.apk'),
+      nginxConf.includes('https://media.nossacidade.site/releases/newlauncher-tv-v4.3.2-release.apk'),
     );
   });
 });

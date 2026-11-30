@@ -845,6 +845,98 @@ export function allocateIpPair(subnetCidr: string, existingIps: Set<string>): { 
   );
 }
 
+const IPV4_SUBNET_POOL_SIZE = 252; // hosts .2 .. .253 em /24
+const PROACTIVE_RECYCLE_FREE_THRESHOLD = 30;
+const STALE_INACTIVE_PEER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Recicla automaticamente peers `ACTIVE` antigos que NÃO possuem nenhuma sessão ativa
+ * (`vpn_sessions.ended_at IS NULL`), evitando esgotamento permanente da pool /24 após 252 TVs históricas.
+ *
+ * 1) Revoga todos os peers inativos cuja última atividade (última sessão ou `created_at`) seja > 24h.
+ * 2) Se a pool continuar cheia (`usedIps.size >= poolCapacity`), revoga o(s) peer(s) inativo(s)
+ *    sem sessão aberta mais antigo(s) para liberar IP imediatamente sem derrubar clientes ativos.
+ */
+export async function recycleInactiveVpnPeers(
+  db: DbExecutor,
+  serverId: string,
+  usedIps: Set<string>,
+  options: {
+    staleMaxAgeMs?: number;
+    poolCapacity?: number;
+    nowMs?: number;
+  } = {},
+): Promise<{ revokedCount: number; revokedPeerIds: string[] }> {
+  const nowMs = options.nowMs ?? Date.now();
+  const now = new Date(nowMs).toISOString();
+  const staleCutoffMs = nowMs - (options.staleMaxAgeMs ?? STALE_INACTIVE_PEER_MAX_AGE_MS);
+  const poolCapacity = options.poolCapacity ?? IPV4_SUBNET_POOL_SIZE;
+
+  const inactiveCandidates = await db.query<{
+    id: string;
+    assigned_ip_v4: string;
+    created_at: string | Date;
+    last_session_at: string | Date | null;
+  }>(
+    `SELECT vp.id, vp.assigned_ip_v4, vp.created_at,
+            (SELECT MAX(COALESCE(vs.ended_at, vs.started_at))
+             FROM vpn_sessions vs
+             WHERE vs.vpn_peer_id = vp.id) AS last_session_at
+     FROM vpn_peers vp
+     WHERE vp.vpn_server_id = ?
+       AND vp.status = 'ACTIVE'
+       AND NOT EXISTS (
+         SELECT 1 FROM vpn_sessions vs
+         WHERE vs.vpn_peer_id = vp.id AND vs.ended_at IS NULL
+       )`,
+    [serverId],
+  );
+
+  if (inactiveCandidates.length === 0) {
+    return { revokedCount: 0, revokedPeerIds: [] };
+  }
+
+  const sortedCandidates = inactiveCandidates
+    .map((row) => ({
+      id: row.id,
+      assigned_ip_v4: row.assigned_ip_v4,
+      lastActivityMs: toEpochMsSafe(row.last_session_at ?? row.created_at, 0),
+    }))
+    .sort((a, b) => a.lastActivityMs - b.lastActivityMs || a.id.localeCompare(b.id));
+
+  const toRevoke: Array<{ id: string; assigned_ip_v4: string }> = [];
+  const remainingRecent: Array<{ id: string; assigned_ip_v4: string }> = [];
+
+  for (const cand of sortedCandidates) {
+    if (cand.lastActivityMs <= staleCutoffMs) {
+      toRevoke.push(cand);
+    } else {
+      remainingRecent.push(cand);
+    }
+  }
+
+  // Se mesmo após revogar peers inativos > 24h a pool continuar cheia, revoga o(s) peer(s) inativo(s) mais antigo(s)
+  const projectedUsedAfterStale = Math.max(0, usedIps.size - toRevoke.length);
+  if (projectedUsedAfterStale >= poolCapacity && remainingRecent.length > 0) {
+    const needed = projectedUsedAfterStale - poolCapacity + 1;
+    toRevoke.push(...remainingRecent.slice(0, needed));
+  }
+
+  const revokedPeerIds: string[] = [];
+  for (const peer of toRevoke) {
+    const res = await db.execute(
+      `UPDATE vpn_peers SET status = 'REVOKED', revoked_at = ? WHERE id = ? AND status = 'ACTIVE'`,
+      [now, peer.id],
+    );
+    if (res.changes > 0) {
+      revokedPeerIds.push(peer.id);
+      usedIps.delete(peer.assigned_ip_v4);
+    }
+  }
+
+  return { revokedCount: revokedPeerIds.length, revokedPeerIds };
+}
+
 export async function allocateOrReuseVpnPeer(
   db: DbExecutor,
   params: {
@@ -886,6 +978,12 @@ export async function allocateOrReuseVpnPeer(
     [params.server.id],
   );
   const usedIps = new Set(activeServerPeers.map((p) => p.assigned_ip_v4));
+
+  // [v4.3.2 P0-5] Reciclagem proativa quando restarem < 30 IPs livres (e antes de falhar com VPN_SUBNET_EXHAUSTED)
+  if (IPV4_SUBNET_POOL_SIZE - usedIps.size < PROACTIVE_RECYCLE_FREE_THRESHOLD) {
+    await recycleInactiveVpnPeers(db, params.server.id, usedIps);
+  }
+
   const { v4, v6 } = allocateIpPair(params.server.subnet_cidr, usedIps);
 
   const peerId = randomId();

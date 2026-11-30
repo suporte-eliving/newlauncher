@@ -75,6 +75,7 @@ class SmartConnectionEngine(
     private var activeSessionId: String? = null
     private var activeServerId: String? = null
     private var activeSessionStartedEpochMs: Long = 0L
+    private var activeSessionAllowedPackages: Set<String> = emptySet()
     private var pendingSafeRecoveryDisconnect: Boolean = false
     private var controlPlaneOffline: Boolean = false
     private var lastReasonCode: String = "ENGINE_INITIALIZED_DIRECT"
@@ -637,6 +638,7 @@ class SmartConnectionEngine(
                 activeSessionId = startResult.sessionId
                 activeServerId = startResult.serverId
                 activeSessionStartedEpochMs = now
+                activeSessionAllowedPackages = startResult.allowedPackages
                 lastRecoveryCheckEpochMs = now
                 currentDirectRecoveryIntervalMs = config.directRecoveryCheckIntervalMs
                 val initialStats = tunnelAdapter.getTrafficStats()
@@ -737,10 +739,12 @@ class SmartConnectionEngine(
         val app = findAuthorizedApp(pkg) ?: return currentState
         val endpoints = resolveEndpointsForApp(app)
 
-        if (manualVpnSessionActive && endpoints.isEmpty()) {
-            // Sessão manual (Modo Turbo) para app fechado sem diagnostic_endpoints públicos:
-            // NÃO derruba no check periódico (evita corte em 3 min); continua desligando ao fechar app,
-            // abrir app protegido, apagar tela, ficar ocioso ou perder a rede física.
+        if (manualVpnSessionActive) {
+            // [P0-9] Sessão manual (Modo Turbo): NUNCA executa executeSafeRecoveryDisconnect automaticamente,
+            // mesmo que o app possua diagnostic_endpoints (evita cortar vídeo quando portal responde 200 direto
+            // mas a CDN de vídeo está bloqueada pela operadora). Apenas verifica queda física de rede;
+            // continua desligando ao fechar app, abrir app protegido, apagar tela, inatividade prolongada,
+            // perder licença ou desconectar manualmente.
             if (!diagnosticProbe.isInternetReachable()) {
                 stopActiveTunnel(VpnEndReason.NETWORK_LOST, recoveryConfirmed = false, unnecessary = false)
                 return transitionTo(SmartConnectionState.NETWORK_OFFLINE, "NETWORK_LOST_DURING_RECOVERY_CHECK")
@@ -822,9 +826,20 @@ class SmartConnectionEngine(
         lastObservedTrafficBytes = currentTotalBytes
         lastTrafficCheckEpochMs = now
 
-        if (bytesPerSec < config.idleTrafficThresholdBytesPerSec.toDouble()) {
+        val effectiveThresholdBps = if (manualVpnSessionActive) {
+            config.manualIdleTrafficThresholdBytesPerSec
+        } else {
+            config.idleTrafficThresholdBytesPerSec
+        }
+        val effectiveShutdownMs = if (manualVpnSessionActive) {
+            config.manualIdleTrafficShutdownMs
+        } else {
+            config.idleTrafficShutdownMs
+        }
+
+        if (bytesPerSec < effectiveThresholdBps.toDouble()) {
             val idleStart = lowTrafficSinceEpochMs ?: previousCheckEpochMs.also { lowTrafficSinceEpochMs = it }
-            if ((now - idleStart) >= config.idleTrafficShutdownMs) {
+            if ((now - idleStart) >= effectiveShutdownMs) {
                 isActivelyPlaying = false
                 pendingSafeRecoveryDisconnect = false
                 resetTrafficIdleTracking()
@@ -972,6 +987,31 @@ class SmartConnectionEngine(
             return transitionTo(SmartConnectionState.VPN_FAILED, normalizedReason)
         }
         return currentState
+    }
+
+    /**
+     * Chamado quando o processo isolado `:vpn` reporta encerramento inesperado do túnel (`ON_TUNNEL_STOPPED`)
+     * enquanto o motor ainda acredita estar em `VPN_ACTIVE` ou `DIRECT_RECOVERY_CHECK` ([P0-3]).
+     * Garante saída limpa de `VPN_ACTIVE`, registro de encerramento da sessão (`/vpn/session/end`)
+     * e retorno a `DIRECT_OK` sem deixar sessão zumbi.
+     */
+    @Synchronized
+    fun onRemoteTunnelStoppedUnexpectedly(
+        reason: VpnEndReason = VpnEndReason.MANUAL_STOP
+    ): SmartConnectionState {
+        if (currentState != SmartConnectionState.VPN_ACTIVE &&
+            currentState != SmartConnectionState.DIRECT_RECOVERY_CHECK
+        ) {
+            return currentState
+        }
+        manualVpnSessionActive = false
+        isActivelyPlaying = false
+        lastSafeTransitionPoint = true
+        pendingSafeRecoveryDisconnect = false
+        consecutiveRouteFailures = 0
+        consecutiveDirectRecoveries = 0
+        stopActiveTunnel(reason, recoveryConfirmed = false, unnecessary = false)
+        return transitionTo(SmartConnectionState.DIRECT_OK, "REMOTE_TUNNEL_STOPPED_${reason.name}")
     }
 
     @Synchronized
@@ -1174,6 +1214,7 @@ class SmartConnectionEngine(
                 activeSessionId = startResult.sessionId
                 activeServerId = startResult.serverId
                 activeSessionStartedEpochMs = nowEpochMs
+                activeSessionAllowedPackages = startResult.allowedPackages
                 lastRecoveryCheckEpochMs = nowEpochMs
                 currentDirectRecoveryIntervalMs = config.directRecoveryCheckIntervalMs
                 val initialStats = tunnelAdapter.getTrafficStats()
@@ -1223,13 +1264,14 @@ class SmartConnectionEngine(
         // Desliga o túnel seletivo primeiro
         val sessionSnapshotId = activeSessionId
         val serverSnapshotId = activeServerId
-        val allowedSnapshot = tunnelAdapter.getActiveAllowedPackages()
+        val allowedSnapshot = tunnelAdapter.getActiveAllowedPackages().ifEmpty { activeSessionAllowedPackages }
         val startedAt = activeSessionStartedEpochMs
         val finalStats = tunnelAdapter.stopTunnel(VpnEndReason.DIRECT_RECOVERED)
 
         activeSessionId = null
         activeServerId = null
         activeSessionStartedEpochMs = 0L
+        activeSessionAllowedPackages = emptySet()
         manualVpnSessionActive = false
         pendingSafeRecoveryDisconnect = false
         consecutiveRouteFailures = 0
@@ -1286,7 +1328,7 @@ class SmartConnectionEngine(
         val sessionId = activeSessionId
         val serverId = activeServerId
         val startedAt = activeSessionStartedEpochMs
-        val allowed = tunnelAdapter.getActiveAllowedPackages()
+        val allowed = tunnelAdapter.getActiveAllowedPackages().ifEmpty { activeSessionAllowedPackages }
 
         if (currentState == SmartConnectionState.VPN_ACTIVE || currentState == SmartConnectionState.DIRECT_RECOVERY_CHECK) {
             transitionTo(SmartConnectionState.VPN_DISCONNECTING, "STOPPING_${reason.name}")
@@ -1296,6 +1338,7 @@ class SmartConnectionEngine(
         activeSessionId = null
         activeServerId = null
         activeSessionStartedEpochMs = 0L
+        activeSessionAllowedPackages = emptySet()
         manualVpnSessionActive = false
         pendingSafeRecoveryDisconnect = false
         currentDirectRecoveryIntervalMs = config.directRecoveryCheckIntervalMs

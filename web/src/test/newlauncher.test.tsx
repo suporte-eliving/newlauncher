@@ -1436,7 +1436,7 @@ describe('11. Site Comercial de Última Geração NewLauncher (Landing Page)', (
     expect(screen.getByTestId('landing-panel-tour')).toBeInTheDocument();
     expect(
       screen.getByRole('region', { name: /Compatibilidade e segurança técnica/i }),
-    ).toHaveTextContent(/MXQ, TX3, HTV/i);
+    ).toHaveTextContent(/Multi-Marca Android 5–14/i);
 
     // 1b. Ordem narrativa 10/10: #comparativo vem ANTES de #testar-gratis no DOM
     const comparativoEl = document.getElementById('comparativo');
@@ -1453,7 +1453,7 @@ describe('11. Site Comercial de Última Geração NewLauncher (Landing Page)', (
     expect(screen.getByTestId('sim-tv-brand-display')).toHaveTextContent('ESTRELA TV');
 
     fireEvent.click(screen.getByRole('tab', { name: /Smart VPN/i }));
-    expect(await screen.findByText(/37 apps protegidos — 100% Internet Direta da casa/i)).toBeInTheDocument();
+    expect(await screen.findByText(/127 apps protegidos — 100% Internet Direta da casa/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: /Limpar TV/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Executar Limpeza Agora/i }));
@@ -1479,7 +1479,7 @@ describe('11. Site Comercial de Última Geração NewLauncher (Landing Page)', (
 
     fireEvent.click(screen.getByRole('tab', { name: /Galeria 16:9 de TVs/i }));
     fireEvent.click(screen.getByRole('button', { name: /^Destravar$/i }));
-    expect(screen.getByTestId('tour-device-d3')).toHaveTextContent(/MXQ Comércio • Online/i);
+    expect(screen.getByTestId('tour-device-d3')).toHaveTextContent(/TV Box MXQ Comércio • Online/i);
 
     // 3. Calculadora de Lucro ajustada para 100 clientes (R$ 35 * 100 = R$ 3.500 - R$ 100 = R$ 3.400)
     const clientsSlider = screen.getByLabelText(/Clientes ativos na sua revenda/i);

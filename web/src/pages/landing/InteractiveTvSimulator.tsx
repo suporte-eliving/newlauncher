@@ -23,6 +23,7 @@ import {
   YoutubeLogo,
 } from './icons';
 import { QrCodeSvg } from '../../components/QrCodeSvg';
+import { NEVER_ROUTE_THROUGH_VPN_PACKAGES } from '../../security/protectedApps';
 
 type SimTab = 'home' | 'vpn' | 'clean' | 'lock';
 type CinemaHomeState = 'normal' | 'vpn' | 'due';
@@ -140,7 +141,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
     setDockInfoToast({
       kind: 'apps',
       title: 'Netflix, Prime Video, Globoplay e Play Store ficam 100% fora da VPN',
-      detail: '37 aplicativos oficiais protegidos na lista de rota direta.',
+      detail: `${NEVER_ROUTE_THROUGH_VPN_PACKAGES.length} aplicativos oficiais protegidos na lista de rota direta.`,
     });
   };
 
@@ -800,7 +801,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                   }}
                 >
                   <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#f4f5f7' }}>
-                    37 apps protegidos — 100% Internet Direta da casa
+                    {NEVER_ROUTE_THROUGH_VPN_PACKAGES.length} apps protegidos — 100% Internet Direta da casa
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                     {DIRECT_PROTECTED_APPS.map((app) => (
@@ -838,7 +839,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
               <div className="nl-site-tv-top">
                 <span className="nl-site-tv-pill nl-site-tv-pill-ok">
                   <Broom size={13} weight="bold" aria-hidden="true" />
-                  Radar de Limpeza Turbo • MXQ Android 5–14
+                  Radar de Limpeza Turbo • Multi-Marca Android 5–14
                 </span>
                 <span className="nl-site-tv-pill">Incluso na base</span>
               </div>
@@ -879,7 +880,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                           ? 'TV Protegida · +180 MB livres'
                           : cleanState === 'scanning'
                             ? 'Verificando pacotes suspeitos e liberando RAM...'
-                            : 'Radar de Limpeza Turbo para TV Box lenta'}
+                            : 'Radar de Limpeza Turbo para TV Box e Android TV'}
                       </div>
                       <div style={{ fontSize: '0.73rem', color: '#d1d5db', lineHeight: 1.45 }}>
                         {cleanState === 'done'

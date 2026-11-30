@@ -10,6 +10,7 @@ import {
   Tv,
 } from 'lucide-react';
 import type { PublicCustomerInstallInfo } from '../types/api';
+import { NEVER_ROUTE_THROUGH_VPN_PACKAGES } from '../security/protectedApps';
 
 const PLACEHOLDER_PHONE_DIGITS = new Set([
   '5511999990000',
@@ -289,8 +290,8 @@ export const CustomerInstallPage: React.FC<{ info: PublicCustomerInstallInfo }> 
               maxWidth: 560,
             }}
           >
-            Tudo pronto para funcionar na sua TV Box. Aperte no botão verde grande abaixo para
-            baixar o aplicativo e depois digite seu código na tela.
+            Tudo pronto para funcionar na sua TV Box, Fire TV, Mi Box, Google TV ou Smart TV Android.
+            Aperte no botão verde grande abaixo para baixar o aplicativo e depois digite seu código na tela.
           </p>
 
           <a
@@ -326,6 +327,27 @@ export const CustomerInstallPage: React.FC<{ info: PublicCustomerInstallInfo }> 
           <div style={{ fontSize: 13.5, color: '#a1a1aa', lineHeight: 1.5 }}>
             Versão oficial {info.apk_version_name} • Arquivo seguro (.APK) • No Downloader digite:{' '}
             <strong className="nl-mono" style={{ color: '#e4e4e7' }}>{shortDirectLabel}</strong>
+          </div>
+
+          <div
+            data-testid="customer-protected-apps-note"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+              padding: '7px 12px',
+              borderRadius: 10,
+              background: 'rgba(16, 185, 129, 0.1)',
+              border: '1px solid rgba(16, 185, 129, 0.28)',
+              color: '#a7f3d0',
+              fontSize: 13,
+              lineHeight: 1.4,
+            }}
+          >
+            <ShieldCheck size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span>
+              {NEVER_ROUTE_THROUGH_VPN_PACKAGES.length} apps oficiais (YouTube, Netflix, Prime Video, Globoplay e bancos) protegidos fora da VPN.
+            </span>
           </div>
         </section>
 
@@ -425,7 +447,7 @@ export const CustomerInstallPage: React.FC<{ info: PublicCustomerInstallInfo }> 
         >
           <img
             src="/guides/guide-step3-tvbox-install.jpg"
-            alt="Passo a passo para instalar e usar na TV Box"
+            alt="Passo a passo para instalar e usar na TV Box ou Android TV"
             style={{
               width: '100%',
               maxHeight: 360,
@@ -474,7 +496,7 @@ export const CustomerInstallPage: React.FC<{ info: PublicCustomerInstallInfo }> 
               </h2>
             </div>
             <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5, color: '#e4e4e7' }}>
-              Aperte no botão verde acima e clique em Instalar na TV Box.
+              Aperte no botão verde acima e clique em Instalar na sua TV ou TV Box.
             </p>
           </article>
 
@@ -544,7 +566,7 @@ export const CustomerInstallPage: React.FC<{ info: PublicCustomerInstallInfo }> 
             <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5, color: '#e4e4e7' }}>
               O botão <strong>TV</strong> baixa e abre seus canais sozinho
               {info.tv_app_name ? ` (${info.tv_app_name})` : ''}. O botão{' '}
-              <strong>Limpar TV</strong> tira vírus e deixa a TV Box rápida.
+              <strong>Limpar TV</strong> tira vírus e deixa sua TV ou TV Box rápida.
             </p>
           </article>
         </section>
@@ -597,7 +619,7 @@ export const CustomerInstallPage: React.FC<{ info: PublicCustomerInstallInfo }> 
           </div>
 
           <div style={{ fontSize: 14.5, lineHeight: 1.55, color: '#d4d4d8' }}>
-            <div>1. Baixe o arquivo acima, copie para o pendrive e conecte na entrada USB da TV Box.</div>
+            <div>1. Baixe o arquivo acima, copie para o pendrive e conecte na entrada USB da sua TV ou TV Box.</div>
             <div>
               2. Abra <strong>Meus Arquivos</strong> na TV, toque no arquivo baixado para instalar e
               digite seu código <strong className="nl-mono">{info.code}</strong>.

@@ -63,6 +63,7 @@ services:
       R2_PUBLIC_BASE_URL: ${R2_PUBLIC_BASE_URL:-}
       R2_REDIRECT_DOWNLOADS: ${R2_REDIRECT_DOWNLOADS:-true}
       LAUNCHER_APK_DOWNLOAD_URL: ${LAUNCHER_APK_DOWNLOAD_URL:-}
+      WG_AGENT_RECONCILE_URL: ${WG_AGENT_RECONCILE_URL:-}
       TRUST_PROXY_HOPS: "1"
     volumes:
       - /var/lib/newlauncher/storage:/var/lib/newlauncher/storage
@@ -125,9 +126,9 @@ services:
       NL_WG_INTERFACE: "wg1"
       NL_WG_SUBNET_V4: "10.90.1.0/24"
       NL_WG_SUBNET_V6: "fd90:4e4c:1::/64"
-      NL_SYNC_INTERVAL_SECONDS: "3"
+      NL_SYNC_INTERVAL_SECONDS: "2"
       NL_HANDSHAKE_ACTIVE_SECONDS: "180"
-      NL_WG_PEER_MAX_MBPS: "12"
+      NL_WG_PEER_MAX_MBPS: "25"
       NL_SYNC_NFTABLES: "false"
       NL_METRICS_HOST: "127.0.0.1"
       NL_METRICS_PORT: "9108"

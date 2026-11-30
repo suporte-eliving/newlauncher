@@ -689,8 +689,12 @@ class SilentPackageController(
         val YOUTUBE_PACKAGES: Set<String> = setOf(
             "com.google.android.youtube.tv",
             "com.google.android.youtube",
+            "com.amazon.firetv.youtube",
+            "org.smarttube.stable",
+            "org.smarttube.beta",
             "com.liskovsoft.smarttubetv",
-            "com.liskovsoft.smarttubetv.beta"
+            "com.liskovsoft.smarttubetv.beta",
+            "com.teamsmart.videomanager.tv"
         )
 
         val ALWAYS_PROTECTED_PACKAGES: Set<String> = setOf(

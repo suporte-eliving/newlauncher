@@ -287,7 +287,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       const refCode = res.nonce || res.command_id || res.id;
       const feedback =
         res.message ||
-        `Atualização do NewLauncher TV (v4.3.1) enviada para a TV Box com sucesso!${
+        `Atualização do NewLauncher TV (v4.3.2) enviada para a TV Box com sucesso!${
           refCode ? ` Protocolo: ${refCode}.` : ''
         }`;
       setPanelSuccess(feedback);
@@ -516,7 +516,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
         </div>
       ) : null}
 
-      {/* Bloco Dedicado v4.3.1: Modo Turbo VPN (Somente App de TV — 1 Clique) */}
+      {/* Bloco Dedicado v4.3.2: Modo Turbo VPN (Somente App de TV — 1 Clique) */}
       <div className="nl-remote-vpn-box" data-testid="remote-smart-vpn-box">
         <div className="nl-between" style={{ gap: 8 }}>
           <div className="nl-row" style={{ gap: 8 }}>
@@ -732,7 +732,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
               onClick={() => void handleUpdateLauncherSelf()}
             >
               <RefreshCw size={15} aria-hidden="true" />
-              {updatingSelf ? 'Enviando atualização...' : 'Atualizar NewLauncher TV (v4.3.1)'}
+              {updatingSelf ? 'Enviando atualização...' : 'Atualizar NewLauncher TV (v4.3.2)'}
             </button>
           </div>
 

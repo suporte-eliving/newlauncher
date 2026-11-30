@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import java.io.BufferedReader
@@ -14,10 +15,12 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.URL
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 data class HttpResponseData(
     val statusCode: Int,
-    val body: String
+    val body: String,
+    val serverDateHeaderEpochMs: Long? = null
 )
 
 enum class PhysicalMedium {
@@ -45,13 +48,44 @@ class DirectNetworkHttpClient(context: Context) {
     private val appContext = context.applicationContext
     private val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val wifiManager = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    private val trackedDirectNetworks = ConcurrentHashMap.newKeySet<Network>()
+
+    private val directNetworkTrackerCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            trackedDirectNetworks.add(network)
+        }
+
+        override fun onLost(network: Network) {
+            trackedDirectNetworks.remove(network)
+        }
+    }
+
+    init {
+        registerDirectNetworkTracker()
+    }
+
+    private fun registerDirectNetworkTracker() {
+        runCatching {
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            cm.registerNetworkCallback(req, directNetworkTrackerCallback)
+        }
+    }
 
     fun findDirectNonVpnNetwork(): Network? {
         return try {
+            val candidates = LinkedHashSet<Network>()
+            candidates.addAll(trackedDirectNetworks)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                cm.activeNetwork?.let { candidates.add(it) }
+            }
             @Suppress("DEPRECATION")
-            val networks = cm.allNetworks
+            cm.allNetworks.forEach { candidates.add(it) }
+
             var fallback: Network? = null
-            for (net in networks) {
+            for (net in candidates) {
                 val caps = cm.getNetworkCapabilities(net) ?: continue
                 if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
                 if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
@@ -97,9 +131,10 @@ class DirectNetworkHttpClient(context: Context) {
                 }
             }
             val code = conn.responseCode
+            val dateHeaderMs = runCatching { conn.date.takeIf { it > 0L } }.getOrNull()
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.let { readUtf8Bounded(it, 256 * 1024) }.orEmpty()
-            Result.success(HttpResponseData(code, body))
+            Result.success(HttpResponseData(code, body, dateHeaderMs))
         } catch (e: Exception) {
             Result.failure(e)
         } finally {
@@ -127,9 +162,10 @@ class DirectNetworkHttpClient(context: Context) {
                 writer.flush()
             }
             val code = conn.responseCode
+            val dateHeaderMs = runCatching { conn.date.takeIf { it > 0L } }.getOrNull()
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.let { readUtf8Bounded(it, 256 * 1024) }.orEmpty()
-            Result.success(HttpResponseData(code, body))
+            Result.success(HttpResponseData(code, body, dateHeaderMs))
         } catch (e: Exception) {
             Result.failure(e)
         } finally {
@@ -144,8 +180,15 @@ class DirectNetworkHttpClient(context: Context) {
         var hasInternet = false
         var medium = PhysicalMedium.NONE
         try {
+            val candidates = LinkedHashSet<Network>()
+            candidates.addAll(trackedDirectNetworks)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                cm.activeNetwork?.let { candidates.add(it) }
+            }
             @Suppress("DEPRECATION")
-            for (net in cm.allNetworks) {
+            cm.allNetworks.forEach { candidates.add(it) }
+
+            for (net in candidates) {
                 val caps = cm.getNetworkCapabilities(net) ?: continue
                 if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
                 if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {

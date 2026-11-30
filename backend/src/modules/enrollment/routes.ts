@@ -437,7 +437,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     );
     const downloadApkUrl =
       app.config.launcherApkDownloadUrl ??
-      `${basePublicUrl}/downloads/newlauncher-tv-v4.3.1-release.apk`;
+      `${basePublicUrl}/downloads/newlauncher-tv-v4.3.2-release.apk`;
 
     sendJson(ctx.res, 201, {
       id,
@@ -1061,10 +1061,13 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       launcherProfile.tv_app_package = primaryTvAppDownload.package_name;
     }
 
+    const enrollServerNowMs = Date.now();
     sendJson(ctx.res, 201, {
       device_id: result.deviceId,
       tenant_id: result.tenantId,
       customer_id: result.customerId,
+      server_time: new Date(enrollServerNowMs).toISOString(),
+      server_time_epoch_ms: enrollServerNowMs,
       tv_app_package: primaryTvAppDownload?.package_name ?? result.tvAppPackage,
       public_ip: result.publicIp,
       device_token: result.deviceToken,
@@ -1095,12 +1098,41 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       [dev.deviceId, dev.tenantId],
     );
 
-    // [v4.3.1] Auto-cura segura de vpn_app_policies + license_entitlements.vpn_authorized
-    // para dispositivos com licença ACTIVE cujo tv_app_package é COMMERCIAL_TV default_vpn_eligible=true (não protegido)
+    // [v4.1/v4.3.2] Resolve download 1-clique do aplicativo de TV do revendedor ANTES da auto-cura VPN
+    // para alimentar o fallback `deviceRow.tv_app_package || launcherProfile.tv_app_package || primaryTvAppDownload.package_name`.
+    const primaryTvAppDownload = await resolvePrimaryTvAppDownload(
+      app,
+      dev.tenantId,
+      dev.deviceId,
+      launcherProfile?.tv_app_package,
+      deviceRow?.tv_app_package,
+    );
+    if (launcherProfile && primaryTvAppDownload) {
+      const currentTvPkg =
+        typeof launcherProfile.tv_app_package === 'string'
+          ? launcherProfile.tv_app_package.trim()
+          : '';
+      if (!currentTvPkg || currentTvPkg.toLowerCase() === 'com.global.unitviptv') {
+        launcherProfile.tv_app_package = primaryTvAppDownload.package_name;
+      }
+    }
+
+    const resolvedTargetTvPackage =
+      (typeof deviceRow?.tv_app_package === 'string' && deviceRow.tv_app_package.trim()
+        ? deviceRow.tv_app_package.trim()
+        : null) ??
+      (typeof launcherProfile?.tv_app_package === 'string' && launcherProfile.tv_app_package.trim()
+        ? launcherProfile.tv_app_package.trim()
+        : null) ??
+      primaryTvAppDownload?.package_name ??
+      null;
+
+    // [v4.3.1/v4.3.2] Auto-cura segura de vpn_app_policies + license_entitlements.vpn_authorized
+    // para dispositivos com licença ACTIVE cujo app de TV é COMMERCIAL_TV default_vpn_eligible=true (não protegido)
     const ensuredVpn = await ensureDevicePrimaryAppVpnPolicy(app, app.db, {
       tenantId: dev.tenantId,
       deviceId: dev.deviceId,
-      targetPackageName: deviceRow?.tv_app_package ?? null,
+      targetPackageName: resolvedTargetTvPackage,
       actorUserId: null,
       ipAddress: ctx.ip,
       requireCertVersion: true,
@@ -1161,23 +1193,6 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
        WHERE aa.tenant_id = ? AND aa.device_id = ? AND aa.status IN ('ASSIGNED', 'INSTALLED')`,
       [dev.tenantId, dev.deviceId],
     );
-    // [v4.1] Resolve download 1-clique do aplicativo de TV do revendedor (sem passar pela VPN)
-    const primaryTvAppDownload = await resolvePrimaryTvAppDownload(
-      app,
-      dev.tenantId,
-      dev.deviceId,
-      launcherProfile?.tv_app_package,
-      deviceRow?.tv_app_package,
-    );
-    if (launcherProfile && primaryTvAppDownload) {
-      const currentTvPkg =
-        typeof launcherProfile.tv_app_package === 'string'
-          ? launcherProfile.tv_app_package.trim()
-          : '';
-      if (!currentTvPkg || currentTvPkg.toLowerCase() === 'com.global.unitviptv') {
-        launcherProfile.tv_app_package = primaryTvAppDownload.package_name;
-      }
-    }
 
     const authorizedDeviceTvPackages: string[] = [];
     if (deviceRow?.tv_app_package) authorizedDeviceTvPackages.push(deviceRow.tv_app_package);
@@ -1397,9 +1412,18 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       [dev.deviceId, dev.tenantId],
     );
 
+    const configServerNowMs = Date.now();
+    const deviceSigningKeys = {
+      policy_hmac_secret: deriveDevicePolicyHmacSecret(app.config.policyHmacSecret, dev.deviceId),
+      command_hmac_secret: deriveDeviceCommandHmacSecret(app.config.commandHmacSecret, dev.deviceId),
+    };
+
     sendJson(ctx.res, 200, {
       device_id: dev.deviceId,
       tenant_id: dev.tenantId,
+      server_time: new Date(configServerNowMs).toISOString(),
+      server_time_epoch_ms: configServerNowMs,
+      signing_keys: deviceSigningKeys,
       device_owner_active: asBool(deviceCapRow?.is_device_owner),
       launcher_profile: launcherProfile,
       primary_tv_app_download: primaryTvAppDownload,
@@ -1441,7 +1465,8 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
   // POST /api/v1/device/heartbeat
   router.post('/api/v1/device/heartbeat', async (ctx) => {
     const dev = await authenticateDevice(app, ctx);
-    const now = nowIso();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
 
     const state = optionalString(ctx.body, 'state') ?? 'DIRECT_OK';
     const isPlaying = optionalBoolean(ctx.body, 'is_playing') ?? false;
@@ -1695,6 +1720,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       ack: true,
       tenant_id: dev.tenantId,
       server_time: now,
+      server_time_epoch_ms: nowMs,
       online_status: onlineStatus,
       license_status: lic?.status ?? 'UNKNOWN',
       direct_recovery_hint: ispIntel.direct_recovery_hint,
@@ -1941,34 +1967,66 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       (preferredServerId ? eligibleServers.find((s) => s.id === preferredServerId) : undefined) ??
       eligibleServers[0]!;
 
-    const sessionData = await app.db.transaction(async (tx) => {
-      const peer = await allocateOrReuseVpnPeer(tx, {
-        deviceId: dev.deviceId,
-        tenantId: dev.tenantId,
-        server: chosenServer,
-        clientPublicKey: dev.wgPublicKey,
-      });
+    const sessionData = await app.db.transaction(
+      async (tx) => {
+        const peer = await allocateOrReuseVpnPeer(tx, {
+          deviceId: dev.deviceId,
+          tenantId: dev.tenantId,
+          server: chosenServer,
+          clientPublicKey: dev.wgPublicKey,
+        });
 
-      const sessionId = randomId();
-      await tx.execute(
-        `INSERT INTO vpn_sessions (
-          id, device_id, tenant_id, vpn_server_id, vpn_peer_id, trigger_reason,
-          started_at, ended_at, end_reason, rx_bytes, tx_bytes, recovery_confirmed, unnecessary_activation_flag
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, 0, ?, ?)`,
-        [sessionId, dev.deviceId, dev.tenantId, chosenServer.id, peer.id, triggerReason, now, false, false],
-      );
+        const sessionId = randomId();
+        await tx.execute(
+          `INSERT INTO vpn_sessions (
+            id, device_id, tenant_id, vpn_server_id, vpn_peer_id, trigger_reason,
+            started_at, ended_at, end_reason, rx_bytes, tx_bytes, recovery_confirmed, unnecessary_activation_flag
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, 0, ?, ?)`,
+          [sessionId, dev.deviceId, dev.tenantId, chosenServer.id, peer.id, triggerReason, now, false, false],
+        );
 
-      await tx.execute(
-        'UPDATE vpn_servers SET active_devices_count = active_devices_count + 1 WHERE id = ?',
-        [chosenServer.id],
-      );
-      await tx.execute(
-        `UPDATE devices SET vpn_status = 'ACTIVE', updated_at = ? WHERE id = ? AND tenant_id = ?`,
-        [now, dev.deviceId, dev.tenantId],
-      );
+        await tx.execute(
+          'UPDATE vpn_servers SET active_devices_count = active_devices_count + 1 WHERE id = ?',
+          [chosenServer.id],
+        );
+        await tx.execute(
+          `UPDATE devices SET vpn_status = 'ACTIVE', updated_at = ? WHERE id = ? AND tenant_id = ?`,
+          [now, dev.deviceId, dev.tenantId],
+        );
 
-      return { sessionId, peer };
-    });
+        return { sessionId, peer };
+      },
+      { role: 'super_admin', tenantId: null },
+    );
+
+    // [v4.3.2 P0-4] Reconciliação best-effort instantânea no wg-agent local quando WG_AGENT_RECONCILE_URL estiver configurado
+    const reconcileUrl = process.env.WG_AGENT_RECONCILE_URL?.trim();
+    if (reconcileUrl) {
+      const reconcileKey =
+        process.env.WG_AGENT_RECONCILE_KEY?.trim() ||
+        process.env.NL_VPN_SERVER_KEY?.trim() ||
+        app.config.seedVpsSp1Key;
+      const controller = new AbortController();
+      const timeoutHandle = setTimeout(() => controller.abort(), 1200);
+      try {
+        await fetch(reconcileUrl, {
+          method: 'POST',
+          headers: {
+            'X-VPN-Server-Key': reconcileKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            server_id: chosenServer.id,
+            peer_id: sessionData.peer.id,
+          }),
+          signal: controller.signal,
+        });
+      } catch {
+        // Best-effort: o ciclo de 2s do wg-agent reconcilia mesmo se o webhook local estiver indisponível
+      } finally {
+        clearTimeout(timeoutHandle);
+      }
+    }
 
     sendJson(ctx.res, 201, {
       session_id: sessionData.sessionId,
@@ -1988,7 +2046,9 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         address_v4: sessionData.peer.assigned_ip_v4,
         address_v6: sessionData.peer.assigned_ip_v6,
         dns_v4: '1.1.1.1',
+        dns_v4_secondary: '9.9.9.9',
         dns_v6: '2606:4700:4700::1111',
+        persistent_keepalive: 15,
         mtu: 1280,
       },
     });

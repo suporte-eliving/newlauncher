@@ -465,12 +465,14 @@ export function extractCertSha256FromApkSigningBlock(
     }
   }
 
-  if (v2Value) {
-    const sha = extractCertSha256FromV2OrV3Value(v2Value);
-    if (sha) return { hasSigningBlock: true, certSha256: sha };
-  }
+  // [v4.3.2 P1-2] Prioriza APK Signature Scheme v3 (0xf05368c0) antes de v2 (0x7109871a),
+  // alinhado ao comportamento do Android 9+ em rotação de chave (mantendo v2 e v1 PKCS#7).
   if (v3Value) {
     const sha = extractCertSha256FromV2OrV3Value(v3Value);
+    if (sha) return { hasSigningBlock: true, certSha256: sha };
+  }
+  if (v2Value) {
+    const sha = extractCertSha256FromV2OrV3Value(v2Value);
     if (sha) return { hasSigningBlock: true, certSha256: sha };
   }
 

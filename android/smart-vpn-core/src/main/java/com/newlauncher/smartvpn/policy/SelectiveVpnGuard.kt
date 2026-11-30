@@ -15,6 +15,14 @@ import com.newlauncher.smartvpn.model.VpnPeerConfig
 interface PackageInspector {
     fun isPackageInstalled(packageName: String): Boolean
     fun getSigningCertificateSha256(packageName: String): String?
+
+    /**
+     * Retorna todos os hashes SHA-256 válidos associados ao pacote instalado
+     * (suporta rotação de chave APK v3 e múltiplos signers ativos).
+     */
+    fun getSigningCertificatesSha256(packageName: String): Set<String> =
+        getSigningCertificateSha256(packageName)?.let { setOf(it) } ?: emptySet()
+
     fun getSharedUserId(packageName: String): String?
     fun getPackagesSharingUserId(packageName: String): Set<String>
 }
@@ -306,12 +314,18 @@ class SelectiveVpnGuard(
                 continue
             }
 
-            // Guardião 3: certificado SHA-256 corresponde exatamente à versão autorizada?
+            // Guardião 3: certificado SHA-256 corresponde à versão autorizada (compatível com rotação APK v3 / múltiplos signers)
             val expectedCert = ProtectedAppsPolicy.normalizeSha256(app.expectedCertSha256)
-            val actualCert = packageInspector.getSigningCertificateSha256(normalizedPkg)
+            val actualCerts = packageInspector.getSigningCertificatesSha256(normalizedPkg)
+                .map { ProtectedAppsPolicy.normalizeSha256(it) }
+                .filter { it.isNotBlank() }
+                .toSet()
+            val primaryCert = packageInspector.getSigningCertificateSha256(normalizedPkg)
                 ?.let { ProtectedAppsPolicy.normalizeSha256(it) }
-            if (expectedCert.isBlank() || actualCert.isNullOrBlank() || actualCert != expectedCert) {
-                val msg = "Certificado SHA-256 divergente para '$normalizedPkg' (esperado=$expectedCert, encontrado=$actualCert)."
+                ?: actualCerts.firstOrNull()
+            val allCandidateCerts = if (!primaryCert.isNullOrBlank()) actualCerts + primaryCert else actualCerts
+            if (expectedCert.isBlank() || allCandidateCerts.isEmpty() || expectedCert !in allCandidateCerts) {
+                val msg = "Certificado SHA-256 divergente para '$normalizedPkg' (esperado=$expectedCert, encontrado=$primaryCert)."
                 violations += GuardViolation(
                     guardianNumber = 3,
                     code = "SIGNING_CERTIFICATE_MISMATCH",

@@ -1,6 +1,7 @@
 package com.newlauncher.smartvpn.tunnel
 
 import android.content.Context
+import android.content.Intent
 import com.newlauncher.smartvpn.model.DeviceCapabilities
 import com.newlauncher.smartvpn.model.LicenseSnapshot
 import com.newlauncher.smartvpn.model.SecurityAuditEvent
@@ -26,6 +27,9 @@ import com.wireguard.config.Peer
 import com.wireguard.crypto.Key
 import com.wireguard.crypto.KeyPair
 import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -137,6 +141,11 @@ object WireGuardConfigFactory {
             // LISTA POSITIVA ESTRITA (JAMAIS excludeApplications!)
             .includeApplications(normalizedPackages)
 
+        val secondaryDnsV4 = peerConfig.dnsV4Secondary?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.equals(peerConfig.dnsV4.trim(), ignoreCase = true) }
+        if (secondaryDnsV4 != null) {
+            interfaceBuilder.addDnsServer(InetAddress.getByName(secondaryDnsV4))
+        }
         if (!peerConfig.addressV6.isNullOrBlank()) {
             interfaceBuilder.addAddress(InetNetwork.parse(peerConfig.addressV6))
         }
@@ -160,7 +169,7 @@ object WireGuardConfigFactory {
         val peerBuilder = Peer.Builder()
             .parsePublicKey(peerConfig.server.publicKey)
             .setEndpoint(InetEndpoint.parse("${peerConfig.server.endpointHost}:${peerConfig.server.wgPort}"))
-            .setPersistentKeepalive(peerConfig.persistentKeepaliveSeconds.coerceIn(15, 60))
+            .setPersistentKeepalive(peerConfig.persistentKeepaliveSeconds.coerceIn(10, 60))
 
         for (cidr in peerConfig.allowedIps) {
             peerBuilder.addAllowedIp(InetNetwork.parse(cidr))
@@ -189,54 +198,127 @@ class WireGuardGoTunnelAdapter(
     private val preflightGateway: VpnBuilderGateway? = null,
     private val tunnelName: String = "nlvpn0",
     private val dispatchToVpnProcess: Boolean = true,
-    private val onStateNotification: ((active: Boolean, allowedPackages: Set<String>, reason: String) -> Unit)? = null
+    private val onStateNotification: ((active: Boolean, allowedPackages: Set<String>, reason: String) -> Unit)? = null,
+    private val ipcCommandDispatcher: (Context, VpnIpcCommand) -> Boolean = { ctx, cmd ->
+        SmartVpnIpcProtocol.dispatchCommandToVpnService(ctx, cmd)
+    },
+    private val vpnPrepareProvider: (Context) -> Result<Intent?> = { ctx ->
+        runCatching { android.net.VpnService.prepare(ctx.applicationContext) }
+    },
+    private val ipcStartConfirmationTimeoutMs: Long = DEFAULT_IPC_START_TIMEOUT_MS,
+    private val awaitIpcStartConfirmation: Boolean = true
 ) : VpnTunnelAdapter {
+
+    private sealed class IpcStartOutcome {
+        data class Started(val allowedPackages: Set<String>) : IpcStartOutcome()
+        data class Failed(val errorCode: String, val detail: String) : IpcStartOutcome()
+        data class Revoked(val message: String) : IpcStartOutcome()
+    }
+
+    private class PendingStartConfirmation(
+        val sessionId: String
+    ) {
+        val latch = CountDownLatch(1)
+        @Volatile
+        var outcome: IpcStartOutcome? = null
+
+        fun complete(result: IpcStartOutcome) {
+            if (outcome == null) {
+                outcome = result
+                latch.countDown()
+            }
+        }
+    }
 
     private var goBackend: GoBackend? = null
     private val activeTunnelRef = AtomicReference<NamedTunnel?>(null)
     private val activeAllowedRef = AtomicReference<Set<String>>(emptySet())
     private val activeHandleRef = AtomicReference<String?>(null)
+    private val pendingStartRef = AtomicReference<PendingStartConfirmation?>(null)
+    private val liveIpcStatsReceived = AtomicBoolean(false)
     @Volatile
     private var remoteProcessTunnelActive: Boolean = false
     private var lastStats: TrafficStats = TrafficStats()
 
+    internal fun hasLiveIpcTrafficStats(): Boolean = liveIpcStatsReceived.get()
+
     /**
      * Sincroniza o estado local do adaptador quando o processo isolado `:vpn` emite
-     * eventos IPC (`ON_TUNNEL_STARTED`, `ON_TUNNEL_STOPPED`, `ON_REVOKE`, `ON_NETWORK_LOST`, `ON_TUNNEL_FAILED`).
-     * Atualiza também `lastStats` com `rxBytes`/`txBytes` reportados pelo `:vpn` ([APP-A3]).
+     * eventos IPC (`ON_TUNNEL_STARTED`, `ON_TUNNEL_STOPPED`, `ON_REVOKE`, `ON_NETWORK_LOST`,
+     * `ON_TUNNEL_FAILED`, `ON_TRAFFIC_STATS`).
+     * Desbloqueia imediatamente qualquer [CountDownLatch] aguardando confirmação de [startSelectiveTunnel] ([P0-1]).
      */
     fun onRemoteIpcStateChanged(
         active: Boolean,
         allowedPackages: Set<String>,
         rxBytes: Long = -1L,
-        txBytes: Long = -1L
+        txBytes: Long = -1L,
+        event: VpnIpcEvent? = null
     ) {
+        if (event?.type == VpnIpcEventType.ON_TRAFFIC_STATS) {
+            if (remoteProcessTunnelActive && (rxBytes >= 0L || txBytes >= 0L)) {
+                val nextRx = if (rxBytes >= 0L) rxBytes else lastStats.rxBytes
+                val nextTx = if (txBytes >= 0L) txBytes else lastStats.txBytes
+                lastStats = TrafficStats(rxBytes = nextRx, txBytes = nextTx)
+                liveIpcStatsReceived.set(true)
+            }
+            return
+        }
+
         remoteProcessTunnelActive = active
         if (rxBytes >= 0L || txBytes >= 0L) {
             val nextRx = if (rxBytes >= 0L) rxBytes else lastStats.rxBytes
             val nextTx = if (txBytes >= 0L) txBytes else lastStats.txBytes
             if (nextRx > 0L || nextTx > 0L || active) {
                 lastStats = TrafficStats(rxBytes = nextRx, txBytes = nextTx)
+                if (nextRx > 0L || nextTx > 0L) {
+                    liveIpcStatsReceived.set(true)
+                }
             }
         }
         if (active) {
-            activeAllowedRef.set(allowedPackages)
+            if (allowedPackages.isNotEmpty()) {
+                activeAllowedRef.set(allowedPackages)
+            }
+            val pending = pendingStartRef.get()
+            if (pending != null && (event?.sessionId == null || event.sessionId == pending.sessionId)) {
+                pending.complete(IpcStartOutcome.Started(allowedPackages))
+            }
         } else {
             activeAllowedRef.set(emptySet())
             activeHandleRef.set(null)
+            liveIpcStatsReceived.set(false)
+            val pending = pendingStartRef.get()
+            if (pending != null && (event?.sessionId == null || event.sessionId == pending.sessionId)) {
+                val outcome = when {
+                    event?.type == VpnIpcEventType.ON_REVOKE || event?.reason == VpnEndReason.PERMISSION_REVOKED ->
+                        IpcStartOutcome.Revoked(event.detail ?: "Permissão de VPN revogada pelo sistema.")
+                    event?.type == VpnIpcEventType.ON_TUNNEL_FAILED ->
+                        IpcStartOutcome.Failed(
+                            errorCode = event.errorCode ?: "VPN_PROCESS_START_ERROR",
+                            detail = event.detail ?: "Falha ao iniciar túnel no processo :vpn."
+                        )
+                    else ->
+                        IpcStartOutcome.Failed(
+                            errorCode = event?.errorCode ?: "VPN_STOPPED_DURING_START",
+                            detail = event?.detail ?: "Túnel encerrado durante inicialização (${event?.reason ?: "UNKNOWN"})."
+                        )
+                }
+                pending.complete(outcome)
+            }
         }
     }
 
     /**
      * Solicita recarga controlada do túnel seletivo no processo `:vpn` (após validação anti-VPN-global).
      */
-    fun reloadSelectiveTunnel(peerConfig: VpnPeerConfig, approvedPackages: Set<String>) {
+    fun reloadSelectiveTunnel(peerConfig: VpnPeerConfig, approvedPackages: Set<String>): Boolean {
         if (approvedPackages.isEmpty() || approvedPackages.any { ProtectedAppsPolicy.isProtected(it) }) {
             stopTunnel(VpnEndReason.POLICY_INVALID)
-            return
+            return false
         }
         if (dispatchToVpnProcess) {
-            SmartVpnIpcProtocol.dispatchCommandToVpnService(
+            val dispatched = ipcCommandDispatcher(
                 context,
                 VpnIpcCommand(
                     type = VpnIpcCommandType.RELOAD,
@@ -244,8 +326,12 @@ class WireGuardGoTunnelAdapter(
                     allowedPackages = approvedPackages
                 )
             )
-            activeAllowedRef.set(approvedPackages)
+            if (dispatched) {
+                activeAllowedRef.set(approvedPackages)
+            }
+            return dispatched
         }
+        return false
     }
 
     private class NamedTunnel(
@@ -261,8 +347,8 @@ class WireGuardGoTunnelAdapter(
     private fun ensureBackend(): GoBackend {
         val existing = goBackend
         if (existing != null) return existing
-        // CRÍTICO: configurar GOGC=20 e GOMEMLIMIT=18MiB ANTES de inicializar GoBackend / libwg-go.so
-        GoRuntimeTuner.applyLowMemoryTuning()
+        // CRÍTICO: configurar GOGC e GOMEMLIMIT adaptativos por RAM ANTES de inicializar GoBackend / libwg-go.so
+        GoRuntimeTuner.applyAdaptiveTuning(context.applicationContext)
         return GoBackend(context.applicationContext).also { goBackend = it }
     }
 
@@ -299,9 +385,15 @@ class WireGuardGoTunnelAdapter(
 
         val approved = (evaluation as GuardEvaluationResult.Approved).approvedPackages
 
-        // Valida permissão VpnService antes de invocar processo :vpn / GoBackend
-        val prepareIntent = android.net.VpnService.prepare(context.applicationContext)
-        if (prepareIntent != null) {
+        // Valida permissão VpnService em runCatching antes de invocar processo :vpn / GoBackend ([P0-2 / P1-1])
+        val prepareResult = vpnPrepareProvider(context)
+        if (prepareResult.isFailure) {
+            return TunnelStartResult.Failed(
+                reasonCode = "VPN_PREPARE_EXCEPTION",
+                message = "Falha ao verificar permissão VPN no sistema: ${prepareResult.exceptionOrNull()?.message}"
+            )
+        }
+        if (prepareResult.getOrNull() != null) {
             return TunnelStartResult.PermissionRequired(
                 "Permissão de VpnService ainda não concedida pelo usuário."
             )
@@ -332,26 +424,95 @@ class WireGuardGoTunnelAdapter(
             )
         }
 
-        // Modo IPC multi-processo (:app -> :vpn): o NewLauncherVpnService executa GoBackend localmente em :vpn
+        // Modo IPC multi-processo (:app -> :vpn): o NewLauncherVpnService executa GoBackend localmente em :vpn ([P0-1])
         if (dispatchToVpnProcess) {
-            SmartVpnIpcProtocol.dispatchCommandToVpnService(
-                context = context,
-                command = VpnIpcCommand(
+            liveIpcStatsReceived.set(false)
+            lastStats = TrafficStats()
+            val pending = PendingStartConfirmation(peerConfig.sessionId)
+            pendingStartRef.set(pending)
+
+            val dispatched = ipcCommandDispatcher(
+                context,
+                VpnIpcCommand(
                     type = VpnIpcCommandType.START_TUNNEL,
                     peerConfig = peerConfig,
                     allowedPackages = approved
                 )
             )
-            activeAllowedRef.set(approved)
-            activeHandleRef.set(peerConfig.sessionId)
-            remoteProcessTunnelActive = true
-            onStateNotification?.invoke(true, approved, "TUNNEL_UP_IPC")
-            return TunnelStartResult.Started(
-                sessionId = peerConfig.sessionId,
-                serverId = peerConfig.server.id,
-                allowedPackages = approved,
-                auditTrail = evaluation.auditTrail + "VPN_PROCESS_IPC_START: $approved"
-            )
+            if (!dispatched) {
+                pendingStartRef.compareAndSet(pending, null)
+                remoteProcessTunnelActive = false
+                activeAllowedRef.set(emptySet())
+                activeHandleRef.set(null)
+                return TunnelStartResult.Failed(
+                    reasonCode = "VPN_BACKGROUND_START_BLOCKED",
+                    message = "Não foi possível iniciar o serviço VPN em segundo plano. Volte à tela inicial e toque em Modo Turbo."
+                )
+            }
+
+            if (!awaitIpcStartConfirmation || ipcStartConfirmationTimeoutMs <= 0L) {
+                pendingStartRef.compareAndSet(pending, null)
+                activeAllowedRef.set(approved)
+                activeHandleRef.set(peerConfig.sessionId)
+                remoteProcessTunnelActive = true
+                onStateNotification?.invoke(true, approved, "TUNNEL_UP_IPC")
+                return TunnelStartResult.Started(
+                    sessionId = peerConfig.sessionId,
+                    serverId = peerConfig.server.id,
+                    allowedPackages = approved,
+                    auditTrail = evaluation.auditTrail + "VPN_PROCESS_IPC_START: $approved"
+                )
+            }
+
+            val signaled = try {
+                pending.latch.await(ipcStartConfirmationTimeoutMs, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+            pendingStartRef.compareAndSet(pending, null)
+
+            return when (val outcome = if (signaled) pending.outcome else null) {
+                is IpcStartOutcome.Started -> {
+                    val effectiveAllowed = outcome.allowedPackages.ifEmpty { approved }
+                    activeAllowedRef.set(effectiveAllowed)
+                    activeHandleRef.set(peerConfig.sessionId)
+                    remoteProcessTunnelActive = true
+                    onStateNotification?.invoke(true, effectiveAllowed, "TUNNEL_UP_IPC")
+                    TunnelStartResult.Started(
+                        sessionId = peerConfig.sessionId,
+                        serverId = peerConfig.server.id,
+                        allowedPackages = effectiveAllowed,
+                        auditTrail = evaluation.auditTrail + "VPN_PROCESS_IPC_CONFIRMED: $effectiveAllowed"
+                    )
+                }
+                is IpcStartOutcome.Revoked -> {
+                    remoteProcessTunnelActive = false
+                    activeAllowedRef.set(emptySet())
+                    activeHandleRef.set(null)
+                    TunnelStartResult.PermissionRequired(outcome.message)
+                }
+                is IpcStartOutcome.Failed -> {
+                    remoteProcessTunnelActive = false
+                    activeAllowedRef.set(emptySet())
+                    activeHandleRef.set(null)
+                    TunnelStartResult.Failed(outcome.errorCode, outcome.detail)
+                }
+                null -> {
+                    // Timeout aguardando confirmação real do processo :vpn -> envia teardown preventivo
+                    ipcCommandDispatcher(
+                        context,
+                        VpnIpcCommand(type = VpnIpcCommandType.STOP_TUNNEL, reason = VpnEndReason.VALIDATION_FAILED)
+                    )
+                    remoteProcessTunnelActive = false
+                    activeAllowedRef.set(emptySet())
+                    activeHandleRef.set(null)
+                    TunnelStartResult.Failed(
+                        reasonCode = "VPN_IPC_START_TIMEOUT",
+                        message = "O processo VPN não confirmou a conexão em ${ipcStartConfirmationTimeoutMs}ms."
+                    )
+                }
+            }
         }
 
         val backend = ensureBackend()
@@ -401,10 +562,14 @@ class WireGuardGoTunnelAdapter(
     override fun stopTunnel(reason: VpnEndReason): TrafficStats {
         val finalStats = getTrafficStats()
         lastStats = finalStats
+        liveIpcStatsReceived.set(false)
+        pendingStartRef.getAndSet(null)?.complete(
+            IpcStartOutcome.Failed("VPN_STOPPED_BY_CALLER", "Túnel cancelado pelo cliente ($reason).")
+        )
         if (dispatchToVpnProcess) {
-            SmartVpnIpcProtocol.dispatchCommandToVpnService(
-                context = context,
-                command = VpnIpcCommand(type = VpnIpcCommandType.STOP_TUNNEL, reason = reason)
+            ipcCommandDispatcher(
+                context,
+                VpnIpcCommand(type = VpnIpcCommandType.STOP_TUNNEL, reason = reason)
             )
             remoteProcessTunnelActive = false
         } else {
@@ -455,6 +620,10 @@ class WireGuardGoTunnelAdapter(
 
     override fun protectSocket(socketFd: Int): Boolean {
         return preflightGateway?.protectSocket(socketFd) ?: false
+    }
+
+    companion object {
+        const val DEFAULT_IPC_START_TIMEOUT_MS: Long = 8_000L
     }
 }
 

@@ -28,6 +28,7 @@
             android:exported="false"
             android:permission="android.permission.BIND_VPN_SERVICE"
             android:process=":vpn"
+            android:stopWithTask="false"
             android:foregroundServiceType="specialUse">
             <meta-data
                 android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
@@ -49,10 +50,15 @@
             android:exported="false"
             android:permission="android.permission.BIND_VPN_SERVICE"
             android:process=":vpn"
+            android:stopWithTask="false"
+            android:foregroundServiceType="specialUse"
             tools:node="merge">
             <meta-data
                 android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
                 android:value="false" />
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="vpn" />
         </service>
     </application>
 </manifest>

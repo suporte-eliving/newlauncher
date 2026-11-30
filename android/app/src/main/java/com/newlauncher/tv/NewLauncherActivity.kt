@@ -12,10 +12,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -66,6 +62,8 @@ import com.newlauncher.tv.core.LaunchableApp
 import com.newlauncher.tv.core.LauncherCopyDeduplicator
 import com.newlauncher.tv.core.LauncherLockState
 import com.newlauncher.tv.core.PhoneAndQrHelper
+import com.newlauncher.tv.core.VpnConsentDecision
+import com.newlauncher.tv.core.VpnConsentUiPolicy
 import com.newlauncher.tv.core.WhiteLabelConfigParser
 import com.newlauncher.tv.core.WhiteLabelProfile
 import com.newlauncher.tv.databinding.ActivityNewLauncherBinding
@@ -131,7 +129,6 @@ class NewLauncherActivity : AppCompatActivity() {
     private var pendingInstallAfterUninstallApkPath: String? = null
     private var lastQrPayload: String? = null
     private var receiversRegistered = false
-    private var networkCallbackRegistered = false
     private var currentPrimaryArgb: Int = CinemaFocusColors.DEFAULT_PRIMARY_ARGB
     private var currentFocusAccentArgb: Int = CinemaFocusColors.DEFAULT_ACCENT_ARGB
     private var statusDotPulseAnimator: ObjectAnimator? = null
@@ -191,7 +188,7 @@ class NewLauncherActivity : AppCompatActivity() {
     private val heartbeatTicker = object : Runnable {
         override fun run() {
             runtime.sendHeartbeatAndProcessCommandsAsync()
-            runtime.ioExecutor.execute {
+            runtime.telemetryExecutor.execute {
                 runtime.engine.runPeriodicDirectRecoveryCheck(isSafeMomentNow = isCurrentlyVisible)
                 runtime.engine.checkInactivityTimeout()
             }
@@ -272,21 +269,6 @@ class NewLauncherActivity : AppCompatActivity() {
         }
     }
 
-    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            runtime.ioExecutor.execute { runtime.engine.onNetworkRestored() }
-            mainHandler.post { updateHeaderDateAndNetworkIcon() }
-        }
-
-        override fun onLost(network: Network) {
-            val net = runtime.directHttp.inspectPhysicalNetwork()
-            if (!net.hasInternet) {
-                runtime.ioExecutor.execute { runtime.engine.onNetworkLost() }
-            }
-            mainHandler.post { updateHeaderDateAndNetworkIcon() }
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityNewLauncherBinding.inflate(layoutInflater)
@@ -354,7 +336,13 @@ class NewLauncherActivity : AppCompatActivity() {
         super.onStart()
         isCurrentlyVisible = true
         registerDynamicReceivers()
-        registerNetworkObserver()
+        runtime.onNetworkStatusChanged = {
+            mainHandler.post {
+                if (!isFinishing && !isDestroyed) {
+                    updateHeaderDateAndNetworkIcon()
+                }
+            }
+        }
         runtime.uiCommandCallbacks = object : NewLauncherAppRuntime.UiCommandCallbacks {
             override fun onOpenTvRequested(packageName: String) {
                 runOnUiThread {
@@ -446,14 +434,15 @@ class NewLauncherActivity : AppCompatActivity() {
         }
         runtime.onVpnConsentRequiredForBoost = { targetPkg ->
             runOnUiThread {
-                if (isFinishing || isDestroyed || !isCurrentlyVisible) return@runOnUiThread
-                val consent = VpnService.prepare(this)
-                if (consent != null) {
-                    pendingManualVpnPackage = targetPkg
-                    pendingManualVpnAutoOpenTv = true
-                    suppressNextResumeVpnTeardown = true
-                    launchVpnConsentDialog(consent)
+                val decision = VpnConsentUiPolicy.decideOnRemoteEnableConsentRequired(
+                    isActivityVisible = isCurrentlyVisible,
+                    isFinishingOrDestroyed = isFinishing || isDestroyed
+                )
+                if (decision != VpnConsentDecision.OPEN_CONSENT_DIALOG) {
+                    runtime.setPendingRemoteVpnConsentPkg(targetPkg)
+                    return@runOnUiThread
                 }
+                requestManualOrRemoteVpnConsent(targetPkg, autoOpenTv = true)
             }
         }
         updateHeaderDateAndNetworkIcon()
@@ -478,7 +467,7 @@ class NewLauncherActivity : AppCompatActivity() {
         // Economia Máxima Smart VPN: ao voltar para a tela inicial (Voltar, Home ou recriação em 1GB RAM), encerra túnel imediatamente!
         // Preserva o túnel apenas durante o retorno do diálogo de consentimento VPN do Android para concluir a ativação do Modo Turbo.
         if (!skipVpnTeardown) {
-            runtime.ioExecutor.execute {
+            runtime.vpnControlExecutor.execute {
                 val snap = runtime.engine.snapshotFlow.value
                 if (returningFromExternalTvApp || snap.vpnActive || snap.activeTvPackage != null) {
                     runtime.engine.onTvAppClosed(null)
@@ -487,6 +476,13 @@ class NewLauncherActivity : AppCompatActivity() {
             }
         }
         updateSetDefaultHomeButtonVisibility()
+        if (!currentCommercialV3.launcherLock.locked && !isFinishing && !isDestroyed) {
+            val pendingRemoteConsentPkg = runtime.consumePendingRemoteVpnConsentPkg()
+            if (!pendingRemoteConsentPkg.isNullOrBlank()) {
+                requestManualOrRemoteVpnConsent(pendingRemoteConsentPkg, autoOpenTv = true)
+                return
+            }
+        }
         val pendingInstallPkg = pendingAutoLaunchAfterInstallPackage
         if (!pendingInstallPkg.isNullOrBlank() &&
             !currentCommercialV3.launcherLock.locked &&
@@ -532,12 +528,12 @@ class NewLauncherActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         isCurrentlyVisible = false
+        runtime.onNetworkStatusChanged = null
         cancelAutoOpenTvCountdown()
         stopStatusDotPulse()
         mainHandler.removeCallbacks(heartbeatTicker)
         mainHandler.removeCallbacks(carouselTicker)
         unregisterDynamicReceivers()
-        unregisterNetworkObserver()
         iconCache.trimMemory()
         imageLoader.trimMemory()
     }
@@ -573,7 +569,7 @@ class NewLauncherActivity : AppCompatActivity() {
         dismissActiveDialog()
         handleIncomingIntent(intent)
         // Ao pressionar HOME vindo do app de TV, encerra sessão TV ativa se necessário
-        runtime.ioExecutor.execute {
+        runtime.vpnControlExecutor.execute {
             runtime.engine.onTvAppClosed(null)
         }
         updateSetDefaultHomeButtonVisibility()
@@ -604,7 +600,7 @@ class NewLauncherActivity : AppCompatActivity() {
             pendingRealtimeUninstallPackage = null
             if (!targetPkg.isNullOrBlank()) {
                 runtime.clearPendingRealtimeThreat(targetPkg)
-                runtime.ioExecutor.execute {
+                runtime.telemetryExecutor.execute {
                     runtime.cleanerEngine.finalizeAfterGuidedUninstall(
                         initialRemovedCandidatePackages = listOf(targetPkg),
                         triggeredBy = "USER_CLICK"
@@ -1410,9 +1406,10 @@ class NewLauncherActivity : AppCompatActivity() {
             }
         }
 
-        if (snapshot.state == SmartConnectionState.VPN_PERMISSION_REQUIRED && isCurrentlyVisible) {
-            requestVpnConsentIfNeeded()
-        }
+        // [P0-2] Nunca reabrir diálogo de consentimento automaticamente ao observar VPN_PERMISSION_REQUIRED
+        // (evita loop infinito quando o cliente cancela ou em ROMs com stub vpndialogs quebrado).
+        // O diálogo abre apenas por ação explícita do botão Modo Turbo ou comando remoto.
+        VpnConsentUiPolicy.decideOnSnapshotUpdate(snapshot.state, isCurrentlyVisible)
     }
 
     private fun startStatusDotPulse() {
@@ -1431,7 +1428,7 @@ class NewLauncherActivity : AppCompatActivity() {
     }
 
     private fun updateHeaderDateAndNetworkIcon() {
-        binding.tvHeaderDate.text = DateFormatterPtBr.formatHeaderDate(System.currentTimeMillis())
+        binding.tvHeaderDate.text = DateFormatterPtBr.formatHeaderDate(runtime.syncedClock.nowEpochMs())
         val net = runtime.directHttp.inspectPhysicalNetwork()
         val iconRes = when (net.medium) {
             PhysicalMedium.ETHERNET -> R.drawable.ic_ethernet
@@ -1930,17 +1927,22 @@ class NewLauncherActivity : AppCompatActivity() {
         }
     }
 
-    private fun launchTvApp(packageName: String, isPrimaryHeroClick: Boolean = false) {
+    private fun launchTvApp(
+        packageName: String,
+        isPrimaryHeroClick: Boolean = false,
+        fromManualVpnBoost: Boolean = false
+    ): Boolean {
         cancelAutoOpenTvCountdown()
         // Abre o app de TV prioritariamente em conexão direta; watchdog de rota monitora em background
-        runtime.onTvAppLaunched(packageName)
+        runtime.onTvAppLaunched(packageName, skipEngineDirectOpen = fromManualVpnBoost)
         if (runtime.appsRepo.launchPackage(packageName)) {
             launchedExternalTvAppThisSession = true
-            return
+            return true
         }
 
         val primaryDownload = currentCommercialV3.primaryTvAppDownload
         if (isPrimaryHeroClick &&
+            !fromManualVpnBoost &&
             primaryDownload != null &&
             primaryDownload.packageName.isNotBlank() &&
             !primaryDownload.packageName.equals(packageName, ignoreCase = true) &&
@@ -1949,7 +1951,7 @@ class NewLauncherActivity : AppCompatActivity() {
             runtime.onTvAppLaunched(primaryDownload.packageName)
             if (runtime.appsRepo.launchPackage(primaryDownload.packageName)) {
                 launchedExternalTvAppThisSession = true
-                return
+                return true
             }
         }
 
@@ -1965,7 +1967,7 @@ class NewLauncherActivity : AppCompatActivity() {
                 appDisplayName = download.displayName(),
                 autoStartDownload = false
             )
-            return
+            return false
         }
 
         val hasRealWa = PhoneAndQrHelper.hasRealWhatsapp(currentProfile.supportContact)
@@ -1982,6 +1984,7 @@ class NewLauncherActivity : AppCompatActivity() {
             .setNegativeButton("Fechar", null)
             .create()
         showDialog(fallbackDialog)
+        return false
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -2015,8 +2018,50 @@ class NewLauncherActivity : AppCompatActivity() {
     }
 
     private fun requestVpnConsentIfNeeded() {
-        val consent = NewLauncherVpnService.prepareConsentIntent(this) ?: return
+        if (!VpnConsentUiPolicy.isPerAppVpnSupportedOnApi(Build.VERSION.SDK_INT)) return
+        val consent = runCatching { NewLauncherVpnService.prepareConsentIntent(this) }.getOrNull() ?: return
+        val resolvable = runCatching { consent.resolveActivity(packageManager) != null }.getOrDefault(false)
+        if (!resolvable) return
         launchVpnConsentDialog(consent)
+    }
+
+    private fun requestManualOrRemoteVpnConsent(tvPkg: String, autoOpenTv: Boolean) {
+        if (!VpnConsentUiPolicy.isPerAppVpnSupportedOnApi(Build.VERSION.SDK_INT)) {
+            Toast.makeText(
+                this,
+                "Esta TV Box (Android 5) não suporta o Modo Turbo VPN; sua TV segue na internet direta.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val prep = runCatching { VpnService.prepare(this) }
+        if (prep.isFailure) {
+            Toast.makeText(
+                this,
+                "Esta TV Box não suporta permissão de VPN seletiva.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val consentIntent = prep.getOrNull()
+        if (consentIntent != null) {
+            val hasDialogActivity = runCatching { consentIntent.resolveActivity(packageManager) != null }
+                .getOrDefault(false)
+            if (!hasDialogActivity) {
+                Toast.makeText(
+                    this,
+                    "Firmware desta TV Box não possui tela de permissão VPN (VpnDialogs).",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+            pendingManualVpnPackage = tvPkg
+            pendingManualVpnAutoOpenTv = autoOpenTv
+            suppressNextResumeVpnTeardown = true
+            launchVpnConsentDialog(consentIntent)
+        } else {
+            triggerManualVpnActivation(tvPkg, autoOpenTvOnSuccess = autoOpenTv)
+        }
     }
 
     private fun launchVpnConsentDialog(consentIntent: Intent) {
@@ -2051,7 +2096,7 @@ class NewLauncherActivity : AppCompatActivity() {
             }
         } else {
             suppressNextResumeVpnTeardown = false
-            runtime.ioExecutor.execute { runtime.engine.onVpnPermissionRevoked() }
+            runtime.vpnControlExecutor.execute { runtime.engine.onVpnPermissionRevoked() }
             if (!pendingPkg.isNullOrBlank()) {
                 Toast.makeText(
                     this,
@@ -2100,15 +2145,7 @@ class NewLauncherActivity : AppCompatActivity() {
             return
         }
 
-        val consentIntent = VpnService.prepare(this)
-        if (consentIntent != null) {
-            pendingManualVpnPackage = tvPkg
-            pendingManualVpnAutoOpenTv = true
-            suppressNextResumeVpnTeardown = true
-            launchVpnConsentDialog(consentIntent)
-        } else {
-            triggerManualVpnActivation(tvPkg, autoOpenTvOnSuccess = true)
-        }
+        requestManualOrRemoteVpnConsent(tvPkg, autoOpenTv = true)
     }
 
     private fun triggerManualVpnActivation(tvPkg: String, autoOpenTvOnSuccess: Boolean) {
@@ -2125,12 +2162,26 @@ class NewLauncherActivity : AppCompatActivity() {
                 when (state) {
                     SmartConnectionState.VPN_ACTIVE -> {
                         if (autoOpenTvOnSuccess && !currentCommercialV3.launcherLock.locked) {
-                            Toast.makeText(
-                                this,
-                                "Modo Turbo ativado só para sua TV! Abrindo canais...",
-                                Toast.LENGTH_LONG
-                            ).show()
-                            launchTvApp(tvPkg, isPrimaryHeroClick = true)
+                            val opened = launchTvApp(
+                                packageName = tvPkg,
+                                isPrimaryHeroClick = true,
+                                fromManualVpnBoost = true
+                            )
+                            if (opened) {
+                                Toast.makeText(
+                                    this,
+                                    "Modo Turbo ativado só para sua TV! Abrindo canais...",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                // [P2-3] Proteção ao falhar launchPackage(tvPkg): desliga a VPN automaticamente!
+                                runtime.disableTvVpn(VpnEndReason.TV_APP_CLOSED)
+                                Toast.makeText(
+                                    this,
+                                    "Não foi possível abrir o aplicativo de TV — Modo Turbo desligado automaticamente.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         } else {
                             Toast.makeText(this, friendlyMessage, Toast.LENGTH_LONG).show()
                         }
@@ -2199,7 +2250,7 @@ class NewLauncherActivity : AppCompatActivity() {
                 onNeedsUninstallBeforeInstall = { pkgToReplace, apkFile ->
                     pendingInstallAfterUninstallPackage = pkgToReplace
                     pendingInstallAfterUninstallApkPath = apkFile.absolutePath
-                    runtime.ioExecutor.execute {
+                    runtime.telemetryExecutor.execute {
                         runtime.packageController.uninstallSingleUserApp(pkgToReplace)
                     }
                 },
@@ -2485,7 +2536,7 @@ class NewLauncherActivity : AppCompatActivity() {
             .setTitle("Desinstalar $displayName?")
             .setMessage("Deseja remover $displayName desta TV Box com segurança?")
             .setPositiveButton("Desinstalar agora") { _, _ ->
-                runtime.ioExecutor.execute {
+                runtime.telemetryExecutor.execute {
                     val (ok, _) = runtime.packageController.uninstallSingleUserApp(pkg)
                     runOnUiThread {
                         val feedback = if (ok) {
@@ -2549,30 +2600,6 @@ class NewLauncherActivity : AppCompatActivity() {
         receiversRegistered = false
         try { unregisterReceiver(packageReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(timeAndUnlockReceiver) } catch (_: Exception) {}
-    }
-
-    private fun registerNetworkObserver() {
-        if (networkCallbackRegistered) return
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        try {
-            val req = NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .build()
-            cm.registerNetworkCallback(req, networkCallback)
-            networkCallbackRegistered = true
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun unregisterNetworkObserver() {
-        if (!networkCallbackRegistered) return
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        try {
-            cm.unregisterNetworkCallback(networkCallback)
-        } catch (_: Exception) {
-        } finally {
-            networkCallbackRegistered = false
-        }
     }
 
     companion object {

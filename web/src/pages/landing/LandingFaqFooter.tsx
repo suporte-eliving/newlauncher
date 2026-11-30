@@ -56,8 +56,8 @@ const FAQ_ITEMS = [
     a: 'Basta tirar foto de um caderno, print do WhatsApp ou planilha (de 5 a 20 clientes de uma vez) ou ditar pelo microfone do celular. O sistema preenche tudo automaticamente para você revisar antes de salvar. Você já experimenta no teste grátis de 2 horas, ganha a primeira semana liberada ao ativar o plano e, se quiser continuar usando todos os meses depois, pode ativar o pacote opcional de R$ 50/mês sem fidelidade.',
   },
   {
-    q: 'Funciona em TV Box MXQ antiga e a Smart VPN trava YouTube ou Netflix?',
-    a: 'Sim! Foi feito leve justamente para MXQ, TX3, HTV e TV Boxes Android 5 a 14, com limpeza segura que protege o aparelho. A Smart VPN Econômica fica desligada quando a internet está normal e nunca passa por YouTube, Netflix, Prime Video, Globoplay, Disney+ ou Play Store.',
+    q: 'Em quais marcas de TV Box e Smart TV funciona? A Smart VPN trava YouTube ou Netflix?',
+    a: 'Sim! É Multi-Marca Universal para Android 5 a 14: roda leve em Xiaomi Mi Box/Stick, Amazon Fire TV Stick, Chromecast com Google TV, Intelbras Izy Play, Aquário STV, Elsys Smarty, Onn 4K, Mecool, HTV, BTV, TX3/TX6/TX9, X96, H96, Tanix, T95, MXQ e Smart TVs Android (TCL, Philips, Philco, Sony e Hisense), com limpeza segura que protege o aparelho. A Smart VPN Econômica fica desligada quando a internet está normal e nunca passa por YouTube, Netflix, Prime Video, Globoplay, Disney+, Max, Paramount+, Apple TV, Claro tv+, Vivo Play, SKY+, bancos ou Play Store. (Aparelhos sem Android, como Apple TV tvOS, Roku e TVs Samsung/LG sem TV Box, precisam de um Stick ou TV Box Android.)',
   },
   {
     q: 'O PIX cai direto na minha conta sem taxa?',
@@ -232,7 +232,7 @@ export const LandingFooter: React.FC = () => {
               NewLauncher v4.3
             </div>
             <div style={{ fontSize: '0.82rem', color: 'var(--nls-text-subtle)', marginTop: 3 }}>
-              Sua marca na TV Box, PIX automático sem taxa, Controle à Distância e Cadastros por IA.
+              Sua marca em TV Boxes, Sticks e Smart TVs Android, PIX automático sem taxa, Controle à Distância e Cadastros por IA.
             </div>
           </div>
 
@@ -245,7 +245,7 @@ export const LandingFooter: React.FC = () => {
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
             >
               <DownloadSimple size={15} weight="bold" aria-hidden="true" />
-              Baixar APK TV Box
+              Baixar APK Android TV / TV Box
             </a>
             <Link
               to="/login"

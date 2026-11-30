@@ -16,6 +16,7 @@ import {
 import { ApiClientError, apiClient } from '../api/client';
 import { QrCodeSvg } from '../components/QrCodeSvg';
 import { TvLauncherPreview16x9 } from '../components/TvLauncherPreview16x9';
+import { NEVER_ROUTE_THROUGH_VPN_PACKAGES } from '../security/protectedApps';
 import type {
   CarouselSlide,
   PublicCustomerInstallInfo,
@@ -251,7 +252,7 @@ export const ResellerPublicPage: React.FC = () => {
   useEffect(() => {
     if (!portal) return;
     const prevTitle = document.title;
-    document.title = `${portal.display_brand} — Portal Oficial TV Box Cinema 4K`;
+    document.title = `${portal.display_brand} — Portal Oficial Android TV & TV Box`;
     return () => {
       document.title = prevTitle;
     };
@@ -473,7 +474,7 @@ export const ResellerPublicPage: React.FC = () => {
             {portal.banner_subtitle === '' ? null : (
               <p style={{ margin: '0 0 22px', color: '#a1a1aa', fontSize: 15, lineHeight: 1.6 }}>
                 {portal.banner_subtitle ||
-                  'Baixe o aplicativo oficial para sua TV Box Android, ative com seu código e aproveite Smart VPN seletiva sem travamentos.'}
+                  'Baixe o aplicativo oficial para sua TV Box, Fire TV, Mi Box, Google TV ou Smart TV Android, ative com seu código e aproveite Smart VPN seletiva sem travamentos.'}
               </p>
             )}
 
@@ -576,7 +577,7 @@ export const ResellerPublicPage: React.FC = () => {
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
               <KeyRound size={18} color={accent} aria-hidden="true" />
-              <h2 style={{ margin: 0, fontSize: 17 }}>Como ativar sua TV Box em 3 passos</h2>
+              <h2 style={{ margin: 0, fontSize: 17 }}>Como ativar sua TV Box ou Android TV em 3 passos</h2>
             </div>
 
             <ol
@@ -592,7 +593,7 @@ export const ResellerPublicPage: React.FC = () => {
               }}
             >
               <li>
-                <strong>Baixe e instale o aplicativo oficial (.APK)</strong> na sua TV Box Android
+                <strong>Baixe e instale o aplicativo oficial (.APK)</strong> na sua TV Box, Fire TV, Mi Box, Google TV ou Smart TV Android
                 usando o botão acima ou pelo app Downloader.
               </li>
               <li>
@@ -601,7 +602,7 @@ export const ResellerPublicPage: React.FC = () => {
               </li>
               <li>
                 <strong>Pronto:</strong> clique em <strong>TV</strong> para baixar e abrir seus
-                canais sozinho, ou em <strong>Limpar TV</strong> para tirar vírus e deixar a TV Box
+                canais sozinho, ou em <strong>Limpar TV</strong> para tirar vírus e deixar sua TV ou TV Box
                 rápida.
               </li>
             </ol>
@@ -621,7 +622,7 @@ export const ResellerPublicPage: React.FC = () => {
               }}
             >
               <ShieldCheck size={16} aria-hidden="true" />
-              <span>Conexão segura com 37 aplicativos de bancos e streaming protegidos fora da VPN.</span>
+              <span>Conexão segura com {NEVER_ROUTE_THROUGH_VPN_PACKAGES.length} aplicativos oficiais de streaming, bancos e sistema protegidos fora da VPN.</span>
             </div>
           </div>
 

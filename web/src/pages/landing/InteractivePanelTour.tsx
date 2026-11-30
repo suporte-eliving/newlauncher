@@ -18,6 +18,7 @@ import {
   UploadSimple,
   Users,
 } from './icons';
+import { NEVER_ROUTE_THROUGH_VPN_PACKAGES } from '../../security/protectedApps';
 
 type TourTab = 'customers' | 'ai' | 'pix' | 'apk' | 'gallery';
 
@@ -52,9 +53,9 @@ const INITIAL_CUSTOMERS: DemoCustomer[] = [
 ];
 
 const INITIAL_DEVICES: DemoDevice[] = [
-  { id: 'd1', name: 'MXQ Sala', status: 'online', cleaned: false, freedMb: 192 },
-  { id: 'd2', name: 'TX3 Quarto', status: 'playing', cleaned: false, freedMb: 148 },
-  { id: 'd3', name: 'MXQ Comércio', status: 'locked', cleaned: false, freedMb: 215 },
+  { id: 'd1', name: 'Mi Box Sala', status: 'online', cleaned: false, freedMb: 192 },
+  { id: 'd2', name: 'Fire TV Quarto', status: 'playing', cleaned: false, freedMb: 148 },
+  { id: 'd3', name: 'TV Box MXQ Comércio', status: 'locked', cleaned: false, freedMb: 215 },
 ];
 
 const AI_PHOTO_DRAFTS: DemoAiDraft[] = [
@@ -105,7 +106,7 @@ const TAB_VALUE_COPY: Record<
     title: 'Envie o arquivo .apk em 1 clique e o painel prepara tudo automaticamente para suas TVs',
     bullets: [
       'Suba o arquivo .apk do seu app de TV e o painel identifica o aplicativo e a versão automaticamente.',
-      'Proteção inteligente mantém 37 apps como YouTube, Netflix e Prime Video sempre fora da VPN.',
+      `Proteção inteligente mantém ${NEVER_ROUTE_THROUGH_VPN_PACKAGES.length} apps oficiais (YouTube, Netflix, Prime Video, Globoplay, Disney+, Max, bancos e lojas) sempre fora da VPN.`,
       'Deixe seu aplicativo pronto para instalação no link curto ou troca remota à distância pelo celular.',
     ],
   },
@@ -114,7 +115,7 @@ const TAB_VALUE_COPY: Record<
     title: 'Limpar TV, trocar app, mandar usuário/senha na tela, avisos e destravar em 1 clique',
     bullets: [
       'Acompanhe em tempo real quais TVs estão Online, Assistindo TV ou aguardando pagamento.',
-      'Dispare o Limpar TV Turbo à distância para remover travamentos e liberar espaço em TVs Box antigas.',
+      'Dispare o Limpar TV Turbo à distância para remover travamentos e liberar espaço em qualquer TV Box, Stick ou Android TV.',
       'Troque o app de TV, envie usuário e senha direto para a tela, mande avisos e destrave em 1 clique.',
     ],
   },

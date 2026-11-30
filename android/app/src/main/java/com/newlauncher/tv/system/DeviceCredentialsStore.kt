@@ -186,6 +186,21 @@ class DeviceCredentialsStore(context: Context) : NonceReplayStore {
 
     fun getCustomSupportBanner(): String = prefs()?.getString(KEY_REMOTE_SUPPORT_MSG, "").orEmpty()
 
+    fun saveLastServerEpochMs(epochMs: Long) {
+        if (epochMs < BuildConfig.MIN_VALID_EPOCH_MS) return
+        prefs()?.edit()?.putLong(KEY_LAST_SERVER_EPOCH_MS, epochMs)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.putLong(KEY_LAST_SERVER_EPOCH_MS, epochMs)?.apply()
+        }
+    }
+
+    fun getLastServerEpochMs(): Long {
+        val saved = prefs()?.getLong(KEY_LAST_SERVER_EPOCH_MS, 0L)
+            ?: deviceProtectedPrefs()?.getLong(KEY_LAST_SERVER_EPOCH_MS, 0L)
+            ?: 0L
+        return if (saved >= BuildConfig.MIN_VALID_EPOCH_MS) saved else 0L
+    }
+
     fun saveCleanerPolicyOffline(policy: CleanerPolicyConfig) {
         val raw = policy.toJsonString()
         prefs()?.edit()?.putString(KEY_CLEANER_POLICY_JSON, raw)?.apply()
@@ -350,5 +365,6 @@ class DeviceCredentialsStore(context: Context) : NonceReplayStore {
         private const val KEY_PRIMARY_TV_APP_DOWNLOAD_JSON = "primary_tv_app_download_json"
         private const val KEY_LAST_SEEN_MSG_ID = "last_seen_direct_msg_id"
         private const val KEY_DELIVERED_APP_CREDENTIALS_JSON = "delivered_app_credentials_json"
+        private const val KEY_LAST_SERVER_EPOCH_MS = "last_server_epoch_ms"
     }
 }

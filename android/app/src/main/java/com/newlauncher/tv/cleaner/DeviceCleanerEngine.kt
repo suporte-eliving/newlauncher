@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -50,7 +52,8 @@ data class CleanExecutionReport(
     val neutralizedFirmwareDroppers: List<String> = emptyList(),
     val isRamSpoofed: Boolean = false,
     val durationMs: Int,
-    val healthStatus: CleanerHealthStatus
+    val healthStatus: CleanerHealthStatus,
+    val firmwareCompromiseSignals: List<String> = emptyList()
 ) {
     fun toApiJson() = DeviceCleanerPolicy.buildCleanReportJson(
         mode = mode,
@@ -68,7 +71,8 @@ data class CleanExecutionReport(
         remainingRiskPackages = remainingRiskPackages,
         systemDropperPackages = systemDropperPackages,
         preservedSafePackages = preservedSafePackages,
-        durationMs = durationMs
+        durationMs = durationMs,
+        firmwareCompromiseSignals = firmwareCompromiseSignals
     )
 }
 
@@ -145,14 +149,14 @@ class DeviceCleanerEngine(
         for (appInfo in apps) {
             val pkg = appInfo.packageName?.trim().orEmpty()
             if (pkg.isEmpty() || !appInfo.enabled) continue
-            if (protectedTv == null && bootProtectedAuthorized.contains(pkg)) continue
-            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            if (protectedTv == null && bootProtectedAuthorized.any { it.equals(pkg, ignoreCase = true) }) continue
+            val isSystem = (appInfo.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
             val lightweightInfo = InstalledPackageInfo(
                 packageName = pkg,
                 label = pkg,
                 isSystemApp = isSystem,
-                isCurrentLauncher = pkg == homePkg || pkg == selfPkg,
-                isActiveIme = imePkg != null && pkg == imePkg,
+                isCurrentLauncher = pkg.equals(homePkg, ignoreCase = true) || pkg.equals(selfPkg, ignoreCase = true),
+                isActiveIme = imePkg != null && pkg.equals(imePkg, ignoreCase = true),
                 isEnabled = true
             )
             if (!DeviceCleanerPolicy.isBackgroundProcessKillable(
@@ -242,6 +246,7 @@ class DeviceCleanerEngine(
             isDeviceOwner = isDeviceOwner
         )
 
+        val firmwareSignals = scanFirmwareCompromiseSignals()
         val report = CleanExecutionReport(
             mode = if (isDeviceOwner && removedSilently) "DEVICE_OWNER_SILENT" else "GUIDED_USER_UNINSTALL",
             triggeredBy = "USER_CLICK",
@@ -264,7 +269,8 @@ class DeviceCleanerEngine(
             neutralizedFirmwareDroppers = hiddenDroppers,
             isRamSpoofed = ramSpoofed,
             durationMs = durationMs,
-            healthStatus = healthStatus
+            healthStatus = healthStatus,
+            firmwareCompromiseSignals = firmwareSignals
         )
 
         val prev = _summaryFlow.value
@@ -425,6 +431,7 @@ class DeviceCleanerEngine(
             isDeviceOwner = isDeviceOwner
         )
 
+        val firmwareSignals = scanFirmwareCompromiseSignals()
         val report = CleanExecutionReport(
             mode = mode,
             triggeredBy = triggeredBy,
@@ -447,7 +454,8 @@ class DeviceCleanerEngine(
             neutralizedFirmwareDroppers = neutralizedDroppers,
             isRamSpoofed = ramSpoofed,
             durationMs = durationMs,
-            healthStatus = healthStatus
+            healthStatus = healthStatus,
+            firmwareCompromiseSignals = firmwareSignals
         )
 
         val effectiveFreedMb = DeviceCleanerPolicy.computeEffectiveFreedMemoryMb(
@@ -491,6 +499,7 @@ class DeviceCleanerEngine(
         val neutralizedDroppers = scan.neutralizedFirmwareDroppers.map { it.packageName }
         val healthStatus = DeviceCleanerPolicy.deriveHealthStatus(remaining.size, activeDroppers.size, isDeviceOwner)
 
+        val firmwareSignals = scanFirmwareCompromiseSignals()
         val report = CleanExecutionReport(
             mode = "GUIDED_USER_UNINSTALL",
             triggeredBy = triggeredBy,
@@ -513,7 +522,8 @@ class DeviceCleanerEngine(
             neutralizedFirmwareDroppers = neutralizedDroppers,
             isRamSpoofed = ramSpoofed,
             durationMs = 250,
-            healthStatus = healthStatus
+            healthStatus = healthStatus,
+            firmwareCompromiseSignals = firmwareSignals
         )
 
         val summaryCache = CleanSummaryCache(
@@ -529,11 +539,51 @@ class DeviceCleanerEngine(
         return report
     }
 
+    /**
+     * Varredura estritamente somente-leitura (zero-root, 0 risco de brick) de sinais de
+     * firmware comprometido em `/system` ou `/data` (Vo1d, BADBOX, BB2DOOR, ROM `test-keys`
+     * e vetor Kimwolf com ADB TCP exposto). Jamais tenta apagar ou modificar arquivos do sistema.
+     */
+    fun scanFirmwareCompromiseSignals(): List<String> {
+        val candidatePaths = DeviceCleanerPolicy.VO1D_INDICATOR_PATHS +
+            DeviceCleanerPolicy.BADBOX_INDICATOR_PATHS +
+            DeviceCleanerPolicy.BB2DOOR_INDICATOR_PATHS
+        val existingPaths = buildList {
+            for (path in candidatePaths) {
+                val exists = runCatching { File(path).exists() }.getOrDefault(false)
+                if (exists) add(path)
+            }
+        }
+        val adbEnabled = runCatching {
+            Settings.Global.getInt(appContext.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+        }.getOrDefault(false)
+        val adbTcpPort = readSystemPropertySafely("service.adb.tcp.port")?.toIntOrNull()
+        val adbSecure = readSystemPropertySafely("ro.adb.secure")
+
+        return DeviceCleanerPolicy.evaluateFirmwareCompromiseSignals(
+            existingPaths = existingPaths,
+            buildTags = Build.TAGS,
+            adbEnabled = adbEnabled,
+            adbTcpPort = adbTcpPort,
+            adbSecure = adbSecure
+        )
+    }
+
+    private fun readSystemPropertySafely(key: String): String? {
+        return runCatching {
+            val clazz = Class.forName("android.os.SystemProperties")
+            val method = clazz.getMethod("get", String::class.java, String::class.java)
+            (method.invoke(null, key, "") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
     private fun collectInstalledPackages(): List<InstalledPackageInfo> {
         val pm = appContext.packageManager
         val defaultHomePkg = resolveCurrentHomePackage(pm)
         val activeImePkg = resolveActiveImePackage()
+        val installedImePackages = resolveInstalledImePackages(pm)
         val launcherIconPackages = resolvePackagesWithLauncherIcons(pm)
+        val authorizedTv = authorizedTvPackagesProvider()
 
         val installed: List<PackageInfo> = try {
             @Suppress("DEPRECATION")
@@ -549,7 +599,15 @@ class DeviceCleanerEngine(
 
         val result = ArrayList<InstalledPackageInfo>(installed.size)
         for (pi in installed) {
-            val info = buildInstalledPackageInfo(pm, pi, defaultHomePkg, activeImePkg, launcherIconPackages)
+            val info = buildInstalledPackageInfo(
+                pm = pm,
+                pi = pi,
+                defaultHomePkg = defaultHomePkg,
+                activeImePkg = activeImePkg,
+                installedImePackages = installedImePackages,
+                launcherIconPackages = launcherIconPackages,
+                authorizedTvPackages = authorizedTv
+            )
             if (info != null) result.add(info)
         }
         return result
@@ -573,7 +631,9 @@ class DeviceCleanerEngine(
             pi = pi,
             defaultHomePkg = resolveCurrentHomePackage(pm),
             activeImePkg = resolveActiveImePackage(),
-            launcherIconPackages = null
+            installedImePackages = resolveInstalledImePackages(pm),
+            launcherIconPackages = null,
+            authorizedTvPackages = authorizedTvPackagesProvider()
         )
     }
 
@@ -582,19 +642,40 @@ class DeviceCleanerEngine(
         pi: PackageInfo,
         defaultHomePkg: String?,
         activeImePkg: String?,
-        launcherIconPackages: Set<String>?
+        installedImePackages: Set<String>,
+        launcherIconPackages: Set<String>?,
+        authorizedTvPackages: Set<String>
     ): InstalledPackageInfo? {
         val pkg = pi.packageName ?: return null
         val appInfo = pi.applicationInfo
         val flags = appInfo?.flags ?: 0
-        val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0
+        val isSystem = (flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
         val isUpdatedSystem = (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
         val label = try {
             appInfo?.let { pm.getApplicationLabel(it)?.toString()?.trim() }.orEmpty().ifBlank { pkg }
         } catch (_: Exception) {
             pkg
         }
-        val perms = pi.requestedPermissions?.filterNotNull()?.toSet().orEmpty()
+        val requestedArray = pi.requestedPermissions
+        val requestedFlags = pi.requestedPermissionsFlags
+        val perms = requestedArray?.filterNotNull()?.toSet().orEmpty()
+        val policy = activePolicy
+        val highRiskLower = policy.highRiskPermissions.map { it.trim().lowercase(Locale.ROOT) }.toSet()
+        val grantedHighRisk = if (requestedArray != null && requestedFlags != null) {
+            buildSet {
+                val count = minOf(requestedArray.size, requestedFlags.size)
+                for (i in 0 until count) {
+                    val permName = requestedArray[i] ?: continue
+                    val isGranted = (requestedFlags[i] and PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0
+                    if (isGranted && permName.trim().lowercase(Locale.ROOT) in highRiskLower) {
+                        add(permName)
+                    }
+                }
+            }
+        } else {
+            emptySet()
+        }
+
         val enabledSetting = try {
             pm.getApplicationEnabledSetting(pkg)
         } catch (_: Exception) {
@@ -604,10 +685,36 @@ class DeviceCleanerEngine(
             enabledSetting == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
             enabledSetting == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
         val isEnabled = (appInfo?.enabled ?: true) && !disabledBySetting
+        val isCurrentLauncher = pkg.equals(defaultHomePkg, ignoreCase = true) ||
+            pkg.equals(appContext.packageName, ignoreCase = true)
+        val isActiveIme = activeImePkg != null && pkg.equals(activeImePkg, ignoreCase = true)
+        val isInstalledIme = isActiveIme || installedImePackages.contains(pkg.lowercase(Locale.ROOT))
+
         val hasLauncher = if (isSystem) {
             launcherIconPackages?.contains(pkg) ?: true
         } else {
             hasAnyLauncherActivity(pm, pkg, launcherIconPackages)
+        }
+
+        val isProtectedUserOrSystem = DeviceCleanerPolicy.isProtectedPackage(
+            packageName = pkg,
+            authorizedTvPackages = authorizedTvPackages,
+            isSystemApp = isSystem,
+            isCurrentLauncher = isCurrentLauncher,
+            isActiveIme = isActiveIme,
+            policy = policy
+        )
+
+        val hasDisabledLauncherActivity = if (!isSystem && !isProtectedUserOrSystem && !hasLauncher && !isInstalledIme && isEnabled) {
+            detectSelfDisabledLauncherActivity(pm, pkg)
+        } else {
+            false
+        }
+
+        val embeddedProxyIndicators = if (!isSystem && !isProtectedUserOrSystem) {
+            scanEmbeddedProxywareSdk(pm, pkg, appInfo)
+        } else {
+            emptyList()
         }
 
         return InstalledPackageInfo(
@@ -616,11 +723,106 @@ class DeviceCleanerEngine(
             isSystemApp = isSystem,
             isUpdatedSystemApp = isUpdatedSystem,
             requestedPermissions = perms,
-            isCurrentLauncher = pkg == defaultHomePkg || pkg == appContext.packageName,
-            isActiveIme = activeImePkg != null && pkg == activeImePkg,
+            isCurrentLauncher = isCurrentLauncher,
+            isActiveIme = isActiveIme,
             isEnabled = isEnabled,
-            hasLauncherActivity = hasLauncher
+            hasLauncherActivity = hasLauncher,
+            isInstalledIme = isInstalledIme,
+            hasDisabledLauncherActivity = hasDisabledLauncherActivity,
+            grantedHighRiskPermissions = grantedHighRisk,
+            embeddedProxySdkIndicators = embeddedProxyIndicators
         )
+    }
+
+    private fun resolveInstalledImePackages(pm: PackageManager): Set<String> {
+        val result = HashSet<String>()
+        runCatching {
+            val imeIntent = Intent("android.view.InputMethod")
+            val services = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentServices(imeIntent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentServices(imeIntent, 0)
+            }
+            for (ri in services) {
+                val pkg = ri.serviceInfo?.packageName?.trim()
+                if (!pkg.isNullOrEmpty()) {
+                    result.add(pkg.lowercase(Locale.ROOT))
+                }
+            }
+        }
+        return result
+    }
+
+    private fun detectSelfDisabledLauncherActivity(pm: PackageManager, pkg: String): Boolean {
+        return runCatching {
+            val disabledFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                PackageManager.MATCH_DISABLED_COMPONENTS
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_DISABLED_COMPONENTS
+            }
+            val launcherIntents = listOf(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg),
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER).setPackage(pkg)
+            )
+            val declaredLauncherActivities = HashSet<String>()
+            for (intent in launcherIntents) {
+                @Suppress("DEPRECATION")
+                val resolved = pm.queryIntentActivities(intent, disabledFlag)
+                for (ri in resolved) {
+                    val actName = ri.activityInfo?.name?.trim()
+                    if (!actName.isNullOrEmpty()) {
+                        declaredLauncherActivities.add(actName)
+                    }
+                }
+            }
+            if (declaredLauncherActivities.isEmpty()) return@runCatching false
+
+            val pkgInfo = try {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(pkg, PackageManager.GET_ACTIVITIES or disabledFlag)
+            } catch (_: Exception) {
+                null
+            }
+            val activities = pkgInfo?.activities.orEmpty()
+            for (act in activities) {
+                val actName = act.name ?: continue
+                if (!declaredLauncherActivities.contains(actName)) continue
+                val compState = runCatching {
+                    pm.getComponentEnabledSetting(ComponentName(pkg, actName))
+                }.getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+                if (compState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED || !act.enabled) {
+                    return@runCatching true
+                }
+            }
+            // Se há activity de launcher declarada com MATCH_DISABLED_COMPONENTS mas não apareceu como ativa
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun scanEmbeddedProxywareSdk(
+        pm: PackageManager,
+        pkg: String,
+        appInfo: ApplicationInfo?
+    ): List<String> {
+        val nativeLibs = runCatching {
+            val dirPath = appInfo?.nativeLibraryDir?.trim().orEmpty()
+            if (dirPath.isEmpty()) emptyList() else File(dirPath).list()?.toList().orEmpty()
+        }.getOrDefault(emptyList())
+
+        val components = runCatching {
+            val info = @Suppress("DEPRECATION") pm.getPackageInfo(
+                pkg,
+                PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS
+            )
+            buildList {
+                info.services?.forEach { svc -> svc.name?.let { add(it) } }
+                info.receivers?.forEach { rcv -> rcv.name?.let { add(it) } }
+            }
+        }.getOrDefault(emptyList())
+
+        return DeviceCleanerPolicy.detectEmbeddedProxywareIndicators(nativeLibs, components)
     }
 
     private fun resolvePackagesWithLauncherIcons(pm: PackageManager): Set<String>? {
@@ -696,7 +898,7 @@ class DeviceCleanerEngine(
         var killed = 0
         for (info in packages) {
             val pkg = info.packageName.trim()
-            if (isRemoteClean && authorizedTv.contains(pkg)) continue
+            if (isRemoteClean && authorizedTv.any { it.equals(pkg, ignoreCase = true) }) continue
             if (!DeviceCleanerPolicy.isBackgroundProcessKillable(
                     info = info,
                     activeTvPackage = activeTvPackage,

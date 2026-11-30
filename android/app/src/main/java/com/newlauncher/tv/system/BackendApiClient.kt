@@ -2,9 +2,11 @@ package com.newlauncher.tv.system
 
 import android.app.ActivityManager
 import android.content.Context
+import android.net.VpnService
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import com.newlauncher.smartvpn.engine.ServerSyncedClockProvider
 import com.newlauncher.smartvpn.model.ConnectivityEvent
 import com.newlauncher.smartvpn.model.SmartConnectionSnapshot
 import com.newlauncher.smartvpn.model.VpnPeerConfig
@@ -19,6 +21,7 @@ import com.newlauncher.tv.core.CommercialV3Parser
 import com.newlauncher.tv.core.HardwareMemoryParser
 import com.newlauncher.tv.core.RemoteCommandEnvelope
 import com.newlauncher.tv.core.RemoteConfigBundle
+import com.newlauncher.tv.core.VpnConsentUiPolicy
 import com.newlauncher.tv.core.WhiteLabelConfigParser
 import org.json.JSONArray
 import org.json.JSONObject
@@ -42,8 +45,18 @@ class BackendApiClient(
     private val context: Context,
     private val http: DirectNetworkHttpClient,
     private val store: DeviceCredentialsStore,
-    private val appsRepo: InstalledAppsRepository
+    private val appsRepo: InstalledAppsRepository,
+    private val syncedClock: ServerSyncedClockProvider? = null
 ) {
+
+    private fun currentNowEpochMs(): Long = syncedClock?.nowEpochMs() ?: System.currentTimeMillis()
+
+    private fun syncClockFromResponse(data: JSONObject?, httpDateHeaderMs: Long?) {
+        val serverEpoch = extractServerTimeEpochMs(data, httpDateHeaderMs, BuildConfig.MIN_VALID_EPOCH_MS)
+            ?: return
+        syncedClock?.syncWithServerTime(serverEpoch)
+        store.saveLastServerEpochMs(serverEpoch)
+    }
 
     fun enrollDevice(serverUrl: String, enrollmentToken: String): EnrollmentOutcome {
         val base = serverUrl.trim().removeSuffix("/")
@@ -58,6 +71,8 @@ class BackendApiClient(
         val memStorage = readMemoryAndStorageMb()
 
         val isOwner = NewLauncherDeviceAdminReceiver.isDeviceOwner(context)
+        val hasRealVpnService = probeRealHasVpnService(context)
+        val supportsPerAppVpn = VpnConsentUiPolicy.isPerAppVpnSupportedOnApi(Build.VERSION.SDK_INT)
         val payload = JSONObject()
             .put("enrollment_token", enrollmentToken.trim())
             .put("device_public_key", devicePubKey)
@@ -83,8 +98,8 @@ class BackendApiClient(
             .put(
                 "capabilities",
                 JSONObject()
-                    .put("has_vpn_service", appsRepo.isPackageInstalled("com.android.vpndialogs"))
-                    .put("supports_per_app_vpn", Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)
+                    .put("has_vpn_service", hasRealVpnService)
+                    .put("supports_per_app_vpn", supportsPerAppVpn)
                     .put("shared_uid_risk", false)
                     .put("has_gms", appsRepo.isPackageInstalled("com.google.android.gms"))
                     .put("is_device_owner", isOwner)
@@ -96,6 +111,7 @@ class BackendApiClient(
         return response.fold(
             onSuccess = { resp ->
                 if (resp.statusCode !in 200..299) {
+                    syncClockFromResponse(null, resp.serverDateHeaderEpochMs)
                     val friendlyErr = when (resp.statusCode) {
                         400, 401, 403, 404 -> "Código inválido ou expirado. Confira os 6 números com seu revendedor."
                         409 -> "Este código já foi usado. Peça um novo código ao seu revendedor."
@@ -107,6 +123,7 @@ class BackendApiClient(
                     try {
                         val root = JSONObject(resp.body)
                         val data = root.optJSONObject("data") ?: root
+                        syncClockFromResponse(data, resp.serverDateHeaderEpochMs)
                         val deviceId = data.optString("device_id", "").trim()
                         val deviceToken = data.optString("device_token", "").trim()
                         val tenantId = data.optString("tenant_id", "").trim()
@@ -123,7 +140,8 @@ class BackendApiClient(
                         val bundle = WhiteLabelConfigParser.parseRemoteConfigResponse(
                             rawJson = resp.body,
                             serverBaseUrl = base,
-                            fallbackProfile = store.loadProfileOffline()
+                            fallbackProfile = store.loadProfileOffline(),
+                            nowEpochMs = currentNowEpochMs()
                         )
                         store.saveProfileOffline(bundle.profile)
                         EnrollmentOutcome(true, deviceId = deviceId, message = "TV ativada com sucesso!", bundle = bundle)
@@ -146,17 +164,25 @@ class BackendApiClient(
         }
         return http.getJson("$base/api/v1/device/config", bearerToken = token).mapCatching { resp ->
             if (resp.statusCode !in 200..299) {
+                syncClockFromResponse(null, resp.serverDateHeaderEpochMs)
                 throw IllegalStateException("HTTP ${resp.statusCode} em /device/config")
             }
             val root = JSONObject(resp.body)
             val data = root.optJSONObject("data") ?: root
+            syncClockFromResponse(data, resp.serverDateHeaderEpochMs)
+            // [P1-7] Auto-cura de signing_keys recebidas em /device/config
+            val signingKeys = CommercialV3Parser.parseSigningKeys(data)
+            if (signingKeys.hasAny()) {
+                store.saveHmacSecrets(signingKeys.policyHmacSecret, signingKeys.commandHmacSecret)
+            }
             val tenantFromConfig = data.optString("tenant_id", "").trim()
                 .ifEmpty { data.optJSONObject("vpn_policy")?.optString("tenant_id", "").orEmpty().trim() }
             store.updateTenantIdIfPresent(tenantFromConfig)
             val bundle = WhiteLabelConfigParser.parseRemoteConfigResponse(
                 rawJson = resp.body,
                 serverBaseUrl = base,
-                fallbackProfile = store.loadProfileOffline()
+                fallbackProfile = store.loadProfileOffline(),
+                nowEpochMs = currentNowEpochMs()
             )
             store.saveLastRawConfig(resp.body)
             store.saveProfileOffline(bundle.profile)
@@ -202,11 +228,15 @@ class BackendApiClient(
 
         val resp = http.postJson("$base/api/v1/device/heartbeat", body.toString(), bearerToken = token).getOrNull()
             ?: return HeartbeatOutcome(ok = false)
-        if (resp.statusCode !in 200..299) return HeartbeatOutcome(ok = false)
+        if (resp.statusCode !in 200..299) {
+            syncClockFromResponse(null, resp.serverDateHeaderEpochMs)
+            return HeartbeatOutcome(ok = false)
+        }
 
         return try {
             val root = JSONObject(resp.body)
             val data = root.optJSONObject("data") ?: root
+            syncClockFromResponse(data, resp.serverDateHeaderEpochMs)
             val cmdsArr = data.optJSONArray("pending_commands")
             val commands = buildList {
                 if (cmdsArr != null) {
@@ -344,27 +374,9 @@ class BackendApiClient(
         return try {
             val root = JSONObject(resp.body)
             val data = root.optJSONObject("data") ?: root
-            val srv = data.getJSONObject("server")
-            val peer = data.getJSONObject("peer")
+            syncClockFromResponse(data, resp.serverDateHeaderEpochMs)
             val keys = store.getOrCreateWireGuardKeyPair()
-            VpnPeerConfig(
-                sessionId = data.getString("session_id"),
-                server = VpnServerProfile(
-                    id = srv.optString("id", selectedServer.id),
-                    name = srv.optString("name", selectedServer.name),
-                    region = srv.optString("region", selectedServer.region),
-                    city = srv.optString("city", selectedServer.city),
-                    endpointHost = srv.optString("endpoint", selectedServer.endpointHost),
-                    wgPort = srv.optInt("port", selectedServer.wgPort),
-                    publicKey = srv.optString("public_key", selectedServer.publicKey)
-                ),
-                privateKeyBase64 = keys.privateKeyBase64,
-                addressV4 = peer.getString("address_v4"),
-                addressV6 = peer.optString("address_v6", "").takeIf { it.isNotBlank() },
-                dnsV4 = peer.optString("dns_v4", "1.1.1.1"),
-                dnsV6 = peer.optString("dns_v6", "").takeIf { it.isNotBlank() },
-                mtu = peer.optInt("mtu", 1280)
-            )
+            parseVpnPeerConfig(data, selectedServer, keys.privateKeyBase64)
         } catch (_: Exception) {
             null
         }
@@ -484,5 +496,93 @@ class BackendApiClient(
         } catch (_: Exception) {
         }
         return MemoryAndStorageMb(resolvedRam.totalMb, resolvedRam.freeMb, totalStorageMb, freeStorageMb)
+    }
+
+    companion object {
+        /**
+         * [P0-2] Detecção real de capacidade `VpnService`/`VpnDialogs` (substitui `isPackageInstalled("com.android.vpndialogs")`):
+         * - Retorna `true` se já concedido (`prepare() == null`, inclusive Device Owner) ou se a Intent
+         *   de consentimento resolve uma Activity real no PackageManager;
+         * - Retorna `false` se `prepare()` lançar exceção ou se a ROM tiver stub `vpndialogs` sem Activity.
+         */
+        fun probeRealHasVpnService(context: Context): Boolean {
+            val prep = runCatching { VpnService.prepare(context) }
+            if (prep.isFailure) return false
+            val consentIntent = prep.getOrNull() ?: return true
+            return runCatching { consentIntent.resolveActivity(context.packageManager) != null }
+                .getOrDefault(false)
+        }
+
+        /**
+         * [P0-6] Extrai timestamp UTC autoritativo de `server_time_epoch_ms`, `server_time` (ISO-8601)
+         * ou do cabeçalho HTTP `Date` como fallback, descartando qualquer valor abaixo de `minValidEpochMs`.
+         */
+        fun extractServerTimeEpochMs(
+            data: JSONObject?,
+            httpDateHeaderMs: Long? = null,
+            minValidEpochMs: Long = BuildConfig.MIN_VALID_EPOCH_MS
+        ): Long? {
+            if (data != null) {
+                val epochMs = data.optLong("server_time_epoch_ms", 0L)
+                if (epochMs >= minValidEpochMs) return epochMs
+                val iso = data.optString("server_time", "").trim()
+                if (iso.isNotEmpty() && !iso.equals("null", ignoreCase = true)) {
+                    val parsed = WhiteLabelConfigParser.parseIsoEpochMs(iso, 0L)
+                    if (parsed >= minValidEpochMs) return parsed
+                }
+            }
+            if (httpDateHeaderMs != null && httpDateHeaderMs >= minValidEpochMs) {
+                return httpDateHeaderMs
+            }
+            return null
+        }
+
+        /**
+         * [P1-3] Faz parsing do payload `POST /api/v1/device/vpn/session/start` incluindo
+         * `dns_v4_secondary` (fallback `9.9.9.9`) e `persistent_keepalive` (padrão `15s`, range `10..60`).
+         */
+        fun parseVpnPeerConfig(
+            data: JSONObject,
+            selectedServer: VpnServerProfile,
+            privateKeyBase64: String
+        ): VpnPeerConfig {
+            val srv = data.getJSONObject("server")
+            val peer = data.getJSONObject("peer")
+            val addressV6 = peer.optString("address_v6", "").trim()
+                .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            val dnsV4 = peer.optString("dns_v4", "1.1.1.1").trim()
+                .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) } ?: "1.1.1.1"
+            val dnsV4Secondary = if (peer.has("dns_v4_secondary") && !peer.isNull("dns_v4_secondary")) {
+                peer.optString("dns_v4_secondary", "").trim()
+                    .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            } else {
+                "9.9.9.9"
+            }
+            val dnsV6 = peer.optString("dns_v6", "").trim()
+                .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            val keepalive = peer.optInt("persistent_keepalive", 15).coerceIn(10, 60)
+            val allowedIps = if (addressV6 != null) listOf("0.0.0.0/0", "::/0") else listOf("0.0.0.0/0")
+            return VpnPeerConfig(
+                sessionId = data.getString("session_id"),
+                server = VpnServerProfile(
+                    id = srv.optString("id", selectedServer.id),
+                    name = srv.optString("name", selectedServer.name),
+                    region = srv.optString("region", selectedServer.region),
+                    city = srv.optString("city", selectedServer.city),
+                    endpointHost = srv.optString("endpoint", selectedServer.endpointHost),
+                    wgPort = srv.optInt("port", selectedServer.wgPort),
+                    publicKey = srv.optString("public_key", selectedServer.publicKey)
+                ),
+                privateKeyBase64 = privateKeyBase64,
+                addressV4 = peer.getString("address_v4"),
+                addressV6 = addressV6,
+                dnsV4 = dnsV4,
+                dnsV6 = dnsV6,
+                mtu = peer.optInt("mtu", 1280),
+                persistentKeepaliveSeconds = keepalive,
+                allowedIps = allowedIps,
+                dnsV4Secondary = dnsV4Secondary
+            )
+        }
     }
 }

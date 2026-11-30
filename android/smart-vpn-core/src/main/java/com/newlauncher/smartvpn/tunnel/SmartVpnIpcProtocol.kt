@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.newlauncher.smartvpn.engine.SmartConnectionEngine
+import com.newlauncher.smartvpn.model.SmartConnectionState
 import com.newlauncher.smartvpn.model.VpnEndReason
 import com.newlauncher.smartvpn.model.VpnPeerConfig
 import com.newlauncher.smartvpn.model.VpnServerHealth
@@ -21,7 +22,8 @@ enum class VpnIpcEventType {
     ON_NETWORK_LOST,
     ON_TUNNEL_STOPPED,
     ON_TUNNEL_STARTED,
-    ON_TUNNEL_FAILED
+    ON_TUNNEL_FAILED,
+    ON_TRAFFIC_STATS
 }
 
 /**
@@ -97,6 +99,7 @@ object SmartVpnIpcProtocol {
     const val EXTRA_ADDRESS_V4: String = "ipc_address_v4"
     const val EXTRA_ADDRESS_V6: String = "ipc_address_v6"
     const val EXTRA_DNS_V4: String = "ipc_dns_v4"
+    const val EXTRA_DNS_V4_SECONDARY: String = "ipc_dns_v4_secondary"
     const val EXTRA_DNS_V6: String = "ipc_dns_v6"
     const val EXTRA_MTU: String = "ipc_mtu"
     const val EXTRA_KEEPALIVE: String = "ipc_keepalive"
@@ -197,6 +200,7 @@ object SmartVpnIpcProtocol {
             map[EXTRA_ADDRESS_V4] = peer.addressV4
             peer.addressV6?.let { map[EXTRA_ADDRESS_V6] = it }
             map[EXTRA_DNS_V4] = peer.dnsV4
+            peer.dnsV4Secondary?.takeIf { it.isNotBlank() }?.let { map[EXTRA_DNS_V4_SECONDARY] = it }
             peer.dnsV6?.let { map[EXTRA_DNS_V6] = it }
             map[EXTRA_MTU] = peer.mtu.toString()
             map[EXTRA_KEEPALIVE] = peer.persistentKeepaliveSeconds.toString()
@@ -252,8 +256,9 @@ object SmartVpnIpcProtocol {
                 dnsV4 = map[EXTRA_DNS_V4]?.takeIf { it.isNotBlank() } ?: "1.1.1.1",
                 dnsV6 = map[EXTRA_DNS_V6]?.takeIf { it.isNotBlank() },
                 mtu = map[EXTRA_MTU]?.toIntOrNull() ?: 1280,
-                persistentKeepaliveSeconds = map[EXTRA_KEEPALIVE]?.toIntOrNull() ?: 25,
-                allowedIps = allowedIps
+                persistentKeepaliveSeconds = map[EXTRA_KEEPALIVE]?.toIntOrNull() ?: 15,
+                allowedIps = allowedIps,
+                dnsV4Secondary = map[EXTRA_DNS_V4_SECONDARY]?.takeIf { it.isNotBlank() }
             )
         } else {
             null
@@ -337,6 +342,7 @@ object SmartVpnIpcProtocol {
             EXTRA_ADDRESS_V4,
             EXTRA_ADDRESS_V6,
             EXTRA_DNS_V4,
+            EXTRA_DNS_V4_SECONDARY,
             EXTRA_DNS_V6,
             EXTRA_MTU,
             EXTRA_KEEPALIVE,
@@ -365,18 +371,24 @@ object SmartVpnIpcProtocol {
 
     /**
      * Despacha um comando explícito do processo `:app` para o `NewLauncherVpnService` (processo `:vpn`).
+     * Retorna `true` se o sistema aceitou o despacho do serviço e `false` se houve bloqueio
+     * (ex.: `ForegroundServiceStartNotAllowedException` em Android 12–15 / `targetSdk 35` — [P0-1]).
      */
-    fun dispatchCommandToVpnService(context: Context, command: VpnIpcCommand) {
+    fun dispatchCommandToVpnService(context: Context, command: VpnIpcCommand): Boolean {
         val appCtx = context.applicationContext
         val intent = buildCommandIntent(appCtx, command)
-        try {
-            if (command.type == VpnIpcCommandType.START_TUNNEL && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        return try {
+            val requiresForegroundStart =
+                (command.type == VpnIpcCommandType.START_TUNNEL || command.type == VpnIpcCommandType.RELOAD) &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            if (requiresForegroundStart) {
                 appCtx.startForegroundService(intent)
             } else {
                 appCtx.startService(intent)
             }
+            true
         } catch (_: Throwable) {
-            // Serviço pode não estar ativo em comandos STOP_TUNNEL
+            false
         }
     }
 }
@@ -421,7 +433,14 @@ class VpnIpcEventDispatcher(
                     VpnEndReason.APK_UNINSTALLED -> event.packageName?.let { engine.onPackageRemoved(it) }
                     VpnEndReason.APK_REPLACED -> event.packageName?.let { engine.onPackageReplaced(it) }
                     else -> {
-                        // Já refletido ou encerramento limpo solicitado
+                        // [P0-3] Se ON_TUNNEL_STOPPED inesperado chegou enquanto o engine ainda está
+                        // em VPN_ACTIVE / DIRECT_RECOVERY_CHECK (ex.: GoBackend$VpnService morreu),
+                        // retira o engine de VPN_ACTIVE e fecha a sessão no backend!
+                        if (engine.state == SmartConnectionState.VPN_ACTIVE ||
+                            engine.state == SmartConnectionState.DIRECT_RECOVERY_CHECK
+                        ) {
+                            engine.onRemoteTunnelStoppedUnexpectedly(event.reason ?: VpnEndReason.MANUAL_STOP)
+                        }
                     }
                 }
                 true
@@ -433,6 +452,10 @@ class VpnIpcEventDispatcher(
             VpnIpcEventType.ON_TUNNEL_FAILED -> {
                 onRemoteTunnelStateChanged?.invoke(false, emptySet(), event)
                 engine.onRemoteTunnelFailed(event.errorCode ?: event.detail ?: "REMOTE_VPN_PROCESS_FAILED")
+                true
+            }
+            VpnIpcEventType.ON_TRAFFIC_STATS -> {
+                onRemoteTunnelStateChanged?.invoke(true, event.allowedPackages, event)
                 true
             }
         }

@@ -298,7 +298,7 @@ export const PartnerAppsPage: React.FC = () => {
             <HelpGuideButton
               buttonLabel="Como funciona? (Ver Guia)"
               title="Como funciona o envio do seu App de TV"
-              subtitle="Configure uma única vez para que todas as TV Boxes dos seus clientes baixem seu app automaticamente."
+              subtitle="Configure uma única vez para que todas as TV Boxes e Android TVs dos seus clientes baixem seu app automaticamente."
               imageSrc="/guides/guide-step1-app.jpg"
               imageAlt="Guia ilustrado de envio do aplicativo de TV APK"
               testId="apps-help-guide-btn"
@@ -874,8 +874,8 @@ export const PartnerInstallationsPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        title="Instalar na TV Box"
-        subtitle="Gere o código rápido para ativar na própria TV Box ou acompanhe instalações feitas pelo computador."
+        title="Instalar na TV Box e Android TV"
+        subtitle="Gere o código rápido para ativar na própria TV Box ou Android TV, ou acompanhe instalações feitas pelo computador."
         actions={
           <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
             <RefreshCw size={15} aria-hidden="true" /> Atualizar

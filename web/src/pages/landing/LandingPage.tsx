@@ -37,7 +37,7 @@ const NAV_LINKS = [
 ] as const;
 
 const TRUST_ITEMS = [
-  { icon: Cpu, strong: 'MXQ, TX3, HTV', rest: '(Android 5–14)' },
+  { icon: Cpu, strong: 'Multi-Marca Android 5–14', rest: '(Mi Box, Fire TV, Google TV, TV Box e Smart TVs)' },
   { icon: ShieldCheck, strong: 'Smart VPN', rest: '(YouTube livre)' },
   { icon: Bank, strong: 'PIX no Banco', rest: '(Taxa R$ 0,00)' },
   { icon: Sparkle, strong: 'Cadastros por IA', rest: '(Foto e Voz)' },
@@ -243,16 +243,16 @@ export const LandingPage: React.FC = () => {
             <div>
               <div className="nl-site-eyebrow">
                 <span className="nl-site-pulse-dot" aria-hidden="true" />
-                NewLauncher v4.3 • Sua marca na TV Box do cliente
+                NewLauncher v4.3 • Sua marca em qualquer TV Box, Stick ou Android TV
               </div>
 
               <h1 id="hero-headline" className="nl-site-h1">
-                Sua marca na TV Box,{' '}
+                Sua marca na TV Box e Android TV,{' '}
                 <span className="nl-site-h1-accent">PIX automático sem taxa</span> e Cadastros por IA.
               </h1>
 
               <p className="nl-site-lead">
-                Transforme qualquer TV Box antiga em uma TV profissional com a sua marca. O cliente liga a TV e já entra nos canais em 3 segundos, você cadastra clientes por foto ou voz com IA, controla os aparelhos à distância e recebe PIX direto na sua conta.
+                Transforme qualquer TV Box, Fire TV Stick, Mi Box, Google TV ou Smart TV Android (5 a 14) em uma TV profissional com a sua marca. O cliente liga a TV e já entra nos canais em 3 segundos, você cadastra clientes por foto ou voz com IA, controla os aparelhos à distância e recebe PIX direto na sua conta.
               </p>
 
               <div className="nl-site-cta-row">

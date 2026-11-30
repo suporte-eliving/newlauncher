@@ -18,8 +18,18 @@ import {
   SlidersHorizontal,
   Sparkle,
 } from './icons';
+import { NEVER_ROUTE_THROUGH_VPN_PACKAGES } from '../../security/protectedApps';
 
-const PROTECTED_PILLS = ['Netflix', 'YouTube', 'Disney+', 'Prime Video', 'Globoplay', 'Play Store'];
+const PROTECTED_PILLS = [
+  'Netflix',
+  'YouTube',
+  'Disney+',
+  'Prime Video',
+  'Globoplay',
+  'Max',
+  'Paramount+',
+  'Play Store',
+];
 
 const LIVE_PIX_EVENTS = [
   { bank: 'Nubank', amount: 'R$ 35,02', customer: 'Cláudia Mendes' },
@@ -375,7 +385,7 @@ export const BentoShowcase: React.FC = memo(() => {
                   }}
                 >
                   <div style={{ fontSize: '0.72rem', color: '#9ca3af', fontWeight: 700, marginBottom: 3 }}>
-                    37 APPS SEMPRE FORA DA VPN
+                    {NEVER_ROUTE_THROUGH_VPN_PACKAGES.length} APPS SEMPRE FORA DA VPN
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
                     {PROTECTED_PILLS.map((app) => (
@@ -402,7 +412,7 @@ export const BentoShowcase: React.FC = memo(() => {
             <div>
               <h3 className="nl-site-bento-title">Smart VPN Econômica (YouTube e Netflix sempre livres)</h3>
               <p className="nl-site-bento-desc">
-                Fica desligada quando a internet direta está boa, gerando economia real. Só liga no seu app de TV se a operadora bloquear e desliga na hora ao sair (Voltar ou Home), mantendo 37 apps (YouTube, Netflix, Prime Video, Globoplay, Disney+ e Play Store) sempre fora da VPN.
+                Fica desligada quando a internet direta está boa, gerando economia real. Só liga no seu app de TV se a operadora bloquear e desliga na hora ao sair (Voltar ou Home), mantendo {NEVER_ROUTE_THROUGH_VPN_PACKAGES.length} apps oficiais (YouTube, Netflix, Prime Video, Globoplay, Disney+, Max, Paramount+, Claro tv+, Vivo Play, SKY+, bancos e Play Store) sempre fora da VPN.
               </p>
             </div>
           </motion.article>
@@ -456,7 +466,7 @@ export const BentoShowcase: React.FC = memo(() => {
             <div>
               <h3 className="nl-site-bento-title">Controle à distância e Limpar TV em 1 clique</h3>
               <p className="nl-site-bento-desc">
-                Resolva tudo pelo celular sem ir na casa do cliente: limpe caixinhas MXQ antigas, remova apps velhos, instale novo app de TV e envie usuário e senha direto para a tela.
+                Resolva tudo pelo celular sem ir na casa do cliente: otimize qualquer TV Box ou Android TV (de Mi Box e Fire TV a TX3, X96 e MXQ), remova apps indesejados, instale novo app de TV e envie usuário e senha direto para a tela.
               </p>
             </div>
           </motion.article>
@@ -542,7 +552,7 @@ export const BentoShowcase: React.FC = memo(() => {
             <div>
               <h3 className="nl-site-bento-title">Link curto do cliente — instala sem PC ou no Pendrive</h3>
               <p className="nl-site-bento-desc">
-                Ao cadastrar o cliente, o link sai pronto na hora. Ele abre no celular ou na TV Box, clica em baixar e digita 6 números — ou você instala pelo Pendrive em segundos.
+                Ao cadastrar o cliente, o link sai pronto na hora. Ele abre no celular, na TV Box ou Android TV, clica em baixar e digita 6 números — ou você instala pelo Pendrive em segundos.
               </p>
             </div>
           </motion.article>
@@ -580,7 +590,7 @@ export const BentoShowcase: React.FC = memo(() => {
             <div>
               <h3 className="nl-site-bento-title">Sua marca na TV + Entrada direta em 3 segundos</h3>
               <p className="nl-site-bento-desc">
-                Simule cores, logo, banners e atalhos na prévia 16:9 ao vivo quantas vezes quiser. Ative o Modo Fácil e a TV Box já abre direto nos canais 3 segundos após ligar.
+                Simule cores, logo, banners e atalhos na prévia 16:9 ao vivo quantas vezes quiser. Ative o Modo Fácil e a TV Box ou Smart TV Android já abre direto nos canais 3 segundos após ligar.
               </p>
             </div>
           </motion.article>

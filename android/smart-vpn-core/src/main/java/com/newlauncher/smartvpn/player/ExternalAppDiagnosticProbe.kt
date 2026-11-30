@@ -225,17 +225,24 @@ class ExternalAppDiagnosticProbe(
 
 /**
  * Implementação Android leve de [NetworkProbe] para execução em produção.
- * Usa sondagens HEAD/GET rápidas com timeouts curtos (sem trafegar vídeo).
+ * Usa sondagens HEAD rápidas com fallback automático `GET (Range: bytes=0-0)` em HTTP 405/403
+ * e checagem multi-endpoint de internet geral (compatível com Fire TV sem GMS — [P1-4]).
  */
 class SocketHttpNetworkProbe(
-    private val generalInternetCheckUrl: String = "https://clients3.google.com/generate_204",
+    private val generalInternetCheckUrl: String = DEFAULT_GENERAL_INTERNET_URLS.first(),
     private val connectTimeoutMs: Int = 2_500,
     private val readTimeoutMs: Int = 2_500,
-    private val vpnEndpointValidator: ((List<String>) -> EndpointProbeOutcome)? = null
+    private val vpnEndpointValidator: ((List<String>) -> EndpointProbeOutcome)? = null,
+    private val fallbackInternetCheckUrls: List<String> = DEFAULT_GENERAL_INTERNET_URLS,
+    private val httpExecutor: ((url: String, method: String, rangeHeader: String?) -> EndpointProbeOutcome)? = null
 ) : NetworkProbe {
 
     override fun checkGeneralInternet(): Boolean {
-        return probeSingleHttp(generalInternetCheckUrl).reachable
+        val candidateUrls = LinkedHashSet<String>().apply {
+            if (generalInternetCheckUrl.isNotBlank()) add(generalInternetCheckUrl)
+            fallbackInternetCheckUrls.forEach { if (it.isNotBlank()) add(it) }
+        }
+        return candidateUrls.any { url -> probeSingleHttp(url).reachable }
     }
 
     override fun checkDns(hosts: List<String>): Boolean {
@@ -328,6 +335,16 @@ class SocketHttpNetworkProbe(
         private const val DOH_TIMEOUT_MS = 2_000
         private const val MAX_DOH_RESPONSE_CHARS = 16 * 1024
 
+        /**
+         * Endpoints redundantes para checagem de internet geral ([P1-4]):
+         * garante funcionamento em Fire TV sem GMS e redes com stall IPv6/Google.
+         */
+        val DEFAULT_GENERAL_INTERNET_URLS: List<String> = listOf(
+            "https://connectivitycheck.gstatic.com/generate_204",
+            "https://1.1.1.1/cdn-cgi/trace",
+            "https://nossacidade.site/api/v1/health"
+        )
+
         internal fun parseDohHasValidAnswer(jsonBody: String): Boolean {
             if (jsonBody.isBlank()) return false
             return runCatching {
@@ -340,20 +357,43 @@ class SocketHttpNetworkProbe(
     }
 
     private fun probeSingleHttp(urlString: String): EndpointProbeOutcome {
+        val normalizedUrl = if (urlString.startsWith("http://") || urlString.startsWith("https://")) {
+            urlString
+        } else {
+            "https://$urlString"
+        }
+        val headOutcome = executeHttpProbe(normalizedUrl, method = "HEAD", rangeHeader = null)
+        // [P1-4] Portais/CDNs frequentemente rejeitam HEAD com HTTP 405 ou 403 mas aceitam GET parcial.
+        if (!headOutcome.reachable && (headOutcome.httpStatusCode == 405 || headOutcome.httpStatusCode == 403)) {
+            return executeHttpProbe(normalizedUrl, method = "GET", rangeHeader = "bytes=0-0")
+        }
+        return headOutcome
+    }
+
+    private fun executeHttpProbe(
+        normalizedUrl: String,
+        method: String,
+        rangeHeader: String?
+    ): EndpointProbeOutcome {
+        val customExecutor = httpExecutor
+        if (customExecutor != null) {
+            return runCatching { customExecutor.invoke(normalizedUrl, method, rangeHeader) }.getOrElse {
+                EndpointProbeOutcome(reachable = false, errorCode = "HTTP_EXECUTOR_EXCEPTION")
+            }
+        }
         val start = System.currentTimeMillis()
         var conn: HttpURLConnection? = null
         return try {
-            val normalizedUrl = if (urlString.startsWith("http://") || urlString.startsWith("https://")) {
-                urlString
-            } else {
-                "https://$urlString"
-            }
             conn = (URL(normalizedUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "HEAD"
+                requestMethod = method
                 connectTimeout = connectTimeoutMs
                 readTimeout = readTimeoutMs
                 instanceFollowRedirects = false
                 useCaches = false
+                setRequestProperty("Connection", "close")
+                if (!rangeHeader.isNullOrBlank()) {
+                    setRequestProperty("Range", rangeHeader)
+                }
             }
             val code = conn.responseCode
             val latency = (System.currentTimeMillis() - start).coerceAtLeast(0L)

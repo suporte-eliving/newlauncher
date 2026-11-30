@@ -2,6 +2,7 @@ package com.newlauncher.tv.cleaner
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 enum class ThreatCategory {
     SAFE_PROTECTED,
@@ -26,7 +27,11 @@ data class InstalledPackageInfo(
     val isCurrentLauncher: Boolean = false,
     val isActiveIme: Boolean = false,
     val isEnabled: Boolean = true,
-    val hasLauncherActivity: Boolean = true
+    val hasLauncherActivity: Boolean = true,
+    val isInstalledIme: Boolean = false,
+    val hasDisabledLauncherActivity: Boolean = false,
+    val grantedHighRiskPermissions: Set<String> = emptySet(),
+    val embeddedProxySdkIndicators: List<String> = emptyList()
 )
 
 data class DetectedThreat(
@@ -102,7 +107,8 @@ data class CleanerPolicyConfig(
     val autoBoostRamOnBoot: Boolean = true,
     val detectHiddenIconlessApps: Boolean = true,
     val realtimePackageShield: Boolean = true,
-    val allowedFrontShortcutPackages: Set<String> = emptySet()
+    val allowedFrontShortcutPackages: Set<String> = emptySet(),
+    val firmwareProtectedAntiBrickPrefixes: Set<String> = FIRMWARE_PROTECTED_ANTI_BRICK_PREFIXES
 ) {
     fun toJsonString(): String {
         return JSONObject()
@@ -119,6 +125,7 @@ data class CleanerPolicyConfig(
             .put("known_risk_packages", JSONArray(knownRiskPackages.sorted()))
             .put("known_risk_prefixes", JSONArray(knownRiskPrefixes.sorted()))
             .put("high_risk_permissions", JSONArray(highRiskPermissions.sorted()))
+            .put("firmware_protected_anti_brick_prefixes", JSONArray(firmwareProtectedAntiBrickPrefixes.sorted()))
             .toString()
     }
 
@@ -126,10 +133,12 @@ data class CleanerPolicyConfig(
         const val DEFAULT_POLICY_VERSION = "4.1.0"
 
         /**
-         * Whitelist absoluta anti-brick do firmware Android/TV Box + plataforma (19 pacotes).
+         * Whitelist absoluta anti-brick multi-marca do firmware Android TV / TV Box / Fire OS + plataforma (97 pacotes).
          * JAMAIS pode ser sobrescrita ou removida por política remota.
+         * Zero colisão com `com.rockchip.update`, `com.softwinner.update`, YouTube ou Prime Video (Modo Fábrica Enxuto).
          */
         val FIRMWARE_PROTECTED_ANTI_BRICK_PACKAGES: Set<String> = setOf(
+            // 19 pacotes núcleo originais
             "android",
             "com.android.systemui",
             "com.android.settings",
@@ -148,14 +157,139 @@ data class CleanerPolicyConfig(
             "com.android.vending",
             "com.newlauncher.tv",
             "com.tvguard.launcher",
-            "com.tvguard.vpn"
+            "com.tvguard.vpn",
+            // 78 pacotes multi-marca (AOSP/Google TV/Amlogic/Rockchip/Allwinner/MediaTek/Xiaomi/Fire TV)
+            "com.android.bluetooth",
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller",
+            "com.android.providers.tv",
+            "com.android.providers.media.module",
+            "com.google.android.providers.media.module",
+            "com.android.networkstack",
+            "com.google.android.networkstack",
+            "com.android.captiveportallogin",
+            "com.google.android.captiveportallogin",
+            "com.android.keychain",
+            "com.android.certinstaller",
+            "com.android.ext.services",
+            "com.google.android.ext.services",
+            "com.android.se",
+            "com.android.shell",
+            "com.android.tv",
+            "com.android.tv.launcher",
+            "com.google.android.gsf",
+            "com.google.android.gsf.login",
+            "com.google.android.apps.tv.launcherx",
+            "com.google.android.tvlauncher",
+            "com.google.android.leanbacklauncher",
+            "com.google.android.tvrecommendations",
+            "com.google.android.apps.mediashell",
+            "com.google.android.katniss",
+            "com.google.android.tv.remote.service",
+            "com.google.android.inputmethod.latin",
+            "com.google.android.tts",
+            "com.google.android.backdrop",
+            "com.droidlogic",
+            "com.droidlogic.tv.settings",
+            "com.droidlogic.tv.settings.resoverlay",
+            "com.droidlogic.overlay",
+            "com.droidlogic.BluetoothRemote",
+            "com.droidlogic.inputmethod.remote",
+            "com.droidlogic.tvinput",
+            "com.droidlogic.tvprovider.overlay",
+            "com.droidlogic.appinstall",
+            "com.rockchip.launcher",
+            "com.rockchip.settings",
+            "com.rockchip.drmservice",
+            "com.rockchip.gpu",
+            "com.rockchip.usb.bridge",
+            "com.rockchip.accessory",
+            "com.softwinner.launcher",
+            "com.softwinner.remotelauncher",
+            "com.softwinner.settings",
+            "com.softwinner.setting",
+            "com.softwinner.display",
+            "com.softwinner.TvdVideo",
+            "com.mediatek.wwtv.tvcenter",
+            "com.xiaomi.mitv.res",
+            "com.xiaomi.mitv.settings",
+            "com.xiaomi.mitv.systemui",
+            "com.xiaomi.mitv.providers.settings",
+            "com.xiaomi.mitv.tvplayer",
+            "com.xiaomi.tv.settings",
+            "com.xiaomi.bluetooth",
+            "com.mitv.tvhome",
+            "com.mitv.tvhome.atv",
+            "com.mitv.codec.update",
+            "com.amazon.tv.launcher",
+            "com.amazon.firehomestarter",
+            "com.amazon.tv.settings",
+            "com.amazon.tv.settings.v2",
+            "com.amazon.tv.settings.core",
+            "com.amazon.tv.ime",
+            "com.amazon.tv.oobe",
+            "com.amazon.tv.notices",
+            "com.amazon.dcp",
+            "com.amazon.device.settings",
+            "com.amazon.device.setup",
+            "com.amazon.device.software.ota",
+            "com.amazon.imp",
+            "com.amazon.venezia",
+            "com.amazon.webview",
+            "com.amazon.webview.client"
         )
 
         /**
-         * Whitelist padrão de aplicativos legítimos do cliente (20 pacotes).
+         * Prefixos imutáveis anti-brick multi-marca (31 prefixos OEM/SoC/Smart TV).
+         * Nunca inclui `com.google.android.`, `com.amazon.`, `com.rockchip.` ou `com.softwinner.` abertos,
+         * preservando o Modo Fábrica Enxuto e a detecção de droppers OTA (`com.rockchip.update`, `com.softwinner.update`).
+         */
+        val FIRMWARE_PROTECTED_ANTI_BRICK_PREFIXES: Set<String> = setOf(
+            "com.droidlogic.",
+            "com.amlogic.",
+            "android.rockchip.",
+            "com.mediatek.",
+            "com.realtek.",
+            "com.tanix.",
+            "com.ugoos.",
+            "com.beelink.",
+            "com.mecool.",
+            "com.nvidia.shieldtech",
+            "com.xiaomi.mitv.",
+            "com.xiaomi.tv.",
+            "com.mitv.",
+            "com.amazon.tv.",
+            "com.amazon.device.",
+            "com.amazon.webview.",
+            "com.intelbras.",
+            "com.elsys.",
+            "com.seirobotics.",
+            "com.homatics.",
+            "com.aquario.",
+            "com.btv.",
+            "com.htv.",
+            "com.tcl.",
+            "com.semp.",
+            "org.droidtv.",
+            "com.tpv.",
+            "com.sony.dtv.",
+            "com.hisense.",
+            "com.philco.",
+            "com.skyworth."
+        )
+
+        internal val FIRMWARE_PROTECTED_ANTI_BRICK_PACKAGES_LOWER: Set<String> =
+            FIRMWARE_PROTECTED_ANTI_BRICK_PACKAGES.map { it.lowercase(Locale.ROOT) }.toSet()
+
+        internal val FIRMWARE_PROTECTED_ANTI_BRICK_PREFIXES_LOWER: Set<String> =
+            FIRMWARE_PROTECTED_ANTI_BRICK_PREFIXES.map { it.lowercase(Locale.ROOT) }.toSet()
+
+        /**
+         * Whitelist padrão de aplicativos legítimos do cliente BR + Global (72 pacotes).
          * Preservados automaticamente quando `keepStandardStreamingApps = true`.
          */
         val DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES: Set<String> = setOf(
+            // 20 pacotes originais
             "com.global.unitviptv",
             "com.google.android.youtube.tv",
             "com.google.android.youtube",
@@ -175,13 +309,73 @@ data class CleanerPolicyConfig(
             "com.spotify.music",
             "com.newlauncher.tv",
             "com.tvguard.launcher",
-            "com.tvguard.vpn"
+            "com.tvguard.vpn",
+            // 22 streaming global, Fire TV, SmartTube e players locais
+            "org.smarttube.stable",
+            "org.smarttube.beta",
+            "com.teamsmart.videomanager.tv",
+            "com.amazon.firetv.youtube",
+            "com.amazon.avod",
+            "com.amazon.firebat",
+            "com.disney.starplus",
+            "com.apple.atve.androidtv.appletv",
+            "com.apple.atve.amazon.appletv",
+            "com.apple.atve.android.appletv",
+            "com.apple.atve.sony.appletv",
+            "com.cbs.ca",
+            "com.cbs.app",
+            "com.cbs.ott",
+            "com.crunchyroll.crunchyroid",
+            "tv.pluto.android",
+            "com.viki.android",
+            "tv.twitch.android.app",
+            "com.samsung.android.tvplus",
+            "com.plexapp.android",
+            "org.xbmc.kodi",
+            "com.stremio.one",
+            // 16 streaming e TV por assinatura no Brasil
+            "com.mercadolibre.android.mplay_tv",
+            "com.mercadolibre",
+            "br.com.claro.now.smarttvclient",
+            "br.com.netcombo.now",
+            "com.tid.enjoy",
+            "br.com.skymais",
+            "com.directv.dtvlatam",
+            "br.tv.horizonte.android.premierefc",
+            "com.globo.muuandroidv1",
+            "br.telecine.androidtv",
+            "br.com.telecineplay.android",
+            "com.mobilus.recordplay.tv",
+            "com.mobilus.recordplay",
+            "br.com.sbt.mais",
+            "br.com.band.guiatv",
+            "br.com.encripta.looke",
+            // 8 streaming de áudio
+            "deezer.android.tv",
+            "deezer.android.app",
+            "com.amazon.music.tv",
+            "com.amazon.mp3",
+            "com.google.android.youtube.tvmusic",
+            "com.google.android.apps.youtube.music",
+            "com.aspiro.tidal",
+            "com.apple.android.music",
+            // 6 utilitários e navegadores legítimos de TV
+            "com.esaba.downloader",
+            "com.yablio.sendfilestotv",
+            "com.lonelycatgames.Xplore",
+            "com.phlox.tvwebbrowser",
+            "com.tcl.browser",
+            "com.amazon.cloud9"
         )
 
+        internal val DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES_LOWER: Set<String> =
+            DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES.map { it.lowercase(Locale.ROOT) }.toSet()
+
         /**
-         * Pacotes conhecidos de malware, adware, BadBox, Triada, Vo1d, proxy SDKs e droppers de TV Box (43 pacotes).
+         * Pacotes conhecidos de malware, adware, BADBOX 1/2/3, XCPE, Vo1d, proxyware e droppers FOTA (85 pacotes).
          */
         val DEFAULT_KNOWN_RISK_PACKAGES: Set<String> = setOf(
+            // 43 pacotes originais
             "com.adups.fota",
             "com.adups.fota.sysoper",
             "com.shzhtxcz.txbox",
@@ -224,13 +418,57 @@ data class CleanerPolicyConfig(
             "com.appshare.market",
             "com.droid.box.booster",
             "com.super.cleaner.tv",
-            "com.ram.booster.pro"
+            "com.ram.booster.pro",
+            // 42 pacotes reais 2023–2026 (XCPE, BADBOX, Vo1d, Proxyware real, FOTA, Fake Cleaners, Lojas piratas)
+            "x.cpe",
+            "com.oemservice",
+            "com.debby.devour",
+            "com.asshow.asshow",
+            "com.mozgame.atask.task.ltask",
+            "com.abc.nexus",
+            "com.mz.sdk",
+            "com.hs.cld.Main",
+            "com.oem.qa",
+            "com.android.vo1d",
+            "com.brd.earnrewards",
+            "com.iproyal.android",
+            "com.free.iproyal",
+            "com.pawns.app",
+            "com.app.repocket",
+            "com.traffmonetizer.client",
+            "com.peer2profit.bagent",
+            "com.packetshare.app",
+            "com.packetshare.appv2",
+            "com.earn_fm.app",
+            "com.bytelixir.blapp",
+            "io.getgrass.www",
+            "com.uprock.mining",
+            "com.bytecrafted.wipter",
+            "com.proxylite.app",
+            "com.mysterium.node",
+            "network.mysterium.vpn",
+            "com.abupdate.fota_demo_iot",
+            "com.fota.wirelessupdate",
+            "com.sunvov.ota",
+            "com.nb.fota",
+            "cm.aptoidetv.pt",
+            "com.happymod.apk",
+            "com.mobile.indiapp",
+            "com.noxgroup.app.cleaner",
+            "com.cleanteam.oneboost",
+            "com.cleaner.booster.battery.security.master",
+            "com.supercleaner.antivirus.filemanager",
+            "com.securityantiviruscleanermaster360",
+            "com.video.fun.app",
+            "com.mobdro.android",
+            "com.baidu.searchbox"
         )
 
         /**
-         * Prefixos de pacotes maliciosos / adware / proxy SDKs conhecidos (22 prefixos).
+         * Prefixos de pacotes maliciosos / adware / proxyware SDKs / FOTA droppers conhecidos (46 prefixos).
          */
         val DEFAULT_KNOWN_RISK_PREFIXES: Set<String> = setOf(
+            // 22 prefixos originais
             "com.shzhtxcz.",
             "com.uv.droid.",
             "com.adups.",
@@ -252,11 +490,36 @@ data class CleanerPolicyConfig(
             "com.xunlei.",
             "com.appshare.",
             "com.badbox.",
-            "com.vo1d."
+            "com.vo1d.",
+            // 24 prefixos novos (BADBOX, FOTA, Proxyware SDKs/apps, Fake Cleaners, Adware)
+            "com.google.system.",
+            "com.abupdate.",
+            "com.fota.",
+            "com.sunvov.",
+            "com.nb.fota.",
+            "com.brd.earn",
+            "com.pawns.",
+            "com.packetshare.",
+            "com.earn_fm.",
+            "com.earnfm.",
+            "com.bytelixir.",
+            "io.getgrass.",
+            "com.uprock.",
+            "com.proxylite.",
+            "com.castar.",
+            "com.packet.sdk.",
+            "com.mysterium.",
+            "network.mysterium.",
+            "com.qihoo360.",
+            "com.happymod.",
+            "com.noxgroup.",
+            "com.cleanteam.",
+            "com.mobdro.",
+            "com.baidu."
         )
 
         /**
-         * Permissões invasivas usadas no score de risco (7 permissões).
+         * Permissões invasivas usadas no score de risco (13 permissões).
          */
         val DEFAULT_HIGH_RISK_PERMISSIONS: Set<String> = setOf(
             "android.permission.SYSTEM_ALERT_WINDOW",
@@ -265,7 +528,13 @@ data class CleanerPolicyConfig(
             "android.permission.READ_SMS",
             "android.permission.RECEIVE_SMS",
             "android.permission.PACKAGE_USAGE_STATS",
-            "android.permission.BIND_DEVICE_ADMIN"
+            "android.permission.BIND_DEVICE_ADMIN",
+            "android.permission.INSTALL_PACKAGES",
+            "android.permission.DELETE_PACKAGES",
+            "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+            "android.permission.WRITE_SETTINGS",
+            "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+            "android.permission.ACCESS_BACKGROUND_LOCATION"
         )
 
         fun fromJson(obj: JSONObject?): CleanerPolicyConfig {
@@ -328,6 +597,11 @@ data class CleanerPolicyConfig(
                     "allowed_front_shortcut_packages",
                     defaults = emptySet(),
                     unionWithDefaults = false
+                ),
+                firmwareProtectedAntiBrickPrefixes = readSet(
+                    "firmware_protected_anti_brick_prefixes",
+                    defaults = FIRMWARE_PROTECTED_ANTI_BRICK_PREFIXES,
+                    unionWithDefaults = true
                 )
             )
         }
@@ -344,28 +618,163 @@ data class CleanerPolicyConfig(
 }
 
 /**
- * Motor puro de classificação e proteção anti-brick do Limpar TV Turbo v4.1.
- * 100% determinístico e testável via JUnit sem dependências de Android.
+ * Motor puro de classificação e proteção anti-brick multi-marca do Limpar TV Turbo v4.3.2.
+ * 100% determinístico, case-insensitive e testável via JUnit sem dependências de Android.
  */
 object DeviceCleanerPolicy {
 
     const val HIDDEN_ICONLESS_REASON =
         "App oculto sem ícone na tela (comportamento típico de adware/vírus em segundo plano)"
 
-    fun matchesKnownRisk(packageName: String, policy: CleanerPolicyConfig = CleanerPolicyConfig()): Boolean {
+    const val SELF_HIDDEN_LAUNCHER_REASON =
+        "App ocultou o próprio ícone após a instalação (técnica típica de adware/BADBOX)"
+
+    const val EMBEDDED_PROXYWARE_SDK_REASON =
+        "SDK de proxy residencial oculto detectado"
+
+    val EMBEDDED_PROXYWARE_NATIVE_LIB_PREFIXES: List<String> = listOf(
+        "liblum_sdk",
+        "libbright_sdk",
+        "libpacket_sdk",
+        "libpacketsdk",
+        "libcastar",
+        "libipidea",
+        "libinfatica",
+        "libhoneygain",
+        "libanl"
+    )
+
+    val EMBEDDED_PROXYWARE_COMPONENT_PREFIXES: List<String> = listOf(
+        "com.packet.sdk.",
+        "com.castar.",
+        "com.luminati.",
+        "com.brightdata.",
+        "com.ipidea.",
+        "com.infatica.",
+        "com.honeygain.",
+        "com.traffmonetizer.",
+        "com.peer2profit."
+    )
+
+    val VO1D_INDICATOR_PATHS: List<String> = listOf(
+        "/system/xbin/vo1d",
+        "/system/xbin/wd",
+        "/system/bin/debuggerd_real"
+    )
+
+    val BADBOX_INDICATOR_PATHS: List<String> = listOf(
+        "/data/system/Corejava"
+    )
+
+    val BB2DOOR_INDICATOR_PATHS: List<String> = listOf(
+        "/system/lib/libanl.so",
+        "/system/lib64/libanl.so"
+    )
+
+    /**
+     * Verifica de forma estritamente **case-insensitive** se o pacote pertence à proteção
+     * anti-brick multi-marca (97 pacotes exatos + 31 prefixos OEM/SoC/Smart TV).
+     */
+    fun matchesAntiBrickProtection(
+        packageName: String,
+        policy: CleanerPolicyConfig = CleanerPolicyConfig()
+    ): Boolean {
         val pkg = packageName.trim()
         if (pkg.isEmpty()) return false
-        if (policy.knownRiskPackages.any { it.equals(pkg, ignoreCase = true) }) return true
-        val lower = pkg.lowercase()
-        return policy.knownRiskPrefixes.any { prefix -> lower.startsWith(prefix.lowercase()) }
+        val lower = pkg.lowercase(Locale.ROOT)
+        if (lower in CleanerPolicyConfig.FIRMWARE_PROTECTED_ANTI_BRICK_PACKAGES_LOWER) return true
+        if (CleanerPolicyConfig.FIRMWARE_PROTECTED_ANTI_BRICK_PREFIXES_LOWER.any { lower.startsWith(it) }) {
+            return true
+        }
+        return policy.firmwareProtectedAntiBrickPrefixes.any { prefix ->
+            val p = prefix.trim().lowercase(Locale.ROOT)
+            p.isNotEmpty() && lower.startsWith(p)
+        }
     }
 
     /**
-     * Verifica se um pacote pertence à whitelist inviolável:
+     * Detector puro (zero-root) de SDKs de proxyware residencial embutidos em apps repackaged
+     * via nomes de bibliotecas `.so` em `nativeLibraryDir` e classes de `services`/`receivers`.
+     */
+    fun detectEmbeddedProxywareIndicators(
+        nativeLibNames: Collection<String>,
+        componentClassNames: Collection<String>
+    ): List<String> {
+        val hits = LinkedHashSet<String>()
+        for (rawLib in nativeLibNames) {
+            val name = rawLib.trim()
+            if (name.isEmpty()) continue
+            val lower = name.lowercase(Locale.ROOT)
+            if (EMBEDDED_PROXYWARE_NATIVE_LIB_PREFIXES.any { lower.startsWith(it) }) {
+                hits.add("so:$name")
+            }
+        }
+        for (rawComponent in componentClassNames) {
+            val comp = rawComponent.trim()
+            if (comp.isEmpty()) continue
+            val lower = comp.lowercase(Locale.ROOT)
+            if (EMBEDDED_PROXYWARE_COMPONENT_PREFIXES.any { lower.startsWith(it) }) {
+                hits.add("comp:$comp")
+            }
+        }
+        return hits.toList()
+    }
+
+    /**
+     * Avalia sinais somente-leitura (zero-root, zero risco de brick) de comprometimento de firmware
+     * por Vo1d, BADBOX, BB2DOOR, ROM `test-keys` e vetor Kimwolf (ADB TCP exposto).
+     */
+    fun evaluateFirmwareCompromiseSignals(
+        existingPaths: Collection<String>,
+        buildTags: String?,
+        adbEnabled: Boolean,
+        adbTcpPort: Int?,
+        adbSecure: String?
+    ): List<String> {
+        val signals = LinkedHashSet<String>()
+        val pathSet = existingPaths.map { it.trim() }.toSet()
+
+        for (p in VO1D_INDICATOR_PATHS) {
+            if (pathSet.contains(p)) signals.add("VO1D_FIRMWARE_INDICATOR:$p")
+        }
+        for (p in BADBOX_INDICATOR_PATHS) {
+            if (pathSet.contains(p)) signals.add("BADBOX_FIRMWARE_INDICATOR:$p")
+        }
+        for (p in BB2DOOR_INDICATOR_PATHS) {
+            if (pathSet.contains(p)) signals.add("BB2DOOR_LIB_INDICATOR:$p")
+        }
+        if (!buildTags.isNullOrBlank() && buildTags.contains("test-keys", ignoreCase = true)) {
+            signals.add("UNVERIFIED_ROM_TEST_KEYS")
+        }
+        val tcpExposed = adbTcpPort != null && adbTcpPort > 0
+        val insecureAdb = adbSecure?.trim() == "0"
+        if (adbEnabled && (tcpExposed || insecureAdb)) {
+            val detail = buildList {
+                if (tcpExposed) add("tcp_port=$adbTcpPort")
+                if (insecureAdb) add("ro.adb.secure=0")
+            }.joinToString(",")
+            signals.add("KIMWOLF_ADB_EXPOSED:$detail")
+        }
+        return signals.toList()
+    }
+
+    fun matchesKnownRisk(packageName: String, policy: CleanerPolicyConfig = CleanerPolicyConfig()): Boolean {
+        val pkg = packageName.trim()
+        if (pkg.isEmpty()) return false
+        if (policy.knownRiskPackages.any { it.trim().equals(pkg, ignoreCase = true) }) return true
+        val lower = pkg.lowercase(Locale.ROOT)
+        return policy.knownRiskPrefixes.any { prefix ->
+            val p = prefix.trim().lowercase(Locale.ROOT)
+            p.isNotEmpty() && lower.startsWith(p)
+        }
+    }
+
+    /**
+     * Verifica de forma **case-insensitive** se um pacote pertence à whitelist inviolável:
      * - Em Modo Fábrica Enxuto (`keepStandardStreamingApps = false`): preserva exclusivamente
-     *   anti-brick, launcher atual, teclado ativo, TV autorizada, `allowedFrontShortcutPackages`
+     *   anti-brick multi-marca, launcher atual, teclado ativo, TV autorizada, `allowedFrontShortcutPackages`
      *   e apps de sistema legítimos (não droppers).
-     * - Em Modo Padrão (`keepStandardStreamingApps = true`): preserva também streamings oficiais
+     * - Em Modo Padrão (`keepStandardStreamingApps = true`): preserva também os 72 apps oficiais BR/Global
      *   (`DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES` e `safeClientWhitelistPackages`).
      */
     fun isProtectedPackage(
@@ -378,14 +787,19 @@ object DeviceCleanerPolicy {
     ): Boolean {
         val pkg = packageName.trim()
         if (pkg.isEmpty()) return true
-        if (CleanerPolicyConfig.FIRMWARE_PROTECTED_ANTI_BRICK_PACKAGES.contains(pkg)) return true
+        if (matchesAntiBrickProtection(pkg, policy)) return true
         if (isCurrentLauncher || isActiveIme) return true
-        if (policy.alwaysPreserveAuthorizedTvApp && authorizedTvPackages.any { it.trim() == pkg }) return true
-        if (policy.allowedFrontShortcutPackages.any { it.trim() == pkg }) return true
+        if (policy.alwaysPreserveAuthorizedTvApp &&
+            authorizedTvPackages.any { it.trim().equals(pkg, ignoreCase = true) }
+        ) {
+            return true
+        }
+        if (policy.allowedFrontShortcutPackages.any { it.trim().equals(pkg, ignoreCase = true) }) return true
 
         if (policy.keepStandardStreamingApps) {
-            if (CleanerPolicyConfig.DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES.contains(pkg)) return true
-            if (policy.safeClientWhitelistPackages.any { it.trim() == pkg }) return true
+            val lower = pkg.lowercase(Locale.ROOT)
+            if (lower in CleanerPolicyConfig.DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES_LOWER) return true
+            if (policy.safeClientWhitelistPackages.any { it.trim().equals(pkg, ignoreCase = true) }) return true
         }
 
         // Apps de sistema legítimos que NÃO sejam droppers conhecidos são intocáveis
@@ -397,8 +811,8 @@ object DeviceCleanerPolicy {
      * Decide se o processo em segundo plano de um pacote pode ser encerrado (`killBackgroundProcesses`)
      * para liberar RAM sem risco de brick nem interrupção do app de TV atual.
      *
-     * Nunca encerra: núcleo Android anti-brick, próprio NewLauncher, launcher atual, teclado ativo,
-     * app de TV ativo no momento, apps desabilitados ou serviços legítimos do sistema.
+     * Nunca encerra: núcleo Android/OEM anti-brick multi-marca, próprio NewLauncher, launcher atual,
+     * teclado ativo, app de TV ativo no momento, apps desabilitados ou serviços legítimos do sistema.
      * Encerra: todos os apps de terceiros de usuário ociosos (inclusive streamings em background)
      * e qualquer pacote de risco conhecido.
      */
@@ -410,10 +824,10 @@ object DeviceCleanerPolicy {
     ): Boolean {
         val pkg = info.packageName.trim()
         if (pkg.isEmpty() || !info.isEnabled) return false
-        if (pkg == selfPackageName.trim()) return false
-        if (CleanerPolicyConfig.FIRMWARE_PROTECTED_ANTI_BRICK_PACKAGES.contains(pkg)) return false
+        if (pkg.equals(selfPackageName.trim(), ignoreCase = true)) return false
+        if (matchesAntiBrickProtection(pkg, policy)) return false
         if (info.isCurrentLauncher || info.isActiveIme) return false
-        if (!activeTvPackage.isNullOrBlank() && pkg == activeTvPackage.trim()) return false
+        if (!activeTvPackage.isNullOrBlank() && pkg.equals(activeTvPackage.trim(), ignoreCase = true)) return false
         if (info.isSystemApp && !matchesKnownRisk(pkg, policy)) return false
         return true
     }
@@ -462,27 +876,34 @@ object DeviceCleanerPolicy {
     ): DetectedThreat? {
         val pkg = info.packageName.trim()
         if (pkg.isEmpty()) return null
+        val lower = pkg.lowercase(Locale.ROOT)
 
-        // Precedência absoluta: whitelist anti-brick + launcher/teclado + TV autorizada + atalhos escolhidos
-        // (+ streamings padrão quando keepStandardStreamingApps = true)
+        // Precedência absoluta (case-insensitive): anti-brick multi-marca + launcher/teclado ativo
+        // + TV autorizada + atalhos escolhidos (+ 72 apps oficiais quando keepStandardStreamingApps = true)
         val unconditionallySafe =
-            CleanerPolicyConfig.FIRMWARE_PROTECTED_ANTI_BRICK_PACKAGES.contains(pkg) ||
+            matchesAntiBrickProtection(pkg, policy) ||
                 info.isCurrentLauncher ||
                 info.isActiveIme ||
-                (policy.alwaysPreserveAuthorizedTvApp && authorizedTvPackages.any { it.trim() == pkg }) ||
-                policy.allowedFrontShortcutPackages.any { it.trim() == pkg } ||
+                (policy.alwaysPreserveAuthorizedTvApp &&
+                    authorizedTvPackages.any { it.trim().equals(pkg, ignoreCase = true) }) ||
+                policy.allowedFrontShortcutPackages.any { it.trim().equals(pkg, ignoreCase = true) } ||
                 (
                     policy.keepStandardStreamingApps && (
-                        CleanerPolicyConfig.DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES.contains(pkg) ||
-                            policy.safeClientWhitelistPackages.any { it.trim() == pkg }
+                        lower in CleanerPolicyConfig.DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES_LOWER ||
+                            policy.safeClientWhitelistPackages.any { it.trim().equals(pkg, ignoreCase = true) }
                         )
                     )
 
         if (unconditionallySafe) return null
 
+        val highRiskLower = policy.highRiskPermissions.map { it.trim().lowercase(Locale.ROOT) }.toSet()
         val dangerousPerms = info.requestedPermissions
-            .filter { policy.highRiskPermissions.contains(it) }
+            .filter { it.trim().lowercase(Locale.ROOT) in highRiskLower }
             .sorted()
+        val grantedDangerousPerms = info.grantedHighRiskPermissions
+            .filter { it.trim().lowercase(Locale.ROOT) in highRiskLower }
+            .toSet()
+        val grantedBonus = if (grantedDangerousPerms.isNotEmpty()) 8 else 0
 
         if (matchesKnownRisk(pkg, policy)) {
             return if (info.isSystemApp) {
@@ -500,7 +921,7 @@ object DeviceCleanerPolicy {
                     packageName = pkg,
                     label = info.label.ifBlank { pkg },
                     category = ThreatCategory.KNOWN_MALWARE_USER,
-                    riskScore = (95 + dangerousPerms.size).coerceAtMost(100),
+                    riskScore = (95 + dangerousPerms.size + if (grantedDangerousPerms.isNotEmpty()) 2 else 0).coerceAtMost(100),
                     dangerousPermissions = dangerousPerms,
                     isSystemApp = false,
                     reason = "Aplicativo de risco ou adware conhecido"
@@ -511,15 +932,68 @@ object DeviceCleanerPolicy {
         // Apps de sistema legítimos (não droppers) são sempre preservados
         if (info.isSystemApp) return null
 
-        // Heurística de Vírus Oculto (sem ícone no launcher)
-        if (!info.hasLauncherActivity && policy.detectHiddenIconlessApps) {
-            val requestsBoot = info.requestedPermissions.any {
-                it.equals("android.permission.RECEIVE_BOOT_COMPLETED", ignoreCase = true) ||
-                    it.endsWith(".BOOT_COMPLETED", ignoreCase = true)
-            }
-            val bootBonus = if (requestsBoot) 5 else 0
+        // Detector Zero-Root de Proxyware SDK embutido em apps de usuário fora da whitelist
+        if (info.embeddedProxySdkIndicators.isNotEmpty()) {
+            val indicatorsSummary = info.embeddedProxySdkIndicators.take(2).joinToString(", ")
+            return DetectedThreat(
+                packageName = pkg,
+                label = info.label.ifBlank { pkg },
+                category = ThreatCategory.KNOWN_MALWARE_USER,
+                riskScore = (97 + if (grantedDangerousPerms.isNotEmpty()) 2 else 0).coerceAtMost(100),
+                dangerousPermissions = dangerousPerms,
+                isSystemApp = false,
+                reason = "$EMBEDDED_PROXYWARE_SDK_REASON ($indicatorsSummary)"
+            )
+        }
+
+        // 3 Combos Comportamentais de Malware/Proxyware (+10 bônus)
+        fun hasPerm(name: String): Boolean = info.requestedPermissions.any { it.equals(name, ignoreCase = true) }
+        val hasInternet = hasPerm("android.permission.INTERNET")
+        val hasBoot = hasPerm("android.permission.RECEIVE_BOOT_COMPLETED") ||
+            info.requestedPermissions.any { it.endsWith(".BOOT_COMPLETED", ignoreCase = true) }
+
+        val comboDropper = hasInternet &&
+            (hasPerm("android.permission.REQUEST_INSTALL_PACKAGES") || hasPerm("android.permission.INSTALL_PACKAGES")) &&
+            hasBoot
+        val comboAdFraud = hasInternet &&
+            (hasPerm("android.permission.SYSTEM_ALERT_WINDOW") || hasPerm("android.permission.BIND_ACCESSIBILITY_SERVICE")) &&
+            !info.hasLauncherActivity
+        val comboProxy247 = hasInternet &&
+            hasBoot &&
+            hasPerm("android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS") &&
+            (hasPerm("android.permission.FOREGROUND_SERVICE") || hasPerm("android.permission.WAKE_LOCK")) &&
+            !info.hasLauncherActivity
+
+        val matchedCombos = buildList {
+            if (comboDropper) add("Dropper")
+            if (comboAdFraud) add("Ad-Fraud Oculto")
+            if (comboProxy247) add("Proxy Residencial 24/7")
+        }
+        val comboBonus = if (matchedCombos.isNotEmpty()) 10 else 0
+
+        // App auto-oculto: desabilitou programaticamente sua própria Activity de launcher -> score 98 imediato!
+        if (!info.isInstalledIme && info.hasDisabledLauncherActivity && policy.detectHiddenIconlessApps) {
+            return DetectedThreat(
+                packageName = pkg,
+                label = info.label.ifBlank { pkg },
+                category = ThreatCategory.UNTRUSTED_THIRD_PARTY,
+                riskScore = 98,
+                dangerousPermissions = dangerousPerms,
+                isSystemApp = false,
+                reason = SELF_HIDDEN_LAUNCHER_REASON
+            )
+        }
+
+        // Heurística de Vírus Oculto (sem ícone no launcher) — exclui teclados secundários (isInstalledIme == true)
+        if (!info.hasLauncherActivity && !info.isInstalledIme && policy.detectHiddenIconlessApps) {
+            val bootBonus = if (hasBoot) 5 else 0
             val permBonus = dangerousPerms.size * 3
-            val hiddenScore = (85 + bootBonus + permBonus).coerceAtMost(99)
+            val hiddenScore = (85 + bootBonus + permBonus + grantedBonus + comboBonus).coerceAtMost(99)
+            val reason = if (matchedCombos.isNotEmpty()) {
+                "$HIDDEN_ICONLESS_REASON · Combo: ${matchedCombos.joinToString(", ")}"
+            } else {
+                HIDDEN_ICONLESS_REASON
+            }
             return DetectedThreat(
                 packageName = pkg,
                 label = info.label.ifBlank { pkg },
@@ -527,20 +1001,23 @@ object DeviceCleanerPolicy {
                 riskScore = hiddenScore,
                 dangerousPermissions = dangerousPerms,
                 isSystemApp = false,
-                reason = HIDDEN_ICONLESS_REASON
+                reason = reason
             )
         }
 
         // Aplicativo terceiro de usuário fora da whitelist
-        if (!policy.strictSafeOnlyDefault && dangerousPerms.isEmpty()) {
+        if (!policy.strictSafeOnlyDefault && dangerousPerms.isEmpty() && matchedCombos.isEmpty()) {
             return null
         }
 
-        val score = (45 + dangerousPerms.size * 15).coerceAtMost(94)
-        val reason = if (dangerousPerms.isNotEmpty()) {
-            "App fora da lista segura com ${dangerousPerms.size} permissão(ões) invasiva(s)"
-        } else {
-            "Aplicativo de terceiros fora da lista segura"
+        val score = (45 + dangerousPerms.size * 15 + grantedBonus + comboBonus).coerceAtMost(94)
+        val reason = when {
+            matchedCombos.isNotEmpty() ->
+                "App fora da lista segura · Combo comportamental suspeito: ${matchedCombos.joinToString(", ")}"
+            dangerousPerms.isNotEmpty() ->
+                "App fora da lista segura com ${dangerousPerms.size} permissão(ões) invasiva(s)"
+            else ->
+                "Aplicativo de terceiros fora da lista segura"
         }
 
         return DetectedThreat(
@@ -564,7 +1041,7 @@ object DeviceCleanerPolicy {
         val activeFirmwareDroppers = ArrayList<DetectedThreat>()
         val neutralizedDroppers = ArrayList<DetectedThreat>()
 
-        val unique = packages.distinctBy { it.packageName.trim() }
+        val unique = packages.distinctBy { it.packageName.trim().lowercase(Locale.ROOT) }
         for (pkgInfo in unique) {
             val threat = classifyPackage(pkgInfo, authorizedTvPackages, policy)
             if (threat == null) {
@@ -639,7 +1116,8 @@ object DeviceCleanerPolicy {
         remainingRiskPackages: List<String>,
         systemDropperPackages: List<String>,
         preservedSafePackages: List<String>,
-        durationMs: Int
+        durationMs: Int,
+        firmwareCompromiseSignals: List<String> = emptyList()
     ): JSONObject {
         val safeMode = when (mode) {
             "DEVICE_OWNER_SILENT", "GUIDED_USER_UNINSTALL", "CACHE_AND_PROCESS_ONLY" -> mode
@@ -666,5 +1144,6 @@ object DeviceCleanerPolicy {
             .put("system_dropper_packages", JSONArray(systemDropperPackages))
             .put("preserved_safe_packages", JSONArray(preservedSafePackages))
             .put("duration_ms", durationMs.coerceAtLeast(0))
+            .put("firmware_compromise_signals", JSONArray(firmwareCompromiseSignals))
     }
 }

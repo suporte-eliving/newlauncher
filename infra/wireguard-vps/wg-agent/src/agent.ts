@@ -2,7 +2,9 @@
 // NewLauncher v2.0 — Orquestrador Principal do Agente WireGuard (WgControlAgent)
 // =============================================================================
 
+import { timingSafeEqual } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { cpus, freemem, loadavg, totalmem, uptime } from 'node:os';
 import { HeartbeatClient } from './heartbeat-client.ts';
 import {
@@ -72,6 +74,7 @@ export class WgControlAgent {
   private lastShapingBandwidthMbps: number | null = null;
   private lastShapingQdisc: 'cake' | 'fq_codel' | 'none' = 'none';
   private running = false;
+  private inFlightRunOnce: Promise<SyncCycleSummary> | null = null;
 
   constructor(config: AgentConfig, deps: WgControlAgentDeps = {}) {
     this.config = { ...config };
@@ -109,9 +112,51 @@ export class WgControlAgent {
   }
 
   /**
-   * Executa um ciclo completo de telemetria + heartbeat + reconciliação de peers.
+   * Retorna o intervalo efetivo de sincronização em ms (piso real de 1s, sem clamp artificial de 5s).
+   */
+  getSyncIntervalMs(): number {
+    return Math.max(1, this.config.syncIntervalSeconds) * 1000;
+  }
+
+  getMetricsServerPort(): number | null {
+    const addr = this.metricsServer?.address();
+    if (addr && typeof addr === 'object') {
+      return (addr as AddressInfo).port;
+    }
+    return null;
+  }
+
+  private isAuthorizedServerKey(providedHeader: string | string[] | undefined): boolean {
+    const raw = Array.isArray(providedHeader) ? providedHeader[0] : providedHeader;
+    if (typeof raw !== 'string' || !raw || !this.config.serverKey) {
+      return false;
+    }
+    const providedBuf = Buffer.from(raw, 'utf8');
+    const expectedBuf = Buffer.from(this.config.serverKey, 'utf8');
+    if (providedBuf.length !== expectedBuf.length) {
+      return false;
+    }
+    return timingSafeEqual(providedBuf, expectedBuf);
+  }
+
+  /**
+   * Executa um ciclo completo de telemetria + heartbeat + reconciliação de peers
+   * com dedupe de concorrência para nunca sobrepor ciclos simultâneos.
    */
   async runOnce(): Promise<SyncCycleSummary> {
+    if (this.inFlightRunOnce) {
+      return this.inFlightRunOnce;
+    }
+    const promise = this.executeRunOnce().finally(() => {
+      if (this.inFlightRunOnce === promise) {
+        this.inFlightRunOnce = null;
+      }
+    });
+    this.inFlightRunOnce = promise;
+    return promise;
+  }
+
+  private async executeRunOnce(): Promise<SyncCycleSummary> {
     const nowEpoch = this.nowProvider();
     const rawDump = await this.executor.dump(this.config.wgInterface);
     const dump = parseWgDump(rawDump, {
@@ -351,21 +396,23 @@ export class WgControlAgent {
     });
   }
 
-  startMetricsServer(): Promise<void> {
-    if (!this.config.metricsPort || this.config.metricsPort <= 0) {
+  startMetricsServer(portOverride?: number): Promise<void> {
+    const configuredPort = portOverride ?? this.config.metricsPort;
+    if (portOverride === undefined && (!configuredPort || configuredPort <= 0)) {
       return Promise.resolve();
     }
     const host = this.config.metricsHost ?? '127.0.0.1';
-    const port = this.config.metricsPort;
+    const port = configuredPort ?? 0;
 
     return new Promise((resolve, reject) => {
       const srv = createServer((req, res) => {
-        if (req.method === 'GET' && req.url === '/metrics') {
+        const pathname = (req.url ?? '').split('?')[0];
+        if (req.method === 'GET' && pathname === '/metrics') {
           res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' });
           res.end(this.getPrometheusMetrics());
           return;
         }
-        if (req.method === 'GET' && req.url === '/healthz') {
+        if (req.method === 'GET' && pathname === '/healthz') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(
             JSON.stringify({
@@ -374,6 +421,40 @@ export class WgControlAgent {
               health_status: this.lastSummary?.health.health_status ?? 'INITIALIZING',
             })
           );
+          return;
+        }
+        if (req.method === 'POST' && pathname === '/reconcile-now') {
+          if (!this.isAuthorizedServerKey(req.headers['x-vpn-server-key'])) {
+            req.resume();
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                error: 'INVALID_VPN_SERVER_KEY',
+              })
+            );
+            return;
+          }
+          req.resume();
+          void this.runOnce()
+            .then((summary) => {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(
+                JSON.stringify({
+                  ok: true,
+                  reconcile: summary.reconcile,
+                })
+              );
+            })
+            .catch((err) => {
+              res.writeHead(500, { 'Content-Type': 'application/json' });
+              res.end(
+                JSON.stringify({
+                  ok: false,
+                  error: err instanceof Error ? err.message : String(err),
+                })
+              );
+            });
           return;
         }
         res.writeHead(404);
@@ -427,7 +508,7 @@ export class WgControlAgent {
       if (this.running) {
         this.timer = setTimeout(() => {
           void tick();
-        }, Math.max(5, this.config.syncIntervalSeconds) * 1000);
+        }, Math.max(1, this.config.syncIntervalSeconds) * 1000);
       }
     };
 

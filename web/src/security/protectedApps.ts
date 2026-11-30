@@ -1,11 +1,12 @@
 /**
- * Espelho imutável de `contracts/security-policy.json` (v2.2.0)
+ * Espelho imutável de `contracts/security-policy.json` (v2.3.0)
  * REGRA ABSOLUTA: Aplicativos protegidos e prefixos de sistema NUNCA podem entrar na VPN.
  */
-export const SECURITY_POLICY_VERSION = '2.2.0';
+export const SECURITY_POLICY_VERSION = '2.3.0';
 export const VPN_ALLOWLIST_RULE = 'STRICT_POSITIVE_ALLOWLIST_ONLY';
 
 export const NEVER_ROUTE_THROUGH_VPN_PACKAGES: readonly string[] = [
+  // Base oficial (37)
   'com.netflix.mediaclient',
   'com.netflix.ninja',
   'com.amazon.avod.thirdpartyclient',
@@ -43,12 +44,114 @@ export const NEVER_ROUTE_THROUGH_VPN_PACKAGES: readonly string[] = [
   'com.google.android.webview',
   'com.newlauncher.tv',
   'com.tvguard.launcher',
+  // Sincronização Kotlin / Plataforma (8)
+  'com.android.providers.media',
+  'com.android.inputmethod.latin',
+  'com.droidlogic.mboxlauncher',
+  'com.newlauncher.tv.debug',
+  'com.newlauncher.updater',
+  'com.newlauncher.banners',
+  'com.tvguard.launcher.debug',
+  'com.tvguard.vpn',
+  // Streaming Vídeo Global, Fire TV, SmartTube & Players Locais (22)
+  'org.smarttube.stable',
+  'org.smarttube.beta',
+  'com.teamsmart.videomanager.tv',
+  'com.amazon.firetv.youtube',
+  'com.amazon.avod',
+  'com.amazon.firebat',
+  'com.disney.starplus',
+  'com.apple.atve.androidtv.appletv',
+  'com.apple.atve.amazon.appletv',
+  'com.apple.atve.android.appletv',
+  'com.apple.atve.sony.appletv',
+  'com.cbs.ca',
+  'com.cbs.app',
+  'com.cbs.ott',
+  'com.crunchyroll.crunchyroid',
+  'tv.pluto.android',
+  'com.viki.android',
+  'tv.twitch.android.app',
+  'com.samsung.android.tvplus',
+  'com.plexapp.android',
+  'org.xbmc.kodi',
+  'com.stremio.one',
+  // Streaming & TV por Assinatura no Brasil (16)
+  'com.mercadolibre.android.mplay_tv',
+  'com.mercadolibre',
+  'br.com.claro.now.smarttvclient',
+  'br.com.netcombo.now',
+  'com.tid.enjoy',
+  'br.com.skymais',
+  'com.directv.dtvlatam',
+  'br.tv.horizonte.android.premierefc',
+  'com.globo.muuandroidv1',
+  'br.telecine.androidtv',
+  'br.com.telecineplay.android',
+  'com.mobilus.recordplay.tv',
+  'com.mobilus.recordplay',
+  'br.com.sbt.mais',
+  'br.com.band.guiatv',
+  'br.com.encripta.looke',
+  // Streaming de Áudio (8)
+  'deezer.android.tv',
+  'deezer.android.app',
+  'com.amazon.music.tv',
+  'com.amazon.mp3',
+  'com.google.android.youtube.tvmusic',
+  'com.google.android.apps.youtube.music',
+  'com.aspiro.tidal',
+  'com.apple.android.music',
+  // Navegadores, Downloaders e Transferência de Arquivos — Anti-Proxy Aberto (12)
+  'com.microsoft.emmx',
+  'com.brave.browser',
+  'org.mozilla.tv.firefox',
+  'com.opera.mini.native',
+  'com.opera.gx',
+  'com.phlox.tvwebbrowser',
+  'com.tcl.browser',
+  'com.cloudmosa.puffinTV',
+  'com.amazon.cloud9',
+  'com.esaba.downloader',
+  'com.yablio.sendfilestotv',
+  'com.lonelycatgames.Xplore',
+  // Ecossistema Google TV / Android TV / Fire TV / Xiaomi / Lojas (12)
+  'com.google.android.apps.tv.launcherx',
+  'com.google.android.tvlauncher',
+  'com.google.android.leanbacklauncher',
+  'com.google.android.tvrecommendations',
+  'com.google.android.apps.mediashell',
+  'com.google.android.katniss',
+  'com.amazon.venezia',
+  'com.amazon.tv.launcher',
+  'com.amazon.tv.settings.v2',
+  'com.xiaomi.mitv.tvhome',
+  'cm.aptoidetv.pt',
+  'cm.aptoide.pt',
+  // Bancos, Carteiras Digitais e Gov.br — Antifraude (12)
+  'com.nu.production',
+  'com.itau',
+  'com.bradesco',
+  'br.com.bb.android',
+  'br.com.gabba.Caixa',
+  'br.gov.caixa.tem',
+  'com.santander.app',
+  'br.com.intermedium',
+  'com.mercadopago.wallet',
+  'com.picpay',
+  'com.c6bank.app',
+  'br.gov.meugovbr',
 ] as const;
 
 export const NEVER_ROUTE_PREFIXES: readonly string[] = [
   'com.android.',
   'com.google.android.',
   'android.',
+  'com.newlauncher.',
+  'com.tvguard.',
+  'com.amazon.',
+  'com.apple.atve.',
+  'com.xiaomi.mitv.',
 ] as const;
 
 export const VPN_MANDATORY_PRECONDITIONS: readonly string[] = [
@@ -69,6 +172,7 @@ export interface VpnPackageValidationResult {
 }
 
 const PROTECTED_SET = new Set(NEVER_ROUTE_THROUGH_VPN_PACKAGES.map((p) => p.toLowerCase()));
+const PROTECTED_PREFIXES_LOWER = NEVER_ROUTE_PREFIXES.map((prefix) => prefix.toLowerCase());
 
 /**
  * Verifica no frontend se um pacote Android está terminantemente proibido de entrar na VPN.
@@ -82,7 +186,7 @@ export function isProtectedVpnPackage(
   if (!pkg) return true;
   if (PROTECTED_SET.has(pkg)) return true;
   if (extraProtectedPackages.some((item) => item.trim().toLowerCase() === pkg)) return true;
-  return NEVER_ROUTE_PREFIXES.some((prefix) => pkg.startsWith(prefix));
+  return PROTECTED_PREFIXES_LOWER.some((prefix) => pkg.startsWith(prefix));
 }
 
 export function validatePackageForVpn(

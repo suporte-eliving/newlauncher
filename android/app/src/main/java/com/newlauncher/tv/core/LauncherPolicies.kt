@@ -84,6 +84,42 @@ object AutoOpenTvPolicy {
     }
 }
 
+enum class VpnConsentDecision {
+    OPEN_CONSENT_DIALOG,
+    DEFER_UNTIL_VISIBLE,
+    SKIP_AUTO_REPROMPT
+}
+
+/**
+ * Política pura anti-loop de consentimento VPN [P0-2] e proteção Android 5.x / Fire OS 5 [P0-7]:
+ * - NUNCA reabre o diálogo de consentimento automaticamente a partir de `snapshotFlow`
+ *   (evita loop infinito quando o usuário cancela ou em firmwares com stub `vpndialogs` quebrado).
+ * - Solicita consentimento apenas por ação explícita do botão Modo Turbo ou comando remoto
+ *   quando a Activity está visível; em background, adia para `pendingRemoteVpnConsentPkg`.
+ * - Restringe per-app WireGuard VPN (`libwg-go.so`) à API 23+ (Android 6.0+ / Fire OS 6+).
+ */
+object VpnConsentUiPolicy {
+    const val MIN_PER_APP_VPN_API_LEVEL: Int = 23
+
+    fun decideOnSnapshotUpdate(
+        @Suppress("UNUSED_PARAMETER") state: com.newlauncher.smartvpn.model.SmartConnectionState,
+        @Suppress("UNUSED_PARAMETER") isActivityVisible: Boolean
+    ): VpnConsentDecision = VpnConsentDecision.SKIP_AUTO_REPROMPT
+
+    fun decideOnRemoteEnableConsentRequired(
+        isActivityVisible: Boolean,
+        isFinishingOrDestroyed: Boolean = false
+    ): VpnConsentDecision {
+        return if (isActivityVisible && !isFinishingOrDestroyed) {
+            VpnConsentDecision.OPEN_CONSENT_DIALOG
+        } else {
+            VpnConsentDecision.DEFER_UNTIL_VISIBLE
+        }
+    }
+
+    fun isPerAppVpnSupportedOnApi(apiLevel: Int): Boolean = apiLevel >= MIN_PER_APP_VPN_API_LEVEL
+}
+
 /**
  * Deduplicação inteligente de textos entre Hero Esquerdo e Card Lateral Direito (v4.3.0),
  * garantindo que título, subtítulo e rodapé nunca repitam as mesmas frases ou contatos.
@@ -339,15 +375,19 @@ object CommonAppsResolver {
 
     val YOUTUBE_CANDIDATES = listOf(
         "com.google.android.youtube.tv",
+        "com.amazon.firetv.youtube",
+        "org.smarttube.stable",
+        "org.smarttube.beta",
         "com.liskovsoft.smarttubetv",
         "com.liskovsoft.smarttubetv.beta",
+        "com.teamsmart.videomanager.tv",
         "com.google.android.youtube"
     )
 
     private val STREAMING_FALLBACKS: Map<String, List<String>> = mapOf(
         "NETFLIX" to listOf("com.netflix.ninja", "com.netflix.mediaclient"),
-        "PRIME" to listOf("com.amazon.amazonvideo.livingroom", "com.amazon.avod.thirdpartyclient"),
-        "PRIME_VIDEO" to listOf("com.amazon.amazonvideo.livingroom", "com.amazon.avod.thirdpartyclient"),
+        "PRIME" to listOf("com.amazon.amazonvideo.livingroom", "com.amazon.avod", "com.amazon.avod.thirdpartyclient"),
+        "PRIME_VIDEO" to listOf("com.amazon.amazonvideo.livingroom", "com.amazon.avod", "com.amazon.avod.thirdpartyclient"),
         "GLOBOPLAY" to listOf("com.globo.globotv"),
         "DISNEY" to listOf("com.disney.disneyplus"),
         "DISNEY_PLUS" to listOf("com.disney.disneyplus"),

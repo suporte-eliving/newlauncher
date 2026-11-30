@@ -50,7 +50,7 @@
 
     <string name="default_home_modal_badge">TELA INICIAL AUTOMÁTICA</string>
     <string name="default_home_modal_title">Fixar como Tela Inicial da TV</string>
-    <string name="default_home_modal_body">Ative agora para que a TV Box abra direto na sua tela principal toda vez que ligar o aparelho.</string>
+    <string name="default_home_modal_body">Ative agora para que sua TV ou TV Box abra direto na sua tela principal toda vez que ligar o aparelho.</string>
     <string name="default_home_action_now">Ativar Agora</string>
     <string name="default_home_action_later">Depois</string>
     <string name="default_home_toast_choose">Escolha NewLauncher e aperte SEMPRE para abrir direto ao ligar a TV</string>

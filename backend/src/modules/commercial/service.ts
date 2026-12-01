@@ -622,7 +622,7 @@ export async function assertTenantPlanActive(
   const summary = await getTenantPlanSummary(db, tenantId);
   if (summary.trial_expired) {
     throw new ForbiddenError(
-      'Seu teste grátis de 2 horas terminou. Fale com o administrador para ativar o Plano Fixo (R$ 100/mês · até 100 clientes).',
+      'Seu teste grátis de 2 horas terminou. Fale com o administrador para ativar o Plano Revendedor (R$ 100 pagamento único · até 100 clientes).',
       'TRIAL_EXPIRED',
     );
   }
@@ -640,7 +640,7 @@ export async function assertFixedPlanHasClientSlot(
   ) {
     const msg =
       summary.billing_mode === 'TRIAL'
-        ? `Limite do teste grátis atingido (${summary.active_clients_count}/${summary.max_clients} clientes ativos). Fale com o administrador para ativar o Plano Fixo (R$ 100/mês · até 100 clientes).`
+        ? `Limite do teste grátis atingido (${summary.active_clients_count}/${summary.max_clients} clientes ativos). Fale com o administrador para ativar o Plano Revendedor (R$ 100 pagamento único · até 100 clientes).`
         : `Limite do plano fixo atingido (${summary.active_clients_count}/${summary.max_clients} clientes ativos). Aumente seu plano no Painel Master para cadastrar novos clientes.`;
     throw new ConflictError(msg, 'PLAN_CLIENT_LIMIT_REACHED', {
       active_clients_count: summary.active_clients_count,

@@ -1037,7 +1037,7 @@ export const REMOTE_COMMANDS_16: readonly RemoteCommandDefinition[] = [
     type: 'RUN_DEVICE_CLEAN',
     label: 'Limpar TV e Remover Vírus',
     description:
-      'Executa varredura e limpeza segura on-device preservando TV, YouTube, Netflix e sistema, e envia relatório ao painel.',
+      'Executa varredura e limpeza segura on-device preservando seu App de TV, aplicativos essenciais e sistema, e envia relatório ao painel.',
     highlight: 'clean',
   },
   {
@@ -1099,7 +1099,7 @@ export const REMOTE_COMMANDS_20: readonly RemoteCommandDefinition[] = [
     type: 'ENABLE_TV_VPN',
     label: 'Ativar VPN na TV (Modo Turbo)',
     description:
-      'Liga a VPN seletiva apenas para o App de TV (evita travamentos na Claro, Vivo e Oi; YouTube e Netflix ficam fora).',
+      'Ativa a VPN Própria deixando o App de TV livre de bloqueio de qualquer operadora.',
     highlight: 'vpn',
   },
 ] as const;

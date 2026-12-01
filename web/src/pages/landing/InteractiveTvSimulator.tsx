@@ -23,7 +23,6 @@ import {
   YoutubeLogo,
 } from './icons';
 import { QrCodeSvg } from '../../components/QrCodeSvg';
-import { NEVER_ROUTE_THROUGH_VPN_PACKAGES } from '../../security/protectedApps';
 
 type SimTab = 'home' | 'vpn' | 'clean' | 'lock';
 type CinemaHomeState = 'normal' | 'vpn' | 'due';
@@ -34,27 +33,26 @@ const DEMO_PIX_EMV =
 
 const DEMO_WHATSAPP_URL = 'https://wa.me/5511999990001';
 
-const DIRECT_PROTECTED_APPS = [
-  { name: 'YouTube TV', note: 'Internet direta da casa' },
-  { name: 'Netflix', note: 'Nunca passa na VPN' },
-  { name: 'Prime Video', note: 'Rota direta sem bloqueio' },
-  { name: 'Globoplay', note: 'IP residencial preservado' },
-  { name: 'Play Store', note: 'Atualização direta' },
+const COVERED_OPERATORS = [
+  { name: 'Claro / NET', note: 'Rota blindada' },
+  { name: 'Vivo Fibra', note: 'Conexão estável' },
+  { name: 'Oi Fibra', note: 'Sem bloqueios' },
+  { name: 'TIM Live', note: 'Baixa latência' },
+  { name: 'Provedores Locais', note: 'Rota dedicada BR' },
 ];
 
 interface SplitTunnelDiagramProps {
-  protectedCount: number;
   reducedMotion: boolean;
 }
 
-const SplitTunnelDiagram: React.FC<SplitTunnelDiagramProps> = ({ protectedCount, reducedMotion }) => (
+const SplitTunnelDiagram: React.FC<SplitTunnelDiagramProps> = ({ reducedMotion }) => (
   <div className="nl-site-tv-split-diagram" data-testid="sim-vpn-split-diagram">
     <svg
       className="nl-site-tv-split-svg"
       viewBox="0 0 560 58"
       fill="none"
       role="img"
-      aria-label={`Diagrama Split-Tunnel: TV Box divide tráfego entre App TV via WireGuard BR 9 ms MTU 1280 e ${protectedCount} Apps Oficiais em Fibra Direta 0 ms`}
+      aria-label="Diagrama VPN Própria: TV Box conectada à VPN Própria com App de TV Blindado em 9 ms e livre de bloqueio em qualquer operadora"
     >
       {/* Nó Origem: TV Box */}
       <rect x="2" y="15" width="76" height="28" rx="7" fill="#0c111b" stroke="rgba(248,250,252,0.24)" strokeWidth="1" />
@@ -70,24 +68,24 @@ const SplitTunnelDiagram: React.FC<SplitTunnelDiagramProps> = ({ protectedCount,
         TV Box
       </text>
 
-      {/* Tronco até o divisor Split-Tunnel */}
-      <line x1="78" y1="29" x2="142" y2="29" stroke="rgba(148,163,184,0.45)" strokeWidth="1.5" />
-      <rect x="142" y="17" width="66" height="24" rx="6" fill="#111826" stroke="rgba(255,255,255,0.16)" strokeWidth="1" />
+      {/* Tronco até o núcleo VPN Própria */}
+      <line x1="78" y1="29" x2="126" y2="29" stroke="rgba(148,163,184,0.45)" strokeWidth="1.5" />
+      <rect x="126" y="17" width="88" height="24" rx="6" fill="#111826" stroke="rgba(56,189,248,0.34)" strokeWidth="1" />
       <text
-        x="175"
+        x="170"
         y="32"
         textAnchor="middle"
-        fill="#cbd5e1"
-        fontSize="8.8"
-        fontWeight="600"
+        fill="#e0f2fe"
+        fontSize="8.6"
+        fontWeight="700"
         fontFamily="JetBrains Mono, ui-monospace, monospace"
       >
-        SPLIT IP
+        VPN PRÓPRIA
       </text>
 
-      {/* Ramo Superior: App TV -> WireGuard BR 9 ms MTU 1280 */}
+      {/* Ramo Superior: App de TV Blindado · 9 ms */}
       <path
-        d="M 208 25 C 232 25, 236 14, 266 14"
+        d="M 214 25 C 236 25, 240 14, 266 14"
         stroke="#38bdf8"
         strokeWidth="1.6"
         strokeLinecap="round"
@@ -113,12 +111,12 @@ const SplitTunnelDiagram: React.FC<SplitTunnelDiagramProps> = ({ protectedCount,
         fontWeight="600"
         fontFamily="JetBrains Mono, ui-monospace, monospace"
       >
-        App TV (WireGuard BR · 9 ms · MTU 1280)
+        App de TV Blindado · 9 ms
       </text>
 
-      {/* Ramo Inferior: 127 Apps Oficiais -> Fibra Direta 0 ms */}
+      {/* Ramo Inferior: Livre de bloqueio em qualquer operadora */}
       <path
-        d="M 208 33 C 232 33, 236 44, 266 44"
+        d="M 214 33 C 236 33, 240 44, 266 44"
         stroke="#10b981"
         strokeWidth="1.6"
         strokeLinecap="round"
@@ -139,11 +137,11 @@ const SplitTunnelDiagram: React.FC<SplitTunnelDiagramProps> = ({ protectedCount,
         x="297"
         y="47.5"
         fill="#d1fae5"
-        fontSize="9.6"
+        fontSize="9.4"
         fontWeight="600"
         fontFamily="JetBrains Mono, ui-monospace, monospace"
       >
-        {protectedCount} Apps Oficiais (Fibra Direta · 0 ms)
+        Livre de bloqueio em qualquer operadora
       </text>
     </svg>
   </div>
@@ -228,8 +226,8 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
       setHomeState('normal');
       setDockInfoToast({
         kind: 'vpn_off',
-        title: 'Smart VPN desligada na hora ao sair do app de TV',
-        detail: 'Banda economizada: túnel só volta a ligar se a operadora bloquear novamente.',
+        title: 'Menu principal aberto · VPN Própria pronta',
+        detail: 'Seu aplicativo segue protegido contra bloqueios de qualquer operadora.',
       });
     }
   };
@@ -238,8 +236,8 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
     setEasyModeOpen(false);
     setDockInfoToast({
       kind: 'youtube',
-      title: 'YouTube abre direto na internet da casa — nunca passa pela VPN',
-      detail: 'IP residencial preservado · 0 MB consumidos no seu servidor VPS.',
+      title: 'YouTube aberto em 1 clique direto pela tela inicial da TV.',
+      detail: 'Atalho rápido sempre acessível no controle remoto.',
     });
   };
 
@@ -247,8 +245,8 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
     setEasyModeOpen(false);
     setDockInfoToast({
       kind: 'apps',
-      title: 'Netflix, Prime Video, Globoplay e Play Store ficam 100% fora da VPN',
-      detail: `${NEVER_ROUTE_THROUGH_VPN_PACKAGES.length} aplicativos oficiais protegidos na lista de rota direta.`,
+      title: 'Todos os aplicativos da TV ficam organizados e prontos em 1 clique.',
+      detail: 'Acesso rápido aos demais apps instalados na TV Box ou Android TV.',
     });
   };
 
@@ -301,7 +299,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
   const vpnPillClass = isVpnVisualActive
     ? 'nl-site-tv-pill nl-site-tv-pill-vpn'
     : 'nl-site-tv-pill';
-  const vpnPillLabel = isVpnVisualActive ? 'Smart VPN BR · 9 ms' : 'Internet Direta';
+  const vpnPillLabel = isVpnVisualActive ? 'VPN Própria · 9 ms' : 'Conexão Direta';
   const vpnDotColor = isVpnVisualActive ? '#38bdf8' : '#10b981';
 
   const ledColor =
@@ -362,7 +360,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
             onClick={() => handleTabChange('vpn')}
           >
             <ShieldCheck size={14} weight="bold" aria-hidden="true" />
-            Smart VPN
+            VPN Própria
           </button>
           <button
             type="button"
@@ -423,7 +421,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                 {tvPlayerMode === 'live_vpn' ? (
                   <span className="nl-site-tv-pill nl-site-tv-pill-vpn" data-testid="sim-live-status-pill">
                     <ShieldCheck size={12} weight="bold" aria-hidden="true" />
-                    Smart VPN Ativa · 9 ms
+                    VPN Própria Ativa · 9 ms
                   </span>
                 ) : tvPlayerMode === 'live_detecting' ? (
                   <span className="nl-site-tv-pill nl-site-tv-pill-warn" data-testid="sim-live-status-pill">
@@ -433,7 +431,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                 ) : (
                   <span className="nl-site-tv-pill nl-site-tv-pill-ok" data-testid="sim-live-status-pill">
                     <CheckCircle size={12} weight="bold" aria-hidden="true" />
-                    Tudo certo — VPN economizada
+                    Conexão estável
                   </span>
                 )}
               </div>
@@ -452,10 +450,10 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                   {tvPlayerMode === 'live_direct' ? (
                     <>
                       <div className="nl-site-tv-live-heading">
-                        Internet Direta da Casa · Smart VPN DESLIGADA (R$ 0 de banda)
+                        Conexão Direta Ativa · VPN Própria pronta
                       </div>
                       <p className="nl-site-tv-live-desc">
-                        Conexão limpa na operadora do cliente. O túnel só é acionado se houver bloqueio — economizando 100% da banda da sua VPS.
+                        Seu app roda liso e, se a operadora tentar bloquear, a VPN Própria assume automaticamente em menos de 1 segundo.
                       </p>
                       <div className="nl-site-tv-live-actions">
                         <button
@@ -483,10 +481,10 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                   {tvPlayerMode === 'live_detecting' ? (
                     <>
                       <div className="nl-site-tv-live-heading">
-                        Bloqueio da operadora detectado — ativando Smart VPN seletiva...
+                        Bloqueio da operadora detectado — ativando VPN Própria...
                       </div>
                       <p className="nl-site-tv-live-desc">
-                        Fechando túnel WireGuard BR exclusivo para o aplicativo de TV em menos de 1 segundo, mantendo YouTube e Netflix fora da VPN.
+                        Conectando seu app à rota dedicada da VPN Própria em menos de 1 segundo.
                       </p>
                     </>
                   ) : null}
@@ -494,10 +492,10 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                   {tvPlayerMode === 'live_vpn' ? (
                     <>
                       <div className="nl-site-tv-live-heading">
-                        Bloqueio contornado · Túnel ativo SÓ no app de TV (9 ms)
+                        Bloqueio contornado · VPN Própria ativa (9 ms)
                       </div>
                       <p className="nl-site-tv-live-desc">
-                        Canal estabilizado pela Smart VPN BR (9 ms). YouTube, Netflix e Prime Video continuam 100% fora da VPN na internet da casa.
+                        Canal estabilizado pela VPN Própria no Brasil, deixando seu app livre de bloqueio de qualquer operadora.
                       </p>
                       <div className="nl-site-tv-live-actions">
                         <button
@@ -507,7 +505,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                           onClick={() => handleBackToMenu(true)}
                         >
                           <ArrowLeft size={13} weight="bold" aria-hidden="true" />
-                          Voltar ao Menu (Desliga VPN na hora)
+                          Voltar ao Menu
                         </button>
                       </div>
                     </>
@@ -518,8 +516,8 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
               <div className="nl-site-tv-live-footer">
                 <span className="nl-site-mono" style={{ fontSize: '0.63rem', color: '#cbd5e1' }}>
                   {tvPlayerMode === 'live_vpn'
-                    ? 'ROTA: WIREGUARD BR 9 ms (SOMENTE APP TV)'
-                    : 'ROTA: DIRETA RESIDENCIAL · 0 MB NA VPS'}
+                    ? 'ROTA: VPN PRÓPRIA BR · 9 ms'
+                    : 'ROTA: CONEXÃO ESTÁVEL · VPN PRÓPRIA PRONTA'}
                 </span>
                 <span className="nl-site-mono" style={{ fontSize: '0.63rem', color: '#94a3b8' }}>
                   1080p60 · H.265
@@ -692,7 +690,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                       {homeState === 'due'
                         ? 'Renove sem sair do sofá'
                         : homeState === 'vpn'
-                          ? 'Rota protegida em 9 ms'
+                          ? 'VPN Própria ativa · 9 ms'
                           : displayBrand}
                     </div>
                     <div className="nl-site-tv-hero-sub">
@@ -710,7 +708,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                         Assistir TV
                       </button>
                       <span className="nl-site-mono nl-site-tv-route-hint">
-                        {homeState === 'vpn' ? 'Túnel Seletivo · 9 ms' : 'Direct-First · R$ 0 banda'}
+                        {homeState === 'vpn' ? 'VPN Própria · 9 ms' : 'VPN Própria pronta'}
                       </span>
                     </div>
                   </div>
@@ -814,7 +812,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                   </span>
                   <div style={{ minWidth: 0 }}>
                     <div>YouTube</div>
-                    <div style={{ fontSize: '0.62rem', color: '#94a3b8', fontWeight: 500 }}>Internet direta</div>
+                    <div style={{ fontSize: '0.62rem', color: '#94a3b8', fontWeight: 500 }}>Acesso rápido</div>
                   </div>
                 </button>
 
@@ -856,7 +854,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                   </span>
                   <div style={{ minWidth: 0 }}>
                     <div>Mais Apps</div>
-                    <div style={{ fontSize: '0.62rem', color: '#94a3b8', fontWeight: 500 }}>Fora da VPN</div>
+                    <div style={{ fontSize: '0.62rem', color: '#94a3b8', fontWeight: 500 }}>Seus apps</div>
                   </div>
                 </button>
               </div>
@@ -874,29 +872,26 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
               <div className="nl-site-tv-top">
                 <span className="nl-site-tv-pill nl-site-tv-pill-vpn">
                   <ShieldCheck size={12} weight="bold" aria-hidden="true" />
-                  Smart VPN Seletiva • Lista Positiva Estrita
+                  VPN Própria • Infraestrutura Dedicada BR
                 </span>
-                <span className="nl-site-tv-pill nl-site-mono">VPS BR • 9 ms</span>
+                <span className="nl-site-tv-pill nl-site-mono">Rota BR · 9 ms</span>
               </div>
 
-              {/* Diagrama SVG de Roteamento Split-Tunnel */}
-              <SplitTunnelDiagram
-                protectedCount={NEVER_ROUTE_THROUGH_VPN_PACKAGES.length}
-                reducedMotion={Boolean(prefersReducedMotion)}
-              />
+              {/* Diagrama SVG da VPN Própria */}
+              <SplitTunnelDiagram reducedMotion={Boolean(prefersReducedMotion)} />
 
               <div className="nl-site-tv-vpn-grid">
                 <div className="nl-site-tv-vpn-panel nl-site-tv-vpn-panel-tunnel">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <Lightning size={15} weight="duotone" aria-hidden="true" style={{ color: '#38bdf8' }} />
-                    <strong style={{ fontSize: '0.78rem', color: '#f8fafc' }}>App de TV Autorizado</strong>
+                    <strong style={{ fontSize: '0.78rem', color: '#f8fafc' }}>VPN Própria Exclusiva</strong>
                   </div>
                   <div style={{ fontSize: '0.68rem', color: '#cbd5e1', lineHeight: 1.4 }}>
-                    <strong>{displayBrand}</strong> tenta primeiro a internet direta. Só entra no túnel WireGuard BR (9 ms) se a rota da operadora falhar.
+                    Seu app <strong>{displayBrand}</strong> usa nossa infraestrutura dedicada no Brasil (9 ms), ficando livre de bloqueios em qualquer operadora.
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
                     <span className="nl-site-mono" style={{ fontSize: '0.62rem', color: '#7dd3fc' }}>
-                      addAllowedApplication(appTV)
+                      Rota Dedicada BR
                     </span>
                     <button
                       type="button"
@@ -912,13 +907,13 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
 
                 <div className="nl-site-tv-vpn-panel nl-site-tv-vpn-panel-direct">
                   <div style={{ fontSize: '0.71rem', fontWeight: 700, color: '#f8fafc' }}>
-                    {NEVER_ROUTE_THROUGH_VPN_PACKAGES.length} apps protegidos — 100% Internet Direta da casa
+                    Livre de bloqueio em qualquer operadora
                   </div>
                   <div className="nl-site-tv-vpn-app-list">
-                    {DIRECT_PROTECTED_APPS.map((app) => (
-                      <div key={app.name} className="nl-site-tv-vpn-app-row">
-                        <span style={{ fontWeight: 600, color: '#f3f6fb' }}>{app.name}</span>
-                        <span style={{ color: '#6ee7b7', fontSize: '0.62rem' }}>{app.note}</span>
+                    {COVERED_OPERATORS.map((operator) => (
+                      <div key={operator.name} className="nl-site-tv-vpn-app-row">
+                        <span style={{ fontWeight: 600, color: '#f3f6fb' }}>{operator.name}</span>
+                        <span style={{ color: '#6ee7b7', fontSize: '0.62rem' }}>{operator.note}</span>
                       </div>
                     ))}
                   </div>
@@ -989,13 +984,13 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                         {cleanState === 'done'
                           ? 'TV Protegida · +180 MB livres'
                           : cleanState === 'scanning'
-                            ? 'Verificando pacotes suspeitos e liberando RAM...'
+                            ? 'Otimizando sistema e liberando memória...'
                             : 'Radar de Limpeza Turbo para TV Box e Android TV'}
                       </div>
                       <div style={{ fontSize: '0.72rem', color: '#cbd5e1', lineHeight: 1.45 }}>
                         {cleanState === 'done'
-                          ? '2 pacotes de risco neutralizados (adware/fota) • +180 MB livres • YouTube, Netflix e App de TV intactos.'
-                          : 'Lista de proteção rigorosa impede desinstalar YouTube, Netflix, Google Play, configurações ou o aplicativo de TV do cliente.'}
+                          ? 'Limpeza concluída com segurança • +180 MB livres • Sistema e aplicativos essenciais protegidos.'
+                          : 'Otimização inteligente que remove lentidão, libera memória e mantém seus aplicativos essenciais protegidos.'}
                       </div>
                     </div>
 
@@ -1148,7 +1143,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
             aria-pressed={activeTab === 'home' && homeState === 'vpn'}
             onClick={() => handleSelectCinemaState('vpn')}
           >
-            Smart VPN Ativa
+            VPN Própria Ativa
           </button>
           <button
             type="button"

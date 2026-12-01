@@ -439,7 +439,7 @@ export const LoginPage: React.FC = () => {
             </form>
 
             <p className="nl-helper" style={{ marginTop: 14, textAlign: 'center' }}>
-              Depois do teste, ative o <strong>Plano Fixo (R$ 100/mês · até 100 clientes)</strong> com o administrador.
+              Depois do teste, ative o <strong>Plano Revendedor (R$ 100 pagamento único · até 100 clientes)</strong> com o administrador.
             </p>
           </>
         )}

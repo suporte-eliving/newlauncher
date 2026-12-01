@@ -233,7 +233,7 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
           : String(launcherProfile.banner_title).trim();
       const resolvedBannerSubtitle =
         launcherProfile?.banner_subtitle === null || launcherProfile?.banner_subtitle === undefined
-          ? 'TV Box Cinema 4K com Smart VPN seletiva e atendimento rápido.'
+          ? 'TV Box Cinema 4K com VPN Própria e atendimento rápido.'
           : String(launcherProfile.banner_subtitle).trim();
 
       return {

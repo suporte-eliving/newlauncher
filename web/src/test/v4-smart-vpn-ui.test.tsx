@@ -121,10 +121,10 @@ describe('v4 — Smart VPN Econômica no Painel Partner', () => {
     expect(screen.getAllByText('UniTV Pro').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('Sem URL de monitoramento')).toBeInTheDocument();
 
-    // Abre o modal Smart VPN
-    await user.click(screen.getByRole('button', { name: /Smart VPN/i }));
+    // Abre o modal VPN Própria
+    await user.click(screen.getByRole('button', { name: /VPN Própria/i }));
     expect(
-      await screen.findByRole('heading', { name: /Configurar Smart VPN Econômica/i }),
+      await screen.findByRole('heading', { name: /Configurar VPN Própria/i }),
     ).toBeInTheDocument();
 
     // Digita domínio do servidor de TV
@@ -204,8 +204,8 @@ describe('v4 — Smart VPN Econômica no Painel Partner', () => {
     expect(await screen.findByText('com.netflix.mediaclient')).toBeInTheDocument();
     expect(screen.getAllByText('Netflix TV').length).toBeGreaterThanOrEqual(1);
 
-    await user.click(screen.getByRole('button', { name: /Smart VPN/i }));
-    const toggle = await screen.findByLabelText(/Permitir Smart VPN seletiva sob demanda/i);
+    await user.click(screen.getByRole('button', { name: /VPN Própria/i }));
+    const toggle = await screen.findByLabelText(/Permitir VPN Própria sob demanda/i);
     expect(toggle).toBeDisabled();
     expect(toggle).not.toBeChecked();
     expect(screen.getByRole('alert')).toHaveTextContent(/BLOQUEADO PELA POLÍTICA DE SEGURANÇA/i);
@@ -238,9 +238,9 @@ describe('v4 — Smart VPN Econômica no Painel Partner', () => {
       <QuickApkUploadModal open scope="partner" onClose={onClose} onSuccess={onSuccess} />,
     );
 
-    // v4.3.1: checkbox "Liberar Modo Turbo (VPN Seletiva) para este App de TV" já inicia marcado
+    // checkbox "Liberar VPN Própria (Modo Turbo) para este App de TV" já inicia marcado
     const vpnCheckbox = screen.getByLabelText(
-      /Liberar Modo Turbo \(VPN Seletiva\) para este App de TV/i,
+      /Liberar VPN Própria \(Modo Turbo\) para este App de TV/i,
     );
     expect(vpnCheckbox).toBeChecked();
 

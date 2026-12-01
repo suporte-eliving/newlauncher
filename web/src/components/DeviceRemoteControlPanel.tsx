@@ -224,7 +224,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       const refCode = res.nonce || res.command_id || res.id;
       const feedback =
         res.message ||
-        `Modo Turbo (VPN Seletiva) enviado para a TV Box! Apenas o App de TV será roteado — YouTube e Netflix continuam 100% diretos.${
+        `VPN Própria (Modo Turbo) enviada para a TV Box! Seu App de TV fica livre de bloqueio de qualquer operadora.${
           refCode ? ` Protocolo: ${refCode}.` : ''
         }`;
       setPanelSuccess(feedback);
@@ -516,18 +516,18 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
         </div>
       ) : null}
 
-      {/* Bloco Dedicado v4.3.2: Modo Turbo VPN (Somente App de TV — 1 Clique) */}
+      {/* Bloco Dedicado v4.3.2: VPN Própria (Modo Turbo — 1 Clique) */}
       <div className="nl-remote-vpn-box" data-testid="remote-smart-vpn-box">
         <div className="nl-between" style={{ gap: 8 }}>
           <div className="nl-row" style={{ gap: 8 }}>
             <Zap size={16} aria-hidden="true" style={{ color: '#34d399', flexShrink: 0 }} />
             <strong style={{ fontSize: 14, color: '#ecfdf5' }}>
-              Modo Turbo VPN (Somente App de TV)
+              VPN Própria (Modo Turbo)
             </strong>
           </div>
           {device.vpn_status === 'ACTIVE' ? (
             <StatusBadge tone="success">
-              <ShieldCheck size={12} aria-hidden="true" /> VPN Ativa (Modo Turbo)
+              <ShieldCheck size={12} aria-hidden="true" /> VPN Própria Ativa (Modo Turbo)
             </StatusBadge>
           ) : (
             <StatusBadge tone="neutral">
@@ -537,8 +537,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
         </div>
 
         <p className="nl-helper" style={{ margin: 0, color: '#d1fae5' }}>
-          Roteia apenas o App de TV para destravar bloqueios da Claro, Vivo ou Oi. YouTube e
-          Netflix continuam 100% diretos.
+          Deixa seu App de TV livre de bloqueio de qualquer operadora com nossa VPN Própria dedicada.
         </p>
 
         <div className="nl-remote-vpn-actions">
@@ -550,7 +549,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
             onClick={() => void handleEnableTvVpn()}
           >
             <Zap size={16} aria-hidden="true" />
-            {vpnBusy === 'enable' ? 'Ativando VPN...' : 'Ativar VPN na TV (App de TV)'}
+            {vpnBusy === 'enable' ? 'Ativando VPN...' : 'Ativar VPN na TV (VPN Própria)'}
           </button>
           <button
             type="button"

@@ -420,16 +420,16 @@ export const PartnerOverviewPage: React.FC = () => {
                         ) : (
                           <>
                             Seu Plano: {plan.active_clients_count} / {plan.max_clients} clientes ativos · R${' '}
-                            {plan.plan_price_brl.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/mês
+                            {plan.plan_price_brl.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} (pagamento único)
                           </>
                         )}
                       </h2>
                       <p className="nl-page-subtitle">
                         {isTrial
                           ? isExpired
-                            ? 'Seu teste grátis de 2 horas terminou. Fale com o administrador para ativar o Plano Fixo (R$ 100/mês · até 100 clientes).'
-                            : `${plan.plan_name} — ${plan.remaining_slots} vagas disponíveis agora. Quando quiser expandir para 100 clientes (R$ 100/mês), fale com o administrador.`
-                          : `${plan.plan_name} — ${plan.remaining_slots} vagas disponíveis sem precisar comprar créditos avulsos.`}
+                            ? 'Seu teste grátis de 2 horas terminou. Ative o Plano Revendedor (R$ 100 pagamento único · até 100 clientes).'
+                            : `${plan.plan_name} — ${plan.remaining_slots} vagas disponíveis agora. Quando quiser expandir para 100 clientes (R$ 100 pagamento único), clique para liberar.`
+                          : `${plan.plan_name} — ${plan.remaining_slots} vagas disponíveis sem mensalidade e sem precisar comprar créditos avulsos.`}
                       </p>
                     </div>
                     {isTrial ? (
@@ -469,7 +469,7 @@ export const PartnerOverviewPage: React.FC = () => {
                 value={`${overview.plan_summary.active_clients_count}/${overview.plan_summary.max_clients}`}
                 hint={
                   overview.plan_summary.trial_expired
-                    ? 'Expirado • Ative Plano Fixo R$ 100/mês'
+                    ? 'Expirado • Ative R$ 100 pagamento único'
                     : `R$ 0 • ${overview.plan_summary.remaining_slots} vagas livres`
                 }
                 tone={overview.plan_summary.trial_expired ? 'danger' : 'warning'}
@@ -478,7 +478,7 @@ export const PartnerOverviewPage: React.FC = () => {
               <KpiCard
                 label="Vagas do Plano Fixo"
                 value={`${overview.plan_summary.active_clients_count}/${overview.plan_summary.max_clients}`}
-                hint={`R$ ${overview.plan_summary.plan_price_brl.toFixed(0)}/mês • ${overview.plan_summary.remaining_slots} livres`}
+                hint={`R$ ${overview.plan_summary.plan_price_brl.toFixed(0)} único • ${overview.plan_summary.remaining_slots} livres`}
                 tone="success"
               />
             ) : (
@@ -503,7 +503,7 @@ export const PartnerOverviewPage: React.FC = () => {
               tone="success"
             />
             <KpiCard
-              label="VPN Seletiva Ativa"
+              label="VPN Própria Ativa"
               value={overview.vpn_active_count}
               hint="Sob demanda para app de TV"
               tone="primary"

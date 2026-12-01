@@ -10,7 +10,6 @@ import {
   Tv,
 } from 'lucide-react';
 import type { PublicCustomerInstallInfo } from '../types/api';
-import { NEVER_ROUTE_THROUGH_VPN_PACKAGES } from '../security/protectedApps';
 
 const PLACEHOLDER_PHONE_DIGITS = new Set([
   '5511999990000',
@@ -346,7 +345,7 @@ export const CustomerInstallPage: React.FC<{ info: PublicCustomerInstallInfo }> 
           >
             <ShieldCheck size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
             <span>
-              {NEVER_ROUTE_THROUGH_VPN_PACKAGES.length} apps oficiais (YouTube, Netflix, Prime Video, Globoplay e bancos) protegidos fora da VPN.
+              Conexão segura com VPN Própria integrada — deixando seu app livre de bloqueio de qualquer operadora.
             </span>
           </div>
         </section>

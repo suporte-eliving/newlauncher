@@ -25,9 +25,14 @@ describe('NewLauncher v4.3 — Site Comercial (Landing Page) e Simulador Cinema 
     const root = screen.getByTestId('landing-page-root');
     expect(root).toBeInTheDocument();
 
-    // 0. Zero menções a "GPT-6" ou "Luna" no site inteiro (apenas Cadastros por IA)
+    // 0. Zero menções a "GPT-6" ou "Luna", "R$ 100/mês", "Smart VPN" ou "fora da VPN" no site comercial
     const fullText = container.textContent || '';
     expect(fullText).not.toMatch(/GPT-6|\bLuna\b/i);
+    expect(fullText).not.toMatch(/R\$\s*100\s*\/\s*m[eê]s/i);
+    expect(fullText).not.toMatch(/Smart VPN/i);
+    expect(fullText).not.toMatch(/fora da VPN/i);
+    expect(fullText).toMatch(/VPN Própria/i);
+    expect(fullText).toMatch(/pagamento único/i);
     expect(fullText).toMatch(/Cadastros por IA/i);
     expect(fullText).toMatch(/nossacidade\.site\/482915/i);
 
@@ -124,7 +129,7 @@ describe('NewLauncher v4.3 — Site Comercial (Landing Page) e Simulador Cinema 
     expect(sim.getByTestId('sim-tv-top-hud')).toBeInTheDocument();
     expect(sim.getByTestId('sim-tv-brand-display')).toHaveTextContent('SUA TV PRO');
     expect(sim.getByTestId('sim-tv-due-pill')).toHaveTextContent(/Em dia · Dia 15/i);
-    expect(sim.getByTestId('sim-tv-vpn-pill')).toHaveTextContent(/Internet Direta/i);
+    expect(sim.getByTestId('sim-tv-vpn-pill')).toHaveTextContent(/Conexão Direta/i);
     expect(sim.getByTestId('sim-tv-clock')).toHaveTextContent('20:45');
 
     // Hero AO VIVO · HD + botão Assistir TV em pílula + moldura branca QR Code legível a 3m
@@ -135,15 +140,15 @@ describe('NewLauncher v4.3 — Site Comercial (Landing Page) e Simulador Cinema 
     expect(qrFrame).toHaveClass('nl-site-tv-qr-frame');
     expect(qrFrame.querySelector('[data-testid="nl-qrcode-svg"]')).not.toBeNull();
 
-    // Dock inferior flutuante com micro-etiquetas oficiais
+    // Dock inferior flutuante com micro-etiquetas limpas
     const dock = sim.getByTestId('sim-tv-glass-dock');
-    expect(dock).toHaveTextContent(/Internet direta/i);
+    expect(dock).toHaveTextContent(/Acesso rápido/i);
     expect(dock).toHaveTextContent(/Protegida/i);
-    expect(dock).toHaveTextContent(/Fora da VPN/i);
+    expect(dock).toHaveTextContent(/Seus apps/i);
 
-    // Alternar para Smart VPN Ativa
-    fireEvent.click(sim.getByRole('button', { name: /Smart VPN Ativa/i }));
-    expect(sim.getByTestId('sim-tv-vpn-pill')).toHaveTextContent(/Smart VPN BR · 9 ms/i);
+    // Alternar para VPN Própria Ativa
+    fireEvent.click(sim.getByRole('button', { name: /VPN Própria Ativa/i }));
+    expect(sim.getByTestId('sim-tv-vpn-pill')).toHaveTextContent(/VPN Própria · 9 ms/i);
 
     // Alternar para Aviso Vencimento
     fireEvent.click(sim.getByRole('button', { name: /Aviso Vencimento/i }));
@@ -163,7 +168,7 @@ describe('NewLauncher v4.3 — Site Comercial (Landing Page) e Simulador Cinema 
     expect(sim.getByTestId('sim-tv-due-pill')).toHaveTextContent(/Em dia · Dia 15/i);
   }, 30_000);
 
-  it('executa interações reais dentro da TV OLED 4K v4.3: Assistir TV -> Internet Direta -> Simular bloqueio -> Voltar ao Menu, YouTube, Limpar TV, Carrossel e Modo Fácil', async () => {
+  it('executa interações reais dentro da TV OLED 4K v4.3: Assistir TV -> Conexão Direta -> Simular bloqueio -> VPN Própria -> Voltar ao Menu, YouTube, Limpar TV, Carrossel e Modo Fácil', async () => {
     render(<InteractiveTvSimulator />);
 
     const sim = within(screen.getByTestId('landing-tv-simulator'));
@@ -185,36 +190,36 @@ describe('NewLauncher v4.3 — Site Comercial (Landing Page) e Simulador Cinema 
     const dock = sim.getByTestId('sim-tv-glass-dock');
     fireEvent.click(within(dock).getByRole('button', { name: /YouTube/i }));
     expect(sim.getByTestId('sim-tv-youtube-toast')).toHaveTextContent(
-      /YouTube abre direto na internet da casa — nunca passa pela VPN/i,
+      /YouTube aberto em 1 clique direto pela tela inicial da TV/i,
     );
 
-    // 4. Clicar em "Assistir TV" abre Canal Ao Vivo Full HD em Internet Direta (VPN DESLIGADA)
+    // 4. Clicar em "Assistir TV" abre Canal Ao Vivo Full HD em Conexão Direta (VPN Própria pronta)
     const stage = sim.getByTestId('sim-tv-cinema-stage');
     fireEvent.click(within(stage).getByRole('button', { name: /Assistir TV/i }));
 
     const livePlayer = sim.getByTestId('sim-tv-live-player');
     expect(livePlayer).toHaveTextContent(/Canal Ao Vivo Full HD/i);
     expect(within(livePlayer).getByTestId('sim-live-status-pill')).toHaveTextContent(
-      /Tudo certo — VPN economizada/i,
+      /Conexão estável/i,
     );
     expect(within(livePlayer).getByTestId('sim-live-network-card')).toHaveTextContent(
-      /Internet Direta da Casa · Smart VPN DESLIGADA \(R\$ 0 de banda\)/i,
+      /Conexão Direta Ativa · VPN Própria pronta/i,
     );
 
-    // 5. Clicar em "Simular bloqueio da operadora" ativa Smart VPN SÓ no app de TV (9 ms)
+    // 5. Clicar em "Simular bloqueio da operadora" ativa VPN Própria dedicada (9 ms)
     fireEvent.click(within(livePlayer).getByTestId('sim-btn-simulate-block'));
     expect(await sim.findByTestId('sim-btn-back-menu-vpn')).toHaveTextContent(
-      /Voltar ao Menu \(Desliga VPN na hora\)/i,
+      /Voltar ao Menu/i,
     );
-    expect(sim.getByTestId('sim-live-status-pill')).toHaveTextContent(/Smart VPN Ativa · 9 ms/i);
+    expect(sim.getByTestId('sim-live-status-pill')).toHaveTextContent(/VPN Própria Ativa · 9 ms/i);
     expect(sim.getByTestId('sim-live-network-card')).toHaveTextContent(
-      /Túnel ativo SÓ no app de TV \(9 ms\)/i,
+      /Bloqueio contornado · VPN Própria ativa \(9 ms\)/i,
     );
 
-    // 6. Clicar em "Voltar ao Menu (Desliga VPN na hora)" volta ao menu e desliga VPN
+    // 6. Clicar em "Voltar ao Menu" volta ao menu em Conexão Direta
     fireEvent.click(sim.getByTestId('sim-btn-back-menu-vpn'));
-    expect(sim.getByTestId('sim-tv-vpn-pill')).toHaveTextContent(/Internet Direta/i);
-    expect(sim.getByTestId('sim-tv-vpnoff-toast')).toHaveTextContent(/Smart VPN desligada na hora/i);
+    expect(sim.getByTestId('sim-tv-vpn-pill')).toHaveTextContent(/Conexão Direta/i);
+    expect(sim.getByTestId('sim-tv-vpnoff-toast')).toHaveTextContent(/VPN Própria/i);
 
     // 7. Clicar em "Limpar TV" no dock abre e roda o Radar de Limpeza Turbo exibindo +180 MB livres
     fireEvent.click(within(sim.getByTestId('sim-tv-glass-dock')).getByRole('button', { name: /Limpar TV/i }));

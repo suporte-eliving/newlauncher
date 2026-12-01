@@ -17,7 +17,6 @@ import {
   UploadSimple,
   Users,
 } from './icons';
-import { NEVER_ROUTE_THROUGH_VPN_PACKAGES } from '../../security/protectedApps';
 import '../../styles/landing-showcase.css';
 
 type TourTab = 'customers' | 'ai' | 'pix' | 'apk' | 'gallery';
@@ -107,7 +106,7 @@ const TAB_VALUE_COPY: Record<TourTab, { title: string; bullets: string[] }> = {
     title: 'Envie o arquivo .apk em 1 clique e o painel prepara tudo automaticamente para suas TVs',
     bullets: [
       'Suba o arquivo .apk do seu app de TV e o painel identifica o aplicativo e a versão automaticamente.',
-      `Proteção inteligente mantém ${NEVER_ROUTE_THROUGH_VPN_PACKAGES.length} apps oficiais (YouTube, Netflix, Prime Video, Globoplay, Disney+, Max, bancos e lojas) sempre fora da VPN.`,
+      'VPN Própria pronta: seu aplicativo sai configurado para rodar livre de bloqueio de qualquer operadora.',
       'Deixe seu aplicativo pronto para instalação no link curto ou troca remota à distância pelo celular.',
     ],
   },
@@ -180,7 +179,6 @@ export const InteractivePanelTour: React.FC = memo(() => {
   };
 
   const rightCopy = TAB_VALUE_COPY[activeTab];
-  const protectedCount = NEVER_ROUTE_THROUGH_VPN_PACKAGES.length;
 
   return (
     <section id="painel" className="nl-site-section" aria-labelledby="painel-titulo">
@@ -252,7 +250,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                     <strong className="nl-cmd-stage-title">
                       Clientes &amp; Mensalidades (3 ativos de 100)
                     </strong>
-                    <span className="nl-cmd-stage-meta">Plano Fixo · Até 100 clientes</span>
+                    <span className="nl-cmd-stage-meta">Pagamento Único · Até 100 clientes</span>
                   </div>
 
                   <div className="nl-cmd-list">
@@ -545,7 +543,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                   <div className="nl-cmd-apk-shield-note">
                     <ShieldCheck size={16} weight="duotone" aria-hidden="true" style={{ color: '#34d399', flexShrink: 0, marginTop: 1 }} />
                     <span>
-                      Lista positiva ativa: <strong style={{ color: 'var(--nls-text, #f3f6fb)' }}>{protectedCount} apps oficiais</strong> (YouTube, Netflix, Prime Video, Globoplay, Disney+, Max, bancos e lojas) permanecem sempre fora da VPN.
+                      <strong style={{ color: 'var(--nls-text, #f3f6fb)' }}>VPN Própria pronta:</strong> seu aplicativo sai configurado para rodar livre de bloqueio de qualquer operadora.
                     </span>
                   </div>
                 </>
@@ -601,7 +599,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                               <span className={`nl-cmd-row-sub${device.cleaned ? ' nl-cmd-row-sub-ok' : ''}`}>
                                 {device.cleaned
                                   ? `TV Limpa • ${device.freedMb} MB liberados • Sem travamentos`
-                                  : 'Sua marca na TV • Entra em 3s • Smart VPN pronta'}
+                                  : 'Sua marca na TV • Entra em 3s • VPN Própria pronta'}
                               </span>
                             </div>
                           </div>

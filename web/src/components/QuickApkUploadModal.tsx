@@ -189,7 +189,7 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
           <CheckCircle2 size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
             <strong>APK comercial enviado direto — liberado automaticamente para suas TVs.</strong>{' '}
-            O download nas TV Boxes ocorre direto fora da VPN com verificação SHA-256.
+            O download nas TV Boxes ocorre direto com verificação SHA-256.
           </div>
         </div>
 
@@ -315,11 +315,11 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
               <span>
                 <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <Zap size={14} aria-hidden="true" />
-                  Liberar Modo Turbo (VPN Seletiva) para este App de TV
+                  Liberar VPN Própria (Modo Turbo) para este App de TV
                 </strong>
                 <span className="nl-helper" style={{ display: 'block', marginTop: 4 }}>
-                  Recomendado: evita travamentos causados por operadoras (Claro, Vivo, Oi) somente
-                  no App de TV. YouTube, Netflix e sistema nunca entram na VPN.
+                  Recomendado: deixa seu App de TV livre de bloqueio de qualquer operadora com
+                  infraestrutura dedicada.
                 </span>
               </span>
             </label>
@@ -440,7 +440,7 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
                   checked={advVpn}
                   onChange={(e) => setAdvVpn(e.target.checked)}
                 />
-                Liberar Modo Turbo (VPN Seletiva) — bloqueado para YouTube, Netflix e apps protegidos
+                Liberar VPN Própria (Modo Turbo) — deixa seu App de TV livre de bloqueio de qualquer operadora
               </label>
               {advVpnValidation && !advVpnValidation.allowed ? (
                 <div className="nl-banner nl-banner-danger" role="alert">

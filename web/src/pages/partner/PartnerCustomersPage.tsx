@@ -296,10 +296,10 @@ export const PartnerCustomersPage: React.FC = () => {
   const formatPlanError = (err: unknown, fallback: string): string => {
     if (err instanceof ApiClientError) {
       if (err.code === 'TRIAL_EXPIRED') {
-        return 'Seu teste grátis de 2 horas terminou. Fale com o administrador para ativar o Plano Fixo (R$ 100/mês · até 100 clientes).';
+        return 'Seu teste grátis de 2 horas terminou. Fale com o administrador para ativar o Plano Revendedor (R$ 100 pagamento único · até 100 clientes).';
       }
       if (err.code === 'PLAN_CLIENT_LIMIT_REACHED') {
-        return err.message || 'Limite de clientes do seu plano atingido. Ative o Plano Fixo (R$ 100/mês · até 100 clientes) com o administrador.';
+        return err.message || 'Limite de clientes do seu plano atingido. Ative o Plano Revendedor (R$ 100 pagamento único · até 100 clientes) com o administrador.';
       }
       return err.message;
     }
@@ -539,7 +539,7 @@ export const PartnerCustomersPage: React.FC = () => {
         payload: { triggered_from: 'partner_customer_quick_action' },
       });
       setFeedback(
-        `Limpeza remota enviada para a TV Box de "${customerName}"! App de TV, YouTube e Netflix permanecem protegidos.`,
+        `Limpeza remota enviada para a TV Box de "${customerName}"! Seu App de TV e os aplicativos essenciais permanecem protegidos.`,
       );
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao enviar limpeza para a TV Box.');

@@ -19,7 +19,6 @@ import {
   SlidersHorizontal,
   WifiHigh,
 } from './icons';
-import { NEVER_ROUTE_THROUGH_VPN_PACKAGES } from '../../security/protectedApps';
 import '../../styles/landing-showcase.css';
 
 type IspKey = 'claro' | 'vivo' | 'oi';
@@ -41,67 +40,67 @@ const ISP_PROFILES: readonly IspProfile[] = [
     label: 'Claro / NET',
     shortLabel: 'Claro / NET',
     tunnelActive: true,
-    nodeTitle: 'WireGuard BR Ativo',
-    metrics: '9 ms · MTU 1280 · Sync 2s',
-    statusTag: 'Bypass ativo só no app de TV',
+    nodeTitle: 'VPN Própria BR',
+    metrics: 'Rota Dedicada · 9 ms',
+    statusTag: 'Anti-bloqueio ativo',
     summary:
-      'Direct-First detectou bloqueio da operadora Claro / NET e ligou o túnel WireGuard BR (9 ms · MTU 1280 · Sync 2s) só no app de TV — desligando na hora ao apertar Voltar/Home.',
+      'Contorna automaticamente bloqueios e quedas de rota na Claro / NET com nossa infraestrutura dedicada no Brasil (9 ms), mantendo seus canais estáveis mesmo nos horários de pico.',
   },
   {
     id: 'vivo',
     label: 'Vivo Fibra',
     shortLabel: 'Vivo Fibra',
-    tunnelActive: false,
-    nodeTitle: 'Direct-First (Standby)',
-    metrics: '9 ms · MTU 1280 · Sync 2s',
-    statusTag: 'VPN desligada · 0 MB VPS',
+    tunnelActive: true,
+    nodeTitle: 'VPN Própria BR',
+    metrics: 'Rota Dedicada · 9 ms',
+    statusTag: 'Rota otimizada BR',
     summary:
-      'Rota direta da Vivo Fibra estável: o app de TV roda 100% na fibra residencial com a VPN desligada. Se houver bloqueio, o WireGuard BR (9 ms · MTU 1280 · Sync 2s) entra em 2s e desliga em Voltar/Home.',
+      'Mantém seu app de TV protegido na Vivo Fibra com rota dedicada no Brasil (9 ms), evitando engasgos e bloqueios de operadora em jogos ao vivo e horários de pico.',
   },
   {
     id: 'oi',
     label: 'Oi Fibra',
     shortLabel: 'Oi Fibra',
     tunnelActive: true,
-    nodeTitle: 'WireGuard BR Ativo',
-    metrics: '9 ms · MTU 1280 · Sync 2s',
-    statusTag: 'Proteção anti-shaping ativa',
+    nodeTitle: 'VPN Própria BR',
+    metrics: 'Rota Dedicada · 9 ms',
+    statusTag: 'Conexão blindada',
     summary:
-      'Oscilação de rota detectada na Oi Fibra: o Direct-First aciona o WireGuard BR (9 ms · MTU 1280 · Sync 2s) apenas para o app de TV autorizado e encerra o túnel ao sair (Voltar/Home).',
+      'Estabiliza a transmissão na Oi Fibra pela rota dedicada da VPN Própria no Brasil, deixando seu app livre de bloqueio de qualquer operadora 24 horas por dia.',
   },
 ] as const;
 
-const PROTECTED_PILLS = [
-  'Netflix',
-  'YouTube',
-  'Disney+',
-  'Prime Video',
-  'Globoplay',
-  'Max',
-  'Paramount+',
-  'Play Store',
+const OPERATOR_PILLS = [
+  'Claro / NET',
+  'Vivo Fibra',
+  'Oi Fibra',
+  'TIM Live',
+  'Brisanet',
+  'Algar',
+  'Desktop',
+  'Fibra Local',
 ] as const;
 
 const REMOTE_TELEMETRY_ROWS = [
-  {
-    key: '85 ameaças mapeadas',
-    sub: 'BADBOX, Vo1d, Kimwolf, adware e proxyware bloqueados',
-    val: '85 assinaturas',
-  },
-  {
-    key: 'Proteção Anti-Brick Multi-Marca',
-    sub: 'Preserva sistema Android, lojas e apps oficiais da fábrica',
-    val: 'Zero risco',
-  },
   {
     key: 'Limpar TV Turbo',
     sub: 'Limpeza profunda em 1 clique pelo celular, sem visita técnica',
     val: '1 clique',
   },
   {
-    key: 'Troca remota de APK + Login na tela',
-    sub: 'Exclui antigos, instala novo app e envia usuário e senha na TV',
+    key: 'Proteção Multi-Marca',
+    sub: 'Compatível com TV Boxes, Sticks e Smart TVs preservando o sistema da TV',
+    val: 'Android 5–14',
+  },
+  {
+    key: 'Troca remota de APK',
+    sub: 'Atualize ou substitua o aplicativo de TV em massa direto pelo painel',
     val: 'À distância',
+  },
+  {
+    key: 'Login e avisos na tela',
+    sub: 'Envie usuário, senha e recados importantes direto para a tela da TV',
+    val: 'Instantâneo',
   },
 ] as const;
 
@@ -191,7 +190,6 @@ export const BentoShowcase: React.FC = memo(() => {
   const [aiPreviewMode, setAiPreviewMode] = useState<'photo' | 'voice'>('photo');
 
   const activeIsp = ISP_PROFILES.find((item) => item.id === selectedIsp) ?? ISP_PROFILES[0];
-  const protectedCount = NEVER_ROUTE_THROUGH_VPN_PACKAGES.length;
 
   const reveal = prefersReducedMotion
     ? {}
@@ -210,12 +208,12 @@ export const BentoShowcase: React.FC = memo(() => {
             Arquitetura tecnológica feita para profissionalizar sua revenda
           </h2>
           <p className="nl-site-sub">
-            Smart VPN seletiva por aplicativo, controle remoto multi-marca, PIX automático sem taxa e cadastros em lote por foto ou voz.
+            VPN Própria contra bloqueios, controle remoto multi-marca, PIX automático sem taxa e cadastros em lote por foto ou voz.
           </p>
         </div>
 
         <div className="nl-sc-grid">
-          {/* LINHA 1A (7 cols): Smart VPN Econômica — Roteamento Seletivo Split-Tunnel */}
+          {/* LINHA 1A (7 cols): VPN Própria — Livre de bloqueio de qualquer operadora */}
           <motion.article
             id="smart-vpn"
             className="nl-sc-card nl-sc-card-vpn nl-sc-col-7"
@@ -226,7 +224,7 @@ export const BentoShowcase: React.FC = memo(() => {
               <div className="nl-sc-card-head">
                 <div style={{ minWidth: 0, flex: '1 1 240px' }}>
                   <h3 className="nl-sc-title nl-sc-title-lg">
-                    Smart VPN Econômica — Roteamento Seletivo Split-Tunnel
+                    VPN Própria — Livre de bloqueio de qualquer operadora
                   </h3>
                 </div>
 
@@ -249,14 +247,14 @@ export const BentoShowcase: React.FC = memo(() => {
                 </div>
               </div>
 
-              {/* Diagrama SVG Geométrico de Roteamento Split-Tunnel em Tempo Real */}
+              {/* Diagrama SVG Geométrico da VPN Própria em Tempo Real */}
               <div className="nl-sc-vpn-canvas">
                 <svg
                   className="nl-sc-vpn-svg"
                   viewBox="0 0 676 132"
                   fill="none"
                   role="img"
-                  aria-label={`Diagrama Split-Tunnel para ${activeIsp.label}: App de TV autorizado via Direct-First e WireGuard BR, enquanto ${protectedCount} apps oficiais seguem direto pela fibra residencial`}
+                  aria-label={`Diagrama VPN Própria para ${activeIsp.label}: TV Box conecta seu App de TV Autorizado pela VPN Própria BR em 9 ms, mantendo sinal estável 24h livre de bloqueio em qualquer operadora`}
                 >
                   {/* Tronco de saída da TV Box / Android TV */}
                   <line
@@ -268,38 +266,36 @@ export const BentoShowcase: React.FC = memo(() => {
                     strokeWidth="1.5"
                   />
 
-                  {/* Trilho Superior (Cyan): App de TV Autorizado -> WireGuard BR */}
+                  {/* Trilho Superior (Cyan): App de TV Autorizado -> VPN Própria BR */}
                   <path
                     d="M 180 66 C 198 66, 198 32, 218 32"
-                    stroke={activeIsp.tunnelActive ? '#38bdf8' : 'rgba(148, 163, 184, 0.45)'}
+                    stroke="#38bdf8"
                     strokeWidth="1.5"
                   />
-                  {activeIsp.tunnelActive ? (
-                    <path
-                      d="M 180 66 C 198 66, 198 32, 218 32"
-                      stroke="#bae6fd"
-                      strokeWidth="1.5"
-                      className="nl-sc-svg-flow-cyan"
-                    />
-                  ) : null}
+                  <path
+                    d="M 180 66 C 198 66, 198 32, 218 32"
+                    stroke="#bae6fd"
+                    strokeWidth="1.5"
+                    className="nl-sc-svg-flow-cyan"
+                  />
                   <line
                     x1="396"
                     y1="32"
                     x2="444"
                     y2="32"
-                    stroke={activeIsp.tunnelActive ? '#38bdf8' : 'rgba(148, 163, 184, 0.45)'}
+                    stroke="#38bdf8"
                     strokeWidth="1.5"
-                    className={activeIsp.tunnelActive ? 'nl-sc-svg-flow-cyan' : undefined}
+                    className="nl-sc-svg-flow-cyan"
                   />
                   <path
                     d="M 440 28 L 446 32 L 440 36"
-                    stroke={activeIsp.tunnelActive ? '#38bdf8' : 'rgba(148, 163, 184, 0.5)'}
+                    stroke="#38bdf8"
                     strokeWidth="1.5"
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
 
-                  {/* Trilho Inferior (Emerald): 127 Apps Fora da VPN -> Fibra Residencial */}
+                  {/* Trilho Inferior (Emerald): Qualquer Operadora -> Sinal Estável 24h */}
                   <path
                     d="M 180 66 C 198 66, 198 100, 218 100"
                     stroke="rgba(16, 185, 129, 0.55)"
@@ -360,7 +356,7 @@ export const BentoShowcase: React.FC = memo(() => {
                     {activeIsp.shortLabel}
                   </text>
 
-                  {/* Divisor Split-Tunnel */}
+                  {/* Nó de distribuição */}
                   <circle
                     cx="180"
                     cy="66"
@@ -378,7 +374,7 @@ export const BentoShowcase: React.FC = memo(() => {
                     height="36"
                     rx="7"
                     fill="#0c111b"
-                    stroke={activeIsp.tunnelActive ? 'rgba(56, 189, 248, 0.55)' : 'rgba(255, 255, 255, 0.16)'}
+                    stroke="rgba(56, 189, 248, 0.55)"
                     strokeWidth="1"
                   />
                   <text
@@ -394,34 +390,29 @@ export const BentoShowcase: React.FC = memo(() => {
                   <text
                     x="230"
                     y="42"
-                    fill={activeIsp.tunnelActive ? '#7dd3fc' : '#94a3b8'}
+                    fill="#7dd3fc"
                     fontSize="9"
                     fontFamily="var(--nls-font-mono, monospace)"
                   >
-                    Direct-First · Sob demanda
+                    Conexão Protegida
                   </text>
 
-                  {/* Nó Final Superior: WireGuard BR */}
+                  {/* Nó Final Superior: VPN Própria BR */}
                   <rect
                     x="450"
                     y="10"
                     width="218"
                     height="44"
                     rx="7"
-                    fill={activeIsp.tunnelActive ? 'rgba(56, 189, 248, 0.1)' : 'rgba(12, 17, 27, 0.9)'}
-                    stroke={activeIsp.tunnelActive ? 'rgba(56, 189, 248, 0.65)' : 'rgba(255, 255, 255, 0.16)'}
+                    fill="rgba(56, 189, 248, 0.1)"
+                    stroke="rgba(56, 189, 248, 0.65)"
                     strokeWidth="1"
                   />
-                  <circle
-                    cx="464"
-                    cy="26"
-                    r="3.2"
-                    fill={activeIsp.tunnelActive ? '#38bdf8' : '#10b981'}
-                  />
+                  <circle cx="464" cy="26" r="3.2" fill="#38bdf8" />
                   <text
                     x="474"
                     y="29"
-                    fill={activeIsp.tunnelActive ? '#e0f2fe' : '#d1fae5'}
+                    fill="#e0f2fe"
                     fontSize="10.5"
                     fontWeight="700"
                     fontFamily="var(--nls-font-body, system-ui, sans-serif)"
@@ -431,14 +422,14 @@ export const BentoShowcase: React.FC = memo(() => {
                   <text
                     x="462"
                     y="44"
-                    fill={activeIsp.tunnelActive ? '#7dd3fc' : '#94a3b8'}
+                    fill="#7dd3fc"
                     fontSize="9.2"
                     fontFamily="var(--nls-font-mono, monospace)"
                   >
                     {activeIsp.metrics}
                   </text>
 
-                  {/* Nó Intermediário Inferior: 127 Apps Oficiais */}
+                  {/* Nó Intermediário Inferior: Qualquer Operadora */}
                   <rect
                     x="218"
                     y="82"
@@ -457,7 +448,7 @@ export const BentoShowcase: React.FC = memo(() => {
                     fontWeight="600"
                     fontFamily="var(--nls-font-body, system-ui, sans-serif)"
                   >
-                    {protectedCount} Apps Protegidos
+                    Qualquer Operadora
                   </text>
                   <text
                     x="230"
@@ -466,10 +457,10 @@ export const BentoShowcase: React.FC = memo(() => {
                     fontSize="9"
                     fontFamily="var(--nls-font-mono, monospace)"
                   >
-                    Streaming · Bancos · Lojas
+                    Anti-Bloqueio Ativo
                   </text>
 
-                  {/* Nó Final Inferior: Fibra Residencial */}
+                  {/* Nó Final Inferior: Sinal Estável 24h */}
                   <rect
                     x="450"
                     y="78"
@@ -489,7 +480,7 @@ export const BentoShowcase: React.FC = memo(() => {
                     fontWeight="700"
                     fontFamily="var(--nls-font-body, system-ui, sans-serif)"
                   >
-                    Fibra Residencial Direta
+                    Sinal Estável 24h
                   </text>
                   <text
                     x="462"
@@ -498,7 +489,7 @@ export const BentoShowcase: React.FC = memo(() => {
                     fontSize="9.2"
                     fontFamily="var(--nls-font-mono, monospace)"
                   >
-                    0 MB na VPS · Sempre livre
+                    Sem travamentos na TV
                   </text>
                 </svg>
               </div>
@@ -509,12 +500,12 @@ export const BentoShowcase: React.FC = memo(() => {
                   <div className="nl-sc-rail-head">
                     <span className="nl-sc-rail-label nl-sc-rail-label-cyan">
                       <ShieldCheck size={14} weight="duotone" aria-hidden="true" />
-                      TRILHO A · APP DE TV AUTORIZADO
+                      INFRAESTRUTURA PRÓPRIA
                     </span>
                     <span className="nl-sc-rail-meta">{activeIsp.statusTag}</span>
                   </div>
                   <div className="nl-sc-rail-title">
-                    Direct-First · WireGuard BR (9 ms · MTU 1280 · Sync 2s)
+                    VPN Própria dedicada no Brasil
                   </div>
                   <p className="nl-sc-rail-copy">{activeIsp.summary}</p>
                 </div>
@@ -523,14 +514,14 @@ export const BentoShowcase: React.FC = memo(() => {
                   <div className="nl-sc-rail-head">
                     <span className="nl-sc-rail-label nl-sc-rail-label-emerald">
                       <WifiHigh size={14} weight="duotone" aria-hidden="true" />
-                      {protectedCount} APPS SEMPRE FORA DA VPN
+                      OPERADORAS COBERTAS
                     </span>
-                    <span className="nl-sc-rail-meta">0 MB na VPS</span>
+                    <span className="nl-sc-rail-meta">Brasil inteiro</span>
                   </div>
                   <div className="nl-sc-app-pills">
-                    {PROTECTED_PILLS.map((app) => (
-                      <span key={app} className="nl-sc-app-pill">
-                        {app}
+                    {OPERATOR_PILLS.map((operator) => (
+                      <span key={operator} className="nl-sc-app-pill">
+                        {operator}
                       </span>
                     ))}
                   </div>
@@ -540,13 +531,12 @@ export const BentoShowcase: React.FC = memo(() => {
 
             <div className="nl-sc-card-foot">
               <p className="nl-sc-desc">
-                Fica desligada na internet normal e só entra se a operadora bloquear — desligando ao apertar Voltar/Home. Mantém{' '}
-                <strong>{protectedCount} apps oficiais</strong> (YouTube, Netflix, Prime Video, Globoplay, Disney+, Max, Paramount+, Claro tv+, Vivo Play, SKY+, bancos e Play Store) sempre livres na fibra da casa.
+                Infraestrutura de <strong>VPN Própria</strong> integrada ao seu app de TV, deixando seus clientes livres de bloqueio em qualquer operadora do Brasil.
               </p>
             </div>
           </motion.article>
 
-          {/* LINHA 1B (5 cols): Controle Total à Distância & Blindagem Multi-Marca */}
+          {/* LINHA 1B (5 cols): Controle Total à Distância & Otimização Multi-Marca */}
           <motion.article
             className="nl-sc-card nl-sc-col-5"
             onPointerMove={handleSpotlightPointerMove}
@@ -555,7 +545,7 @@ export const BentoShowcase: React.FC = memo(() => {
             <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
               <div className="nl-sc-card-head nl-sc-card-head-tight">
                 <h3 className="nl-sc-title">
-                  Controle Total à Distância &amp; Blindagem Multi-Marca
+                  Controle Total à Distância &amp; Otimização Multi-Marca
                 </h3>
                 <span className="nl-sc-tag nl-sc-tag-emerald">
                   <Broom size={13} weight="duotone" aria-hidden="true" />

@@ -22,8 +22,8 @@ const COMPARISON_PAIRS = [
     after: 'Cadastros por IA: fotografe o caderno ou fale no celular e revise 5 a 20 clientes prontos.',
   },
   {
-    before: 'VPN comum travando YouTube, Netflix e Globoplay e gerando reclamação todo dia.',
-    after: 'Smart VPN Econômica: fica desligada com internet normal e deixa YouTube e Netflix sempre livres.',
+    before: 'Bloqueios de operadora travando os canais no horário de pico e gerando reclamação todo dia.',
+    after: 'VPN Própria integrada: deixa seu app livre de bloqueio de qualquer operadora.',
   },
   {
     before: 'Cobrança manual conferindo foto de comprovante PIX um por um no celular.',
@@ -55,16 +55,16 @@ const STEPS = [
 
 const FAQ_ITEMS = [
   {
-    q: 'O que está incluído no Plano Revendedor de R$ 100?',
-    a: 'Até 100 clientes ativos sem taxa por aparelho, configuração inicial completa (sua marca na TV, seu app de TV e PIX automático taxa zero), primeira semana de Cadastros por IA liberada para trazer sua carteira, além de Controle Total à distância, Mensagens na TV, Trava Remota e Limpar TV inclusos.',
+    q: 'O que está incluído no Plano Revendedor de R$ 100 (pagamento único)?',
+    a: 'Você paga R$ 100 uma única vez (pagamento único, sem mensalidade e sem taxa por aparelho) para gerenciar até 100 clientes ativos. Inclui configuração inicial completa (sua marca na TV, seu app de TV, VPN Própria e PIX automático taxa zero), primeira semana de Cadastros por IA liberada para trazer sua carteira, além de Controle Total à distância, Mensagens na TV, Trava Remota e Limpar TV inclusos.',
   },
   {
     q: 'Como funcionam os Cadastros por IA por foto e voz?',
     a: 'Basta tirar foto de um caderno, print do WhatsApp ou planilha (de 5 a 20 clientes de uma vez) ou ditar pelo microfone do celular. O sistema preenche tudo automaticamente para você revisar antes de salvar. Você já experimenta no teste grátis de 2 horas, ganha a primeira semana liberada ao ativar o plano e, se quiser continuar usando todos os meses depois, pode ativar o pacote opcional de R$ 50/mês sem fidelidade.',
   },
   {
-    q: 'Em quais marcas de TV Box e Smart TV funciona? A Smart VPN trava YouTube ou Netflix?',
-    a: 'Sim! É Multi-Marca Universal para Android 5 a 14: roda leve em Xiaomi Mi Box/Stick, Amazon Fire TV Stick, Chromecast com Google TV, Intelbras Izy Play, Aquário STV, Elsys Smarty, Onn 4K, Mecool, HTV, BTV, TX3/TX6/TX9, X96, H96, Tanix, T95, MXQ e Smart TVs Android (TCL, Philips, Philco, Sony e Hisense), com limpeza segura que protege o aparelho. A Smart VPN Econômica fica desligada quando a internet está normal e nunca passa por YouTube, Netflix, Prime Video, Globoplay, Disney+, Max, Paramount+, Apple TV, Claro tv+, Vivo Play, SKY+, bancos ou Play Store. (Aparelhos sem Android, como Apple TV tvOS, Roku e TVs Samsung/LG sem TV Box, precisam de um Stick ou TV Box Android.)',
+    q: 'Em quais marcas de TV Box e Smart TV funciona? A VPN Própria libera qualquer operadora?',
+    a: 'Sim! É Multi-Marca Universal para Android 5 a 14: roda leve em Xiaomi Mi Box/Stick, Amazon Fire TV Stick, Chromecast com Google TV, Intelbras Izy Play, Aquário STV, Elsys Smarty, Onn 4K, Mecool, HTV, BTV, TX3/TX6/TX9, X96, H96, Tanix, T95, MXQ e Smart TVs Android (TCL, Philips, Philco, Sony e Hisense), com limpeza segura que protege o aparelho. Nossa VPN Própria integrada deixa seu app livre de bloqueio de qualquer operadora no Brasil, mantendo seus canais estáveis mesmo nos horários de pico. (Aparelhos sem Android, como Apple TV tvOS, Roku e TVs Samsung/LG sem TV Box, precisam de um Stick ou TV Box Android.)',
   },
   {
     q: 'O PIX cai direto na minha conta sem taxa?',
@@ -76,7 +76,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'E se eu crescer acima de 100 clientes ou quiser mudar minha arte/app depois?',
-    a: 'Tudo cresce com você sem trocar de plataforma: adicione +100 clientes sempre que precisar por +R$ 50. Na prévia 16:9 você testa mudanças de visual de graça quantas vezes quiser e, quando decidir publicar novas artes ou um novo app no futuro, há pacotes sob demanda acessíveis (R$ 20 avulsa, 3 por R$ 50 ou 6 por R$ 90).',
+    a: 'Tudo cresce com você sem trocar de plataforma: adicione +100 clientes sempre que precisar por +R$ 50 em pagamento único (sem mensalidade). Na prévia 16:9 você testa mudanças de visual de graça quantas vezes quiser e, quando decidir publicar novas artes ou um novo app no futuro, há pacotes sob demanda acessíveis (R$ 20 avulsa, 3 por R$ 50 ou 6 por R$ 90).',
   },
 ] as const;
 
@@ -181,7 +181,7 @@ export const LandingFaqSection: React.FC = () => {
             Respostas diretas antes de começar seu teste grátis
           </h2>
           <p className="nl-site-sub">
-            Transparência técnica sobre aparelhos compatíveis, Smart VPN, PIX taxa zero e crescimento da carteira.
+            Transparência técnica sobre aparelhos compatíveis, VPN Própria, PIX taxa zero e pagamento único.
           </p>
         </div>
 
@@ -321,13 +321,13 @@ export const LandingFooter: React.FC = () => {
             {legalModal === 'terms' ? (
               <div className="nl-conv-modal-body">
                 <p>
-                  O NewLauncher fornece infraestrutura de interface personalizada com a marca do revendedor para dispositivos Android TV, painel isolado de gestão de contas, limpeza segura do aparelho, Cadastros por IA e roteamento Smart VPN seletivo sob demanda.
+                  O NewLauncher fornece infraestrutura de interface personalizada com a marca do revendedor para dispositivos Android TV, painel isolado de gestão de contas, otimização segura do aparelho, Cadastros por IA e VPN Própria para manter seu aplicativo livre de bloqueios de operadoras.
                 </p>
                 <p>
                   Cada revendedor é integralmente responsável pelos aplicativos comerciais cadastrados em sua conta, pelas cobranças PIX emitidas em sua própria conta bancária e pelo relacionamento com seus clientes finais.
                 </p>
                 <p>
-                  Condições comerciais v4.3: Teste Grátis de 2 horas (até 5 clientes, prévia 16:9 ao vivo e degustação de Cadastros por IA); Plano Revendedor de R$ 100 (até 100 clientes ativos) com configuração inicial completa (visual da marca, App de TV e PIX automático taxa zero) e primeira semana liberada de Cadastros por IA; expansão de +100 clientes por +R$ 50; pacote opcional contínuo de Cadastros por IA por R$ 50/mês via PIX sem fidelidade; atualizações futuras de marca ou APK sob demanda (R$ 20 avulsa, 3 por R$ 50 ou 6 por R$ 90). Mensagens na TV, Trava Remota, Limpar TV Turbo, Controle à Distância e PIX taxa zero estão sempre inclusos.
+                  Condições comerciais v4.3: Teste Grátis de 2 horas (até 5 clientes, prévia 16:9 ao vivo e degustação de Cadastros por IA); Plano Revendedor de R$ 100 em pagamento único (uma única vez, sem mensalidade, até 100 clientes ativos) com configuração inicial completa (visual da marca, App de TV, VPN Própria e PIX automático taxa zero) e primeira semana liberada de Cadastros por IA; expansão de +100 clientes por +R$ 50 em pagamento único (sem mensalidade); pacote opcional contínuo de Cadastros por IA por R$ 50/mês via PIX sem fidelidade; atualizações futuras de marca ou APK sob demanda (R$ 20 avulsa, 3 por R$ 50 ou 6 por R$ 90). Mensagens na TV, Trava Remota, Limpar TV Turbo, Controle à Distância e PIX taxa zero estão sempre inclusos.
                 </p>
               </div>
             ) : (
@@ -336,7 +336,7 @@ export const LandingFooter: React.FC = () => {
                   Em conformidade com a LGPD, cada revendedor opera em ambiente de dados estritamente isolado por conta. Dados opcionais de acesso dos clientes são protegidos em repouso com criptografia forte e tráfego criptografado de ponta a ponta.
                 </p>
                 <p>
-                  O aplicativo NewLauncher TV não intercepta tráfego de aplicativos protegidos (YouTube, Netflix, Prime Video, Globoplay, Disney+, bancos, navegadores e sistema Android) e não armazena histórico de navegação pessoal dos usuários finais.
+                  O aplicativo NewLauncher TV opera com proteção de privacidade e não armazena histórico de navegação pessoal dos usuários finais.
                 </p>
                 <p>
                   Os comandos remotos e políticas de rede utilizam assinatura criptográfica isolada por dispositivo com proteção contra reenvio indevido. Fotos e áudios enviados para os Cadastros por IA são usados exclusivamente para extração dos campos cadastrais revisados pelo próprio revendedor.

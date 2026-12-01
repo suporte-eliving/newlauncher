@@ -44,7 +44,7 @@ const TRUST_ITEMS = [
     strong: 'Multi-Marca Android 5–14',
     rest: '(Mi Box, Fire TV, Google TV, TV Box e Smart TVs)',
   },
-  { icon: ShieldCheck, strong: 'Smart VPN', rest: '(127 apps oficiais livres)' },
+  { icon: ShieldCheck, strong: 'VPN Própria', rest: '(Livre de bloqueio em qualquer operadora)' },
   { icon: Bank, strong: 'PIX no Banco', rest: '(Taxa R$ 0,00)' },
   { icon: Sparkle, strong: 'Cadastros por IA', rest: '(Foto e Voz)' },
   { icon: DownloadSimple, strong: 'Sem PC', rest: '(Link ou Pendrive)' },
@@ -257,7 +257,7 @@ export const LandingPage: React.FC = () => {
               </h1>
 
               <p className="nl-site-lead">
-                Multi-Marca Android 5–14 para Mi Box, Fire TV Stick, Google TV, TV Box e Smart TVs. O cliente liga a TV e entra nos canais em 3 segundos, você importa carteiras com Cadastros por IA por foto ou voz, mantém a rota estável com Smart VPN e recebe PIX direto no seu banco.
+                Multi-Marca Android 5–14 para Mi Box, Fire TV Stick, Google TV, TV Box e Smart TVs. O cliente liga a TV e entra nos canais em 3 segundos, você importa carteiras com Cadastros por IA por foto ou voz, conta com VPN Própria livre de bloqueio de qualquer operadora e recebe PIX direto no seu banco.
               </p>
 
               <div className="nl-site-cta-row">
@@ -272,8 +272,8 @@ export const LandingPage: React.FC = () => {
 
               <div className="nl-site-metrics-strip" aria-label="Principais diferenciais da plataforma">
                 <div className="nl-site-metric-cell">
-                  <div className="nl-site-metric-val">R$ 100/mês</div>
-                  <div className="nl-site-metric-lbl">Plano fixo até 100 clientes</div>
+                  <div className="nl-site-metric-val">R$ 100 único</div>
+                  <div className="nl-site-metric-lbl">Pagamento único · até 100 clientes</div>
                 </div>
                 <div className="nl-site-metric-cell">
                   <div className="nl-site-metric-val">3 segundos</div>

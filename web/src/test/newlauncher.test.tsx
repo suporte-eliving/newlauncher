@@ -184,7 +184,7 @@ describe('1. Isolamento de Rotas Master vs Partner, Plano Fixo e 18 Módulos Mas
     expect(screen.getByText('285')).toBeInTheDocument();
   });
 
-  it('pré-preenche Teste Grátis 2h (5 clientes · R$ 0) e alterna em 1 clique para Plano Fixo R$ 100/mês ao abrir Novo Revendedor no Master', async () => {
+  it('pré-preenche Teste Grátis 2h (5 clientes · R$ 0) e alterna em 1 clique para Plano Fixo R$ 100 pagamento único ao abrir Novo Revendedor no Master', async () => {
     const user = userEvent.setup();
     mockFetchEnvelope({ '/api/v1/master/resellers': [] });
 
@@ -193,15 +193,15 @@ describe('1. Isolamento de Rotas Master vs Partner, Plano Fixo e 18 Módulos Mas
 
     expect(screen.getByLabelText(/Modelo de cobrança/i)).toHaveValue('TRIAL');
     expect(screen.getByLabelText(/Nome do plano/i)).toHaveValue('Teste Grátis 2h (até 5 clientes)');
-    expect(screen.getByLabelText(/Valor mensal do plano/i)).toHaveValue('0.00');
+    expect(screen.getByLabelText(/Valor único do plano/i)).toHaveValue('0.00');
     expect(screen.getByLabelText(/Limite de clientes ativos/i)).toHaveValue(5);
 
     await user.click(
-      screen.getByRole('button', { name: /Plano Fixo Mensal \(100 clientes · R\$ 100\/mês\)/i }),
+      screen.getByRole('button', { name: /Plano Fixo \(100 clientes · R\$ 100 único\)/i }),
     );
     expect(screen.getByLabelText(/Modelo de cobrança/i)).toHaveValue('FIXED_PLAN');
     expect(screen.getByLabelText(/Nome do plano/i)).toHaveValue('Plano Fixo 100 Clientes');
-    expect(screen.getByLabelText(/Valor mensal do plano/i)).toHaveValue('100.00');
+    expect(screen.getByLabelText(/Valor único do plano/i)).toHaveValue('100.00');
     expect(screen.getByLabelText(/Limite de clientes ativos/i)).toHaveValue(100);
   });
 });
@@ -1452,8 +1452,10 @@ describe('11. Site Comercial de Última Geração NewLauncher (Landing Page)', (
     fireEvent.change(brandInput, { target: { value: 'ESTRELA TV' } });
     expect(screen.getByTestId('sim-tv-brand-display')).toHaveTextContent('ESTRELA TV');
 
-    fireEvent.click(screen.getByRole('tab', { name: /Smart VPN/i }));
-    expect(await screen.findByText(/127 apps protegidos — 100% Internet Direta da casa/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /VPN Própria/i }));
+    expect(
+      (await screen.findAllByText(/Livre de bloqueio em qualquer operadora/i)).length,
+    ).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(screen.getByRole('tab', { name: /Limpar TV/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Executar Limpeza Agora/i }));

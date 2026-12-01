@@ -64,7 +64,7 @@ describe('v4.3.1 — Modo Turbo VPN Seletiva (1 Clique) & Catálogo REMOTE_COMMA
       type: 'ENABLE_TV_VPN',
       label: 'Ativar VPN na TV (Modo Turbo)',
       description:
-        'Liga a VPN seletiva apenas para o App de TV (evita travamentos na Claro, Vivo e Oi; YouTube e Netflix ficam fora).',
+        'Ativa a VPN Própria deixando o App de TV livre de bloqueio de qualquer operadora.',
       highlight: 'vpn',
     });
   });
@@ -96,11 +96,11 @@ describe('v4.3.1 — Modo Turbo VPN Seletiva (1 Clique) & Catálogo REMOTE_COMMA
     );
 
     const vpnCheckbox = screen.getByLabelText(
-      /Liberar Modo Turbo \(VPN Seletiva\) para este App de TV/i,
+      /Liberar VPN Própria \(Modo Turbo\) para este App de TV/i,
     );
     expect(vpnCheckbox).toBeChecked();
     expect(container.textContent || '').toContain(
-      'Recomendado: evita travamentos causados por operadoras (Claro, Vivo, Oi) somente no App de TV. YouTube, Netflix e sistema nunca entram na VPN.',
+      'Recomendado: deixa seu App de TV livre de bloqueio de qualquer operadora com infraestrutura dedicada.',
     );
     expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
 
@@ -180,10 +180,10 @@ describe('v4.3.1 — Modo Turbo VPN Seletiva (1 Clique) & Catálogo REMOTE_COMMA
     );
 
     const vpnBox = screen.getByTestId('remote-smart-vpn-box');
-    expect(vpnBox).toHaveTextContent(/Modo Turbo VPN \(Somente App de TV\)/i);
+    expect(vpnBox).toHaveTextContent(/VPN Própria \(Modo Turbo\)/i);
     expect(vpnBox).toHaveTextContent(/Conexão Direta \(VPN Desligada\)/i);
     expect(vpnBox).toHaveTextContent(
-      /Roteia apenas o App de TV para destravar bloqueios da Claro, Vivo ou Oi\. YouTube e Netflix continuam 100% diretos\./i,
+      /Deixa seu App de TV livre de bloqueio de qualquer operadora com nossa VPN Própria dedicada\./i,
     );
 
     // 1 clique: Ativar VPN na TV (App de TV)
@@ -197,14 +197,14 @@ describe('v4.3.1 — Modo Turbo VPN Seletiva (1 Clique) & Catálogo REMOTE_COMMA
     });
 
     expect(await screen.findByTestId('remote-control-success')).toHaveTextContent(
-      /Modo Turbo \(VPN Seletiva\) enviado para a TV Box/i,
+      /VPN Própria \(Modo Turbo\) enviada para a TV Box/i,
     );
     expect(onCommandSent).toHaveBeenCalledWith(
       expect.objectContaining({ commandType: 'ENABLE_TV_VPN' }),
     );
     expect(onDeviceUpdated).toHaveBeenCalledTimes(1);
 
-    // Quando device.vpn_status === 'ACTIVE', mostra badge success "VPN Ativa (Modo Turbo)"
+    // Quando device.vpn_status === 'ACTIVE', mostra badge success "VPN Própria Ativa (Modo Turbo)"
     rerender(
       <DeviceRemoteControlPanel
         device={{ ...baseDevice, vpn_status: 'ACTIVE' }}
@@ -215,7 +215,7 @@ describe('v4.3.1 — Modo Turbo VPN Seletiva (1 Clique) & Catálogo REMOTE_COMMA
       />,
     );
     expect(screen.getByTestId('remote-smart-vpn-box')).toHaveTextContent(
-      /VPN Ativa \(Modo Turbo\)/i,
+      /VPN Própria Ativa \(Modo Turbo\)/i,
     );
 
     // 1 clique: Desligar VPN
@@ -300,7 +300,7 @@ describe('v4.3.1 — Modo Turbo VPN Seletiva (1 Clique) & Catálogo REMOTE_COMMA
     devicesRender.unmount();
 
     const appsRender = render(<PartnerAppsPage />);
-    expect(await screen.findByText('Modo Turbo VPN: Liberado')).toBeInTheDocument();
+    expect(await screen.findByText('VPN Própria (Modo Turbo): Liberada')).toBeInTheDocument();
     expect(screen.getByText('VPN Desativada')).toBeInTheDocument();
     expect(EMOJI_REGEX.test(appsRender.container.textContent || '')).toBe(false);
   }, 20_000);

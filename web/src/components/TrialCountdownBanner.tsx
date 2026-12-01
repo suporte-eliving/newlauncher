@@ -74,7 +74,7 @@ export const TrialCountdownBanner: React.FC<TrialCountdownBannerProps> = ({ plan
           <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0 }} />
           <span>
             <strong>Seu teste grátis de 2 horas terminou.</strong> Fale com o administrador para ativar o{' '}
-            <strong>Plano Fixo (R$ 100/mês · até 100 clientes)</strong>.
+            <strong>Plano Revendedor (R$ 100 pagamento único · até 100 clientes)</strong>.
           </span>
         </div>
         <StatusBadge tone="danger">

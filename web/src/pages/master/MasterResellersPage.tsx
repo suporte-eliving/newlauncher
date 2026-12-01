@@ -74,7 +74,7 @@ export const MasterResellersPage: React.FC = () => {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [quickBusyId, setQuickBusyId] = useState<string | null>(null);
 
-  // Novo Revendedor já pré-selecionado em Teste Grátis 2h (5 clientes · R$ 0), com troca em 1 clique para Plano Fixo R$ 100/mês!
+  // Novo Revendedor já pré-selecionado em Teste Grátis 2h (5 clientes · R$ 0), com troca em 1 clique para Plano Fixo R$ 100 único!
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
@@ -390,7 +390,7 @@ export const MasterResellersPage: React.FC = () => {
                       ) : r.billing_mode !== 'CREDITS' ? (
                         <div>
                           <StatusBadge tone="primary">
-                            Plano Fixo • R$ {Number(r.plan_price_brl ?? 100).toFixed(2).replace('.', ',')}/mês
+                            Plano Fixo • R$ {Number(r.plan_price_brl ?? 100).toFixed(2).replace('.', ',')} (único)
                           </StatusBadge>
                           <div className="nl-helper" style={{ marginTop: 4 }}>
                             {r.plan_name || 'Plano Fixo 100 Clientes'} • Até {r.max_clients ?? 100} clientes
@@ -635,7 +635,7 @@ export const MasterResellersPage: React.FC = () => {
       <Modal
         open={createOpen}
         title="Cadastrar Novo Revendedor"
-        subtitle="Comece em Teste Grátis (2h · até 5 clientes · R$ 0) ou alterne em 1 clique para o Plano Fixo Mensal."
+        subtitle="Comece em Teste Grátis (2h · até 5 clientes · R$ 0) ou alterne em 1 clique para o Plano Fixo (pagamento único)."
         onClose={() => setCreateOpen(false)}
       >
         <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -652,17 +652,17 @@ export const MasterResellersPage: React.FC = () => {
               className={`nl-btn nl-btn-sm ${billingMode === 'FIXED_PLAN' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
               onClick={() => selectCreatePreset('FIXED_PLAN')}
             >
-              <Zap size={14} aria-hidden="true" /> Plano Fixo Mensal (100 clientes · R$ 100/mês)
+              <Zap size={14} aria-hidden="true" /> Plano Fixo (100 clientes · R$ 100 único)
             </button>
           </div>
           <div className="nl-banner nl-banner-info">
             {billingMode === 'TRIAL' ? (
               <>
-                Modo selecionado: <strong>Teste Grátis (2 horas · até 5 clientes · R$ 0)</strong>. Depois basta clicar em <strong>Ativar R$ 100/mês</strong> na lista!
+                Modo selecionado: <strong>Teste Grátis (2 horas · até 5 clientes · R$ 0)</strong>. Depois basta clicar em <strong>Ativar R$ 100 único</strong> na lista!
               </>
             ) : billingMode === 'FIXED_PLAN' ? (
               <>
-                Modo selecionado: <strong>Plano Fixo · R$ 100,00/mês · Até 100 clientes</strong> (editável abaixo).
+                Modo selecionado: <strong>Plano Fixo · R$ 100,00 pagamento único · Até 100 clientes</strong> (editável abaixo).
               </>
             ) : (
               <>
@@ -700,7 +700,7 @@ export const MasterResellersPage: React.FC = () => {
                 onChange={(e) => selectCreatePreset(e.target.value as BillingMode)}
               >
                 <option value="TRIAL">Teste Grátis (2 horas · até 5 clientes · R$ 0)</option>
-                <option value="FIXED_PLAN">Plano Fixo Mensal (100 clientes · R$ 100/mês)</option>
+                <option value="FIXED_PLAN">Plano Fixo (100 clientes · R$ 100 único)</option>
                 <option value="CREDITS">Créditos Avulsos</option>
               </select>
             </div>
@@ -709,7 +709,7 @@ export const MasterResellersPage: React.FC = () => {
               <input id="res-plan-name" className="nl-input" value={planName} onChange={(e) => setPlanName(e.target.value)} />
             </div>
             <div className="nl-field">
-              <label htmlFor="res-plan-price" className="nl-label">Valor mensal do plano (R$)</label>
+              <label htmlFor="res-plan-price" className="nl-label">Valor único do plano (R$)</label>
               <input id="res-plan-price" className="nl-input" value={planPriceBrl} onChange={(e) => setPlanPriceBrl(e.target.value)} />
             </div>
             <div className="nl-field">
@@ -756,7 +756,7 @@ export const MasterResellersPage: React.FC = () => {
           </div>
           <div className="nl-field">
             <label htmlFor="grant-notes" className="nl-label">Justificativa / Observação de Auditoria</label>
-            <input id="grant-notes" className="nl-input" placeholder="Ex.: Pacote mensal pago via PIX" value={grantNotes} onChange={(e) => setGrantNotes(e.target.value)} />
+            <input id="grant-notes" className="nl-input" placeholder="Ex.: Pacote de créditos pago via PIX" value={grantNotes} onChange={(e) => setGrantNotes(e.target.value)} />
           </div>
           <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
             <button type="button" className="nl-btn nl-btn-secondary" onClick={() => setGrantTarget(null)}>Cancelar</button>
@@ -783,7 +783,7 @@ export const MasterResellersPage: React.FC = () => {
                 onChange={(e) => setEditBillingMode(e.target.value as BillingMode)}
               >
                 <option value="TRIAL">Teste Grátis 2h (5 clientes · R$ 0)</option>
-                <option value="FIXED_PLAN">Plano Fixo Mensal</option>
+                <option value="FIXED_PLAN">Plano Fixo (Pagamento Único)</option>
                 <option value="CREDITS">Créditos Avulsos</option>
               </select>
             </div>
@@ -792,7 +792,7 @@ export const MasterResellersPage: React.FC = () => {
               <input id="edit-plan-name" className="nl-input" value={editPlanName} onChange={(e) => setEditPlanName(e.target.value)} />
             </div>
             <div className="nl-field">
-              <label htmlFor="edit-plan-price" className="nl-label">Valor mensal (R$)</label>
+              <label htmlFor="edit-plan-price" className="nl-label">Valor único do plano (R$)</label>
               <input id="edit-plan-price" className="nl-input" value={editPlanPriceBrl} onChange={(e) => setEditPlanPriceBrl(e.target.value)} />
             </div>
             <div className="nl-field">

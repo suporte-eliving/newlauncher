@@ -33,8 +33,6 @@ export const ProfitCalculatorPricing: React.FC = () => {
     grossRevenue > 0
       ? Math.min(100, Math.max(0, Math.round((netProfit / grossRevenue) * 100)))
       : 0;
-  const perDeviceCompetitorCost = clients * 5;
-  const monthlySavings = Math.max(0, perDeviceCompetitorCost - totalPlatformCost);
 
   const clientsPct = `${((clients - 5) / (400 - 5)) * 100}%`;
   const pricePct = `${((monthlyPrice - 20) / (80 - 20)) * 100}%`;
@@ -44,10 +42,10 @@ export const ProfitCalculatorPricing: React.FC = () => {
       <div className="nl-site-container">
         <div className="nl-site-section-head">
           <h2 id="preco-titulo" className="nl-site-h2">
-            Plano fixo que cresce junto com a sua revenda
+            Pagamento único que cresce junto com a sua revenda
           </h2>
           <p className="nl-site-sub">
-            Comece testando grátis por 2 horas sem cartão. Sem cobrar por aparelho, sem taxa no seu PIX e com tudo pronto para profissionalizar suas TV Boxes.
+            Teste grátis por 2 horas sem cartão. Pague uma única vez para ativar sua marca, sem mensalidade por aparelho e sem taxa no seu PIX.
           </p>
         </div>
 
@@ -107,15 +105,15 @@ export const ProfitCalculatorPricing: React.FC = () => {
 
                 <div className="nl-conv-plan-price-row">
                   <span className="nl-conv-plan-price">R$ 100</span>
-                  <span className="nl-conv-plan-period">/mês fixo · até 100 clientes</span>
+                  <span className="nl-conv-plan-period">pagamento único · até 100 clientes</span>
                 </div>
-                <p className="nl-conv-plan-sub">Zero cobrança por TV ativa • Sem fidelidade</p>
+                <p className="nl-conv-plan-sub">Pague uma única vez • Sem mensalidade • Sem fidelidade</p>
 
                 <ul className="nl-conv-plan-list">
                   <li className="nl-conv-plan-item">
                     <CheckCircle size={18} weight="fill" aria-hidden="true" className="nl-conv-plan-check-titanium" />
                     <span>
-                      Carteira com <strong>até 100 clientes</strong> ativos em valor fixo mensal
+                      Carteira com <strong>até 100 clientes</strong> ativos em pagamento único (sem mensalidade)
                     </span>
                   </li>
                   <li className="nl-conv-plan-item">
@@ -145,7 +143,7 @@ export const ProfitCalculatorPricing: React.FC = () => {
                   <li className="nl-conv-plan-item">
                     <CheckCircle size={18} weight="fill" aria-hidden="true" className="nl-conv-plan-check-titanium" />
                     <span>
-                      <strong>Smart VPN econômica</strong> que mantém YouTube, Netflix e bancos fora do túnel
+                      <strong>VPN Própria integrada</strong> deixando seu app livre de bloqueio de qualquer operadora
                     </span>
                   </li>
                 </ul>
@@ -162,9 +160,9 @@ export const ProfitCalculatorPricing: React.FC = () => {
           <div className="nl-conv-calc" data-testid="landing-profit-calculator">
             <div className="nl-conv-calc-controls">
               <div>
-                <h3 className="nl-conv-calc-title">Simule seu lucro mensal</h3>
+                <h3 className="nl-conv-calc-title">Simule o retorno da sua revenda</h3>
                 <p className="nl-conv-calc-sub">
-                  Ajuste sua carteira até 400 clientes (+R$ 50 a cada +100 clientes) e veja quanto fica livre no seu bolso.
+                  Ajuste sua carteira até 400 clientes (+R$ 50 pagamento único a cada +100 clientes) e veja seu retorno já no 1º mês.
                 </p>
               </div>
 
@@ -241,7 +239,7 @@ export const ProfitCalculatorPricing: React.FC = () => {
             <div className="nl-conv-calc-results">
               <div className="nl-conv-calc-pair">
                 <div className="nl-conv-calc-metric">
-                  <span className="nl-conv-calc-metric-label">Faturamento bruto</span>
+                  <span className="nl-conv-calc-metric-label">Faturamento mensal bruto</span>
                   <strong className="nl-conv-calc-metric-value" data-testid="calc-gross-revenue">
                     {formatBrl(grossRevenue)}
                   </strong>
@@ -251,19 +249,19 @@ export const ProfitCalculatorPricing: React.FC = () => {
                 </div>
 
                 <div className="nl-conv-calc-metric">
-                  <span className="nl-conv-calc-metric-label">Custo fixo da plataforma</span>
+                  <span className="nl-conv-calc-metric-label">Investimento único da plataforma</span>
                   <strong className="nl-conv-calc-metric-value" data-testid="calc-platform-cost">
-                    {formatBrl(totalPlatformCost)}/mês
+                    {formatBrl(totalPlatformCost)}
                   </strong>
                   <span className="nl-conv-calc-metric-meta">
-                    {extraPacks > 0 ? `Base + ${extraPacks * 100} clientes` : 'Até 100 clientes'}
-                    {includeAiMonthly ? ' + IA' : ''}
+                    {extraPacks > 0 ? `Pagamento único · Base + ${extraPacks * 100} clientes` : 'Pagamento único · Até 100 clientes'}
+                    {includeAiMonthly ? ' + IA opcional' : ''}
                   </span>
                 </div>
               </div>
 
               <div className="nl-conv-calc-hero-result">
-                <span className="nl-conv-calc-net-label">Lucro líquido no seu bolso</span>
+                <span className="nl-conv-calc-net-label">Lucro líquido já no 1º mês</span>
                 <strong className="nl-conv-calc-net-value" data-testid="calc-net-profit">
                   {formatBrl(netProfit)}
                 </strong>
@@ -283,19 +281,13 @@ export const ProfitCalculatorPricing: React.FC = () => {
                     />
                   </div>
                   <p className="nl-conv-margin-caption">
-                    <strong>{retentionPercent}%</strong> do faturamento que fica 100% com você
+                    <strong>{retentionPercent}%</strong> do faturamento livre já no 1º mês
                   </p>
                 </div>
               </div>
 
               <div className="nl-conv-calc-footnote">
-                {monthlySavings > 0 ? (
-                  <>
-                    Economia estimada de <strong>{formatBrl(monthlySavings)}/mês</strong> frente a plataformas que cobram R$ 5 por aparelho.
-                  </>
-                ) : (
-                  'Sem taxa sobre PIX: 100% do pagamento do cliente cai direto na sua conta bancária.'
-                )}
+                A partir do 2º mês seu custo de plataforma é <strong>R$ 0,00</strong> — 100% da mensalidade dos clientes fica livre no seu bolso.
               </div>
             </div>
           </div>
@@ -314,10 +306,10 @@ export const ProfitCalculatorPricing: React.FC = () => {
                 </div>
                 <div className="nl-conv-addon-price">
                   <strong>+R$ 50</strong>
-                  <span>por +100 clientes</span>
+                  <span>pagamento único por +100 clientes</span>
                 </div>
                 <p className="nl-conv-addon-desc">
-                  Escale para 200, 300, 400+ clientes direto no painel, mantendo o custo fixo previsível.
+                  Escale para 200, 300, 400+ clientes sem mensalidade, pagando uma única vez por lote.
                 </p>
               </div>
 

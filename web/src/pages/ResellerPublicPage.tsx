@@ -16,7 +16,6 @@ import {
 import { ApiClientError, apiClient } from '../api/client';
 import { QrCodeSvg } from '../components/QrCodeSvg';
 import { TvLauncherPreview16x9 } from '../components/TvLauncherPreview16x9';
-import { NEVER_ROUTE_THROUGH_VPN_PACKAGES } from '../security/protectedApps';
 import type {
   CarouselSlide,
   PublicCustomerInstallInfo,
@@ -474,7 +473,7 @@ export const ResellerPublicPage: React.FC = () => {
             {portal.banner_subtitle === '' ? null : (
               <p style={{ margin: '0 0 22px', color: '#a1a1aa', fontSize: 15, lineHeight: 1.6 }}>
                 {portal.banner_subtitle ||
-                  'Baixe o aplicativo oficial para sua TV Box, Fire TV, Mi Box, Google TV ou Smart TV Android, ative com seu código e aproveite Smart VPN seletiva sem travamentos.'}
+                  'Baixe o aplicativo oficial para sua TV Box, Fire TV, Mi Box, Google TV ou Smart TV Android, ative com seu código e aproveite nossa VPN Própria deixando seu app livre de bloqueio de qualquer operadora.'}
               </p>
             )}
 
@@ -622,7 +621,7 @@ export const ResellerPublicPage: React.FC = () => {
               }}
             >
               <ShieldCheck size={16} aria-hidden="true" />
-              <span>Conexão segura com {NEVER_ROUTE_THROUGH_VPN_PACKAGES.length} aplicativos oficiais de streaming, bancos e sistema protegidos fora da VPN.</span>
+              <span>Conexão segura com VPN Própria integrada — deixando seu app livre de bloqueio de qualquer operadora.</span>
             </div>
           </div>
 

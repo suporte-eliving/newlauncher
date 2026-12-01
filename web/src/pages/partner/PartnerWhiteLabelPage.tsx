@@ -115,7 +115,7 @@ const FRONT_APP_CATALOG: readonly FrontShortcutItem[] = [
   {
     id: 'more_apps',
     label: 'Mais Apps',
-    subtitle: 'Fora da VPN',
+    subtitle: 'Acesso rápido',
     package_name: 'internal://more_apps',
     icon_type: 'MORE_APPS',
     enabled: true,
@@ -1412,7 +1412,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
               <StatusBadge tone="primary">{frontShortcuts.length} / 4 selecionados</StatusBadge>
             </div>
             <p className="nl-helper" style={{ marginTop: 0, marginBottom: 10 }}>
-              Clique para ligar ou desligar os cartões exibidos na barra inferior da TV. Apps comuns funcionam direto fora da VPN.
+              Clique para ligar ou desligar os cartões exibidos na barra inferior da TV.
             </p>
             <div
               style={{
@@ -1508,7 +1508,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
                     Modo Padrão Seguro
                   </strong>
                   <span className="nl-helper">
-                    Mantém sua TV + apps escolhidos na frente + YouTube, Netflix e streamings oficiais, removendo vírus e apps suspeitos.
+                    Mantém seu App de TV, apps escolhidos e sistema protegidos, removendo vírus e apps suspeitos.
                   </span>
                 </span>
               </label>

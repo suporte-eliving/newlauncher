@@ -35,7 +35,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   navItems,
   topBanner,
   headerActions,
-  topbarRightText = 'Smart VPN: Lista Positiva Estrita',
+  topbarRightText = 'VPN Própria Integrada',
 }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();

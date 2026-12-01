@@ -72,7 +72,7 @@ export const DEFAULT_FRONT_SHORTCUTS: readonly FrontShortcutItem[] = [
   {
     id: 'more_apps',
     label: 'Mais Apps',
-    subtitle: 'Fora da VPN',
+    subtitle: 'Acesso rápido',
     package_name: 'internal://more_apps',
     icon_type: 'MORE_APPS',
     enabled: true,
@@ -548,7 +548,7 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
     vpnStatus === 'ACTIVE' || deviceStatus === 'ONLINE' || deviceStatus === 'PLAYING';
   const networkText =
     vpnStatus === 'ACTIVE'
-      ? 'Smart VPN Ativa'
+      ? 'VPN Própria Ativa'
       : deviceStatus === 'OFFLINE'
         ? 'Offline'
         : directOk

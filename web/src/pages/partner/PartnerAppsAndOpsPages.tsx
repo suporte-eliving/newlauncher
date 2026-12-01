@@ -183,7 +183,7 @@ export const PartnerAppsPage: React.FC = () => {
     if (!smartVpnTarget) return;
     if (smartVpnEligible && smartVpnPackageBlocked) {
       setSmartVpnError(
-        smartVpnValidation?.reason || 'Aplicativo protegido não pode utilizar a Smart VPN.',
+        smartVpnValidation?.reason || 'Aplicativo protegido não pode utilizar a VPN Própria.',
       );
       return;
     }
@@ -216,15 +216,15 @@ export const PartnerAppsPage: React.FC = () => {
       closeSmartVpnModal();
       setFeedback(
         syncedCount !== undefined
-          ? `Smart VPN Econômica salva para "${appName}". ${syncedCount} ${syncedCount === 1 ? 'política de TV sincronizada' : 'políticas de TV sincronizadas'}.`
-          : `Smart VPN Econômica salva e sincronizada para "${appName}".`,
+          ? `VPN Própria salva para "${appName}". ${syncedCount} ${syncedCount === 1 ? 'política de TV sincronizada' : 'políticas de TV sincronizadas'}.`
+          : `VPN Própria salva e sincronizada para "${appName}".`,
       );
       await load();
     } catch (err) {
       setSmartVpnError(
         err instanceof ApiClientError
           ? err.message
-          : 'Erro ao salvar configuração da Smart VPN Econômica.',
+          : 'Erro ao salvar configuração da VPN Própria.',
       );
     } finally {
       setSmartVpnSaving(false);
@@ -277,7 +277,7 @@ export const PartnerAppsPage: React.FC = () => {
         target_version_id: updateVerId,
         channel,
       });
-      setFeedback('Atualização agendada (download direto via URL assinada fora da VPN).');
+      setFeedback('Atualização agendada (download direto via URL assinada).');
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao agendar atualização.');
@@ -355,7 +355,7 @@ export const PartnerAppsPage: React.FC = () => {
               <thead>
                 <tr>
                   <th>App de TV</th>
-                  <th>Smart VPN / Servidor do App</th>
+                  <th>VPN Própria / Servidor do App</th>
                   <th>Versão Atual</th>
                   <th>Ações</th>
                 </tr>
@@ -388,7 +388,7 @@ export const PartnerAppsPage: React.FC = () => {
                           <StatusBadge tone={app.default_vpn_eligible ? 'success' : 'neutral'}>
                             {app.default_vpn_eligible ? (
                               <>
-                                <Zap size={11} aria-hidden="true" /> Modo Turbo VPN: Liberado
+                                <Zap size={11} aria-hidden="true" /> VPN Própria (Modo Turbo): Liberada
                               </>
                             ) : (
                               'VPN Desativada'
@@ -458,10 +458,10 @@ export const PartnerAppsPage: React.FC = () => {
                             <button
                               type="button"
                               className="nl-btn nl-btn-sm nl-btn-secondary"
-                              title={`Configurar Smart VPN Econômica para ${app.name}`}
+                              title={`Configurar VPN Própria para ${app.name}`}
                               onClick={() => openSmartVpnModal(app)}
                             >
-                              <Activity size={14} aria-hidden="true" /> Smart VPN
+                              <Activity size={14} aria-hidden="true" /> VPN Própria
                             </button>
                           ) : null}
                           <button
@@ -624,7 +624,7 @@ export const PartnerAppsPage: React.FC = () => {
 
       <Modal
         open={Boolean(smartVpnTarget)}
-        title="Configurar Smart VPN Econômica"
+        title="Configurar VPN Própria"
         subtitle={
           smartVpnTarget
             ? `${smartVpnTarget.name} (${smartVpnTarget.package_name})`
@@ -639,8 +639,8 @@ export const PartnerAppsPage: React.FC = () => {
               <strong>Sincronização automática nas suas TVs (sem URL obrigatória):</strong> ao
               salvar como <strong>Liberado</strong>, o sistema sincroniza automaticamente todas as
               TVs ativas da revenda com este aplicativo, sem precisar preencher nenhuma URL
-              obrigatória. A TV usa internet direta por padrão e o Modo Turbo (VPN Seletiva) pode
-              ser ligado em 1 clique no painel.
+              obrigatória. Deixa seu aplicativo de TV livre de bloqueio de qualquer operadora com
+              infraestrutura dedicada e ativação em 1 clique no painel.
             </div>
           </div>
 
@@ -674,11 +674,11 @@ export const PartnerAppsPage: React.FC = () => {
                 style={{ marginTop: 3 }}
               />
               <span>
-                <strong>Liberado — Permitir Smart VPN seletiva sob demanda (Modo Turbo)</strong>
+                <strong>Liberado — Permitir VPN Própria sob demanda (Modo Turbo)</strong>
                 <span className="nl-helper" style={{ display: 'block', marginTop: 2 }}>
                   Ao salvar como &quot;Liberado&quot;, todas as TVs ativas da revenda com este app
-                  ficam prontas automaticamente. Aplicativos protegidos (Netflix, YouTube, Prime
-                  Video e sistema Android) nunca entram na VPN.
+                  ficam prontas automaticamente. Deixa seu aplicativo de TV livre de bloqueio de
+                  qualquer operadora com infraestrutura dedicada.
                 </span>
               </span>
             </label>
@@ -1072,7 +1072,7 @@ export const PartnerSupportPage: React.FC = () => {
     <>
       <PageHeader
         title="Suporte Técnico & Segurança da Conta"
-        subtitle="Orientações operacionais da Smart VPN seletiva, proteção anti-brick e autenticação em 2 fatores."
+        subtitle="Orientações operacionais da VPN Própria, proteção anti-brick e autenticação em 2 fatores."
       />
 
       {feedback ? <div className="nl-banner nl-banner-success" role="status">{feedback}</div> : null}
@@ -1083,10 +1083,10 @@ export const PartnerSupportPage: React.FC = () => {
           <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Boas Práticas Operacionais</h2>
           <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 8, color: 'var(--nl-text-muted)' }}>
             <li>
-              <strong style={{ color: 'var(--nl-text)' }}>Conexão direta sempre primeiro:</strong> abrir o app de TV não ativa a VPN automaticamente — a VPN só sobe quando há falha real de rota direta elegível.
+              <strong style={{ color: 'var(--nl-text)' }}>VPN Própria sob demanda:</strong> deixa seu aplicativo de TV livre de bloqueio de qualquer operadora com infraestrutura dedicada.
             </li>
             <li>
-              <strong style={{ color: 'var(--nl-text)' }}>Lista positiva estrita:</strong> Netflix, YouTube, Prime Video, Globoplay, navegadores, Play Store e sistema Android nunca trafegam pela VPN e não consomem licença.
+              <strong style={{ color: 'var(--nl-text)' }}>Segurança integrada:</strong> roteamento dedicado focado no aplicativo de TV configurado, mantendo o restante da TV Box estável e protegido.
             </li>
             <li>
               <strong style={{ color: 'var(--nl-text)' }}>Substituição de App de TV:</strong> sempre utilize o botão <em>Substituir App de TV</em> para invalidar com segurança a política VPN anterior.

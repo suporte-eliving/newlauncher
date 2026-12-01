@@ -740,12 +740,12 @@ describe('v4.0 — 5. Prévia 16:9 Cinema 4K & Obsidian Glass (HUD, 62/38, Dock,
     const frame = screen.getByTestId('tv-launcher-preview-16x9');
     expect(frame).toHaveAttribute('data-cinema-mode', 'home');
     expect(screen.getByTestId('tv-due-date-pill')).toHaveAttribute('data-due-status', 'DUE_SOON');
-    expect(screen.getByTestId('tv-network-pill')).toHaveTextContent('Smart VPN Ativa');
+    expect(screen.getByTestId('tv-network-pill')).toHaveTextContent('VPN Própria Ativa');
     expect(screen.getByTestId('tv-network-pill').querySelector('.nl-tv-pulse-dot')).not.toBeNull();
     expect(screen.getByTestId('tv-carousel-qr-frame')).toBeInTheDocument();
     expect(screen.getByTestId('tv-front-shortcuts')).toHaveTextContent('Internet direta');
     expect(screen.getByTestId('tv-front-shortcuts')).toHaveTextContent('Protegida');
-    expect(screen.getByTestId('tv-front-shortcuts')).toHaveTextContent('Fora da VPN');
+    expect(screen.getByTestId('tv-front-shortcuts')).toHaveTextContent('Acesso rápido');
 
     // Estado Offline não exibe ponto pulsante
     rerender(

@@ -81,10 +81,10 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
     return [
       {
         code: 'ACTIVATE_PLAN_100',
-        title: 'Ativar Plano Fixo (100 clientes)',
+        title: 'Ativar Plano Revendedor (100 clientes)',
         priceBrl: basePlan,
-        subtitle: `1ª Montagem Completa Grátis + ${aiFreeDays} dias grátis de IA GPT-6 Luna.`,
-        badge: 'Entrada Fixa',
+        subtitle: `Pagamento único sem mensalidade • Montagem inicial completa + ${aiFreeDays} dias grátis de Cadastros por IA.`,
+        badge: 'Pagamento Único',
         highlight: Boolean(quotas?.is_trial),
       },
       {
@@ -110,7 +110,7 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
       },
       {
         code: 'AI_30_DAYS',
-        title: 'IA GPT-6 Luna (+30 dias)',
+        title: 'Cadastros por IA (+30 dias)',
         priceBrl: ai30,
         subtitle: 'Cadastro inteligente por foto em lote e voz liberado por 30 dias.',
         badge: 'Opcional Mensal',
@@ -119,7 +119,7 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
         code: 'EXTRA_100_CLIENTS',
         title: '+100 Clientes Extras',
         priceBrl: extra100,
-        subtitle: 'Expande o teto da sua carteira em mais 100 vagas ativas.',
+        subtitle: 'Pagamento único que expande o teto da sua carteira em mais 100 vagas ativas.',
         badge: 'Expansão',
       },
     ];

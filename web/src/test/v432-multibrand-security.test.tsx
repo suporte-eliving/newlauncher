@@ -139,11 +139,11 @@ describe('NewLauncher v4.3.2 — Segurança 127 Apps Oficiais & Posicionamento M
     expect(trustBar).toHaveTextContent(/Mi Box, Fire TV, Google TV, TV Box e Smart TVs/i);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/TV Box e Android TV/i);
 
-    // Bento Showcase com contador dinâmico 127 e pills expandidas
-    expect(fullText).toContain('127 APPS SEMPRE FORA DA VPN');
-    expect(fullText).toContain('127 apps oficiais');
-    expect(fullText).toContain('Max');
-    expect(fullText).toContain('Paramount+');
+    // Bento Showcase com VPN Própria livre de bloqueio (sem lista defensiva de 127 apps na vitrine)
+    expect(fullText).toMatch(/VPN Própria/i);
+    expect(fullText).toMatch(/livre de bloqueio de qualquer operadora/i);
+    expect(fullText).not.toContain('127 APPS SEMPRE FORA DA VPN');
+    expect(fullText).not.toMatch(/R\$\s*100\s*\/\s*m[eê]s/i);
 
     // FAQ Multi-Marca Universal com marcas reais + nota transparente sobre sistemas não-Android
     const faqAccordion = screen.getByTestId('landing-faq-accordion');
@@ -162,11 +162,11 @@ describe('NewLauncher v4.3.2 — Segurança 127 Apps Oficiais & Posicionamento M
     expect(faqText).toContain('Smart TVs Android (TCL, Philips, Philco, Sony e Hisense)');
     expect(faqText).toContain('Apple TV tvOS, Roku e TVs Samsung/LG');
 
-    // Tour do Painel com diversidade de aparelhos (Mi Box, Fire TV, TV Box MXQ) + 127 apps na aba APK
+    // Tour do Painel com diversidade de aparelhos (Mi Box, Fire TV, TV Box MXQ) + VPN Própria na aba APK
     const tourShell = screen.getByTestId('landing-panel-tour');
     const tourScope = within(tourShell);
     fireEvent.click(tourScope.getByRole('tab', { name: /Upload APK 1-Clique/i }));
-    expect(tourShell).toHaveTextContent(/127 apps oficiais/i);
+    expect(tourShell).toHaveTextContent(/VPN Própria/i);
 
     fireEvent.click(tourScope.getByRole('tab', { name: /Galeria 16:9 de TVs/i }));
     expect(tourScope.getByTestId('tour-device-d1')).toHaveTextContent(/Mi Box Sala/i);
@@ -177,15 +177,15 @@ describe('NewLauncher v4.3.2 — Segurança 127 Apps Oficiais & Posicionamento M
     expect(screen.getByRole('link', { name: /Baixar APK Android TV \/ TV Box/i })).toBeInTheDocument();
   }, 45_000);
 
-  it('exibe 127 apps protegidos e Radar Multi-Marca Android 5–14 no InteractiveTvSimulator', async () => {
+  it('exibe VPN Própria e Radar Multi-Marca Android 5–14 no InteractiveTvSimulator', async () => {
     render(<InteractiveTvSimulator />);
     const sim = within(screen.getByTestId('landing-tv-simulator'));
 
-    // Aba Smart VPN: contador dinâmico 127
-    fireEvent.click(sim.getByRole('tab', { name: /Smart VPN/i }));
+    // Aba VPN Própria: infraestrutura dedicada BR livre de bloqueio
+    fireEvent.click(sim.getByRole('tab', { name: /VPN Própria/i }));
     expect(
-      await sim.findByText(/127 apps protegidos — 100% Internet Direta da casa/i),
-    ).toBeInTheDocument();
+      (await sim.findAllByText(/Livre de bloqueio em qualquer operadora/i)).length,
+    ).toBeGreaterThanOrEqual(1);
 
     // Aba Limpar TV: Radar Multi-Marca Android 5–14
     fireEvent.click(sim.getByRole('tab', { name: /Limpar TV/i }));
@@ -197,7 +197,7 @@ describe('NewLauncher v4.3.2 — Segurança 127 Apps Oficiais & Posicionamento M
     ).toBeInTheDocument();
   }, 20_000);
 
-  it('exibe posicionamento Multi-Marca e 127 aplicativos protegidos em CustomerInstallPage, ResellerPublicPage e index.html v4.3.2', async () => {
+  it('exibe posicionamento Multi-Marca e VPN Própria limpa em CustomerInstallPage, ResellerPublicPage e index.html v4.3.2', async () => {
     // 1. CustomerInstallPage
     const installInfo: PublicCustomerInstallInfo = {
       code: '482915',
@@ -220,7 +220,7 @@ describe('NewLauncher v4.3.2 — Segurança 127 Apps Oficiais & Posicionamento M
       /TV Box, Fire TV, Mi Box, Google TV ou Smart TV Android/i,
     );
     expect(screen.getByTestId('customer-protected-apps-note')).toHaveTextContent(
-      /127 apps oficiais/i,
+      /VPN Própria integrada/i,
     );
     expect(EMOJI_REGEX.test(customerRender.container.textContent || '')).toBe(false);
     customerRender.unmount();
@@ -264,17 +264,19 @@ describe('NewLauncher v4.3.2 — Segurança 127 Apps Oficiais & Posicionamento M
 
     const portal = await screen.findByTestId('reseller-public-portal');
     expect(portal).toHaveTextContent(/TV Box, Fire TV, Mi Box, Google TV ou Smart TV Android/i);
-    expect(portal).toHaveTextContent(/127 aplicativos oficiais de streaming, bancos e sistema protegidos fora da VPN/i);
+    expect(portal).toHaveTextContent(/VPN Própria integrada/i);
     expect(document.title).toContain('Portal Oficial Android TV & TV Box');
     expect(EMOJI_REGEX.test(portalRender.container.textContent || '')).toBe(false);
 
-    // 3. index.html v4.3.2 Multi-Marca + 127 apps oficiais
+    // 3. index.html v4.3.2 Multi-Marca + VPN Própria + Pagamento Único
     const html = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
     expect(html).toContain('"softwareVersion": "4.3.2"');
     expect(html).toContain('Sua Marca na TV Box e Android TV');
     expect(html).toContain('Fire TV Stick, Mi Box, Google TV');
     expect(html).toContain('Intelbras Izy Play');
-    expect(html).toContain('127 apps oficiais');
+    expect(html).toContain('VPN Própria');
+    expect(html).toMatch(/pagamento único/i);
+    expect(html).not.toMatch(/R\$\s*100\s*\/\s*m[eê]s/i);
     expect(html).not.toMatch(/TV Box MXQ antiga/i);
     expect(EMOJI_REGEX.test(html)).toBe(false);
   });

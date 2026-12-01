@@ -595,6 +595,9 @@ class NewLauncherActivity : AppCompatActivity() {
         } else if (requestCode == REQ_GUIDED_UNINSTALL) {
             (activeDialog as? DeviceCleanerDialog)?.onGuidedUninstallStepFinished()
             reloadAppsAndFrontRow()
+        } else if (requestCode == REQ_GUIDED_DISABLE_DROPPER) {
+            (activeDialog as? DeviceCleanerDialog)?.onGuidedDisableStepFinished()
+            reloadAppsAndFrontRow()
         } else if (requestCode == REQ_REALTIME_UNINSTALL) {
             val targetPkg = pendingRealtimeUninstallPackage
             pendingRealtimeUninstallPackage = null
@@ -2458,6 +2461,19 @@ class NewLauncherActivity : AppCompatActivity() {
                         (activeDialog as? DeviceCleanerDialog)?.onGuidedUninstallStepFinished()
                     }
                 },
+                onLaunchGuidedDisableSystemApp = { pkg ->
+                    try {
+                        val detailsIntent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:$pkg")
+                        )
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(detailsIntent, REQ_GUIDED_DISABLE_DROPPER)
+                    } catch (_: Exception) {
+                        Toast.makeText(this, "Não foi possível abrir os detalhes do aplicativo de fábrica.", Toast.LENGTH_SHORT).show()
+                        (activeDialog as? DeviceCleanerDialog)?.onGuidedDisableStepFinished()
+                    }
+                },
                 onCleanStateUpdated = {
                     currentCleanSummary = runtime.cleanSummaryFlow.value
                     applyCleanerBadgeText(activeCleanerSubtitleView, currentCleanSummary)
@@ -2607,6 +2623,7 @@ class NewLauncherActivity : AppCompatActivity() {
         private const val REQ_GUIDED_UNINSTALL = 9042
         private const val REQ_REALTIME_UNINSTALL = 9043
         private const val REQ_HOME_ROLE = 9044
+        private const val REQ_GUIDED_DISABLE_DROPPER = 9045
         private const val HEARTBEAT_INTERVAL_MS = 60_000L
         private const val AUTO_PROMPT_ACTIVATION_DELAY_MS = 450L
         private const val AUTO_PROMPT_DEFAULT_HOME_DELAY_MS = 550L

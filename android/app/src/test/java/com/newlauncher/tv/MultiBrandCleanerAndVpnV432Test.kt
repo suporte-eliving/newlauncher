@@ -32,9 +32,9 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * Suite v4.3.2 (`versionCode = 40302`, `versionName = "4.3.2"`):
+ * Suite v4.3.3 (`versionCode = 40303`, `versionName = "4.3.3"`):
  * - Anti-brick multi-marca (97 pacotes + 31 prefixos) case-insensitive e zero colisão com Modo Fábrica Enxuto;
- * - Banco expandido de malwares/botnets/proxyware 2023–2026 (85 pacotes, 46 prefixos, 72 whitelist, 13 permissões);
+ * - Banco expandido de malwares/botnets/proxyware/parasitas de fábrica 2023–2026 (90 pacotes, 46 prefixos, 72 whitelist, 13 permissões);
  * - Zero falso positivo em teclado secundário (`isInstalledIme`), app auto-oculto (`score 98`),
  *   permissões concedidas (+8) + 3 combos comportamentais (+10) e detector Zero-Root de Proxyware SDK (`score >= 97`);
  * - Varredura somente-leitura de sinais de comprometimento de firmware (Vo1d, BADBOX, BB2DOOR, test-keys, Kimwolf);
@@ -46,7 +46,7 @@ class MultiBrandCleanerAndVpnV432Test {
 
     @Test
     fun securityListsMatchExactV432MultiBrandCounts() {
-        assertEquals(85, CleanerPolicyConfig.DEFAULT_KNOWN_RISK_PACKAGES.size)
+        assertEquals(90, CleanerPolicyConfig.DEFAULT_KNOWN_RISK_PACKAGES.size)
         assertEquals(46, CleanerPolicyConfig.DEFAULT_KNOWN_RISK_PREFIXES.size)
         assertEquals(97, CleanerPolicyConfig.FIRMWARE_PROTECTED_ANTI_BRICK_PACKAGES.size)
         assertEquals(31, CleanerPolicyConfig.FIRMWARE_PROTECTED_ANTI_BRICK_PREFIXES.size)
@@ -66,8 +66,8 @@ class MultiBrandCleanerAndVpnV432Test {
         )) {
             assertTrue("ProtectedAppsPolicy deve bloquear '$mixedCaseProtected'", ProtectedAppsPolicy.isProtected(mixedCaseProtected))
         }
-        assertEquals(40302, BuildConfig.VERSION_CODE)
-        assertEquals("4.3.2", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+        assertEquals(40303, BuildConfig.VERSION_CODE)
+        assertEquals("4.3.3", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
     }
 
     @Test
@@ -593,5 +593,109 @@ class MultiBrandCleanerAndVpnV432Test {
         assertTrue(keys.hasAny())
         assertEquals("healed-policy-secret", keys.policyHmacSecret)
         assertEquals("healed-command-secret", keys.commandHmacSecret)
+    }
+
+    @Test
+    fun detectsFiveNewV433FactoryParasitesAndUserMalwareWithoutAffectingTvYoutubeOrNetflix() {
+        val authorizedTv = setOf("com.global.unitviptv")
+        val newUserParasites = listOf(
+            "com.charon.rocketfly",
+            "com.simple.appstore.flymarket",
+            "com.waxrain.airplaydmr"
+        )
+        val newSystemParasites = listOf(
+            "com.rockchips.mediacenter",
+            "com.rockchips.dlna"
+        )
+
+        // Zero duplicatas (inclusive case-insensitive) nas 90 assinaturas e zero colisão com anti-brick
+        val lowerRiskSet = CleanerPolicyConfig.DEFAULT_KNOWN_RISK_PACKAGES.map { it.lowercase() }.toSet()
+        assertEquals(90, CleanerPolicyConfig.DEFAULT_KNOWN_RISK_PACKAGES.size)
+        assertEquals(90, lowerRiskSet.size)
+        for (pkg in newUserParasites + newSystemParasites) {
+            assertTrue("'$pkg' deve estar em DEFAULT_KNOWN_RISK_PACKAGES", pkg in CleanerPolicyConfig.DEFAULT_KNOWN_RISK_PACKAGES)
+            assertFalse(
+                "'$pkg' não pode colidir com proteção anti-brick",
+                DeviceCleanerPolicy.matchesAntiBrickProtection(pkg)
+            )
+        }
+
+        val installed = listOf(
+            // Apps protegidos (TV principal, YouTube, Netflix e sistema legítimo)
+            InstalledPackageInfo("com.global.unitviptv", "UniTV", isSystemApp = false),
+            InstalledPackageInfo("com.google.android.youtube.tv", "YouTube", isSystemApp = false),
+            InstalledPackageInfo("com.netflix.ninja", "Netflix", isSystemApp = false),
+            InstalledPackageInfo("com.newlauncher.tv", "NewLauncher", isSystemApp = false, isCurrentLauncher = true),
+            // 3 novos parasitas de usuário removíveis
+            InstalledPackageInfo("com.charon.rocketfly", "RocketFly", isSystemApp = false),
+            InstalledPackageInfo("com.simple.appstore.flymarket", "FlyMarket", isSystemApp = false),
+            InstalledPackageInfo("com.waxrain.airplaydmr", "AirPlay DMR", isSystemApp = false),
+            // 2 novos parasitas de fábrica em /system neutralizáveis
+            InstalledPackageInfo("com.rockchips.mediacenter", "Rockchip MediaCenter", isSystemApp = true, isEnabled = true),
+            InstalledPackageInfo("com.rockchips.dlna", "Rockchip DLNA", isSystemApp = true, isEnabled = true)
+        )
+
+        val scan = DeviceCleanerPolicy.scanInstalledPackages(installed, authorizedTv)
+
+        // YouTube, Netflix, TV principal e NewLauncher 100% preservados
+        assertEquals(4, scan.preservedSafePackages.size)
+        assertTrue(scan.preservedSafePackages.contains("com.global.unitviptv"))
+        assertTrue(scan.preservedSafePackages.contains("com.google.android.youtube.tv"))
+        assertTrue(scan.preservedSafePackages.contains("com.netflix.ninja"))
+        assertTrue(scan.preservedSafePackages.contains("com.newlauncher.tv"))
+
+        // 3 parasitas de usuário detectados como KNOWN_MALWARE_USER removíveis
+        assertEquals(3, scan.removableUserThreats.size)
+        for (pkg in newUserParasites) {
+            val threat = scan.removableUserThreats.firstOrNull { it.packageName == pkg }
+            assertNotNull("Parasita de usuário '$pkg' deve ser detectado em removableUserThreats", threat)
+            assertEquals(ThreatCategory.KNOWN_MALWARE_USER, threat!!.category)
+            assertFalse(threat.isSystemApp)
+            assertTrue("Score de '$pkg' deve ser >= 95", threat.riskScore >= 95)
+            DeviceCleanerPolicy.assertUninstallableUserApp(pkg, authorizedTv, isSystemApp = false)
+        }
+
+        // 2 parasitas de fábrica em /system detectados como FIRMWARE_DROPPER neutralizáveis
+        assertEquals(2, scan.firmwareDroppers.size)
+        for (pkg in newSystemParasites) {
+            val dropper = scan.firmwareDroppers.firstOrNull { it.packageName == pkg }
+            assertNotNull("Parasita de fábrica '$pkg' deve ser detectado em firmwareDroppers", dropper)
+            assertEquals(ThreatCategory.FIRMWARE_DROPPER, dropper!!.category)
+            assertTrue(dropper.isSystemApp)
+            assertTrue("Score de '$pkg' deve ser >= 92", dropper.riskScore >= 92)
+            // Neutralizável em Device Owner / via desativação guiada
+            DeviceCleanerPolicy.assertRemovable(pkg, authorizedTv, isSystemApp = true)
+            // Não pode ir para desinstalação direta de app de usuário
+            try {
+                DeviceCleanerPolicy.assertUninstallableUserApp(pkg, authorizedTv, isSystemApp = true)
+                fail("'$pkg' em /system não deve passar em assertUninstallableUserApp")
+            } catch (_: SecurityException) {
+                // Esperado
+            }
+        }
+
+        // Após desativados (isEnabled = false), passam para neutralizedFirmwareDroppers sem alerta
+        val afterDisable = listOf(
+            InstalledPackageInfo("com.global.unitviptv", "UniTV", isSystemApp = false),
+            InstalledPackageInfo("com.google.android.youtube.tv", "YouTube", isSystemApp = false),
+            InstalledPackageInfo("com.netflix.ninja", "Netflix", isSystemApp = false),
+            InstalledPackageInfo("com.rockchips.mediacenter", "Rockchip MediaCenter", isSystemApp = true, isEnabled = false),
+            InstalledPackageInfo("com.rockchips.dlna", "Rockchip DLNA", isSystemApp = true, isEnabled = false)
+        )
+        val cleanScan = DeviceCleanerPolicy.scanInstalledPackages(afterDisable, authorizedTv)
+        assertTrue(cleanScan.firmwareDroppers.isEmpty())
+        assertEquals(2, cleanScan.neutralizedFirmwareDroppers.size)
+        assertEquals(
+            setOf("com.rockchips.mediacenter", "com.rockchips.dlna"),
+            cleanScan.neutralizedFirmwareDroppers.map { it.packageName }.toSet()
+        )
+        assertEquals(
+            com.newlauncher.tv.cleaner.CleanerHealthStatus.CLEAN,
+            DeviceCleanerPolicy.deriveHealthStatus(
+                remainingRiskCount = cleanScan.removableUserThreats.size,
+                droppersCount = cleanScan.firmwareDroppers.size,
+                isDeviceOwner = false
+            )
+        )
     }
 }

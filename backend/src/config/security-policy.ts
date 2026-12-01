@@ -402,6 +402,11 @@ export const ON_DEVICE_CLEANER_POLICY: OnDeviceCleanerPolicy & {
     'com.video.fun.app',
     'com.mobdro.android',
     'com.baidu.searchbox',
+    'com.charon.rocketfly',
+    'com.simple.appstore.flymarket',
+    'com.waxrain.airplaydmr',
+    'com.rockchips.mediacenter',
+    'com.rockchips.dlna',
   ],
   known_risk_prefixes: [
     'com.shzhtxcz.',

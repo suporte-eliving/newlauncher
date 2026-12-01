@@ -372,7 +372,7 @@ data class CleanerPolicyConfig(
             DEFAULT_SAFE_CLIENT_WHITELIST_PACKAGES.map { it.lowercase(Locale.ROOT) }.toSet()
 
         /**
-         * Pacotes conhecidos de malware, adware, BADBOX 1/2/3, XCPE, Vo1d, proxyware e droppers FOTA (85 pacotes).
+         * Pacotes conhecidos de malware, adware, BADBOX 1/2/3, XCPE, Vo1d, proxyware e droppers FOTA (90 pacotes).
          */
         val DEFAULT_KNOWN_RISK_PACKAGES: Set<String> = setOf(
             // 43 pacotes originais
@@ -461,7 +461,13 @@ data class CleanerPolicyConfig(
             "com.securityantiviruscleanermaster360",
             "com.video.fun.app",
             "com.mobdro.android",
-            "com.baidu.searchbox"
+            "com.baidu.searchbox",
+            // 5 parasitas reais de fábrica / lojas piratas / AirPlay & DLNA (v4.3.3)
+            "com.charon.rocketfly",
+            "com.simple.appstore.flymarket",
+            "com.waxrain.airplaydmr",
+            "com.rockchips.mediacenter",
+            "com.rockchips.dlna"
         )
 
         /**
@@ -618,7 +624,7 @@ data class CleanerPolicyConfig(
 }
 
 /**
- * Motor puro de classificação e proteção anti-brick multi-marca do Limpar TV Turbo v4.3.2.
+ * Motor puro de classificação e proteção anti-brick multi-marca do Limpar TV Turbo v4.3.3.
  * 100% determinístico, case-insensitive e testável via JUnit sem dependências de Android.
  */
 object DeviceCleanerPolicy {

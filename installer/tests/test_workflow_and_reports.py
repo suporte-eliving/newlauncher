@@ -322,6 +322,94 @@ class TestWorkflowAndReports(unittest.TestCase):
             self.assertNotIn("<img src=x", xss_html)
             self.assertIn("&lt;img src=x onerror=alert(&#x27;xss&#x27;)&gt;", xss_html)
 
+    def test_v433_post_install_hardening_parasites_timezone_and_permission_denied_resilience(self) -> None:
+        """Valida limpeza best-effort pós-instalação dos 9 parasitas Rockchip + fuso America/Bahia (nunca falha)."""
+        from newlauncher_installer.workflow import FACTORY_PARASITE_PACKAGES_V433, SAFE_BRAZIL_TIMEZONE
+
+        expected_parasites = {
+            "com.uv.droid.uota",
+            "com.uv.droid.uotaback",
+            "com.abupdate.fota_demo_iot",
+            "com.charon.rocketfly",
+            "com.simple.appstore.flymarket",
+            "cm.aptoide.pt",
+            "com.waxrain.airplaydmr",
+            "com.rockchips.mediacenter",
+            "com.rockchips.dlna",
+        }
+        self.assertEqual(set(FACTORY_PARASITE_PACKAGES_V433), expected_parasites)
+        self.assertEqual(SAFE_BRAZIL_TIMEZONE, "America/Bahia")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            nl_apk = tmp_dir / "newlauncher_tv.apk"
+            nl_apk.write_bytes(b"PK\x03\x04newlauncher-tv-v4.3.3")
+
+            # Cenário 1: Sucesso total (disable + uninstall + setprop timezone)
+            adb_ok = FakeWorkflowAdb()
+            st_ok = InstallationWorkflow(adb_ok).run(
+                InstallationConfig(
+                    target_address="192.168.15.7",
+                    clean_mode=CleanMode.NONE,
+                    newlauncher_apk_path=str(nl_apk),
+                    report_output_dir=str(tmp_dir / "ok"),
+                )
+            )
+            self.assertEqual(st_ok.status, JobStatus.COMPLETED)
+            hardening_ok = st_ok.steps[4].details.get("post_install_hardening", {})
+            self.assertTrue(hardening_ok.get("enabled"))
+            self.assertTrue(hardening_ok.get("timezone_applied"))
+            self.assertEqual(hardening_ok.get("timezone"), "America/Bahia")
+            self.assertEqual(len(hardening_ok.get("neutralized_parasites", [])), 9)
+            cmds_ok = "\n".join(" ".join(c) for c in adb_ok.commands)
+            for pkg in expected_parasites:
+                self.assertIn(f"pm disable-user --user 0 {pkg}", cmds_ok)
+                self.assertIn(f"pm uninstall --user 0 {pkg}", cmds_ok)
+            self.assertIn("setprop persist.sys.timezone America/Bahia", cmds_ok)
+
+            # Cenário 2: Permissão negada em TUDO (disable, uninstall, setprop) -> workflow NUNCA falha!
+            class PermissionDeniedHardeningAdb(FakeWorkflowAdb):
+                def _fake_run(self, cmd: list[str], timeout: float = 30.0) -> CommandResult:
+                    joined = " ".join(cmd)
+                    if "pm disable-user --user 0" in joined or "pm uninstall --user 0" in joined:
+                        self.commands.append(list(cmd))
+                        return CommandResult(cmd, 1, "", "SecurityException: Permission denied")
+                    if "setprop persist.sys.timezone" in joined:
+                        self.commands.append(list(cmd))
+                        return CommandResult(cmd, 1, "", "setprop: failed to set property 'persist.sys.timezone'")
+                    return super()._fake_run(cmd, timeout=timeout)
+
+            st_denied = InstallationWorkflow(PermissionDeniedHardeningAdb()).run(
+                InstallationConfig(
+                    target_address="192.168.15.7",
+                    clean_mode=CleanMode.NONE,
+                    newlauncher_apk_path=str(nl_apk),
+                    report_output_dir=str(tmp_dir / "denied"),
+                )
+            )
+            self.assertEqual(st_denied.status, JobStatus.COMPLETED)
+            self.assertEqual(st_denied.progress_percent, 100)
+            hardening_denied = st_denied.steps[4].details.get("post_install_hardening", {})
+            self.assertFalse(hardening_denied.get("timezone_applied"))
+            self.assertEqual(hardening_denied.get("neutralized_parasites"), [])
+            self.assertEqual(len(hardening_denied.get("skipped_or_failed_parasites", [])), 9)
+
+            # Cenário 3: Opcional desabilitado (apply_post_install_hardening=False) -> não dispara comandos
+            adb_off = FakeWorkflowAdb()
+            st_off = InstallationWorkflow(adb_off).run(
+                InstallationConfig(
+                    target_address="192.168.15.7",
+                    clean_mode=CleanMode.NONE,
+                    newlauncher_apk_path=str(nl_apk),
+                    apply_post_install_hardening=False,
+                    report_output_dir=str(tmp_dir / "off"),
+                )
+            )
+            self.assertEqual(st_off.status, JobStatus.COMPLETED)
+            cmds_off = "\n".join(" ".join(c) for c in adb_off.commands)
+            self.assertNotIn("setprop persist.sys.timezone", cmds_off)
+            self.assertNotIn("com.charon.rocketfly", cmds_off)
+
 
 if __name__ == "__main__":
     unittest.main()

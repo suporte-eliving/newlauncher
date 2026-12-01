@@ -236,7 +236,7 @@ function buildMinimalApkBuffer(label: string): Buffer {
   return Buffer.concat([...localParts, centralDir, eocd]);
 }
 
-describe('Hardening Multi-Marca v4.3.2 — Política 127/85/97+31, Pool IP VPN, Relógio Resiliente, signing_keys, DNS Duplo e APK v3', () => {
+describe('Hardening Multi-Marca v4.3.2/v4.3.3 — Política 127/90/97+31, Pool IP VPN, Relógio Resiliente, signing_keys, DNS Duplo e APK v3', () => {
   let app: NewLauncherAppInstance;
   let baseUrl: string;
   let tempDir: string;
@@ -422,13 +422,13 @@ describe('Hardening Multi-Marca v4.3.2 — Política 127/85/97+31, Pool IP VPN, 
     }
   });
 
-  it('2) 85 malwares, 46 prefixos de risco, 97 anti-brick + 31 prefixos anti-brick, 72 whitelist e 13 permissões em /device/config sem quebrar Modo Fábrica Enxuto', async () => {
+  it('2) 90 malwares (incluindo 5 parasitas Rockchip v4.3.3), 46 prefixos de risco, 97 anti-brick + 31 prefixos anti-brick, 72 whitelist e 13 permissões em /device/config sem quebrar Modo Fábrica Enxuto', async () => {
     const policy = loadSecurityPolicy(app.config.contractsDir);
     const cleaner = policy.on_device_cleaner_policy!;
 
     assert.equal(cleaner.policy_version, '4.1.0');
-    assert.equal(cleaner.known_malware_and_risk_packages.length, 85);
-    assert.equal(new Set(cleaner.known_malware_and_risk_packages).size, 85);
+    assert.equal(cleaner.known_malware_and_risk_packages.length, 90);
+    assert.equal(new Set(cleaner.known_malware_and_risk_packages).size, 90);
     assert.equal(cleaner.known_risk_prefixes.length, 46);
     assert.equal(new Set(cleaner.known_risk_prefixes).size, 46);
     assert.equal(policy.firmware_protected_anti_brick_packages.length, 97);
@@ -473,6 +473,40 @@ describe('Hardening Multi-Marca v4.3.2 — Política 127/85/97+31, Pool IP VPN, 
           riskPref.toLowerCase().startsWith(lowPrefix) || lowPrefix.startsWith(riskPref.toLowerCase()),
           false,
           `Prefixo anti-brick '${antiPrefix}' não pode colidir com prefixo de risco '${riskPref}'`,
+        );
+      }
+    }
+
+    // Blindagem v4.3.3: 5 novos parasitas reais de fábrica Rockchip presentes e com ZERO colisão anti-brick
+    const rockchipParasitesV433 = [
+      'com.charon.rocketfly',
+      'com.simple.appstore.flymarket',
+      'com.waxrain.airplaydmr',
+      'com.rockchips.mediacenter',
+      'com.rockchips.dlna',
+    ] as const;
+    const antiBrickExactLower = new Set(
+      policy.firmware_protected_anti_brick_packages.map((p) => p.toLowerCase()),
+    );
+    for (const parasitePkg of rockchipParasitesV433) {
+      assert.ok(
+        cleaner.known_malware_and_risk_packages.includes(parasitePkg),
+        `Parasita Rockchip v4.3.3 ausente em contracts/security-policy.json: ${parasitePkg}`,
+      );
+      assert.ok(
+        ON_DEVICE_CLEANER_POLICY.known_malware_and_risk_packages.includes(parasitePkg),
+        `Parasita Rockchip v4.3.3 ausente em ON_DEVICE_CLEANER_POLICY: ${parasitePkg}`,
+      );
+      assert.equal(
+        antiBrickExactLower.has(parasitePkg.toLowerCase()),
+        false,
+        `Parasita Rockchip v4.3.3 '${parasitePkg}' não pode colidir com firmware_protected_anti_brick_packages`,
+      );
+      for (const antiPrefix of policy.firmware_protected_anti_brick_prefixes) {
+        assert.equal(
+          parasitePkg.toLowerCase().startsWith(antiPrefix.toLowerCase()),
+          false,
+          `Parasita Rockchip v4.3.3 '${parasitePkg}' não pode colidir com prefixo anti-brick '${antiPrefix}'`,
         );
       }
     }
@@ -596,13 +630,19 @@ describe('Hardening Multi-Marca v4.3.2 — Política 127/85/97+31, Pool IP VPN, 
       'Fallback de pacote TV (primaryTvAppDownload) deve auto-curar vpn_policy mesmo com devices.tv_app_package = NULL',
     );
     assert.equal(cfg.cleaner_policy.policy_version, '4.1.0');
-    assert.equal(cfg.cleaner_policy.known_risk_packages.length, 85);
+    assert.equal(cfg.cleaner_policy.known_risk_packages.length, 90);
     assert.equal(cfg.cleaner_policy.known_risk_prefixes.length, 46);
     assert.equal(cfg.cleaner_policy.high_risk_permissions.length, 13);
     assert.equal(cfg.cleaner_policy.firmware_protected_anti_brick_prefixes.length, 31);
     assert.ok(cfg.cleaner_policy.known_risk_packages.includes('x.cpe'));
     assert.ok(cfg.cleaner_policy.known_risk_packages.includes('com.brd.earnrewards'));
     assert.ok(cfg.cleaner_policy.known_risk_packages.includes('com.android.vo1d'));
+    for (const parasitePkg of rockchipParasitesV433) {
+      assert.ok(
+        cfg.cleaner_policy.known_risk_packages.includes(parasitePkg),
+        `Parasita Rockchip v4.3.3 ausente em /device/config cleaner_policy.known_risk_packages: ${parasitePkg}`,
+      );
+    }
     assert.ok(cfg.cleaner_policy.safe_whitelist_packages.includes('br.com.claro.now.smarttvclient'));
     assert.ok(cfg.cleaner_policy.safe_whitelist_packages.includes('com.lonelycatgames.Xplore'));
 

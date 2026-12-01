@@ -115,6 +115,56 @@ class DeviceCleanerEngine(
         return NewLauncherDeviceAdminReceiver.applyDeviceOwnerShield(appContext)
     }
 
+    /**
+     * Neutraliza silenciosamente no boot/início (somente em Device Owner) qualquer parasita/dropper
+     * conhecido em `/system` (ex.: `uota`, `uotaback`, `abupdate`, `mediacenter`, `dlna`),
+     * encerrando processos em segundo plano e ocultando o pacote via `DevicePolicyManager`.
+     */
+    fun neutralizeKnownSystemDroppersSilently(): List<String> {
+        if (!NewLauncherDeviceAdminReceiver.isDeviceOwner(appContext)) return emptyList()
+
+        val policy = activePolicy
+        val authorizedTv = authorizedTvPackagesProvider()
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val pm = appContext.packageManager
+        val homePkg = resolveCurrentHomePackage(pm)
+        val imePkg = resolveActiveImePackage()
+        val selfPkg = appContext.packageName
+
+        val scan = scanDevice()
+        if (scan.firmwareDroppers.isEmpty()) return emptyList()
+
+        val neutralized = ArrayList<String>(scan.firmwareDroppers.size)
+        for (threat in scan.firmwareDroppers) {
+            val pkg = threat.packageName.trim()
+            if (pkg.isEmpty()) continue
+            val removableCheck = runCatching {
+                DeviceCleanerPolicy.assertRemovable(
+                    packageName = pkg,
+                    authorizedTvPackages = authorizedTv,
+                    isSystemApp = true,
+                    isCurrentLauncher = pkg.equals(homePkg, ignoreCase = true) || pkg.equals(selfPkg, ignoreCase = true),
+                    isActiveIme = imePkg != null && pkg.equals(imePkg, ignoreCase = true),
+                    policy = policy
+                )
+            }
+            if (removableCheck.isFailure) {
+                Log.w(TAG, "Auto-neutralização preservou pacote protegido '$pkg': ${removableCheck.exceptionOrNull()?.message}")
+                continue
+            }
+            if (am != null) {
+                runCatching { am.killBackgroundProcesses(pkg) }
+            }
+            if (hideSystemDropperAsDeviceOwner(pkg)) {
+                neutralized.add(pkg)
+            }
+        }
+        if (neutralized.isNotEmpty()) {
+            Log.i(TAG, "Auto-neutralização de boot ocultou ${neutralized.size} parasita(s) de fábrica: $neutralized")
+        }
+        return neutralized
+    }
+
     fun scanDevice(): CleanScanSummary {
         val packages = collectInstalledPackages()
         val authorizedTv = authorizedTvPackagesProvider()

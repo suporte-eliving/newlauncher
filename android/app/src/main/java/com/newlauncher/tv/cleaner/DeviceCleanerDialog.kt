@@ -1,17 +1,22 @@
 package com.newlauncher.tv.cleaner
 
+import android.app.Activity
 import android.app.Dialog
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.newlauncher.tv.NewLauncherDeviceAdminReceiver
 import com.newlauncher.tv.R
@@ -33,7 +38,8 @@ class DeviceCleanerDialog(
     private val runtime: NewLauncherAppRuntime,
     private val onLaunchGuidedUninstall: (packageName: String) -> Unit,
     private val onCleanStateUpdated: () -> Unit,
-    private val onPostCleanSyncAndUpdate: ((removedTvApp: Boolean) -> Unit)? = null
+    private val onPostCleanSyncAndUpdate: ((removedTvApp: Boolean) -> Unit)? = null,
+    private val onLaunchGuidedDisableSystemApp: ((packageName: String) -> Unit)? = null
 ) : Dialog(context, R.style.Theme_NewLauncherDialog) {
 
     private data class SelectableUserApp(
@@ -50,6 +56,10 @@ class DeviceCleanerDialog(
     private var initialGuidedPackages: List<String> = emptyList()
     private var totalGuidedInSession: Int = 0
     private var currentGuidedIndex: Int = 0
+    private var guidedDisableQueue: MutableList<String> = mutableListOf()
+    private var totalGuidedDisableInSession: Int = 0
+    private var currentGuidedDisableIndex: Int = 0
+    private var pendingPostCleanSyncOnClose: Boolean = false
     private val selectedPackagesToRemove = LinkedHashSet<String>()
     private var selectableApps: List<SelectableUserApp> = emptyList()
     private var tvAppRemovedInSession = false
@@ -72,15 +82,23 @@ class DeviceCleanerDialog(
 
         binding.btnCleanerPrimary.setOnClickListener {
             if (isCleaning) return@setOnClickListener
-            if (guidedQueue.isNotEmpty()) {
-                startNextGuidedUninstall()
-            } else {
-                startCleanRun()
+            when {
+                guidedQueue.isNotEmpty() -> startNextGuidedUninstall()
+                guidedDisableQueue.isNotEmpty() -> startNextGuidedDisableSystemApp()
+                else -> startCleanRun()
             }
         }
 
         binding.btnCleanerSecondary.setOnClickListener {
-            if (!isCleaning) dismiss()
+            if (!isCleaning) {
+                val triggerPostSync = pendingPostCleanSyncOnClose
+                val removedTv = tvAppRemovedInSession
+                pendingPostCleanSyncOnClose = false
+                dismiss()
+                if (triggerPostSync) {
+                    onPostCleanSyncAndUpdate?.invoke(removedTv)
+                }
+            }
         }
 
         binding.root.post {
@@ -168,7 +186,7 @@ class DeviceCleanerDialog(
     }
 
     private fun updateCleanPrimaryButtonLabel() {
-        if (isCleaning || guidedQueue.isNotEmpty()) return
+        if (isCleaning || guidedQueue.isNotEmpty() || guidedDisableQueue.isNotEmpty()) return
         val count = selectedPackagesToRemove.size
         binding.btnCleanerPrimary.text = if (count > 0) {
             "Limpar, Remover ($count) e Atualizar"
@@ -231,7 +249,9 @@ class DeviceCleanerDialog(
     private fun startCleanRun() {
         isCleaning = true
         guidedQueue.clear()
+        guidedDisableQueue.clear()
         initialGuidedPackages = emptyList()
+        pendingPostCleanSyncOnClose = false
         val chosenToRemove = selectedPackagesToRemove.toSet()
         val chosenAppsMeta = selectableApps.filter { chosenToRemove.contains(it.packageName) }
         tvAppRemovedInSession = chosenAppsMeta.any { it.isTvApp }
@@ -311,7 +331,8 @@ class DeviceCleanerDialog(
                 isCleaning = false
                 renderReport(report)
                 onCleanStateUpdated()
-                if (report.pendingGuidedUninstalls.isEmpty() && onPostCleanSyncAndUpdate != null) {
+                val hasDroppersToDisable = !report.isDeviceOwner && report.systemDropperPackages.isNotEmpty()
+                if (report.pendingGuidedUninstalls.isEmpty() && !hasDroppersToDisable && onPostCleanSyncAndUpdate != null) {
                     val removedTv = tvAppRemovedInSession
                     mainHandler.postDelayed({
                         if (isShowing) {
@@ -319,6 +340,8 @@ class DeviceCleanerDialog(
                             onPostCleanSyncAndUpdate.invoke(removedTv)
                         }
                     }, 900L)
+                } else if (report.pendingGuidedUninstalls.isEmpty() && hasDroppersToDisable && onPostCleanSyncAndUpdate != null) {
+                    pendingPostCleanSyncOnClose = true
                 }
             }
         }
@@ -357,15 +380,19 @@ class DeviceCleanerDialog(
             "Memória otimizada"
         }
 
-        binding.tvMetricThreatsValue.text = if (report.pendingGuidedUninstalls.isNotEmpty()) {
-            "${report.pendingGuidedUninstalls.size}"
-        } else {
-            "${report.threatsRemoved}"
+        val hasUnremovableDroppers = report.systemDropperPackages.isNotEmpty() && !report.isDeviceOwner
+        binding.tvMetricThreatsValue.text = when {
+            report.pendingGuidedUninstalls.isNotEmpty() -> "${report.pendingGuidedUninstalls.size}"
+            hasUnremovableDroppers -> "${report.systemDropperPackages.size}"
+            report.threatsRemoved > 0 -> "${report.threatsRemoved}"
+            report.neutralizedFirmwareDroppers.isNotEmpty() -> "${report.neutralizedFirmwareDroppers.size}"
+            else -> "0"
         }
-        binding.tvMetricThreatsLabel.text = if (report.pendingGuidedUninstalls.isNotEmpty()) {
-            "App(s) suspeito(s)"
-        } else {
-            "Ameaças limpas"
+        binding.tvMetricThreatsLabel.text = when {
+            report.pendingGuidedUninstalls.isNotEmpty() -> "App(s) suspeito(s)"
+            hasUnremovableDroppers -> "Parasitas de fábrica"
+            report.threatsRemoved == 0 && report.neutralizedFirmwareDroppers.isNotEmpty() -> "Bloqueados"
+            else -> "Ameaças limpas"
         }
         binding.tvMetricSafeValue.text = "${report.safeAppsPreserved}"
         binding.tvMetricMemoryValue.text = if (totalFreedMb >= 1.0) {
@@ -380,6 +407,7 @@ class DeviceCleanerDialog(
 
         if (report.pendingGuidedUninstalls.isNotEmpty()) {
             guidedQueue = report.pendingGuidedUninstalls.toMutableList()
+            guidedDisableQueue.clear()
             initialGuidedPackages = report.pendingGuidedUninstalls.map { it.packageName }
             totalGuidedInSession = guidedQueue.size
             currentGuidedIndex = 0
@@ -392,8 +420,8 @@ class DeviceCleanerDialog(
 
             val previewNames = guidedQueue.take(4).joinToString(" · ") { it.label }
             val extraSuffix = if (guidedQueue.size > 4) " e mais ${guidedQueue.size - 4}" else ""
-            val dropperWarning = if (report.systemDropperPackages.isNotEmpty() && !report.isDeviceOwner) {
-                "\n\nAviso de fábrica: ${report.systemDropperPackages.size} aplicativo(s) vindo(s) de fábrica precisam de ajuste do suporte técnico e já foram avisados."
+            val dropperWarning = if (hasUnremovableDroppers) {
+                "\n\nParasitas de fábrica (${report.systemDropperPackages.size}): após apagar os apps acima, você poderá desativá-los em 1 clique."
             } else {
                 ""
             }
@@ -410,46 +438,80 @@ class DeviceCleanerDialog(
             binding.btnCleanerPrimary.requestFocus()
         } else {
             guidedQueue.clear()
-            val hasUnremovableDroppers = report.systemDropperPackages.isNotEmpty() && !report.isDeviceOwner
             binding.cleanRadarView.setState(
                 if (hasUnremovableDroppers) CleanRadarView.State.NEEDS_ACTION else CleanRadarView.State.CLEAN_OK
             )
             binding.tvCleanerTitle.text = if (hasUnremovableDroppers) {
-                "TV acelerada com aviso de fábrica"
+                "TV acelerada · ${report.systemDropperPackages.size} parasita(s) de fábrica"
             } else {
                 "Sua TV está rápida, limpa e protegida!"
             }
-            binding.tvCleanerSubtitle.text = if (report.isDeviceOwner && report.threatsRemoved > 0) {
-                "${report.threatsRemoved} ameaça(s) removida(s) automaticamente e $processesSummary. Seus apps escolhidos foram preservados."
-            } else {
-                "$processesSummary ($memorySummary). ${report.safeAppsPreserved} app(s) protegido(s) e nenhum app suspeito encontrado."
+            binding.tvCleanerSubtitle.text = when {
+                hasUnremovableDroppers ->
+                    "Aperte no botão abaixo e depois em DESATIVAR em cada app de fábrica para impedir que volte a travar a TV."
+                report.isDeviceOwner && report.threatsRemoved > 0 ->
+                    "${report.threatsRemoved} ameaça(s) removida(s) automaticamente e $processesSummary. Seus apps escolhidos foram preservados."
+                else ->
+                    "$processesSummary ($memorySummary). ${report.safeAppsPreserved} app(s) protegido(s) e nenhum app suspeito encontrado."
             }
             binding.tvCleanerStepLabel.text = "$shieldText · $autoBoostText"
 
             if (hasUnremovableDroppers) {
+                guidedDisableQueue = report.systemDropperPackages.toMutableList()
+                totalGuidedDisableInSession = guidedDisableQueue.size
+                currentGuidedDisableIndex = 0
+
+                val previewDroppers = report.systemDropperPackages.take(4).joinToString(" · ") { resolvePackageDisplayLabel(it) }
+                val extraDropperSuffix = if (report.systemDropperPackages.size > 4) {
+                    " e mais ${report.systemDropperPackages.size - 4}"
+                } else {
+                    ""
+                }
                 binding.tvCleanerNoticeBox.text =
                     "Aceleração concluída ($memorySummary) · $shieldText.\n\n" +
-                        "Atenção: encontramos ${report.systemDropperPackages.size} aplicativo(s) indesejado(s) vindo(s) de fábrica nesta TV Box. Para remover, peça ajuda ao seu revendedor — o aviso já foi enviado."
+                        "Parasitas de fábrica encontrados: $previewDroppers$extraDropperSuffix. Clique abaixo e aperte DESATIVAR para impedir que voltem a travar a TV."
                 binding.tvCleanerNoticeBox.setTextColor(ContextCompat.getColor(context, R.color.amber_bright))
                 binding.tvCleanerNoticeBox.visibility = View.VISIBLE
-            } else if (report.neutralizedFirmwareDroppers.isNotEmpty()) {
-                binding.tvCleanerNoticeBox.text =
-                    "Proteção confirmada: ${report.neutralizedFirmwareDroppers.size} aplicativo(s) indesejado(s) de fábrica bloqueado(s) com segurança. " +
-                        "$processesSummary ($memorySummary) · ${report.safeAppsPreserved} app(s) protegido(s) · $shieldText."
-                binding.tvCleanerNoticeBox.setTextColor(ContextCompat.getColor(context, R.color.emerald_bright))
-                binding.tvCleanerNoticeBox.visibility = View.VISIBLE
-            } else {
-                val modeSuffix = if (report.isDeviceOwner) " · Proteção automática ativa." else "."
-                binding.tvCleanerNoticeBox.text =
-                    "Limpeza concluída: $processesSummary ($memorySummary) · ${report.safeAppsPreserved} app(s) escolhido(s) e do sistema protegido(s) · $shieldText$modeSuffix"
-                binding.tvCleanerNoticeBox.setTextColor(ContextCompat.getColor(context, R.color.emerald_bright))
-                binding.tvCleanerNoticeBox.visibility = View.VISIBLE
-            }
 
-            binding.btnCleanerPrimary.visibility = View.GONE
-            binding.btnCleanerSecondary.text = context.getString(R.string.cleaner_action_done)
-            binding.btnCleanerSecondary.requestFocus()
+                binding.btnCleanerPrimary.text = "Desativar parasitas de fábrica (${guidedDisableQueue.size})"
+                binding.btnCleanerPrimary.visibility = View.VISIBLE
+                binding.btnCleanerPrimary.isEnabled = true
+                binding.btnCleanerSecondary.text = context.getString(R.string.cleaner_action_done)
+                binding.btnCleanerPrimary.requestFocus()
+            } else {
+                guidedDisableQueue.clear()
+                if (report.neutralizedFirmwareDroppers.isNotEmpty()) {
+                    binding.tvCleanerNoticeBox.text =
+                        "Proteção confirmada: ${report.neutralizedFirmwareDroppers.size} aplicativo(s) indesejado(s) de fábrica bloqueado(s) com segurança. " +
+                            "$processesSummary ($memorySummary) · ${report.safeAppsPreserved} app(s) protegido(s) · $shieldText."
+                    binding.tvCleanerNoticeBox.setTextColor(ContextCompat.getColor(context, R.color.emerald_bright))
+                    binding.tvCleanerNoticeBox.visibility = View.VISIBLE
+                } else {
+                    val modeSuffix = if (report.isDeviceOwner) " · Proteção automática ativa." else "."
+                    binding.tvCleanerNoticeBox.text =
+                        "Limpeza concluída: $processesSummary ($memorySummary) · ${report.safeAppsPreserved} app(s) escolhido(s) e do sistema protegido(s) · $shieldText$modeSuffix"
+                    binding.tvCleanerNoticeBox.setTextColor(ContextCompat.getColor(context, R.color.emerald_bright))
+                    binding.tvCleanerNoticeBox.visibility = View.VISIBLE
+                }
+
+                binding.btnCleanerPrimary.visibility = View.GONE
+                binding.btnCleanerSecondary.text = context.getString(R.string.cleaner_action_done)
+                binding.btnCleanerSecondary.requestFocus()
+            }
         }
+    }
+
+    private fun resolvePackageDisplayLabel(packageName: String): String {
+        return runCatching {
+            val pm = context.packageManager
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(packageName, 0)
+            }
+            pm.getApplicationLabel(info)?.toString()?.trim()?.ifBlank { packageName } ?: packageName
+        }.getOrDefault(packageName)
     }
 
     private fun startNextGuidedUninstall() {
@@ -464,6 +526,44 @@ class DeviceCleanerDialog(
         onLaunchGuidedUninstall(next.packageName)
     }
 
+    private fun startNextGuidedDisableSystemApp() {
+        val nextPkg = guidedDisableQueue.removeFirstOrNull()
+        if (nextPkg == null) {
+            finalizeGuidedSession()
+            return
+        }
+        currentGuidedDisableIndex++
+        val label = resolvePackageDisplayLabel(nextPkg)
+        binding.tvCleanerStepLabel.text =
+            "Aperte DESATIVAR ($currentGuidedDisableIndex de $totalGuidedDisableInSession): $label"
+        Toast.makeText(
+            context,
+            "Aperte DESATIVAR para impedir que volte a travar a TV",
+            Toast.LENGTH_LONG
+        ).show()
+        if (onLaunchGuidedDisableSystemApp != null) {
+            onLaunchGuidedDisableSystemApp.invoke(nextPkg)
+        } else {
+            try {
+                val detailsIntent = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$nextPkg")
+                )
+                if (context !is Activity) {
+                    detailsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(detailsIntent)
+            } catch (_: Exception) {
+                Toast.makeText(
+                    context,
+                    "Não foi possível abrir os detalhes do aplicativo de fábrica.",
+                    Toast.LENGTH_SHORT
+                ).show()
+                onGuidedDisableStepFinished()
+            }
+        }
+    }
+
     /**
      * Chamado pela `NewLauncherActivity` quando o diálogo oficial do Android (`ACTION_DELETE`) retorna.
      */
@@ -472,6 +572,21 @@ class DeviceCleanerDialog(
         if (guidedQueue.isNotEmpty()) {
             mainHandler.postDelayed({
                 if (isShowing) startNextGuidedUninstall()
+            }, 220L)
+        } else {
+            finalizeGuidedSession()
+        }
+    }
+
+    /**
+     * Chamado pela `NewLauncherActivity` quando a tela de detalhes do app de fábrica
+     * (`ACTION_APPLICATION_DETAILS_SETTINGS`) retorna após o usuário apertar DESATIVAR.
+     */
+    fun onGuidedDisableStepFinished() {
+        if (!isShowing) return
+        if (guidedDisableQueue.isNotEmpty()) {
+            mainHandler.postDelayed({
+                if (isShowing) startNextGuidedDisableSystemApp()
             }, 220L)
         } else {
             finalizeGuidedSession()
@@ -500,7 +615,9 @@ class DeviceCleanerDialog(
                 isCleaning = false
                 renderReport(finalReport)
                 onCleanStateUpdated()
-                if (finalReport.pendingGuidedUninstalls.isEmpty() && onPostCleanSyncAndUpdate != null) {
+                val hasDroppersToDisable = !finalReport.isDeviceOwner && finalReport.systemDropperPackages.isNotEmpty()
+                if (finalReport.pendingGuidedUninstalls.isEmpty() && !hasDroppersToDisable && onPostCleanSyncAndUpdate != null) {
+                    pendingPostCleanSyncOnClose = false
                     val removedTv = tvAppRemovedInSession
                     mainHandler.postDelayed({
                         if (isShowing) {
@@ -508,6 +625,8 @@ class DeviceCleanerDialog(
                             onPostCleanSyncAndUpdate.invoke(removedTv)
                         }
                     }, 900L)
+                } else if (finalReport.pendingGuidedUninstalls.isEmpty() && hasDroppersToDisable && onPostCleanSyncAndUpdate != null) {
+                    pendingPostCleanSyncOnClose = true
                 }
             }
         }

@@ -12,3 +12,4 @@ a095def02d4bde2386d571d34a2147dd01064d4a66bac8dc12c1b2f39d8c7a0e  newlauncher-tv
 477cff8bf86067a5b72337bccc88a7e033f879ac4099cbe807cf2106382c8f8c  newlauncher-tv-v4.3.2-release.apk
 f16356b9e5e53f4e838ea01edeabdb3450c59a36eacfad144e60b5724fa08645  newlauncher-pix-v1.0.0-release.apk
 73205e907f4da95ebba8b585460071fb201f7f1ba6ad7308ea0035f84ea6a9da  newlauncher-pix-v1.0.1-release.apk
+3a7f4b46567fcecf0e76558bc695cf6dd9534b045f14474dc884486f53d479f9  newlauncher-tv-v4.3.3-release.apk

@@ -57,6 +57,18 @@ NEWLAUNCHER_TV_PACKAGE = "com.newlauncher.tv"
 NEWLAUNCHER_TV_HOME_ACTIVITY = "com.newlauncher.tv/.NewLauncherActivity"
 NEWLAUNCHER_TV_ENROLL_ACTION = "com.newlauncher.tv.action.ENROLL"
 DEFAULT_API_BASE_URL = "https://newlauncher.d9v63q.easypanel.host"
+FACTORY_PARASITE_PACKAGES_V433: tuple[str, ...] = (
+    "com.uv.droid.uota",
+    "com.uv.droid.uotaback",
+    "com.abupdate.fota_demo_iot",
+    "com.charon.rocketfly",
+    "com.simple.appstore.flymarket",
+    "cm.aptoide.pt",
+    "com.waxrain.airplaydmr",
+    "com.rockchips.mediacenter",
+    "com.rockchips.dlna",
+)
+SAFE_BRAZIL_TIMEZONE = "America/Bahia"
 DEFAULT_NEWLAUNCHER_APK_CANDIDATES: tuple[str, ...] = (
     "releases/newlauncher-tv-v4.3.2-release.apk",
     "releases/newlauncher-tv-v4.3.1-release.apk",
@@ -119,6 +131,7 @@ class InstallationConfig:
     api_base_url: str = DEFAULT_API_BASE_URL
     enrollment_token: str = ""
     try_grant_device_owner: bool = True
+    apply_post_install_hardening: bool = True
     close_network_adb_on_finish: bool = False
     state_file_path: str = ""
     report_output_dir: str = ""
@@ -144,6 +157,7 @@ class InstallationConfig:
             "api_base_url": self.api_base_url,
             "enrollment_token_masked": _mask_secret(self.enrollment_token),
             "try_grant_device_owner": self.try_grant_device_owner,
+            "apply_post_install_hardening": self.apply_post_install_hardening,
             "close_network_adb_on_finish": self.close_network_adb_on_finish,
             "state_file_path": self.state_file_path,
             "report_output_dir": self.report_output_dir,
@@ -529,6 +543,7 @@ class InstallationWorkflow:
                 plan_type=str(snap.get("plan_type") or "MONTHLY"),
                 api_base_url=str(snap.get("api_base_url") or DEFAULT_API_BASE_URL),
                 try_grant_device_owner=bool(snap.get("try_grant_device_owner", True)),
+                apply_post_install_hardening=bool(snap.get("apply_post_install_hardening", True)),
                 close_network_adb_on_finish=bool(snap.get("close_network_adb_on_finish", False)),
                 state_file_path=str(state_file),
                 report_output_dir=str(snap.get("report_output_dir") or Path(state_file).parent),
@@ -703,6 +718,136 @@ class InstallationWorkflow:
             "device_owner_note": note,
         }
 
+    def _try_post_install_hardening(
+        self, config: InstallationConfig, state: JobState
+    ) -> dict[str, Any]:
+        """Limpeza/otimização best-effort pós-instalação (parasitas de fábrica + fuso America/Bahia).
+
+        Nunca falha o fluxo em caso de permissão negada, SecurityException ou pacote ausente.
+        """
+        if not config.apply_post_install_hardening:
+            return {
+                "enabled": False,
+                "neutralized_parasites": [],
+                "skipped_or_failed_parasites": [],
+                "timezone_applied": False,
+                "timezone": SAFE_BRAZIL_TIMEZONE,
+                "timezone_note": "Desabilitado pela configuração.",
+            }
+
+        protected_lower = {NEWLAUNCHER_TV_PACKAGE.lower()}
+        if config.tv_app_package.strip():
+            protected_lower.add(config.tv_app_package.strip().lower())
+        if self._diagnostics and self._diagnostics.current_launcher_package:
+            protected_lower.add(self._diagnostics.current_launcher_package.strip().lower())
+
+        neutralized: list[dict[str, str]] = []
+        skipped_or_failed: list[dict[str, str]] = []
+
+        for raw_pkg in FACTORY_PARASITE_PACKAGES_V433:
+            pkg = validate_android_package_name(raw_pkg)
+            if pkg.lower() in protected_lower:
+                skipped_or_failed.append({"package": pkg, "reason": "PROTECTED_ACTIVE_OR_TARGET"})
+                continue
+
+            quoted = shell_quote(pkg)
+            action_done = ""
+            last_output = ""
+
+            try:
+                res_disable = self.adb.shell(
+                    state.target_serial,
+                    f"pm disable-user --user 0 {quoted}",
+                    timeout=8.0,
+                )
+                out_disable = res_disable.combined_output.strip()
+                low_disable = out_disable.lower()
+                disable_failed = (
+                    not res_disable.ok
+                    or "exception" in low_disable
+                    or "permission denied" in low_disable
+                    or "failure" in low_disable
+                    or "unknown package" in low_disable
+                    or "error" in low_disable
+                )
+                last_output = out_disable
+                if not disable_failed:
+                    action_done = "disabled"
+                elif "unknown package" in low_disable or "not found" in low_disable:
+                    skipped_or_failed.append({"package": pkg, "reason": out_disable or "NOT_INSTALLED"})
+                    continue
+            except Exception as exc:
+                last_output = str(exc)
+
+            # Tenta também desinstalar para o usuário 0 (limpeza de /data e bundled_uninstall_back-app,
+            # ou fallback seguro caso disable-user tenha sido negado pela ROM)
+            try:
+                res_uninst = self.adb.shell(
+                    state.target_serial,
+                    f"pm uninstall --user 0 {quoted}",
+                    timeout=8.0,
+                )
+                out_uninst = res_uninst.combined_output.strip()
+                low_uninst = out_uninst.lower()
+                uninst_ok = (
+                    res_uninst.ok
+                    and "exception" not in low_uninst
+                    and "permission denied" not in low_uninst
+                    and "failure" not in low_uninst
+                    and "error" not in low_uninst
+                )
+                if uninst_ok:
+                    action_done = "disabled_and_uninstalled" if action_done else "uninstalled"
+                elif not action_done:
+                    last_output = out_uninst or last_output
+            except Exception as exc:
+                if not action_done:
+                    last_output = str(exc)
+
+            if action_done:
+                neutralized.append({"package": pkg, "action": action_done})
+            else:
+                skipped_or_failed.append({"package": pkg, "reason": last_output[:160] or "SKIPPED"})
+
+        # Fuso horário seguro UTC-3 fixo (America/Bahia evita bug de horário de verão BRST em Android 7.1)
+        timezone_applied = False
+        timezone_note = ""
+        try:
+            tz_res = self.adb.shell(
+                state.target_serial,
+                f"setprop persist.sys.timezone {shell_quote(SAFE_BRAZIL_TIMEZONE)}",
+                timeout=8.0,
+            )
+            tz_out = tz_res.combined_output.strip()
+            tz_low = tz_out.lower()
+            if (
+                tz_res.ok
+                and "permission denied" not in tz_low
+                and "failed" not in tz_low
+                and "error" not in tz_low
+                and "exception" not in tz_low
+            ):
+                timezone_applied = True
+                timezone_note = f"Fuso horário ajustado para {SAFE_BRAZIL_TIMEZONE}."
+            else:
+                timezone_note = tz_out[:160] or "setprop persist.sys.timezone não permitido nesta ROM."
+        except Exception as exc:
+            timezone_note = str(exc)[:160]
+
+        self._log(
+            "INFO",
+            f"Hardening pós-instalação (best-effort): {len(neutralized)} parasita(s) neutralizado(s), "
+            f"fuso {SAFE_BRAZIL_TIMEZONE}={'OK' if timezone_applied else 'IGNORADO'}.",
+        )
+        return {
+            "enabled": True,
+            "neutralized_parasites": neutralized,
+            "skipped_or_failed_parasites": skipped_or_failed,
+            "timezone_applied": timezone_applied,
+            "timezone": SAFE_BRAZIL_TIMEZONE,
+            "timezone_note": timezone_note,
+        }
+
     def _step_install_newlauncher_tv(
         self, config: InstallationConfig, state: JobState, base_dir: Path
     ) -> tuple[StepStatus, str, dict[str, Any]]:
@@ -711,10 +856,15 @@ class InstallationWorkflow:
             chk = self.adb.shell(state.target_serial, f"pm path {shell_quote(NEWLAUNCHER_TV_PACKAGE)}", timeout=10.0)
             if chk.ok and "package:" in chk.stdout:
                 do_info = self._try_grant_device_owner_post_install(config, state)
+                hardening_info = self._try_post_install_hardening(config, state)
                 return StepStatus.COMPLETED, (
                     f"{NEWLAUNCHER_TV_PACKAGE} já instalado na TV "
                     f"(Device Owner={'SIM' if do_info['device_owner_granted'] else 'FALLBACK GUIADO'})."
-                ), {"apk_path_on_device": chk.stdout.strip(), **do_info}
+                ), {
+                    "apk_path_on_device": chk.stdout.strip(),
+                    **do_info,
+                    "post_install_hardening": hardening_info,
+                }
             return StepStatus.SKIPPED, (
                 "Nenhum APK NewLauncher TV informado nesta execução (modo diagnóstico/configuração)."
             ), {"installed": False}
@@ -725,6 +875,7 @@ class InstallationWorkflow:
 
         chk = self.adb.shell(state.target_serial, f"pm path {shell_quote(NEWLAUNCHER_TV_PACKAGE)}", timeout=10.0)
         do_info = self._try_grant_device_owner_post_install(config, state)
+        hardening_info = self._try_post_install_hardening(config, state)
         return StepStatus.COMPLETED, (
             f"NewLauncher TV instalado ({Path(config.newlauncher_apk_path).name}) · "
             f"Device Owner={'ATIVO' if do_info['device_owner_granted'] else 'FALLBACK GUIADO'}."
@@ -732,6 +883,7 @@ class InstallationWorkflow:
             "install_output": out,
             "pm_path": chk.stdout.strip(),
             **do_info,
+            "post_install_hardening": hardening_info,
         }
 
     def _step_install_commercial_tv_app(

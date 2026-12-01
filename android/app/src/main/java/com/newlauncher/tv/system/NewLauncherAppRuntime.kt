@@ -376,6 +376,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         telemetryExecutor.execute {
             if (NewLauncherDeviceAdminReceiver.isDeviceOwner(appContext)) {
                 runCatching { cleanerEngine.applyDeviceOwnerShield() }
+                runCatching { cleanerEngine.neutralizeKnownSystemDroppersSilently() }
             }
             if (cleanerEngine.getCurrentPolicy().autoBoostRamOnBoot) {
                 runCatching { cleanerEngine.quickBoostRamForTv(activeTvPackage = null) }

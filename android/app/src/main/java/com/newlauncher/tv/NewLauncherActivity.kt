@@ -2283,7 +2283,7 @@ class NewLauncherActivity : AppCompatActivity() {
             val installedVer = runtime.appsRepo.getPackageVersionCode(primaryDownload.packageName)
             val needsInstallOrChange = removedTvApp ||
                 installedVer <= 0 ||
-                (primaryDownload.versionCode > 0 && installedVer != primaryDownload.versionCode)
+                (primaryDownload.versionCode > 0 && primaryDownload.versionCode > installedVer)
             if (needsInstallOrChange) {
                 openManagedDownloadDialog(
                     update = primaryDownload.toAvailableUpdate(),

@@ -638,6 +638,63 @@ object DeviceCleanerPolicy {
     const val EMBEDDED_PROXYWARE_SDK_REASON =
         "SDK de proxy residencial oculto detectado"
 
+    /**
+     * Apps essenciais do cliente que JAMAIS aparecem para apagar na limpeza rápida
+     * (UniTV, YouTube, Netflix e o próprio NewLauncher — além do App de TV configurado no painel).
+     */
+    val CORE_PRESERVED_CLIENT_APPS: Set<String> = setOf(
+        "com.global.unitviptv",
+        "com.google.android.youtube.tv",
+        "com.google.android.youtube",
+        "com.google.android.youtube.tvkids",
+        "com.google.android.apps.youtube.kids",
+        "com.google.android.youtube.tvmusic",
+        "com.google.android.apps.youtube.music",
+        "com.liskovsoft.smarttubetv",
+        "com.liskovsoft.smarttubetv.beta",
+        "org.smarttube.stable",
+        "org.smarttube.beta",
+        "com.amazon.firetv.youtube",
+        "com.netflix.ninja",
+        "com.netflix.mediaclient",
+        "com.newlauncher.tv",
+        "com.tvguard.launcher",
+        "com.tvguard.vpn"
+    )
+
+    private val CORE_PRESERVED_CLIENT_APPS_LOWER: Set<String> =
+        CORE_PRESERVED_CLIENT_APPS.map { it.lowercase(Locale.ROOT) }.toSet()
+
+    /**
+     * Decide se um app instalado deve ficar **intocável e oculto da lista de remoção rápida**
+     * do modal "Limpar e Proteger TV" (v4.3.4):
+     * - Protege sempre: anti-brick multi-marca, launcher atual, teclado ativo/instalado,
+     *   App de TV autorizado do cliente, UniTV, YouTube, Netflix, atalhos frontais liberados
+     *   e apps de sistema legítimos.
+     * - Tudo o mais (apps extras pesados, lojas piratas, AirPin, Aptoide, CleanUp, FlyMarket,
+     *   adware/vírus desconhecidos) retorna `false` e já vem **pré-selecionado para apagar**.
+     */
+    fun isProtectedFromCleanerRemovalList(
+        packageName: String,
+        authorizedTvPackages: Set<String> = emptySet(),
+        isSystemApp: Boolean = false,
+        isCurrentLauncher: Boolean = false,
+        isActiveIme: Boolean = false,
+        isInstalledIme: Boolean = false,
+        policy: CleanerPolicyConfig = CleanerPolicyConfig()
+    ): Boolean {
+        val pkg = packageName.trim()
+        if (pkg.isEmpty()) return true
+        val lower = pkg.lowercase(Locale.ROOT)
+        if (matchesAntiBrickProtection(pkg, policy)) return true
+        if (isCurrentLauncher || isActiveIme || isInstalledIme) return true
+        if (lower in CORE_PRESERVED_CLIENT_APPS_LOWER) return true
+        if (authorizedTvPackages.any { it.trim().equals(pkg, ignoreCase = true) }) return true
+        if (policy.allowedFrontShortcutPackages.any { it.trim().equals(pkg, ignoreCase = true) }) return true
+        if (isSystemApp && !matchesKnownRisk(pkg, policy)) return true
+        return false
+    }
+
     val EMBEDDED_PROXYWARE_NATIVE_LIB_PREFIXES: List<String> = listOf(
         "liblum_sdk",
         "libbright_sdk",

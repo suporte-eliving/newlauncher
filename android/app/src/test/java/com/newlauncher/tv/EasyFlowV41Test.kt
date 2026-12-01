@@ -14,9 +14,9 @@ import org.junit.Test
 class EasyFlowV41Test {
 
     @Test
-    fun buildConfigTargetsV433AndNossacidadeProductionServer() {
-        assertEquals(40303, BuildConfig.VERSION_CODE)
-        assertEquals("4.3.3", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+    fun buildConfigTargetsV434AndNossacidadeProductionServer() {
+        assertEquals(40304, BuildConfig.VERSION_CODE)
+        assertEquals("4.3.4", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
         assertEquals("https://nossacidade.site", BuildConfig.DEFAULT_SERVER_URL)
         assertEquals(
             "https://nossacidade.site",

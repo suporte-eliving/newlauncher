@@ -11,8 +11,8 @@ android {
         applicationId = "com.newlauncher.tv"
         minSdk = 21
         targetSdk = 35
-        versionCode = 40303
-        versionName = "4.3.3"
+        versionCode = 40304
+        versionName = "4.3.4"
 
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://nossacidade.site\"")
         buildConfigField("String", "DEFAULT_TV_PACKAGE", "\"com.global.unitviptv\"")

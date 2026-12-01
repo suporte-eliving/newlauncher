@@ -66,8 +66,8 @@ class MultiBrandCleanerAndVpnV432Test {
         )) {
             assertTrue("ProtectedAppsPolicy deve bloquear '$mixedCaseProtected'", ProtectedAppsPolicy.isProtected(mixedCaseProtected))
         }
-        assertEquals(40303, BuildConfig.VERSION_CODE)
-        assertEquals("4.3.3", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+        assertEquals(40304, BuildConfig.VERSION_CODE)
+        assertEquals("4.3.4", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
     }
 
     @Test
@@ -697,5 +697,62 @@ class MultiBrandCleanerAndVpnV432Test {
                 isDeviceOwner = false
             )
         )
+    }
+
+    @Test
+    fun cleanerQuickSelectorProtectsTvAppUnitvYoutubeNetflixAndPreSelectsAllOtherHeavyUserApps() {
+        val authorizedTv = setOf("com.custom.reseller.tv")
+
+        // Intocáveis: nunca aparecem na lista para apagar (sempre mantidos)
+        val mustStayProtected = listOf(
+            "com.custom.reseller.tv",
+            "com.global.unitviptv",
+            "com.google.android.youtube.tv",
+            "com.google.android.youtube",
+            "com.liskovsoft.smarttubetv",
+            "org.smarttube.stable",
+            "com.netflix.ninja",
+            "com.netflix.mediaclient",
+            "com.newlauncher.tv"
+        )
+        for (pkg in mustStayProtected) {
+            assertTrue(
+                "'$pkg' deve permanecer protegido e fora da lista de remoção",
+                DeviceCleanerPolicy.isProtectedFromCleanerRemovalList(
+                    packageName = pkg,
+                    authorizedTvPackages = authorizedTv
+                )
+            )
+        }
+
+        // Teclado instalado também fica protegido
+        assertTrue(
+            DeviceCleanerPolicy.isProtectedFromCleanerRemovalList(
+                packageName = "org.liskovsoft.leankeykeyboard",
+                authorizedTvPackages = authorizedTv,
+                isInstalledIme = true
+            )
+        )
+
+        // Qualquer outro app pesado / loja pirata / adware / app extra de terceiros
+        // NÃO fica protegido na lista -> aparece JÁ PRÉ-MARCADO para remoção rápida!
+        val mustAppearPreSelected = listOf(
+            "com.waxrain.airplaydmr",
+            "cm.aptoide.pt",
+            "com.charon.rocketfly",
+            "com.simple.appstore.flymarket",
+            "com.random.heavy.game",
+            "com.fake.booster.cleaner",
+            "org.xbmc.kodi"
+        )
+        for (pkg in mustAppearPreSelected) {
+            assertFalse(
+                "'$pkg' deve aparecer pré-marcado para apagar no modal Limpar TV",
+                DeviceCleanerPolicy.isProtectedFromCleanerRemovalList(
+                    packageName = pkg,
+                    authorizedTvPackages = authorizedTv
+                )
+            )
+        }
     }
 }

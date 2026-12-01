@@ -359,6 +359,7 @@ class DeviceCleanerEngine(
     fun executeClean(
         triggeredBy: String,
         visualStepDelayMs: Long = 0L,
+        excludedPackages: Set<String> = emptySet(),
         onStageProgress: ((stepIndex: Int, percent: Int, label: String) -> Unit)? = null
     ): CleanExecutionReport {
         val startMs = SystemClock.elapsedRealtime()
@@ -367,7 +368,14 @@ class DeviceCleanerEngine(
         val isDeviceOwner = NewLauncherDeviceAdminReceiver.isDeviceOwner(appContext)
         val authorizedTv = authorizedTvPackagesProvider()
         val activeTvPkg = activeTvPackageProvider()
-        val policy = activePolicy
+        val basePolicy = activePolicy
+        val policy = if (excludedPackages.isEmpty()) {
+            basePolicy
+        } else {
+            basePolicy.copy(
+                allowedFrontShortcutPackages = basePolicy.allowedFrontShortcutPackages + excludedPackages
+            )
+        }
 
         onStageProgress?.invoke(1, 20, "Analisando aplicativos e vírus ocultos…")
         val packages = collectInstalledPackages()

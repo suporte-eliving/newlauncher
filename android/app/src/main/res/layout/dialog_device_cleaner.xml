@@ -182,8 +182,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:fontFamily="sans-serif-medium"
-            android:text="Apps já instalados (marque com OK os que deseja REMOVER na limpeza):"
-            android:textColor="@color/emerald_bright"
+            android:text="Apps pesados/extras já marcados para apagar (TV, YouTube e Netflix protegidos — desmarque só se quiser manter):"
+            android:textColor="@color/amber_bright"
             android:textSize="13sp"
             android:textStyle="bold" />
 

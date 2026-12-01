@@ -54,6 +54,7 @@ export interface AppConfig {
   r2PublicBaseUrl: string | null;
   r2RedirectDownloads: boolean;
   launcherApkDownloadUrl: string | null;
+  pixAppApkDownloadUrl: string;
   publicApiBaseUrl: string;
   corsOrigins: string[];
   trustProxyHops: number;
@@ -147,6 +148,9 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       ? env.R2_REDIRECT_DOWNLOADS.toLowerCase() !== 'false'
       : true;
   const launcherApkDownloadUrl = env.LAUNCHER_APK_DOWNLOAD_URL?.trim() || null;
+  const pixAppApkDownloadUrl =
+    env.PIX_APP_APK_DOWNLOAD_URL?.trim() ||
+    'https://media.nossacidade.site/releases/newlauncher-pix-v1.0.0-release.apk';
 
   const jwtSecret = env.JWT_SECRET ?? env.JWT_ACCESS_SECRET ?? DEV_DEFAULT_SECRETS.jwtSecret;
   const jwtRefreshSecret = env.JWT_REFRESH_SECRET ?? jwtSecret;
@@ -196,6 +200,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     r2PublicBaseUrl,
     r2RedirectDownloads,
     launcherApkDownloadUrl,
+    pixAppApkDownloadUrl,
     publicApiBaseUrl,
     corsOrigins,
     trustProxyHops: Math.max(0, Number(env.TRUST_PROXY_HOPS ?? 0)),

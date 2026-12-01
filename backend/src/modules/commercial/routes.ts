@@ -3,7 +3,7 @@ import { asNumber, nowIso } from '../../db/types.js';
 import { recordAuditLog, recordSecurityEvent } from '../../shared/audit.js';
 import type { AppContext } from '../../shared/context.js';
 import { randomId, randomToken, timingSafeEqualHex, toIsoStringSafe } from '../../shared/crypto.js';
-import { BadRequestError, NotFoundError, UnauthorizedError } from '../../shared/errors.js';
+import { BadRequestError, ForbiddenError, NotFoundError, UnauthorizedError } from '../../shared/errors.js';
 import {
   optionalBoolean,
   optionalNumber,
@@ -13,8 +13,12 @@ import {
   type MiniRouter,
 } from '../../shared/http.js';
 import { generatePixBrCode, isRealPixKey, normalizeRealWhatsapp } from '../../shared/pix-brcode.js';
-import { parseBrazilianBankPixNotification } from '../../shared/pix-notification-parser.js';
 import {
+  parseBrazilianBankPixNotification,
+  SUPPORTED_PIX_BANKS_COUNT,
+} from '../../shared/pix-notification-parser.js';
+import {
+  authenticateUser,
   findTenantResourceOr404,
   requireMaster,
   requirePartner,
@@ -707,10 +711,15 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
     }
 
     const result = await runWithRlsContext({ role: 'super_admin', tenantId: null }, async () => {
-      const tenant = await app.db.queryOne<{ id: string; slug: string; pix_config_json: string }>(
-        'SELECT id, slug, pix_config_json FROM tenants WHERE slug = ? OR id = ? LIMIT 1',
-        [slug, slug],
-      );
+      const tenant = await app.db.queryOne<{
+        id: string;
+        slug: string;
+        name: string;
+        pix_config_json: string;
+      }>('SELECT id, slug, name, pix_config_json FROM tenants WHERE slug = ? OR id = ? LIMIT 1', [
+        slug,
+        slug,
+      ]);
       if (!tenant) {
         throw new NotFoundError('Revendedor não encontrado para este webhook PIX.');
       }
@@ -725,6 +734,17 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
           details: { tenant_slug: slug },
         });
         throw new UnauthorizedError('Token do webhook PIX inválido.', 'INVALID_WEBHOOK_TOKEN');
+      }
+
+      if (optionalBoolean(ctx.body, 'ping') === true) {
+        return {
+          pong: true,
+          scope: 'PARTNER',
+          label: tenant.name || tenant.slug,
+          tenant_slug: tenant.slug,
+          server_time: nowIso(),
+          banks_count: SUPPORTED_PIX_BANKS_COUNT,
+        };
       }
 
       // [A-04] Lookup dinâmico do usuário emissor (owner do tenant ou super_admin real do banco, sem ID hardcoded)
@@ -997,6 +1017,17 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
         );
       }
 
+      if (optionalBoolean(ctx.body, 'ping') === true) {
+        return {
+          webhook_accepted: true,
+          pong: true,
+          scope: 'MASTER',
+          label: settings.master_pix_merchant_name || 'NewLauncher Master',
+          server_time: nowIso(),
+          banks_count: SUPPORTED_PIX_BANKS_COUNT,
+        };
+      }
+
       const notifText =
         optionalString(ctx.body, 'notification_text') ??
         optionalString(ctx.body, 'raw_text');
@@ -1036,5 +1067,71 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
     });
 
     sendJson(ctx.res, 200, result);
+  });
+
+  // ===========================================================================
+  // [v4.4] BOOTSTRAP DO APP PRÓPRIO "NewLauncher PIX" (Master ou Revendedor)
+  // ===========================================================================
+  router.get('/api/v1/pix-app/bootstrap', async (ctx) => {
+    const user = await authenticateUser(app, ctx);
+    const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+
+    if (user.role === 'super_admin') {
+      const settings = await getPlatformMonetizationSettings(app.db);
+      sendJson(ctx.res, 200, {
+        role: 'MASTER',
+        label: settings.master_pix_merchant_name || 'NewLauncher Master',
+        webhook_url: `${basePublicUrl}/api/v1/webhooks/pix-master`,
+        webhook_token: settings.master_pix_webhook_token,
+        pix_key: settings.master_pix_key || '',
+        banks_count: SUPPORTED_PIX_BANKS_COUNT,
+      });
+      return;
+    }
+
+    if (!user.tenantId) {
+      throw new ForbiddenError('Conta autenticada sem revendedor associado.');
+    }
+
+    const tenant = await app.db.queryOne<{
+      id: string;
+      slug: string;
+      name: string;
+      pix_config_json: string;
+    }>('SELECT id, slug, name, pix_config_json FROM tenants WHERE id = ?', [user.tenantId]);
+    if (!tenant) {
+      throw new NotFoundError('Revendedor não encontrado.');
+    }
+
+    const profile = await app.db.queryOne<{
+      brand_name: string | null;
+      support_whatsapp: string | null;
+    }>('SELECT brand_name, support_whatsapp FROM reseller_profiles WHERE tenant_id = ?', [
+      user.tenantId,
+    ]);
+
+    let pixCfg = parseTenantPixConfig(tenant.pix_config_json, {
+      brandName: profile?.brand_name ?? tenant.name,
+      whatsapp: profile?.support_whatsapp,
+    });
+
+    if (!pixCfg.webhook_token) {
+      pixCfg = { ...pixCfg, webhook_token: `pixwh_${randomToken(20)}` };
+      await app.db.execute('UPDATE tenants SET pix_config_json = ?, updated_at = ? WHERE id = ?', [
+        JSON.stringify(pixCfg),
+        nowIso(),
+        user.tenantId,
+      ]);
+    }
+
+    sendJson(ctx.res, 200, {
+      role: 'PARTNER',
+      label: profile?.brand_name?.trim() || tenant.name || tenant.slug,
+      tenant_slug: tenant.slug,
+      webhook_url: `${basePublicUrl}/api/v1/webhooks/pix/${tenant.slug}`,
+      webhook_token: pixCfg.webhook_token,
+      pix_key: pixCfg.pix_key || '',
+      banks_count: SUPPORTED_PIX_BANKS_COUNT,
+    });
   });
 }

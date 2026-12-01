@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
   Coins,
   Copy,
   Cpu,
+  Download,
+  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
@@ -12,10 +15,12 @@ import {
   RefreshCw,
   Save,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   XCircle,
 } from 'lucide-react';
 import { apiClient, ApiClientError } from '../../api/client';
+import { QrCodeSvg } from '../../components/QrCodeSvg';
 import {
   EmptyState,
   ErrorBanner,
@@ -36,6 +41,33 @@ import type {
 import { formatDateTime } from '../../utils/format';
 import { isMasterPixKeyPending } from './MasterLayout';
 
+const PIX_APP_DOWNLOAD_URL = '/api/v1/public/pix-app/download';
+const PIX_APP_SHORT_URL = 'https://nossacidade.site/pix';
+const MACRODROID_JSON_BODY = '{"notification_text": "{not_title} {not_text}"}';
+
+const SUPPORTED_PIX_BANKS: readonly string[] = [
+  'Nubank',
+  'Inter',
+  'Neon',
+  'PagBank / PagSeguro',
+  'Mercado Pago',
+  'PicPay',
+  'Itaú',
+  'Bradesco',
+  'Caixa',
+  'Santander',
+  'Banco do Brasil',
+  'C6 Bank',
+  'Sicredi',
+  'Sicoob',
+  'BTG',
+  'Cora',
+  'InfinitePay',
+  'Stone',
+  'Will Bank',
+  '+20 bancos (Modo Universal)',
+];
+
 function formatBRL(val: number): string {
   return Number(val || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
@@ -55,6 +87,54 @@ function buildMasterWebhookLink(settings: MonetizationSettings | null): string {
     return `${baseUrl}${sep}token=${encodeURIComponent(settings.master_pix_webhook_token)}`;
   }
   return baseUrl;
+}
+
+function resolveMasterBaseWebhookUrl(settings: MonetizationSettings | null): string {
+  if (!settings) return '';
+  const candidate = (
+    settings.master_pix_webhook_url ||
+    settings.master_pix_webhook_url_with_token ||
+    ''
+  ).trim();
+  if (!candidate) return '';
+  const clean = candidate.split('?')[0]?.trim() || '';
+  if (!clean) return '';
+  if (/^https?:\/\//i.test(clean)) return clean;
+  const origin =
+    typeof window !== 'undefined' &&
+    window.location?.origin &&
+    /^https?:\/\//i.test(window.location.origin)
+      ? window.location.origin
+      : 'https://nossacidade.site';
+  return `${origin.replace(/\/+$/, '')}${clean.startsWith('/') ? '' : '/'}${clean}`;
+}
+
+function resolveMasterWebhookToken(settings: MonetizationSettings | null): string {
+  if (!settings) return '';
+  if (settings.master_pix_webhook_token?.trim()) {
+    return settings.master_pix_webhook_token.trim();
+  }
+  const rawWithToken = settings.master_pix_webhook_url_with_token || '';
+  const match = rawWithToken.match(/[?&]token=([^&#]+)/i);
+  if (match?.[1]) {
+    try {
+      return decodeURIComponent(match[1]).trim();
+    } catch {
+      return match[1].trim();
+    }
+  }
+  return '';
+}
+
+function buildMasterPixAppPairingUri(
+  settings: MonetizationSettings | null,
+  merchantLabel: string,
+): string {
+  const webhookUrl = resolveMasterBaseWebhookUrl(settings);
+  const webhookToken = resolveMasterWebhookToken(settings);
+  if (!webhookUrl || !webhookToken) return '';
+  const label = (merchantLabel || settings?.master_pix_merchant_name || 'NewLauncher Master').trim();
+  return `nlpix://pair?url=${encodeURIComponent(webhookUrl)}&token=${encodeURIComponent(webhookToken)}&label=${encodeURIComponent(label)}&role=MASTER`;
 }
 
 export const MasterMonetizationAiPage: React.FC = () => {
@@ -296,6 +376,7 @@ export const MasterMonetizationAiPage: React.FC = () => {
   };
 
   const webhookLink = buildMasterWebhookLink(settings);
+  const masterPairingUri = buildMasterPixAppPairingUri(settings, masterPixMerchantName);
 
   return (
     <>
@@ -382,6 +463,331 @@ export const MasterMonetizationAiPage: React.FC = () => {
             tone={orders.some((o) => o.status === 'PENDING') ? 'warning' : 'default'}
           />
         </div>
+      </section>
+
+      {/* Cartão Principal: App Próprio NewLauncher PIX (1 Botão · Taxa R$ 0,00) */}
+      <section
+        className="nl-card"
+        data-testid="master-pix-app-card"
+        style={{
+          backgroundColor: '#0D1017',
+          backgroundImage:
+            'linear-gradient(135deg, rgba(16, 185, 129, 0.11), rgba(12, 92, 171, 0.12) 55%, rgba(6, 7, 11, 0.96))',
+          borderColor: 'rgba(16, 185, 129, 0.42)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 16,
+        }}
+      >
+        <div className="nl-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <div style={{ marginBottom: 8 }}>
+              <StatusBadge tone="success">RECOMENDADO · TAXA R$ 0,00 · 40+ BANCOS</StatusBadge>
+            </div>
+            <h2
+              style={{
+                margin: 0,
+                fontSize: 18,
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                color: '#FFFFFF',
+              }}
+            >
+              <Smartphone size={19} aria-hidden="true" style={{ color: '#34D399', flexShrink: 0 }} />
+              App Próprio NewLauncher PIX (1 Botão · Taxa R$ 0,00)
+            </h2>
+            <p className="nl-page-subtitle" style={{ marginTop: 4 }}>
+              Baixa automática instantânea dos pedidos PIX dos revendedores direto no seu banco — sem MacroDroid e sem taxa por transação.
+            </p>
+          </div>
+          <a
+            href={PIX_APP_SHORT_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="nl-btn nl-btn-secondary"
+            style={{ minHeight: 44 }}
+          >
+            <ExternalLink size={14} aria-hidden="true" />
+            {PIX_APP_SHORT_URL}
+          </a>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))',
+            gap: 16,
+            alignItems: 'stretch',
+          }}
+        >
+          {/* Passos ultracurtos + Botão Download APK */}
+          <div
+            style={{
+              backgroundColor: '#06070B',
+              border: '1px solid rgba(255, 255, 255, 0.09)',
+              borderRadius: 12,
+              padding: 18,
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              gap: 16,
+            }}
+          >
+            <ol
+              style={{
+                margin: 0,
+                paddingLeft: 20,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+                fontSize: 14,
+                lineHeight: 1.55,
+                color: '#E4E4E7',
+              }}
+            >
+              <li>
+                Baixe e instale o app no celular Android (<strong style={{ color: '#6EE7B7' }}>nossacidade.site/pix</strong>).
+              </li>
+              <li>
+                Entre com seu mesmo e-mail e senha do painel <strong>ou</strong> escaneie o QR Code de pareamento ao lado.
+              </li>
+              <li>
+                Toque no botão <strong>&quot;Ativar Baixa Automática&quot;</strong> — pronto!
+              </li>
+            </ol>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <a
+                href={PIX_APP_DOWNLOAD_URL}
+                data-testid="master-download-pix-app-btn"
+                className="nl-btn"
+                style={{
+                  minHeight: 48,
+                  width: '100%',
+                  background: 'linear-gradient(135deg, #10B981, #059669)',
+                  borderColor: 'rgba(110, 231, 183, 0.48)',
+                  color: '#04120C',
+                  fontWeight: 800,
+                  whiteSpace: 'normal',
+                  textAlign: 'center',
+                }}
+              >
+                <Download size={17} aria-hidden="true" style={{ flexShrink: 0 }} />
+                <span>Baixar App NewLauncher PIX (.APK)</span>
+              </a>
+              <span className="nl-helper" style={{ fontSize: 12.5 }}>
+                Link curto para abrir direto no celular Android:{' '}
+                <code className="nl-mono" style={{ color: '#93C5FD' }}>
+                  {PIX_APP_SHORT_URL}
+                </code>
+              </span>
+            </div>
+          </div>
+
+          {/* QR Code de Pareamento Instantâneo */}
+          <div
+            style={{
+              backgroundColor: '#06070B',
+              border: '1px solid rgba(56, 189, 248, 0.24)',
+              borderRadius: 12,
+              padding: 18,
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: 16,
+            }}
+          >
+            <QrCodeSvg
+              value={masterPairingUri}
+              size={148}
+              testId="pix-app-pairing-qr"
+              label="QR Code de pareamento do App NewLauncher PIX Master"
+            />
+            <div style={{ flex: '1 1 190px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <strong style={{ fontSize: 14.5, color: '#FFFFFF' }}>
+                QR Code de Pareamento Instantâneo (Master)
+              </strong>
+              <p className="nl-helper" style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5 }}>
+                {masterPairingUri
+                  ? 'Abra o app NewLauncher PIX no celular e toque em "Ler QR Code do Painel" ou copie o código de pareamento abaixo.'
+                  : 'Salve a configuração de PIX Master abaixo para gerar o QR Code de pareamento.'}
+              </p>
+              <button
+                type="button"
+                data-testid="copy-pix-app-pairing-btn"
+                className="nl-btn nl-btn-secondary"
+                style={{ minHeight: 44 }}
+                disabled={!masterPairingUri}
+                onClick={() => copyText(masterPairingUri, 'Código de Pareamento PIX Master')}
+              >
+                <Copy size={15} aria-hidden="true" />
+                Copiar Código de Pareamento
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Faixa limpa dos bancos suportados */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <span
+            style={{
+              fontSize: 12,
+              fontWeight: 600,
+              letterSpacing: '0.04em',
+              textTransform: 'uppercase',
+              color: '#9CA3AF',
+            }}
+          >
+            Bancos suportados nativamente
+          </span>
+          <div
+            data-testid="master-pix-supported-banks"
+            style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}
+          >
+            {SUPPORTED_PIX_BANKS.map((bank) => {
+              const isUniversal = bank.includes('Modo Universal');
+              return (
+                <span
+                  key={bank}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                    fontSize: 12,
+                    fontWeight: isUniversal ? 700 : 500,
+                    backgroundColor: isUniversal
+                      ? 'rgba(16, 185, 129, 0.14)'
+                      : 'rgba(255, 255, 255, 0.04)',
+                    border: isUniversal
+                      ? '1px solid rgba(16, 185, 129, 0.36)'
+                      : '1px solid rgba(255, 255, 255, 0.1)',
+                    color: isUniversal ? '#6EE7B7' : '#D4D4D8',
+                  }}
+                >
+                  {bank}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Alternativa avançada: MacroDroid ou iPhone Atalhos recolhida por padrão */}
+        <details
+          data-testid="master-pix-macrodroid-details"
+          style={{
+            backgroundColor: '#06070B',
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            borderRadius: 12,
+            padding: '12px 16px',
+          }}
+        >
+          <summary
+            style={{
+              cursor: 'pointer',
+              fontWeight: 600,
+              fontSize: 13.5,
+              color: '#D4D4D8',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              minHeight: 32,
+              listStyle: 'none',
+            }}
+          >
+            <ChevronDown size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span>Alternativa avançada: configurar via MacroDroid ou iPhone Atalhos</span>
+          </summary>
+
+          <div
+            style={{
+              marginTop: 14,
+              paddingTop: 14,
+              borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <p className="nl-helper" style={{ margin: 0, fontSize: 12.5 }}>
+              Se preferir usar iPhone (Atalhos), MacroDroid ou um gateway comercial próprio, utilize a URL do Webhook e o Token abaixo (método POST com JSON{' '}
+              <code className="nl-mono">{MACRODROID_JSON_BODY}</code>):
+            </p>
+
+            <div className="nl-field">
+              <label htmlFor="m-pix-webhook-url" className="nl-label">
+                URL do Webhook Automático PIX Master (MacroDroid / iPhone Atalhos / Gateway)
+              </label>
+              <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
+                <input
+                  id="m-pix-webhook-url"
+                  readOnly
+                  className="nl-input nl-mono"
+                  value={webhookLink || '/api/v1/webhooks/pix-master'}
+                />
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-secondary"
+                  style={{ minHeight: 44 }}
+                  aria-label="Copiar URL do Webhook PIX Master"
+                  onClick={() => copyText(webhookLink, 'URL do Webhook PIX Master')}
+                >
+                  <Copy size={14} aria-hidden="true" /> Copiar
+                </button>
+              </div>
+            </div>
+
+            {settings?.master_pix_webhook_token ? (
+              <div className="nl-field">
+                <label htmlFor="m-pix-webhook-token" className="nl-label">
+                  Token do Webhook (`X-Pix-Webhook-Token`)
+                </label>
+                <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
+                  <input
+                    id="m-pix-webhook-token"
+                    readOnly
+                    className="nl-input nl-mono"
+                    value={settings.master_pix_webhook_token}
+                  />
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-secondary"
+                    style={{ minHeight: 44 }}
+                    aria-label="Copiar Token do Webhook PIX Master"
+                    onClick={() =>
+                      copyText(settings.master_pix_webhook_token || '', 'Token do Webhook PIX Master')
+                    }
+                  >
+                    <Copy size={14} aria-hidden="true" /> Copiar
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="nl-field">
+              <label htmlFor="m-pix-macro-json" className="nl-label">
+                Corpo JSON para MacroDroid / iPhone Atalhos
+              </label>
+              <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
+                <input
+                  id="m-pix-macro-json"
+                  readOnly
+                  className="nl-input nl-mono"
+                  value={MACRODROID_JSON_BODY}
+                />
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-secondary"
+                  style={{ minHeight: 44 }}
+                  aria-label="Copiar Corpo JSON do Webhook PIX Master"
+                  onClick={() => copyText(MACRODROID_JSON_BODY, 'Corpo JSON do Webhook PIX Master')}
+                >
+                  <Copy size={14} aria-hidden="true" /> Copiar
+                </button>
+              </div>
+            </div>
+          </div>
+        </details>
       </section>
 
       <form onSubmit={handleSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -593,53 +999,21 @@ export const MasterMonetizationAiPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="nl-field">
-              <label htmlFor="m-pix-webhook-url" className="nl-label">
-                URL do Webhook Automático PIX Master (MacroDroid / iPhone Atalhos / Gateway)
-              </label>
-              <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
-                <input
-                  id="m-pix-webhook-url"
-                  readOnly
-                  className="nl-input nl-mono"
-                  value={webhookLink || '/api/v1/webhooks/pix-master'}
-                />
-                <button
-                  type="button"
-                  className="nl-btn nl-btn-sm nl-btn-secondary"
-                  aria-label="Copiar URL do Webhook PIX Master"
-                  onClick={() => copyText(webhookLink, 'URL do Webhook PIX Master')}
-                >
-                  <Copy size={14} aria-hidden="true" /> Copiar
-                </button>
-              </div>
+            <div
+              style={{
+                padding: '12px 14px',
+                borderRadius: 10,
+                backgroundColor: '#06070B',
+                border: '1px solid rgba(16, 185, 129, 0.24)',
+                fontSize: 13,
+                color: '#A7F3D0',
+                lineHeight: 1.5,
+              }}
+            >
+              A baixa automática dos PIX recebidos nesta chave é feita em 1 botão pelo{' '}
+              <strong>App Próprio NewLauncher PIX</strong> no cartão acima (ou via MacroDroid /
+              iPhone Atalhos na seção avançada).
             </div>
-
-            {settings?.master_pix_webhook_token ? (
-              <div className="nl-field">
-                <label htmlFor="m-pix-webhook-token" className="nl-label">
-                  Token do Webhook (`X-Pix-Webhook-Token`)
-                </label>
-                <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
-                  <input
-                    id="m-pix-webhook-token"
-                    readOnly
-                    className="nl-input nl-mono"
-                    value={settings.master_pix_webhook_token}
-                  />
-                  <button
-                    type="button"
-                    className="nl-btn nl-btn-sm nl-btn-secondary"
-                    aria-label="Copiar Token do Webhook PIX Master"
-                    onClick={() =>
-                      copyText(settings.master_pix_webhook_token || '', 'Token do Webhook PIX Master')
-                    }
-                  >
-                    <Copy size={14} aria-hidden="true" /> Copiar
-                  </button>
-                </div>
-              </div>
-            ) : null}
           </section>
         </div>
 

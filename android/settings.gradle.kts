@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 rootProject.name = "newlauncher-android"
 include(":smart-vpn-core")
 include(":app")
+include(":pix-app")

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NewLauncher PIX</string>
+    <string name="notification_listener_label">NewLauncher PIX (Leitor de PIX)</string>
+    <string name="fg_channel_name">Monitoramento de PIX</string>
+    <string name="fg_channel_description">Mantém a leitura automática de notificações de PIX ativa em segundo plano.</string>
+    <string name="fg_notification_title">NewLauncher PIX ativo</string>
+
+    <string name="connect_subtitle">Baixa automática de PIX em tempo real · Taxa R$ 0,00</string>
+    <string name="connect_back_to_dashboard">Voltar para conta conectada</string>
+    <string name="connect_card_login_title">Entrar com conta do painel</string>
+    <string name="connect_card_login_desc">Use o mesmo e-mail e senha do painel Master ou Revendedor. O pareamento é feito automaticamente.</string>
+    <string name="hint_email">E-mail do painel</string>
+    <string name="hint_password">Senha do painel</string>
+    <string name="hint_totp">Código MFA (6 dígitos)</string>
+    <string name="hint_server_url">URL do servidor</string>
+    <string name="advanced_server_toggle">Avançado: endereço do servidor</string>
+    <string name="btn_login_connect">Entrar e Conectar</string>
+    <string name="btn_login_loading">Conectando ao painel...</string>
+
+    <string name="divider_or_instant">OU CONECTE EM 1 TOQUE</string>
+    <string name="connect_card_qr_title">Pareamento instantâneo</string>
+    <string name="connect_card_qr_desc">Escaneie o QR Code no painel web ou cole o link de pareamento / URL do webhook.</string>
+    <string name="btn_scan_qr">Ler QR Code do Painel</string>
+    <string name="btn_paste_code">Colar Código / Link de Pareamento</string>
+
+    <string name="btn_switch_account">Trocar Conta</string>
+    <string name="status_active_40_plus">ATIVO — Monitorando 40+ bancos em tempo real</string>
+    <string name="status_active_count">ATIVO — Monitorando %1$d bancos em tempo real</string>
+    <string name="status_inactive">DESATIVADO — Toque no botão abaixo para ligar</string>
+
+    <string name="cta_enable_listener">LIGAR LEITOR DE PIX (1 TOQUE)</string>
+    <string name="cta_activate_monitoring">ATIVAR BAIXA AUTOMÁTICA</string>
+    <string name="cta_active_pause">ATIVO · PAUSAR MONITORAMENTO</string>
+
+    <string name="dialog_listener_title">Ativar leitura de notificações</string>
+    <string name="dialog_listener_message">Ative \'NewLauncher PIX\' na próxima tela e volte para este aplicativo.\n\nNenhum dado pessoal de mensagens é lido: apenas alertas de PIX recebido dos bancos habilitados.</string>
+    <string name="dialog_listener_confirm">Abrir Configurações</string>
+    <string name="dialog_cancel">Cancelar</string>
+
+    <string name="battery_card_title">Manter Ativo em Segundo Plano</string>
+    <string name="battery_card_desc">Desative a restrição de bateria para o sistema não pausar o leitor de PIX com a tela apagada.</string>
+    <string name="battery_card_btn">Liberar Bateria</string>
+
+    <string name="btn_test_connection">Testar Conexão com Servidor</string>
+    <string name="btn_testing_connection">Testando conexão...</string>
+    <string name="btn_monitored_banks_40_plus">Bancos Monitorados (40+ ativos)</string>
+    <string name="btn_monitored_banks_count">Bancos Monitorados (%1$d ativos)</string>
+
+    <string name="section_recent_events">Últimos PIX Detectados</string>
+    <string name="btn_clear_events">Limpar</string>
+    <string name="empty_recent_events">Nenhum PIX detectado ainda. Assim que uma notificação bancária de PIX recebido chegar no aparelho, ela aparecerá aqui em tempo real.</string>
+
+    <string name="banks_screen_title">Bancos Monitorados</string>
+    <string name="banks_enable_all">Ativar Todos</string>
+    <string name="banks_search_hint">Buscar banco (Inter, Neon, Nubank, PagBank...)</string>
+    <string name="universal_mode_title">Modo Universal PIX</string>
+    <string name="universal_mode_desc">Detectar PIX recebido de qualquer outro banco brasileiro ou alerta por e-mail</string>
+
+    <string name="qr_scan_prompt">Aponte a câmera para o QR Code de pareamento do painel NewLauncher</string>
+    <string name="paste_dialog_title">Colar código ou link de pareamento</string>
+    <string name="paste_dialog_hint">nlpix://pair?... ou https://nossacidade.site/api/v1/webhooks/pix/...</string>
+    <string name="paste_dialog_confirm">Conectar</string>
+</resources>

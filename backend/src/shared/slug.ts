@@ -38,6 +38,7 @@ export const RESERVED_TENANT_SLUGS = new Set([
   'oauth',
   'mfa',
   'tv',
+  'pix',
   'apk',
   'b',
   'dl',

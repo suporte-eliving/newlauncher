@@ -5,6 +5,7 @@ interface QrCodeSvgProps {
   value: string;
   size?: number;
   label?: string;
+  testId?: string;
 }
 
 /**
@@ -15,6 +16,7 @@ export const QrCodeSvg: React.FC<QrCodeSvgProps> = ({
   value,
   size = 128,
   label = 'QR Code',
+  testId = 'nl-qrcode-svg',
 }) => {
   const matrix = useMemo(() => {
     const clean = value.trim();
@@ -71,7 +73,7 @@ export const QrCodeSvg: React.FC<QrCodeSvgProps> = ({
       viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}
       role="img"
       aria-label={label}
-      data-testid="nl-qrcode-svg"
+      data-testid={testId}
       data-qr-value={value}
       shapeRendering="crispEdges"
       style={{

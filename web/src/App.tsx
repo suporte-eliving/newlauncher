@@ -43,6 +43,7 @@ import {
 } from './pages/partner/PartnerOverviewAndCreditsPage';
 import { PartnerPixPage } from './pages/partner/PartnerPixPage';
 import { PartnerWhiteLabelPage } from './pages/partner/PartnerWhiteLabelPage';
+import { PixAppDownloadPage } from './pages/PixAppDownloadPage';
 import { ProtectedRoute } from './routes/ProtectedRoute';
 
 const LandingPage = React.lazy(() => import('./pages/landing/LandingPage'));
@@ -125,6 +126,7 @@ export const AppRoutes: React.FC = () => (
       <Route path="support" element={<PartnerSupportPage />} />
     </Route>
 
+    <Route path="/pix" element={<PixAppDownloadPage />} />
     <Route path="/:slug" element={<ResellerPublicRoute />} />
     <Route path="*" element={<NotFoundRoute />} />
   </Routes>

@@ -4,7 +4,16 @@ import { recordAuditLog } from '../../shared/audit.js';
 import type { AppContext } from '../../shared/context.js';
 import { sha256Hex, toEpochMsSafe } from '../../shared/crypto.js';
 import { ConflictError, NotFoundError } from '../../shared/errors.js';
-import { requireString, sendJson, type MiniRouter } from '../../shared/http.js';
+import {
+  requireString,
+  sendJson,
+  type HttpRequestContext,
+  type MiniRouter,
+} from '../../shared/http.js';
+import {
+  FEATURED_PIX_BANKS,
+  SUPPORTED_PIX_BANKS_COUNT,
+} from '../../shared/pix-notification-parser.js';
 import {
   isReservedTenantSlug,
   slugifyTenantInput,
@@ -642,6 +651,38 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
       'Cache-Control': 'no-store',
     });
     ctx.res.end();
+  });
+
+  // ===========================================================================
+  // [v4.4] DOWNLOAD & METADADOS DO APP PRÓPRIO "NewLauncher PIX" (`nossacidade.site/pix`)
+  // ===========================================================================
+  const pixAppDownloadRedirectHandler = async (ctx: HttpRequestContext) => {
+    app.rateLimiter.check(`public-pix-app-dl:${ctx.ip}`, 240, 60_000);
+    const target = app.config.pixAppApkDownloadUrl;
+    ctx.res.writeHead(302, {
+      Location: target,
+      'Cache-Control': 'no-store',
+    });
+    ctx.res.end();
+  };
+
+  router.get('/api/v1/public/pix-app/download', pixAppDownloadRedirectHandler);
+  router.add('HEAD', '/api/v1/public/pix-app/download', pixAppDownloadRedirectHandler);
+  router.get('/pix', pixAppDownloadRedirectHandler);
+  router.add('HEAD', '/pix', pixAppDownloadRedirectHandler);
+
+  router.get('/api/v1/public/pix-app/meta', async (ctx) => {
+    app.rateLimiter.check(`public-pix-app-meta:${ctx.ip}`, 240, 60_000);
+    const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+    sendJson(ctx.res, 200, {
+      app_name: 'NewLauncher PIX',
+      version: '1.0.0',
+      package_name: 'com.newlauncher.pix',
+      download_url: app.config.pixAppApkDownloadUrl,
+      short_url: `${basePublicUrl}/pix`,
+      banks_count: SUPPORTED_PIX_BANKS_COUNT,
+      featured_banks: [...FEATURED_PIX_BANKS],
+    });
   });
 
   // ===========================================================================

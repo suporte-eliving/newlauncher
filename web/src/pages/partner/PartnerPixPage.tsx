@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   ChevronDown,
   Copy,
+  Download,
+  ExternalLink,
   FlaskConical,
   Link2,
   QrCode,
@@ -47,12 +49,37 @@ import type {
 import { formatDateTime } from '../../utils/format';
 
 const MACRODROID_JSON_BODY = '{"notification_text": "{not_title} {not_text}"}';
+const PIX_APP_DOWNLOAD_URL = '/api/v1/public/pix-app/download';
+const PIX_APP_SHORT_URL = 'https://nossacidade.site/pix';
+
+const SUPPORTED_PIX_BANKS: readonly string[] = [
+  'Nubank',
+  'Inter',
+  'Neon',
+  'PagBank / PagSeguro',
+  'Mercado Pago',
+  'PicPay',
+  'Itaú',
+  'Bradesco',
+  'Caixa',
+  'Santander',
+  'Banco do Brasil',
+  'C6 Bank',
+  'Sicredi',
+  'Sicoob',
+  'BTG',
+  'Cora',
+  'InfinitePay',
+  'Stone',
+  'Will Bank',
+  '+20 bancos (Modo Universal)',
+];
 
 const PIX_TUTORIAL_GUIDE = {
   buttonLabel: 'Ver Tutorial com Imagens',
   title: 'Como ativar a baixa automática de PIX (sem taxa)',
   subtitle:
-    'Funciona com Nubank, Inter, Itaú, Caixa, Bradesco, PicPay, Mercado Pago e qualquer banco.',
+    'Funciona com Nubank, Inter, Neon, PagBank, Itaú, Caixa, Bradesco, PicPay, Mercado Pago e 40+ bancos.',
   imageSrc: '/guides/guide-pix-auto.jpg',
   imageAlt: 'Guia ilustrado em 3 passos para ativar a confirmação automática de PIX',
   steps: [
@@ -62,9 +89,9 @@ const PIX_TUTORIAL_GUIDE = {
         'Informe sua chave PIX abaixo e clique em Salvar. Cada cliente recebe um valor com centavos diferentes (ex.: R$ 35,01) para o painel saber sozinho quem pagou.',
     },
     {
-      title: 'Instale o aplicativo MacroDroid grátis no celular',
+      title: 'Instale o App Próprio NL PIX no celular Android',
       description:
-        'Baixe o MacroDroid na Google Play, escolha avisos do seu banco e cole o Link Secreto e o Texto Pronto desta tela.',
+        'Baixe o app grátis em nossacidade.site/pix, entre com seu e-mail e senha (ou escaneie o QR Code de pareamento) e toque em Ativar Baixa Automática.',
     },
     {
       title: 'Pronto — renova e destrava a TV na hora',
@@ -122,6 +149,49 @@ function buildWebhookLinkWithToken(cfg: PixConfig | null): string {
     return `${cfg.webhook_url}${sep}token=${encodeURIComponent(cfg.webhook_token)}`;
   }
   return cfg.webhook_url || '';
+}
+
+function resolvePartnerBaseWebhookUrl(cfg: PixConfig | null): string {
+  if (!cfg) return '';
+  const candidate = (cfg.webhook_url || cfg.webhook_url_with_token || '').trim();
+  if (!candidate) return '';
+  const clean = candidate.split('?')[0]?.trim() || '';
+  if (!clean) return '';
+  if (/^https?:\/\//i.test(clean)) return clean;
+  const origin =
+    typeof window !== 'undefined' &&
+    window.location?.origin &&
+    /^https?:\/\//i.test(window.location.origin)
+      ? window.location.origin
+      : 'https://nossacidade.site';
+  return `${origin.replace(/\/+$/, '')}${clean.startsWith('/') ? '' : '/'}${clean}`;
+}
+
+function resolvePartnerWebhookToken(cfg: PixConfig | null): string {
+  if (!cfg) return '';
+  if (cfg.webhook_token && cfg.webhook_token.trim()) {
+    return cfg.webhook_token.trim();
+  }
+  const rawWithToken = cfg.webhook_url_with_token || '';
+  const match = rawWithToken.match(/[?&]token=([^&#]+)/i);
+  if (match?.[1]) {
+    try {
+      return decodeURIComponent(match[1]).trim();
+    } catch {
+      return match[1].trim();
+    }
+  }
+  return '';
+}
+
+function buildPartnerPixAppPairingUri(cfg: PixConfig | null, merchantLabel: string): string {
+  const webhookUrl = resolvePartnerBaseWebhookUrl(cfg);
+  const webhookToken = resolvePartnerWebhookToken(cfg);
+  if (!webhookUrl || !webhookToken) return '';
+  const candidateLabel = (merchantLabel || cfg?.merchant_name || '').trim();
+  const safeLabel =
+    candidateLabel && !/NEWLAUNCHER/i.test(candidateLabel) ? candidateLabel : 'Painel Revendedor';
+  return `nlpix://pair?url=${encodeURIComponent(webhookUrl)}&token=${encodeURIComponent(webhookToken)}&label=${encodeURIComponent(safeLabel)}&role=PARTNER`;
 }
 
 export const PartnerPixPage: React.FC = () => {
@@ -425,6 +495,7 @@ export const PartnerPixPage: React.FC = () => {
   );
 
   const readyWebhookLink = buildWebhookLinkWithToken(config);
+  const partnerPairingUri = buildPartnerPixAppPairingUri(config, merchantName);
   const hasRealSavedPix = isRealPix(config?.pix_key);
   const hasRealSavedWhatsapp = isRealWhatsapp(config?.support_whatsapp);
   const showSetupWarning = !loading && (!hasRealSavedPix || !hasRealSavedWhatsapp);
@@ -614,147 +685,371 @@ export const PartnerPixPage: React.FC = () => {
         </section>
       ) : null}
 
-      {/* Novo Card em Destaque: Aviso Automático de PIX — 100% Grátis (Qualquer Banco) */}
+      {/* Cartão Principal: App Próprio NL PIX (1 Botão · Taxa R$ 0,00) */}
       <section
         className="nl-card"
         data-testid="pix-free-auto-card"
         style={{
+          backgroundColor: '#0D1017',
+          backgroundImage:
+            'linear-gradient(135deg, rgba(16, 185, 129, 0.11), rgba(12, 92, 171, 0.12) 55%, rgba(6, 7, 11, 0.96))',
           borderColor: 'rgba(16, 185, 129, 0.45)',
-          background: 'linear-gradient(135deg, rgba(12, 92, 171, 0.14), rgba(16, 185, 129, 0.08))',
           display: 'flex',
           flexDirection: 'column',
-          gap: 14,
+          gap: 16,
         }}
       >
         <div className="nl-between" style={{ flexWrap: 'wrap', gap: 10 }}>
           <div>
-            <h2 style={{ margin: 0, fontSize: 17, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Smartphone size={18} aria-hidden="true" style={{ color: '#34d399' }} />
-              Aviso Automático de PIX — 100% Grátis (Nubank, Inter, Itaú, Caixa, PicPay, Mercado Pago)
+            <div style={{ marginBottom: 8 }}>
+              <StatusBadge tone="success">RECOMENDADO · TAXA R$ 0,00 · 40+ BANCOS</StatusBadge>
+            </div>
+            <h2
+              style={{
+                margin: 0,
+                fontSize: 18,
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                color: '#FFFFFF',
+              }}
+            >
+              <Smartphone size={19} aria-hidden="true" style={{ color: '#34D399', flexShrink: 0 }} />
+              App Próprio NL PIX (1 Botão · Taxa R$ 0,00)
             </h2>
             <p className="nl-page-subtitle" style={{ marginTop: 4 }}>
-              Quando cair um PIX no seu banco, seu celular avisa o painel sozinho, renova +1 mês e libera a TV do cliente na hora — sem taxa.
+              Aviso Automático de PIX — 100% Grátis: quando cair um PIX no seu banco, seu celular avisa o painel sozinho, renova +1 mês e libera a TV do cliente na hora — sem taxa.
             </p>
           </div>
           <div className="nl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <HelpGuideButton {...PIX_TUTORIAL_GUIDE} testId="pix-card-help-guide-btn" />
-            <StatusBadge tone="success">Taxa Zero • Qualquer Banco</StatusBadge>
+            <a
+              href={PIX_APP_SHORT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="nl-btn nl-btn-secondary"
+              style={{ minHeight: 44 }}
+            >
+              <ExternalLink size={14} aria-hidden="true" />
+              {PIX_APP_SHORT_URL}
+            </a>
           </div>
         </div>
 
-        {/* Link secreto pronto + texto pronto para colar */}
-        <div className="nl-grid-2" style={{ gap: 12 }}>
-          <div className="nl-field">
-            <label htmlFor="pix-ready-webhook" className="nl-label">
-              1. Link Secreto de Conexão (só clicar em Copiar)
-              <span className="sr-only"> — Seu Link Pronto do Webhook</span>
-            </label>
-            <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
-              <input
-                id="pix-ready-webhook"
-                readOnly
-                className="nl-input nl-mono"
-                value={readyWebhookLink || 'Salve sua chave PIX abaixo para gerar o link pronto'}
-              />
-              <button
-                type="button"
-                className="nl-btn nl-btn-sm nl-btn-primary"
-                disabled={!readyWebhookLink}
-                onClick={() => copyToClipboard(readyWebhookLink, 'Link Secreto')}
-              >
-                <Copy size={14} aria-hidden="true" /> Copiar Link
-              </button>
-            </div>
-          </div>
-
-          <div className="nl-field">
-            <label htmlFor="pix-macro-json" className="nl-label">
-              2. Texto Pronto para Colar no Aplicativo
-            </label>
-            <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
-              <input
-                id="pix-macro-json"
-                readOnly
-                className="nl-input nl-mono"
-                value={MACRODROID_JSON_BODY}
-              />
-              <button
-                type="button"
-                className="nl-btn nl-btn-sm nl-btn-secondary"
-                onClick={() => copyToClipboard(MACRODROID_JSON_BODY, 'Texto Pronto')}
-              >
-                <Copy size={14} aria-hidden="true" /> Copiar Texto
-              </button>
-            </div>
-            <span className="nl-helper" style={{ fontSize: 12 }}>
-              Não precisa entender esse texto — apenas clique em Copiar e cole no passo 2 do MacroDroid.
-            </span>
-          </div>
-        </div>
-
-        {/* Abas Android (MacroDroid Grátis) vs iPhone (Atalhos) */}
+        {/* 3 Passos + Download APK + QR Code de Pareamento */}
         <div
           style={{
-            padding: 14,
-            borderRadius: 10,
-            background: 'rgba(9, 9, 11, 0.55)',
-            border: '1px solid rgba(255, 255, 255, 0.10)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))',
+            gap: 16,
+            alignItems: 'stretch',
           }}
         >
-          <div role="tablist" aria-label="Passo a passo por celular" className="nl-row" style={{ gap: 8 }}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={autoTab === 'android'}
-              className={`nl-btn nl-btn-sm ${autoTab === 'android' ? 'nl-btn-success' : 'nl-btn-secondary'}`}
-              onClick={() => setAutoTab('android')}
+          <div
+            style={{
+              backgroundColor: '#06070B',
+              border: '1px solid rgba(255, 255, 255, 0.09)',
+              borderRadius: 12,
+              padding: 18,
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              gap: 16,
+            }}
+          >
+            <ol
+              style={{
+                margin: 0,
+                paddingLeft: 20,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+                fontSize: 14,
+                lineHeight: 1.55,
+                color: '#E4E4E7',
+              }}
             >
-              Android (MacroDroid Grátis)
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={autoTab === 'iphone'}
-              className={`nl-btn nl-btn-sm ${autoTab === 'iphone' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
-              onClick={() => setAutoTab('iphone')}
-            >
-              iPhone (Atalhos)
-            </button>
+              <li>
+                Baixe e instale o app no celular Android (<strong style={{ color: '#6EE7B7' }}>nossacidade.site/pix</strong>).
+              </li>
+              <li>
+                Entre com seu mesmo e-mail e senha do painel <strong>ou</strong> escaneie o QR Code de pareamento ao lado.
+              </li>
+              <li>
+                Toque no botão <strong>&quot;Ativar Baixa Automática&quot;</strong> — pronto!
+              </li>
+            </ol>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <a
+                href={PIX_APP_DOWNLOAD_URL}
+                data-testid="partner-download-pix-app-btn"
+                className="nl-btn"
+                style={{
+                  minHeight: 48,
+                  width: '100%',
+                  background: 'linear-gradient(135deg, #10B981, #059669)',
+                  borderColor: 'rgba(110, 231, 183, 0.48)',
+                  color: '#04120C',
+                  fontWeight: 800,
+                  whiteSpace: 'normal',
+                  textAlign: 'center',
+                }}
+              >
+                <Download size={17} aria-hidden="true" style={{ flexShrink: 0 }} />
+                <span>Baixar App NL PIX (.APK)</span>
+              </a>
+              <span className="nl-helper" style={{ fontSize: 12.5 }}>
+                Abra no celular Android:{' '}
+                <code className="nl-mono" style={{ color: '#93C5FD' }}>
+                  {PIX_APP_SHORT_URL}
+                </code>
+              </span>
+            </div>
           </div>
 
-          {autoTab === 'android' ? (
-            <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, lineHeight: 1.5 }}>
-              <li>
-                Abra a <strong>Google Play</strong> no seu celular e baixe o aplicativo grátis <strong>MacroDroid</strong>.
-              </li>
-              <li>
-                Crie uma regra nova: em Gatilho escolha <em>Notificação Recebida</em> e marque o app do seu banco. Em Ação escolha{' '}
-                <em>Solicitação HTTP (POST)</em>, cole o <strong>Link Secreto</strong> copiado acima e cole o{' '}
-                <strong>Texto Pronto</strong> <code className="nl-mono">{MACRODROID_JSON_BODY}</code> no corpo.
-              </li>
-              <li>
-                Salve a regra no celular e clique em <strong>Simular Notificação Agora</strong> abaixo para ver funcionando na hora!
-              </li>
-            </ol>
-          ) : (
-            <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, lineHeight: 1.5 }}>
-              <li>
-                Abra o aplicativo <strong>Atalhos</strong> (já vem no iPhone), toque em <em>Automação</em> e depois em <em>Nova Automação</em>.
-              </li>
-              <li>
-                Escolha quando chegar aviso do seu banco e adicione a ação <em>Obter Conteúdo do URL</em> (método{' '}
-                <strong>POST</strong>), colando o <strong>Link Secreto</strong> copiado acima com o campo{' '}
-                <code className="nl-mono">notification_text</code>.
-              </li>
-              <li>
-                Salve a automação e clique em <strong>Simular Notificação Agora</strong> abaixo para testar!
-              </li>
-            </ol>
-          )}
+          <div
+            style={{
+              backgroundColor: '#06070B',
+              border: '1px solid rgba(56, 189, 248, 0.24)',
+              borderRadius: 12,
+              padding: 18,
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: 16,
+            }}
+          >
+            <QrCodeSvg
+              value={partnerPairingUri}
+              size={148}
+              testId="pix-app-pairing-qr"
+              label="QR Code de pareamento do App NL PIX"
+            />
+            <div style={{ flex: '1 1 190px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <strong style={{ fontSize: 14.5, color: '#FFFFFF' }}>
+                QR Code de Pareamento Instantâneo
+              </strong>
+              <p className="nl-helper" style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5 }}>
+                {partnerPairingUri
+                  ? 'No app do celular, toque em "Ler QR Code do Painel" ou copie o código de pareamento abaixo em 1 clique.'
+                  : 'Salve sua chave PIX abaixo para gerar o QR Code de pareamento automático.'}
+              </p>
+              <button
+                type="button"
+                data-testid="copy-pix-app-pairing-btn"
+                className="nl-btn nl-btn-secondary"
+                style={{ minHeight: 44 }}
+                disabled={!partnerPairingUri}
+                onClick={() => copyToClipboard(partnerPairingUri, 'Código de Pareamento')}
+              >
+                <Copy size={15} aria-hidden="true" />
+                Copiar Código de Pareamento
+              </button>
+            </div>
+          </div>
         </div>
+
+        {/* Faixa limpa dos bancos suportados */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <span
+            style={{
+              fontSize: 12,
+              fontWeight: 600,
+              letterSpacing: '0.04em',
+              textTransform: 'uppercase',
+              color: '#9CA3AF',
+            }}
+          >
+            Bancos suportados nativamente
+          </span>
+          <div
+            data-testid="partner-pix-supported-banks"
+            style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}
+          >
+            {SUPPORTED_PIX_BANKS.map((bank) => {
+              const isUniversal = bank.includes('Modo Universal');
+              return (
+                <span
+                  key={bank}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                    fontSize: 12,
+                    fontWeight: isUniversal ? 700 : 500,
+                    backgroundColor: isUniversal
+                      ? 'rgba(16, 185, 129, 0.14)'
+                      : 'rgba(255, 255, 255, 0.04)',
+                    border: isUniversal
+                      ? '1px solid rgba(16, 185, 129, 0.36)'
+                      : '1px solid rgba(255, 255, 255, 0.1)',
+                    color: isUniversal ? '#6EE7B7' : '#D4D4D8',
+                  }}
+                >
+                  {bank}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Alternativa avançada recolhida por padrão: MacroDroid / iPhone Atalhos */}
+        <details
+          data-testid="partner-pix-macrodroid-details"
+          style={{
+            backgroundColor: '#06070B',
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            borderRadius: 12,
+            padding: '12px 16px',
+          }}
+        >
+          <summary
+            style={{
+              cursor: 'pointer',
+              fontWeight: 600,
+              fontSize: 13.5,
+              color: '#D4D4D8',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              minHeight: 32,
+              listStyle: 'none',
+            }}
+          >
+            <ChevronDown size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span>Alternativa avançada: configurar via MacroDroid ou iPhone Atalhos</span>
+          </summary>
+
+          <div
+            style={{
+              marginTop: 14,
+              paddingTop: 14,
+              borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+            }}
+          >
+            {/* Link secreto pronto + texto pronto para colar */}
+            <div className="nl-grid-2" style={{ gap: 12 }}>
+              <div className="nl-field">
+                <label htmlFor="pix-ready-webhook" className="nl-label">
+                  1. Link Secreto de Conexão (só clicar em Copiar)
+                  <span className="sr-only"> — Seu Link Pronto do Webhook</span>
+                </label>
+                <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
+                  <input
+                    id="pix-ready-webhook"
+                    readOnly
+                    className="nl-input nl-mono"
+                    value={readyWebhookLink || 'Salve sua chave PIX abaixo para gerar o link pronto'}
+                  />
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-primary"
+                    style={{ minHeight: 44 }}
+                    disabled={!readyWebhookLink}
+                    onClick={() => copyToClipboard(readyWebhookLink, 'Link Secreto')}
+                  >
+                    <Copy size={14} aria-hidden="true" /> Copiar Link
+                  </button>
+                </div>
+              </div>
+
+              <div className="nl-field">
+                <label htmlFor="pix-macro-json" className="nl-label">
+                  2. Texto Pronto para Colar no Aplicativo
+                </label>
+                <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
+                  <input
+                    id="pix-macro-json"
+                    readOnly
+                    className="nl-input nl-mono"
+                    value={MACRODROID_JSON_BODY}
+                  />
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-secondary"
+                    style={{ minHeight: 44 }}
+                    onClick={() => copyToClipboard(MACRODROID_JSON_BODY, 'Texto Pronto')}
+                  >
+                    <Copy size={14} aria-hidden="true" /> Copiar Texto
+                  </button>
+                </div>
+                <span className="nl-helper" style={{ fontSize: 12 }}>
+                  Não precisa entender esse texto — apenas clique em Copiar e cole no passo 2 do MacroDroid.
+                </span>
+              </div>
+            </div>
+
+            {/* Abas Android (MacroDroid Grátis) vs iPhone (Atalhos) */}
+            <div
+              style={{
+                padding: 14,
+                borderRadius: 10,
+                background: 'rgba(13, 16, 23, 0.85)',
+                border: '1px solid rgba(255, 255, 255, 0.10)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              <div role="tablist" aria-label="Passo a passo por celular" className="nl-row" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={autoTab === 'android'}
+                  className={`nl-btn ${autoTab === 'android' ? 'nl-btn-success' : 'nl-btn-secondary'}`}
+                  style={{ minHeight: 44 }}
+                  onClick={() => setAutoTab('android')}
+                >
+                  Android (MacroDroid Grátis)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={autoTab === 'iphone'}
+                  className={`nl-btn ${autoTab === 'iphone' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+                  style={{ minHeight: 44 }}
+                  onClick={() => setAutoTab('iphone')}
+                >
+                  iPhone (Atalhos)
+                </button>
+              </div>
+
+              {autoTab === 'android' ? (
+                <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, lineHeight: 1.5 }}>
+                  <li>
+                    Abra a <strong>Google Play</strong> no seu celular e baixe o aplicativo grátis <strong>MacroDroid</strong>.
+                  </li>
+                  <li>
+                    Crie uma regra nova: em Gatilho escolha <em>Notificação Recebida</em> e marque o app do seu banco. Em Ação escolha{' '}
+                    <em>Solicitação HTTP (POST)</em>, cole o <strong>Link Secreto</strong> copiado acima e cole o{' '}
+                    <strong>Texto Pronto</strong> <code className="nl-mono">{MACRODROID_JSON_BODY}</code> no corpo.
+                  </li>
+                  <li>
+                    Salve a regra no celular e clique em <strong>Simular Notificação Agora</strong> abaixo para ver funcionando na hora!
+                  </li>
+                </ol>
+              ) : (
+                <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, lineHeight: 1.5 }}>
+                  <li>
+                    Abra o aplicativo <strong>Atalhos</strong> (já vem no iPhone), toque em <em>Automação</em> e depois em <em>Nova Automação</em>.
+                  </li>
+                  <li>
+                    Escolha quando chegar aviso do seu banco e adicione a ação <em>Obter Conteúdo do URL</em> (método{' '}
+                    <strong>POST</strong>), colando o <strong>Link Secreto</strong> copiado acima com o campo{' '}
+                    <code className="nl-mono">notification_text</code>.
+                  </li>
+                  <li>
+                    Salve a automação e clique em <strong>Simular Notificação Agora</strong> abaixo para testar!
+                  </li>
+                </ol>
+              )}
+            </div>
+          </div>
+        </details>
 
         {/* Simulador Ao Vivo */}
         <div

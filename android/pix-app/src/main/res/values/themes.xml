@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.NewLauncherPix" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="android:windowBackground">@color/bg_obsidian</item>
+        <item name="android:colorBackground">@color/bg_obsidian</item>
+        <item name="android:statusBarColor">@color/bg_obsidian</item>
+        <item name="android:navigationBarColor">@color/bg_obsidian</item>
+        <item name="colorPrimary">@color/emerald_primary</item>
+        <item name="colorPrimaryVariant">@color/emerald_pressed</item>
+        <item name="colorOnPrimary">@color/text_on_emerald</item>
+        <item name="colorSecondary">@color/emerald_primary</item>
+        <item name="colorSurface">@color/surface_card</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorError">@color/crimson_error</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.NewLauncherPix.Dialog</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.NewLauncherPix.Dialog</item>
+    </style>
+
+    <style name="ThemeOverlay.NewLauncherPix.Dialog" parent="ThemeOverlay.MaterialComponents.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/bg_card_obsidian</item>
+        <item name="colorSurface">@color/surface_card</item>
+        <item name="colorPrimary">@color/emerald_primary</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+    </style>
+</resources>

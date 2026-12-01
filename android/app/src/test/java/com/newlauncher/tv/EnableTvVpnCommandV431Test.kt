@@ -134,7 +134,7 @@ class EnableTvVpnCommandV431Test {
         assertEquals("COMMAND_HMAC_SECRET_MISSING", ack.reasonCode)
         assertFalse(executed)
 
-        assertEquals(40304, BuildConfig.VERSION_CODE)
-        assertEquals("4.3.4", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+        assertEquals(40305, BuildConfig.VERSION_CODE)
+        assertEquals("4.3.5", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
     }
 }

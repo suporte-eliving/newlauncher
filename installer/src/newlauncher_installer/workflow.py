@@ -834,6 +834,16 @@ class InstallationWorkflow:
         except Exception as exc:
             timezone_note = str(exc)[:160]
 
+        # Libera atualizações de apps de TV fora da Play Store (ex.: UniTV) — best-effort
+        try:
+            self.adb.shell(
+                state.target_serial,
+                "settings put secure install_non_market_apps 1",
+                timeout=6.0,
+            )
+        except Exception:
+            pass
+
         self._log(
             "INFO",
             f"Hardening pós-instalação (best-effort): {len(neutralized)} parasita(s) neutralizado(s), "

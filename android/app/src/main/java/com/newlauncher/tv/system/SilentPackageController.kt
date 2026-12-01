@@ -591,6 +591,10 @@ class SilentPackageController(
             if (!dpm.isDeviceOwnerApp(appContext.packageName)) return
             val admin = NewLauncherDeviceAdminReceiver.getComponentName(appContext)
             runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_APPS) }
+            runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY) }
+            }
         } catch (_: Exception) {
         }
     }

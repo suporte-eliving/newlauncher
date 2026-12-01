@@ -66,8 +66,8 @@ class MultiBrandCleanerAndVpnV432Test {
         )) {
             assertTrue("ProtectedAppsPolicy deve bloquear '$mixedCaseProtected'", ProtectedAppsPolicy.isProtected(mixedCaseProtected))
         }
-        assertEquals(40304, BuildConfig.VERSION_CODE)
-        assertEquals("4.3.4", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+        assertEquals(40305, BuildConfig.VERSION_CODE)
+        assertEquals("4.3.5", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
     }
 
     @Test
@@ -754,5 +754,29 @@ class MultiBrandCleanerAndVpnV432Test {
                 )
             )
         }
+    }
+
+    @Test
+    fun deviceOwnerShieldNeverBlocksUnknownSourcesOrTvAppUpdates() {
+        val receiverFile = java.io.File("src/main/java/com/newlauncher/tv/NewLauncherDeviceAdminReceiver.kt")
+        assertTrue("NewLauncherDeviceAdminReceiver.kt deve existir", receiverFile.exists())
+        val source = receiverFile.readText()
+        // Catraca anti-regressão: JAMAIS adicionar restrição que bloqueia atualizações do UniTV / apps de TV!
+        assertFalse(
+            "Device Owner NUNCA deve adicionar DISALLOW_INSTALL_UNKNOWN_SOURCES",
+            source.contains("addUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES")
+        )
+        assertFalse(
+            "Device Owner NUNCA deve adicionar DISALLOW_INSTALL_APPS",
+            source.contains("addUserRestriction(admin, UserManager.DISALLOW_INSTALL_APPS")
+        )
+        assertTrue(
+            "Device Owner deve limpar explicitamente DISALLOW_INSTALL_UNKNOWN_SOURCES (auto-cura)",
+            source.contains("clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES)")
+        )
+        assertTrue(
+            "Device Owner deve limpar explicitamente DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY",
+            source.contains("clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY)")
+        )
     }
 }

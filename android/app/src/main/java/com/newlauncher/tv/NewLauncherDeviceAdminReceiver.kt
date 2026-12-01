@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.UserManager
+import android.provider.Settings
 import android.util.Log
 
 /**
@@ -51,10 +52,12 @@ class NewLauncherDeviceAdminReceiver : DeviceAdminReceiver() {
 
         /**
          * Aplica o Escudo Blindado em Modo Gerenciado (Device Owner) de forma segura e idempotente:
-         * - Bloqueia instalação de APKs de fontes desconhecidas por terceiros (impede vírus/droppers);
-         * - Mantém `DISALLOW_INSTALL_APPS` desativado para garantir que o próprio Device Owner possa
-         *   instalar e atualizar silenciosamente via `PackageInstaller` (Android 7.1–15);
-         * - Impede desinstalação acidental ou maliciosa do próprio NewLauncher;
+         * - JAMAIS bloqueia `DISALLOW_INSTALL_UNKNOWN_SOURCES` nem `DISALLOW_INSTALL_APPS`, garantindo que
+         *   o app de TV do cliente (ex.: UniTV) e atualizações oficiais fora da Play Store possam sempre
+         *   atualizar sem bloqueio do Android (inclusive limpando a restrição de versões anteriores!);
+         * - Habilita `install_non_market_apps = 1` em Android < 8.0 para não travar atualizações internas do app de TV;
+         * - Protege contra vírus/adware via Escudo em Tempo Real (`ACTION_PACKAGE_ADDED`), nunca travando apps legítimos;
+         * - Impede desinstalação acidental do próprio NewLauncher e mantém o NewLauncher como Home padrão;
          * - NUNCA bloqueia Configurações do Android (com.android.settings / com.android.tv.settings).
          */
         fun applyDeviceOwnerShield(context: Context): Boolean {
@@ -64,15 +67,21 @@ class NewLauncherDeviceAdminReceiver : DeviceAdminReceiver() {
                     ?: return false
                 if (!dpm.isDeviceOwnerApp(appCtx.packageName)) return false
                 val admin = getComponentName(appCtx)
-                // Garante que o próprio Device Owner jamais seja impedido de instalar/atualizar via PackageInstaller
-                // e que NENHUM app de usuário seja impedido de ser desinstalado quando travar ou apresentar defeito!
+                // REGRA ABSOLUTA (v4.3.5): NUNCA bloquear atualizações do app de TV (UniTV, etc.) nem fontes desconhecidas!
+                // Remove também qualquer restrição legada deixada por versões anteriores (<= v4.3.4).
                 runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_APPS) }
                 runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_UNINSTALL_APPS) }
                 runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_APPS_CONTROL) }
-                dpm.addUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES)
+                runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES) }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     runCatching {
-                        dpm.addUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY)
+                        dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY)
+                    }
+                }
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        dpm.setSecureSetting(admin, Settings.Secure.INSTALL_NON_MARKET_APPS, "1")
                     }
                 }
                 dpm.setUninstallBlocked(admin, appCtx.packageName, true)
@@ -89,7 +98,7 @@ class NewLauncherDeviceAdminReceiver : DeviceAdminReceiver() {
                 }.onFailure { err ->
                     Log.w(TAG, "Falha ao fixar NewLauncher como Home padrão no Device Owner: ${err.message}")
                 }
-                Log.i(TAG, "Escudo Device Owner aplicado com segurança (fontes desconhecidas bloqueadas + Home padrão + launcher protegido).")
+                Log.i(TAG, "Escudo Device Owner aplicado com atualizações liberadas + Home padrão + launcher protegido.")
                 true
             } catch (e: Exception) {
                 Log.w(TAG, "Falha ao aplicar Escudo Device Owner: ${e.message}")

@@ -52,6 +52,9 @@ const COMPATIBLE_BANKS: readonly string[] = [
   'Banco BMG',
   'Banco Safra',
   'Banco BV',
+  'Digio',
+  'BRB',
+  'Banestes',
   'Modo Universal (+20 bancos)',
 ];
 
@@ -60,7 +63,7 @@ const INSTALL_STEPS = [
     number: '1',
     title: 'Baixe e instale o app no celular Android',
     description:
-      'Toque no botão acima para baixar o arquivo NewLauncher PIX v1.0.0 (.APK). Se o Android pedir permissão para instalar do navegador, toque em Permitir e depois em Instalar.',
+      'Toque no botão acima para baixar o arquivo NewLauncher PIX v1.0.1 (.APK). Se o Android pedir permissão para instalar do navegador, toque em Permitir e depois em Instalar.',
     icon: Download,
   },
   {
@@ -200,7 +203,7 @@ export const PixAppDownloadPage: React.FC = () => {
                 color: '#6EE7B7',
               }}
             >
-              v1.0.0 · ANDROID
+              v1.0.1 · ANDROID
             </span>
             <Link
               to="/login"
@@ -254,7 +257,7 @@ export const PixAppDownloadPage: React.FC = () => {
               }}
             >
               <BellRing size={13} aria-hidden="true" />
-              APP OFICIAL · TAXA R$ 0,00 · 40+ BANCOS
+              APP OFICIAL · TAXA R$ 0,00 · 44+ BANCOS
             </span>
             <span
               style={{
@@ -343,7 +346,7 @@ export const PixAppDownloadPage: React.FC = () => {
               }}
             >
               <Download size={20} aria-hidden="true" style={{ flexShrink: 0 }} />
-              <span>Baixar NewLauncher PIX v1.0.0 (.APK)</span>
+              <span>Baixar NewLauncher PIX v1.0.1 (.APK)</span>
             </a>
 
             <div
@@ -490,7 +493,7 @@ export const PixAppDownloadPage: React.FC = () => {
                   letterSpacing: '-0.015em',
                 }}
               >
-                Bancos e carteiras compatíveis (40+ bancos + Modo Universal)
+                Bancos e carteiras compatíveis (44+ bancos + Modo Universal)
               </h2>
               <p style={{ margin: '6px 0 0', fontSize: 14, color: '#9CA3AF' }}>
                 Funciona com contas PF, PJ, carteiras digitais e alertas PIX por e-mail. Se o seu
@@ -620,7 +623,7 @@ export const PixAppDownloadPage: React.FC = () => {
                 fontWeight: 700,
               }}
             >
-              <Download size={16} aria-hidden="true" /> Baixar APK v1.0.0
+              <Download size={16} aria-hidden="true" /> Baixar APK v1.0.1
             </a>
             <Link
               to="/login"
@@ -643,7 +646,7 @@ export const PixAppDownloadPage: React.FC = () => {
         }}
       >
         <span>
-          NewLauncher PIX v1.0.0 · Download oficial em{' '}
+          NewLauncher PIX v1.0.1 · Download oficial em{' '}
           <code className="nl-mono" style={{ color: '#A1A1AA' }}>
             nossacidade.site/pix
           </code>{' '}

@@ -1,4 +1,5 @@
 import { buildDeviceCleanerPolicyPayload } from '../../config/security-policy.js';
+import { runWithRlsContext } from '../../db/adapter.js';
 import { asBool, asNumber, nowIso, parseJsonSafe } from '../../db/types.js';
 import { recordSecurityEvent, upsertGroupedAlert } from '../../shared/audit.js';
 import type { AppContext } from '../../shared/context.js';
@@ -371,38 +372,45 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       }
     }
 
-    // Rotação limpa: libera códigos numéricos antigos (expirados ou usados há mais de 24h)
+    // Rotação limpa + verificação anti-colisão global sob RLS super_admin (evita colisão cross-tenant em PG16 FORCE RLS)
     const recycleCutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    await app.db.execute(
-      `UPDATE enrollment_tokens
-       SET short_code_hash = NULL
-       WHERE short_code_hash IS NOT NULL
-         AND (
-           (status IN ('EXPIRED', 'REVOKED') AND expires_at < ?)
-           OR (status = 'USED' AND created_at < ?)
-         )`,
-      [recycleCutoffIso, recycleCutoffIso],
-    );
-
     const rawToken = `nlenr_${randomToken(32)}`;
     const tokenHash = sha256Hex(rawToken);
-    let shortCode = generateEnrollmentShortCode();
-    let shortCodeHash = sha256Hex(normalizeEnrollmentShortCode(shortCode));
-    for (let attempt = 0; attempt < 15; attempt++) {
-      const collisionToken = await app.db.queryOne<{ id: string }>(
-        'SELECT id FROM enrollment_tokens WHERE short_code_hash = ?',
-        [shortCodeHash],
-      );
-      const collisionCustomer = collisionToken
-        ? null
-        : await app.db.queryOne<{ id: string }>(
-            'SELECT id FROM customers WHERE quick_install_code = ?',
-            [shortCode],
+    const { shortCode, shortCodeHash } = await runWithRlsContext(
+      { role: 'super_admin', tenantId: null },
+      async () => {
+        await app.db.execute(
+          `UPDATE enrollment_tokens
+           SET short_code_hash = NULL
+           WHERE short_code_hash IS NOT NULL
+             AND (
+               (status IN ('EXPIRED', 'REVOKED') AND expires_at < ?)
+               OR (status = 'USED' AND created_at < ?)
+             )`,
+          [recycleCutoffIso, recycleCutoffIso],
+        );
+
+        let candidateCode = generateEnrollmentShortCode();
+        let candidateHash = sha256Hex(normalizeEnrollmentShortCode(candidateCode));
+        for (let attempt = 0; attempt < 15; attempt++) {
+          const collisionToken = await app.db.queryOne<{ id: string }>(
+            'SELECT id FROM enrollment_tokens WHERE short_code_hash = ?',
+            [candidateHash],
           );
-      if (!collisionToken && !collisionCustomer) break;
-      shortCode = generateEnrollmentShortCode();
-      shortCodeHash = sha256Hex(normalizeEnrollmentShortCode(shortCode));
-    }
+          const collisionCustomer = collisionToken
+            ? null
+            : await app.db.queryOne<{ id: string }>(
+                'SELECT id FROM customers WHERE quick_install_code = ?',
+                [candidateCode],
+              );
+          if (!collisionToken && !collisionCustomer) break;
+          candidateCode = generateEnrollmentShortCode();
+          candidateHash = sha256Hex(normalizeEnrollmentShortCode(candidateCode));
+        }
+
+        return { shortCode: candidateCode, shortCodeHash: candidateHash };
+      },
+    );
 
     const id = randomId();
     const now = nowIso();
@@ -1947,15 +1955,17 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     // 4. Seleciona servidor VPN saudável (pula OVERLOADED/OFFLINE/lotados e faz failover automático!)
     const eligibleServers = await listEligibleVpnServers(app.db);
     if (eligibleServers.length === 0) {
-      await upsertGroupedAlert(app.db, {
-        tenantId: null,
-        deviceId: dev.deviceId,
-        severity: 'CRITICAL',
-        category: 'INFRA_VPN_CAPACITY',
-        fingerprint: 'no_eligible_vpn_servers',
-        title: 'Nenhuma VPS VPN saudável disponível para failover',
-        message: 'Todas as VPS VPN estão sobrecarregadas, lotadas ou offline.',
-        webhookUrl: app.config.alertWebhookUrl,
+      await runWithRlsContext({ role: 'super_admin', tenantId: null }, async () => {
+        await upsertGroupedAlert(app.db, {
+          tenantId: null,
+          deviceId: dev.deviceId,
+          severity: 'CRITICAL',
+          category: 'INFRA_VPN_CAPACITY',
+          fingerprint: 'no_eligible_vpn_servers',
+          title: 'Nenhuma VPS VPN saudável disponível para failover',
+          message: 'Todas as VPS VPN estão sobrecarregadas, lotadas ou offline.',
+          webhookUrl: app.config.alertWebhookUrl,
+        });
       });
       throw new UnprocessableError(
         'Nenhum servidor VPN saudável disponível no momento.',

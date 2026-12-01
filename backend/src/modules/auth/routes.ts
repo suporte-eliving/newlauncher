@@ -231,7 +231,7 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
           action: 'SELF_REGISTER_TRIAL_PARTNER',
           entityType: 'tenant',
           entityId: tenantId,
-          justification: 'Autocadastro público de novo revendedor no Teste Grátis 2h (até 5 clientes)',
+          justification: `Autocadastro público de novo revendedor no ${effectiveTrialPlanName}`,
           ipAddress: ctx.ip,
           after: {
             tenant_id: tenantId,
@@ -240,7 +240,7 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
             brand_name: brandName,
             email,
             billing_mode: 'TRIAL',
-            max_clients: TRIAL_MAX_CLIENTS,
+            max_clients: effectiveTrialMaxClients,
             plan_expires_at: planExpiresAt,
           },
         });

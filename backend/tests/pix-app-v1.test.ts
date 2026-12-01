@@ -5,6 +5,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createNewLauncherApp, type NewLauncherAppInstance } from '../src/app.js';
 import { loadConfig } from '../src/config/env.js';
+import { getCurrentRlsContext } from '../src/db/adapter.js';
 import { generateTotpCode } from '../src/shared/crypto.js';
 import {
   ANDROID_BANK_PACKAGES,
@@ -146,7 +147,7 @@ describe('NewLauncher PIX v1.0 — Catálogo 40+ Bancos BR & Parser de Notifica�
       const cfg = loadConfig();
       assert.equal(
         cfg.pixAppApkDownloadUrl,
-        'https://media.nossacidade.site/releases/newlauncher-pix-v1.0.0-release.apk',
+        'https://media.nossacidade.site/releases/newlauncher-pix-v1.0.1-release.apk',
       );
     } finally {
       if (prevEnvUrl !== undefined) process.env.PIX_APP_APK_DOWNLOAD_URL = prevEnvUrl;
@@ -566,7 +567,7 @@ describe('NewLauncher PIX v1.0 — Integração HTTP (Ping, Bootstrap, Download 
   let partnerToken: string;
   let partnerSlug: string;
   let partnerTenantId: string;
-  const customApkUrl = 'https://media.nossacidade.site/releases/newlauncher-pix-v1.0.0-release.apk';
+  const customApkUrl = 'https://media.nossacidade.site/releases/newlauncher-pix-v1.0.1-release.apk';
 
   before(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nl-pix-app-v1-'));
@@ -835,7 +836,7 @@ describe('NewLauncher PIX v1.0 — Integração HTTP (Ping, Bootstrap, Download 
     }>(baseUrl, 'GET', '/api/v1/public/pix-app/meta');
     assert.equal(metaRes.status, 200);
     assert.equal(metaRes.json.data?.app_name, 'NewLauncher PIX');
-    assert.equal(metaRes.json.data?.version, '1.0.0');
+    assert.equal(metaRes.json.data?.version, '1.0.1');
     assert.equal(metaRes.json.data?.package_name, 'com.newlauncher.pix');
     assert.equal(metaRes.json.data?.download_url, customApkUrl);
     assert.equal(metaRes.json.data?.short_url, `${baseUrl}/pix`);
@@ -861,5 +862,315 @@ describe('NewLauncher PIX v1.0 — Integração HTTP (Ping, Bootstrap, Download 
       body: { slug: 'pix' },
     });
     assert.equal(slugPatch.status, 400);
+  });
+
+  it('7) Regressão PG16 FORCE RLS: /vpn/session/start sem VPS saudável retorna 422 + alerta INFRA_VPN_CAPACITY sob super_admin e /enrollment/tokens verifica colisão global sob super_admin', async () => {
+    // 1. Cria cliente + app TV elegível para VPN
+    const custRes = await reqJson<{ id: string }>(baseUrl, 'POST', '/api/v1/partner/customers', {
+      token: partnerToken,
+      body: { name: 'Cliente RLS Capacity Teste' },
+    });
+    assert.equal(custRes.status, 201, custRes.rawText);
+    const customerId = custRes.json.data!.id;
+
+    const appRes = await reqJson<{ id: string }>(baseUrl, 'POST', '/api/v1/partner/applications', {
+      token: partnerToken,
+      body: {
+        name: 'TV App RLS Teste',
+        package_name: 'com.pixapptv.rlsplayer',
+        category: 'COMMERCIAL_TV',
+        default_vpn_eligible: true,
+      },
+    });
+    assert.equal(appRes.status, 201, appRes.rawText);
+    const tvAppId = appRes.json.data!.id;
+
+    // 2. Valida que reciclagem e verificação anti-colisão global em POST /api/v1/enrollment/tokens
+    //    rodam sob RLS super_admin (PG16 FORCE RLS!)
+    const origQueryOne = app.db.queryOne.bind(app.db);
+    const origExecute = app.db.execute.bind(app.db);
+    let sawGlobalTokenRecycleSuperAdmin = false;
+    let sawGlobalTokenCollisionSuperAdmin = false;
+    let sawGlobalCustomerCollisionSuperAdmin = false;
+    let sawGlobalCapacityAlertSuperAdmin = false;
+
+    app.db.queryOne = (async <T = Record<string, unknown>>(
+      sql: string,
+      params?: Parameters<typeof origQueryOne>[1],
+    ): Promise<T | null> => {
+      const rlsCtx = getCurrentRlsContext();
+      if (sql.includes('FROM enrollment_tokens WHERE short_code_hash = ?')) {
+        if (rlsCtx?.role !== 'super_admin') {
+          throw new Error('PG16_FORCE_RLS_VIOLATION: enrollment_tokens collision check without super_admin');
+        }
+        sawGlobalTokenCollisionSuperAdmin = true;
+      }
+      if (sql.includes('FROM customers WHERE quick_install_code = ?')) {
+        if (rlsCtx?.role !== 'super_admin') {
+          throw new Error('PG16_FORCE_RLS_VIOLATION: customers quick_install_code collision check without super_admin');
+        }
+        sawGlobalCustomerCollisionSuperAdmin = true;
+      }
+      if (sql.includes('FROM alerts') && sql.includes('tenant_id IS NULL')) {
+        if (rlsCtx?.role !== 'super_admin') {
+          throw new Error('PG16_FORCE_RLS_42501: alerts tenant_id IS NULL query without super_admin');
+        }
+      }
+      return origQueryOne<T>(sql, params);
+    }) as typeof app.db.queryOne;
+
+    app.db.execute = async (
+      sql: string,
+      params?: Parameters<typeof origExecute>[1],
+    ) => {
+      const rlsCtx = getCurrentRlsContext();
+      if (sql.includes('UPDATE enrollment_tokens') && sql.includes('SET short_code_hash = NULL')) {
+        if (rlsCtx?.role !== 'super_admin') {
+          throw new Error('PG16_FORCE_RLS_VIOLATION: enrollment_tokens recycle without super_admin');
+        }
+        sawGlobalTokenRecycleSuperAdmin = true;
+      }
+      if (sql.includes('INSERT INTO alerts') && Array.isArray(params) && params[1] === null) {
+        if (rlsCtx?.role !== 'super_admin') {
+          throw new Error('PG16_FORCE_RLS_42501: INSERT INTO alerts (tenant_id=NULL) blocked by FORCE RLS');
+        }
+        sawGlobalCapacityAlertSuperAdmin = true;
+      }
+      return origExecute(sql, params);
+    };
+
+    try {
+      const tokRes = await reqJson<{ enrollment_token: string }>(
+        baseUrl,
+        'POST',
+        '/api/v1/enrollment/tokens',
+        {
+          token: partnerToken,
+          body: {
+            customer_id: customerId,
+            tv_app_id: tvAppId,
+            plan_type: 'MONTHLY',
+          },
+        },
+      );
+      assert.equal(tokRes.status, 201, tokRes.rawText);
+      assert.equal(
+        sawGlobalTokenRecycleSuperAdmin,
+        true,
+        'Reciclagem de short_code_hash deve rodar sob RLS super_admin',
+      );
+      assert.equal(
+        sawGlobalTokenCollisionSuperAdmin,
+        true,
+        'Checagem anti-colisão em enrollment_tokens deve rodar sob RLS super_admin',
+      );
+      assert.equal(
+        sawGlobalCustomerCollisionSuperAdmin,
+        true,
+        'Checagem anti-colisão em customers.quick_install_code deve rodar sob RLS super_admin',
+      );
+
+      const enrRes = await reqJson<{ device_id: string; device_token: string; vpn_policy: unknown }>(
+        baseUrl,
+        'POST',
+        '/api/v1/device/enroll',
+        {
+          body: {
+            enrollment_token: tokRes.json.data!.enrollment_token,
+            device_public_key: 'ed25519_rls_capacity_test_000001',
+            wg_public_key: 'wg_rls_capacity_test_000000000000001=',
+          },
+        },
+      );
+      assert.equal(enrRes.status, 201, enrRes.rawText);
+      assert.ok(enrRes.json.data!.vpn_policy, 'Dispositivo deve receber vpn_policy assinada');
+
+      // 3. Marca todas as VPS como OFFLINE e tenta iniciar sessão VPN -> deve retornar 422 (nunca 500!)
+      await origExecute(`UPDATE vpn_servers SET health_status = 'OFFLINE'`);
+
+      const startRes = await reqJson(baseUrl, 'POST', '/api/v1/device/vpn/session/start', {
+        token: enrRes.json.data!.device_token,
+        body: { package_name: 'com.pixapptv.rlsplayer', trigger_reason: 'ROUTE_FAILURE_SUSPECTED' },
+      });
+      assert.equal(
+        startRes.status,
+        422,
+        `Esperado 422 NO_HEALTHY_VPN_SERVER (nunca 500), obtido ${startRes.status}: ${startRes.rawText}`,
+      );
+      assert.equal(startRes.json.error?.code, 'NO_HEALTHY_VPN_SERVER');
+      assert.equal(
+        sawGlobalCapacityAlertSuperAdmin,
+        true,
+        'Alerta global INFRA_VPN_CAPACITY (tenant_id=NULL) deve ser gravado sob RLS super_admin',
+      );
+
+      const alertRow = await origQueryOne<{
+        tenant_id: string | null;
+        device_id: string | null;
+        severity: string;
+        category: string;
+        fingerprint: string;
+      }>(
+        `SELECT tenant_id, device_id, severity, category, fingerprint
+         FROM alerts
+         WHERE category = 'INFRA_VPN_CAPACITY' AND fingerprint = 'no_eligible_vpn_servers'
+         ORDER BY last_seen_at DESC LIMIT 1`,
+      );
+      assert.ok(alertRow, 'Alerta INFRA_VPN_CAPACITY deve ter sido persistido em alerts');
+      assert.equal(alertRow.tenant_id, null);
+      assert.equal(alertRow.device_id, enrRes.json.data!.device_id);
+      assert.equal(alertRow.severity, 'CRITICAL');
+    } finally {
+      app.db.queryOne = origQueryOne;
+      app.db.execute = origExecute;
+      await origExecute(`UPDATE vpn_servers SET health_status = 'HEALTHY'`);
+    }
+  });
+
+  it('8) Audit log persiste notes em mark-paid, notes/reason em confirm/cancel upgrade order e effectiveTrialMaxClients no autocadastro', async () => {
+    // 8a) mark-paid com campo `notes`
+    const custRes = await reqJson<{ id: string }>(baseUrl, 'POST', '/api/v1/partner/customers', {
+      token: partnerToken,
+      body: { name: 'Cliente Audit Notes PIX', monthly_price_brl: 40 },
+    });
+    assert.equal(custRes.status, 201, custRes.rawText);
+    const customerId = custRes.json.data!.id;
+
+    const markPaidRes = await reqJson(
+      baseUrl,
+      'POST',
+      `/api/v1/partner/customers/${customerId}/mark-paid`,
+      {
+        token: partnerToken,
+        body: {
+          amount_brl: 40,
+          payer_name: 'Cliente Audit Notes PIX',
+          notes: 'Comprovante PIX conferido no WhatsApp',
+        },
+      },
+    );
+    assert.equal(markPaidRes.status, 200, markPaidRes.rawText);
+
+    const markPaidAudit = await app.db.queryOne<{ justification: string | null; action: string }>(
+      `SELECT action, justification
+       FROM audit_logs
+       WHERE action = 'PARTNER_MARK_CUSTOMER_PAID' AND entity_id = ?
+       ORDER BY created_at DESC LIMIT 1`,
+      [customerId],
+    );
+    assert.ok(markPaidAudit, 'Audit log PARTNER_MARK_CUSTOMER_PAID deve ser gravado');
+    assert.equal(markPaidAudit.justification, 'Comprovante PIX conferido no WhatsApp');
+
+    // 8b) confirm upgrade order com `notes` e cancel upgrade order com `reason`
+    const ord1Res = await reqJson<{ order: { id: string } }>(
+      baseUrl,
+      'POST',
+      '/api/v1/partner/upgrade-orders',
+      {
+        token: partnerToken,
+        body: { item_code: 'CHANGE_CREDITS_1' },
+      },
+    );
+    assert.equal(ord1Res.status, 201, ord1Res.rawText);
+    const order1Id = ord1Res.json.data!.order.id;
+
+    const confirmRes = await reqJson(
+      baseUrl,
+      'POST',
+      `/api/v1/master/upgrade-orders/${order1Id}/confirm`,
+      {
+        token: masterToken,
+        body: {
+          payer_name: 'Revenda Pix App',
+          notes: 'PIX conferido no extrato Master',
+        },
+      },
+    );
+    assert.equal(confirmRes.status, 200, confirmRes.rawText);
+
+    const confirmAudit = await app.db.queryOne<{ justification: string | null }>(
+      `SELECT justification
+       FROM audit_logs
+       WHERE action = 'MASTER_CONFIRM_UPGRADE_ORDER' AND entity_id = ?
+       ORDER BY created_at DESC LIMIT 1`,
+      [order1Id],
+    );
+    assert.ok(confirmAudit, 'Audit log MASTER_CONFIRM_UPGRADE_ORDER deve ser gravado');
+    assert.equal(confirmAudit.justification, 'PIX conferido no extrato Master');
+
+    const ord2Res = await reqJson<{ order: { id: string } }>(
+      baseUrl,
+      'POST',
+      '/api/v1/partner/upgrade-orders',
+      {
+        token: partnerToken,
+        body: { item_code: 'CHANGE_CREDITS_3' },
+      },
+    );
+    assert.equal(ord2Res.status, 201, ord2Res.rawText);
+    const order2Id = ord2Res.json.data!.order.id;
+
+    const cancelRes = await reqJson(
+      baseUrl,
+      'POST',
+      `/api/v1/master/upgrade-orders/${order2Id}/cancel`,
+      {
+        token: masterToken,
+        body: {
+          reason: 'Revendedor optou por outro pacote',
+        },
+      },
+    );
+    assert.equal(cancelRes.status, 200, cancelRes.rawText);
+
+    const cancelAudit = await app.db.queryOne<{ justification: string | null }>(
+      `SELECT justification
+       FROM audit_logs
+       WHERE action = 'MASTER_CANCEL_UPGRADE_ORDER' AND entity_id = ?
+       ORDER BY created_at DESC LIMIT 1`,
+      [order2Id],
+    );
+    assert.ok(cancelAudit, 'Audit log MASTER_CANCEL_UPGRADE_ORDER deve ser gravado');
+    assert.equal(cancelAudit.justification, 'Revendedor optou por outro pacote');
+
+    // 8c) Autocadastro registra effectiveTrialMaxClients dinâmico no audit_logs
+    const setTrialRes = await reqJson(baseUrl, 'PUT', '/api/v1/master/monetization/settings', {
+      token: masterToken,
+      body: { trial_max_clients: 8 },
+    });
+    assert.equal(setTrialRes.status, 200, setTrialRes.rawText);
+    try {
+      const regRes = await reqJson<{ tenant: { id: string; max_clients: number } }>(
+        baseUrl,
+        'POST',
+        '/api/v1/auth/register',
+        {
+          body: {
+            name: 'Revenda Trial Dinamica',
+            brand_name: 'Trial Dinamica TV',
+            email: 'trial-dinamica@pixapptv.local',
+            password: 'Trial@Password2026!',
+          },
+        },
+      );
+      assert.equal(regRes.status, 201, regRes.rawText);
+      assert.equal(regRes.json.data!.tenant.max_clients, 8);
+
+      const regAudit = await app.db.queryOne<{ after_json: string | null }>(
+        `SELECT after_json
+         FROM audit_logs
+         WHERE action = 'SELF_REGISTER_TRIAL_PARTNER' AND entity_id = ?
+         ORDER BY created_at DESC LIMIT 1`,
+        [regRes.json.data!.tenant.id],
+      );
+      assert.ok(regAudit?.after_json, 'Audit log SELF_REGISTER_TRIAL_PARTNER deve existir');
+      const afterObj = JSON.parse(regAudit.after_json) as { max_clients: number };
+      assert.equal(afterObj.max_clients, 8);
+    } finally {
+      await reqJson(baseUrl, 'PUT', '/api/v1/master/monetization/settings', {
+        token: masterToken,
+        body: { trial_max_clients: 5 },
+      });
+    }
   });
 });

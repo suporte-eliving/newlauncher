@@ -1,5 +1,5 @@
 import React, { Suspense } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { LoginPage } from './pages/LoginPage';
 import {
   MasterApplicationsPage,
@@ -73,6 +73,7 @@ export const AppRoutes: React.FC = () => (
     <Route path="/" element={<LandingRoute />} />
     <Route path="/site" element={<LandingRoute />} />
     <Route path="/login" element={<LoginPage />} />
+    <Route path="/cadastro" element={<Navigate to="/login?tab=register" replace />} />
 
     {/* Painel Master — 19 Módulos exclusivos super_admin */}
     <Route

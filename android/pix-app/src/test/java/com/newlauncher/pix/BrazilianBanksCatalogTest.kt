@@ -10,14 +10,15 @@ import org.junit.Test
 class BrazilianBanksCatalogTest {
 
     @Test
-    fun catalogHasAtLeast40BanksAndPackages() {
+    fun catalogHasFullParity44BrBanksAnd2EmailApps() {
+        val brBanks = BrazilianBanksCatalog.BANKS.count { !it.isEmailAlertApp }
+        val emailApps = BrazilianBanksCatalog.BANKS.count { it.isEmailAlertApp }
+        assertEquals("Esperado exatamente 44 bancos BR (paridade backend)", 44, brBanks)
+        assertEquals("Esperado exatamente 2 apps de alerta por e-mail", 2, emailApps)
+        assertEquals(46, BrazilianBanksCatalog.BANK_COUNT)
         assertTrue(
-            "Esperado >= 40 entradas no catálogo, encontrado ${BrazilianBanksCatalog.BANK_COUNT}",
-            BrazilianBanksCatalog.BANK_COUNT >= 40,
-        )
-        assertTrue(
-            "Esperado >= 55 pacotes Android no catálogo, encontrado ${BrazilianBanksCatalog.PACKAGE_COUNT}",
-            BrazilianBanksCatalog.PACKAGE_COUNT >= 55,
+            "Esperado >= 58 pacotes Android no catálogo, encontrado ${BrazilianBanksCatalog.PACKAGE_COUNT}",
+            BrazilianBanksCatalog.PACKAGE_COUNT >= 58,
         )
     }
 
@@ -95,6 +96,11 @@ class BrazilianBanksCatalogTest {
             "br.com.bv.mobile" to "Banco BV",
             "com.nomadglobal.app" to "Nomad",
             "com.transferwise.android" to "Wise",
+            "br.com.bnb.mobile" to "Banco do Nordeste",
+            "br.com.unicred.mobile" to "Unicred",
+            "br.com.digio.app" to "Digio",
+            "br.com.brb.mobile" to "BRB",
+            "br.com.banestes.app" to "Banestes",
             "com.google.android.gm" to "Gmail (Alertas PIX)",
             "com.microsoft.office.outlook" to "Outlook (Alertas PIX)",
         )
@@ -120,5 +126,9 @@ class BrazilianBanksCatalogTest {
         val outlook = BrazilianBanksCatalog.findByPackage("com.microsoft.office.outlook")
         assertTrue(gmail!!.isEmailAlertApp)
         assertTrue(outlook!!.isEmailAlertApp)
+
+        assertEquals("Digio", BrazilianBanksCatalog.inferBankNameFromText("Digio - Pix recebido de R$ 40,00"))
+        assertEquals("BRB", BrazilianBanksCatalog.inferBankNameFromText("BRB Mobile: Pix creditado R$ 60,00"))
+        assertEquals("Banestes", BrazilianBanksCatalog.inferBankNameFromText("Banestes - Valor creditado R$ 80,00"))
     }
 }

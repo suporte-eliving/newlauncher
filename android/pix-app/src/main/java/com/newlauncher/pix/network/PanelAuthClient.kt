@@ -47,11 +47,11 @@ object PanelAuthClient {
         }
 
         val loginResp = try {
-            executeJsonRequest(
-                method = "POST",
-                url = "$baseUrl/api/v1/auth/login",
-                body = loginBody.toString(),
-                headers = emptyMap(),
+            requestExecutor(
+                "POST",
+                "$baseUrl/api/v1/auth/login",
+                loginBody.toString(),
+                emptyMap(),
             )
         } catch (_: Exception) {
             return@withContext AuthBootstrapResult.Error(
@@ -60,42 +60,23 @@ object PanelAuthClient {
         }
 
         val loginJson = parseJsonSafely(loginResp.body)
-        if (loginResp.statusCode !in 200..299) {
-            val errCode = extractErrorCode(loginJson)
-            val errMsg = extractErrorMessage(loginJson)
-                ?: when (loginResp.statusCode) {
-                    401 -> "E-mail ou senha incorretos."
-                    423 -> "Conta temporariamente bloqueada por excesso de tentativas. Aguarde e tente novamente."
-                    429 -> "Muitas tentativas em sequência. Aguarde alguns instantes."
-                    else -> "Falha ao entrar (HTTP ${loginResp.statusCode})."
-                }
-            val isMfaInvalid = errCode.equals("INVALID_MFA_CODE", ignoreCase = true)
-            return@withContext AuthBootstrapResult.Error(errMsg, isMfaInvalid = isMfaInvalid)
-        }
-
-        val loginData = unwrapDataObject(loginJson)
-        val mfaRequired = loginData.optBoolean("mfa_required", false)
-        val accessToken = loginData.optString("access_token", "").trim()
-
-        if (mfaRequired && accessToken.isEmpty()) {
-            return@withContext AuthBootstrapResult.MfaRequired(
-                "Sua conta utiliza verificação em 2 fatores (MFA). Informe o código de 6 dígitos do seu autenticador ou use o QR Code do painel."
-            )
-        }
-
-        if (accessToken.isEmpty()) {
-            return@withContext AuthBootstrapResult.Error(
-                "Resposta de autenticação inesperada do servidor. Tente usar o QR Code do painel."
+        val loginOutcome = parseLoginResponse(loginResp.statusCode, loginJson)
+        val accessToken = when (loginOutcome) {
+            is LoginStepOutcome.Authenticated -> loginOutcome.accessToken
+            is LoginStepOutcome.MfaRequired -> return@withContext AuthBootstrapResult.MfaRequired(loginOutcome.message)
+            is LoginStepOutcome.Error -> return@withContext AuthBootstrapResult.Error(
+                loginOutcome.message,
+                isMfaInvalid = loginOutcome.isMfaInvalid,
             )
         }
 
         // Passo 2: Buscar webhook_url, webhook_token, role e label via /api/v1/pix-app/bootstrap
         val bootstrapResp = try {
-            executeJsonRequest(
-                method = "GET",
-                url = "$baseUrl/api/v1/pix-app/bootstrap",
-                body = null,
-                headers = mapOf("Authorization" to "Bearer $accessToken"),
+            requestExecutor(
+                "GET",
+                "$baseUrl/api/v1/pix-app/bootstrap",
+                null,
+                mapOf("Authorization" to "Bearer $accessToken"),
             )
         } catch (_: Exception) {
             return@withContext AuthBootstrapResult.Error(
@@ -104,28 +85,71 @@ object PanelAuthClient {
         }
 
         val bootstrapJson = parseJsonSafely(bootstrapResp.body)
-        if (bootstrapResp.statusCode !in 200..299) {
+        parseBootstrapResponse(bootstrapResp.statusCode, bootstrapJson)
+    }
+
+    internal sealed class LoginStepOutcome {
+        data class Authenticated(val accessToken: String) : LoginStepOutcome()
+        data class MfaRequired(val message: String) : LoginStepOutcome()
+        data class Error(val message: String, val isMfaInvalid: Boolean = false) : LoginStepOutcome()
+    }
+
+    internal fun parseLoginResponse(statusCode: Int, loginJson: JSONObject): LoginStepOutcome {
+        if (statusCode !in 200..299) {
+            val errCode = extractErrorCode(loginJson)
+            val errMsg = extractErrorMessage(loginJson)
+                ?: when (statusCode) {
+                    401 -> "E-mail ou senha incorretos."
+                    423 -> "Conta temporariamente bloqueada por excesso de tentativas. Aguarde e tente novamente."
+                    429 -> "Muitas tentativas em sequência. Aguarde alguns instantes."
+                    else -> "Falha ao entrar (HTTP $statusCode)."
+                }
+            val isMfaInvalid = errCode.equals("INVALID_MFA_CODE", ignoreCase = true)
+            return LoginStepOutcome.Error(errMsg, isMfaInvalid = isMfaInvalid)
+        }
+
+        val loginData = unwrapDataObject(loginJson)
+        val mfaRequired = loginData.optBoolean("mfa_required", false)
+        val accessToken = loginData.optStringClean("access_token")
+
+        if (mfaRequired) {
+            return LoginStepOutcome.MfaRequired(
+                "Sua conta utiliza verificação em 2 fatores (MFA). Informe o código de 6 dígitos do seu autenticador ou use o QR Code do painel."
+            )
+        }
+
+        if (accessToken.isEmpty()) {
+            return LoginStepOutcome.Error(
+                "Resposta de autenticação inesperada do servidor. Tente usar o QR Code do painel."
+            )
+        }
+
+        return LoginStepOutcome.Authenticated(accessToken)
+    }
+
+    internal fun parseBootstrapResponse(statusCode: Int, bootstrapJson: JSONObject): AuthBootstrapResult {
+        if (statusCode !in 200..299) {
             val errMsg = extractErrorMessage(bootstrapJson)
-                ?: "Erro ao carregar configuração PIX (HTTP ${bootstrapResp.statusCode})."
-            return@withContext AuthBootstrapResult.Error(errMsg)
+                ?: "Erro ao carregar configuração PIX (HTTP $statusCode)."
+            return AuthBootstrapResult.Error(errMsg)
         }
 
         val data = unwrapDataObject(bootstrapJson)
-        val webhookUrl = data.optString("webhook_url", "").trim()
-        val webhookToken = data.optString("webhook_token", "").trim()
-        val role = AccountRole.fromWire(data.optString("role", "PARTNER"))
-        val label = data.optString("label", "").trim().ifEmpty {
+        val webhookUrl = data.optStringClean("webhook_url")
+        val webhookToken = data.optStringClean("webhook_token")
+        val role = AccountRole.fromWire(data.optStringClean("role").ifEmpty { "PARTNER" })
+        val label = data.optStringClean("label").ifEmpty {
             if (role == AccountRole.MASTER) "NewLauncher Master" else "Revendedor NewLauncher"
         }
-        val pixKey = data.optString("pix_key", "").trim()
+        val pixKey = data.optStringClean("pix_key")
 
         if (webhookUrl.isEmpty() || webhookToken.isEmpty()) {
-            return@withContext AuthBootstrapResult.Error(
+            return AuthBootstrapResult.Error(
                 "Configuração de webhook PIX não retornada pelo servidor. Verifique no painel web ou use o QR Code."
             )
         }
 
-        AuthBootstrapResult.Success(
+        return AuthBootstrapResult.Success(
             PairingConfig(
                 webhookUrl = webhookUrl,
                 webhookToken = webhookToken,
@@ -140,6 +164,13 @@ object PanelAuthClient {
         val statusCode: Int,
         val body: String,
     )
+
+    internal var requestExecutor: (
+        method: String,
+        url: String,
+        body: String?,
+        headers: Map<String, String>,
+    ) -> RawHttpResponse = ::executeJsonRequest
 
     internal fun executeJsonRequest(
         method: String,
@@ -195,17 +226,20 @@ object PanelAuthClient {
         return dataObj ?: root
     }
 
+    private fun JSONObject.optStringClean(key: String): String =
+        if (isNull(key)) "" else optString(key, "").trim()
+
     internal fun extractErrorMessage(root: JSONObject): String? {
         val errObj = root.optJSONObject("error")
-        val fromErr = errObj?.optString("message", "")?.trim()
+        val fromErr = errObj?.optStringClean("message")
         if (!fromErr.isNullOrEmpty()) return fromErr
-        val fromRoot = root.optString("message", "").trim()
+        val fromRoot = root.optStringClean("message")
         return fromRoot.ifEmpty { null }
     }
 
     internal fun extractErrorCode(root: JSONObject): String? {
         val errObj = root.optJSONObject("error")
-        val fromErr = errObj?.optString("code", "")?.trim()
+        val fromErr = errObj?.optStringClean("code")
         return fromErr?.ifEmpty { null }
     }
 }

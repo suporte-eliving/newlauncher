@@ -11,8 +11,8 @@ android {
         applicationId = "com.newlauncher.pix"
         minSdk = 23
         targetSdk = 35
-        versionCode = 10000
-        versionName = "1.0.0"
+        versionCode = 10001
+        versionName = "1.0.1"
 
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://nossacidade.site\"")
         vectorDrawables.useSupportLibrary = true

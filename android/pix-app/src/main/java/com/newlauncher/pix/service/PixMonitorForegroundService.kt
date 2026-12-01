@@ -65,7 +65,12 @@ class PixMonitorForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        startInForeground()
+        try {
+            startInForeground()
+        } catch (_: Exception) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         NotificationAccessHelper.requestRebindListener(applicationContext)
         startRetryLoop()
 
@@ -81,6 +86,14 @@ class PixMonitorForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTimeout(startId: Int) {
+        stopSelf(startId)
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         unregisterNetworkCallback()
         retryLoopJob?.cancel()
@@ -94,7 +107,7 @@ class PixMonitorForegroundService : Service() {
             startForeground(
                 NOTIFICATION_ID,
                 notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
             )
         } else {
             startForeground(NOTIFICATION_ID, notification)

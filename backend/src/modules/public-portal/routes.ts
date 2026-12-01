@@ -676,7 +676,7 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
     const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
     sendJson(ctx.res, 200, {
       app_name: 'NewLauncher PIX',
-      version: '1.0.0',
+      version: '1.0.1',
       package_name: 'com.newlauncher.pix',
       download_url: app.config.pixAppApkDownloadUrl,
       short_url: `${basePublicUrl}/pix`,

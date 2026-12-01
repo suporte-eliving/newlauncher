@@ -586,6 +586,31 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
       explicitNextDueDate: optionalString(ctx.body, 'next_due_date'),
     });
 
+    const justification =
+      optionalString(ctx.body, 'justification') ??
+      optionalString(ctx.body, 'notes') ??
+      (ctx.headers['x-audit-justification']
+        ? String(ctx.headers['x-audit-justification']).trim() || null
+        : null) ??
+      'Baixa manual de pagamento PIX pelo revendedor';
+
+    await recordAuditLog(app.db, {
+      actorUserId: partner.id,
+      actorRole: partner.role,
+      targetTenantId: partner.tenantId,
+      action: 'PARTNER_MARK_CUSTOMER_PAID',
+      entityType: 'customer',
+      entityId: customerId,
+      justification,
+      ipAddress: ctx.ip,
+      after: {
+        payment_id: res.payment?.id ?? null,
+        amount_brl: res.payment?.amount_brl ?? null,
+        next_due_date: res.next_due_date,
+        unlocked_devices_count: res.unlocked_devices_count,
+      },
+    });
+
     sendJson(ctx.res, 200, res);
   });
 

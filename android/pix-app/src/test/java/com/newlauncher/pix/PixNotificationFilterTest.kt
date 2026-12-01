@@ -33,6 +33,9 @@ class PixNotificationFilterTest {
             Triple("br.com.stone.ton", "Ton", "Você recebeu um Pix de R$ 99,90") to Pair("Stone / Ton", 99.90),
             Triple("com.mercadopago.wallet", "Mercado Pago", "Você recebeu R$ 35,03 via Pix de Marcos") to Pair("Mercado Pago", 35.03),
             Triple("com.picpay", "PicPay", "Você recebeu um pagamento de R$ 35,04 de Julia") to Pair("PicPay", 35.04),
+            Triple("br.com.digio.app", "Digio", "Pix creditado no valor de R$ 55,00 de Rafael") to Pair("Digio", 55.00),
+            Triple("br.com.brb.mobile", "BRB", "Recebimento de Pix de R$ 65,10 de Camila") to Pair("BRB", 65.10),
+            Triple("br.com.banestes.app", "Banestes", "R$ 75,20 entrou em sua conta") to Pair("Banestes", 75.20),
         )
 
         val filter = newFilter()
@@ -199,5 +202,31 @@ class PixNotificationFilterTest {
         assertEquals(300_000L, RetryQueueStore.computeNextBackoffMs(4))
         assertEquals(600_000L, RetryQueueStore.computeNextBackoffMs(5))
         assertEquals(600_000L, RetryQueueStore.computeNextBackoffMs(99))
+    }
+
+    @Test
+    fun acceptsAllFiveBackendParityIncomingPhrases() {
+        val filter = newFilter()
+        val parityCases = listOf(
+            Triple("br.com.digio.app", "Digio", "Pix creditado R$ 42,00") to 42.00,
+            Triple("br.com.brb.mobile", "BRB", "Recebimento de Pix no valor de R$ 52,50") to 52.50,
+            Triple("br.com.banestes.app", "Banestes", "Recebimento Pix R$ 62,00") to 62.00,
+            Triple("com.itau", "Itaú", "Valor creditado R$ 72,30 na conta corrente") to 72.30,
+            Triple("com.nu.production", "Nubank", "R$ 82,40 entrou em sua conta") to 82.40,
+        )
+
+        for ((input, expectedAmount) in parityCases) {
+            val decision = filter.evaluate(
+                packageName = input.first,
+                title = input.second,
+                text = input.third,
+            )
+            assertEquals(
+                "Deveria aceitar frase de paridade '${input.third}': ${decision.reason}",
+                FilterVerdict.ACCEPTED,
+                decision.verdict,
+            )
+            assertEquals(expectedAmount, decision.payload?.amountBrl ?: 0.0, 0.001)
+        }
     }
 }

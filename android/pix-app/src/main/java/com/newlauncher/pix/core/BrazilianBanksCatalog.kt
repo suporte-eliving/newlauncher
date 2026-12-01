@@ -118,6 +118,9 @@ object BrazilianBanksCatalog {
         BankEntry("wise", "Wise", "Conta Internacional", listOf("com.transferwise.android")),
         BankEntry("bnb", "Banco do Nordeste", "Banco Tradicional", listOf("br.com.bnb.mobile")),
         BankEntry("unicred", "Unicred", "Cooperativa", listOf("br.com.unicred.mobile")),
+        BankEntry("digio", "Digio", "Banco Digital", listOf("br.com.digio.app")),
+        BankEntry("brb", "BRB", "Banco Tradicional", listOf("br.com.brb.mobile")),
+        BankEntry("banestes", "Banestes", "Banco Tradicional", listOf("br.com.banestes.app")),
         BankEntry(
             "gmail",
             "Gmail (Alertas PIX)",
@@ -231,6 +234,13 @@ object BrazilianBanksCatalog {
             "safra" to "Banco Safra",
             "nomad" to "Nomad",
             "wise" to "Wise",
+            "digio" to "Digio",
+            "unicred" to "Unicred",
+            "banco do nordeste" to "Banco do Nordeste",
+            "banco de brasília" to "BRB",
+            "banco de brasilia" to "BRB",
+            "brb" to "BRB",
+            "banestes" to "Banestes",
         )
         return keywords.firstOrNull { (k, _) -> text.contains(k) }?.second
     }

@@ -8,7 +8,7 @@ async function main(): Promise<void> {
     JSON.stringify({
       event: 'SERVER_STARTED',
       service: 'newlauncher-backend',
-      version: '2.0.0',
+      version: '4.3.2',
       host: app.config.host,
       port,
       dialect: app.db.dialect,

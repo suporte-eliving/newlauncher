@@ -20,8 +20,16 @@ class BootReceiver : BroadcastReceiver() {
         val hasAccess = NotificationAccessHelper.isNotificationListenerEnabled(context)
 
         if (paired && enabled && hasAccess) {
-            NotificationAccessHelper.requestRebindListener(context)
-            NotificationAccessHelper.startMonitorService(context)
+            try {
+                NotificationAccessHelper.requestRebindListener(context)
+            } catch (_: Exception) {
+                // Ignora falha transitória ao solicitar rebind no boot
+            }
+            try {
+                NotificationAccessHelper.startMonitorService(context)
+            } catch (_: Exception) {
+                // Evita crash caso Android 15+ ou OEM restrinja início de FGS no boot
+            }
         }
     }
 }

@@ -42,11 +42,11 @@ object PixWebhookDispatcher {
             .toString()
 
         val resp = try {
-            PanelAuthClient.executeJsonRequest(
-                method = "POST",
-                url = config.webhookUrl,
-                body = payload,
-                headers = mapOf("X-Pix-Webhook-Token" to config.webhookToken),
+            PanelAuthClient.requestExecutor(
+                "POST",
+                config.webhookUrl,
+                payload,
+                mapOf("X-Pix-Webhook-Token" to config.webhookToken),
             )
         } catch (_: Exception) {
             return@withContext PingResult.Failure(
@@ -57,13 +57,24 @@ object PixWebhookDispatcher {
 
         val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
         val json = PanelAuthClient.parseJsonSafely(resp.body)
+        parsePingResponse(resp.statusCode, json, elapsedMs)
+    }
 
-        if (resp.statusCode in 200..299) {
+    internal fun parsePingResponse(
+        statusCode: Int,
+        json: JSONObject,
+        elapsedMs: Long,
+    ): PingResult {
+        if (statusCode in 200..299) {
             val data = PanelAuthClient.unwrapDataObject(json)
-            val label = data.optString("label", "").trim().ifEmpty { null }
-            val scope = data.optString("scope", "").trim().ifEmpty { null }
-            val banksCount = if (data.has("banks_count")) data.optInt("banks_count", 0).takeIf { it > 0 } else null
-            return@withContext PingResult.Success(
+            val label = data.optStringClean("label").ifEmpty { null }
+            val scope = data.optStringClean("scope").ifEmpty { null }
+            val banksCount = if (data.has("banks_count") && !data.isNull("banks_count")) {
+                data.optInt("banks_count", 0).takeIf { it > 0 }
+            } else {
+                null
+            }
+            return PingResult.Success(
                 latencyMs = elapsedMs,
                 serverLabel = label,
                 scope = scope,
@@ -71,14 +82,14 @@ object PixWebhookDispatcher {
             )
         }
 
-        val message = PanelAuthClient.extractErrorMessage(json) ?: when (resp.statusCode) {
+        val message = PanelAuthClient.extractErrorMessage(json) ?: when (statusCode) {
             401, 403 -> "Token de segurança inválido ou revogado. Refaça o pareamento no painel."
             404 -> "Webhook não encontrado no servidor. Verifique o endereço ou refaça o pareamento."
             429 -> "Muitas requisições em sequência. Aguarde alguns segundos."
-            in 500..599 -> "Servidor temporariamente indisponível (HTTP ${resp.statusCode})."
-            else -> "Servidor respondeu com erro HTTP ${resp.statusCode}."
+            in 500..599 -> "Servidor temporariamente indisponível (HTTP $statusCode)."
+            else -> "Servidor respondeu com erro HTTP $statusCode."
         }
-        PingResult.Failure(resp.statusCode, message)
+        return PingResult.Failure(statusCode, message)
     }
 
     suspend fun dispatchIncomingPix(
@@ -200,11 +211,14 @@ object PixWebhookDispatcher {
         }
     }
 
-    private sealed class SendOutcome {
+    internal sealed class SendOutcome {
         data class Delivered(val status: PixEventStatus, val detail: String) : SendOutcome()
         data class RetryableFailure(val reason: String) : SendOutcome()
         data class PermanentFailure(val status: PixEventStatus, val reason: String) : SendOutcome()
     }
+
+    private fun JSONObject.optStringClean(key: String): String =
+        if (isNull(key)) "" else optString(key, "").trim()
 
     private fun sendItemInternal(
         config: PairingConfig,
@@ -220,26 +234,37 @@ object PixWebhookDispatcher {
             .toString()
 
         val resp = try {
-            PanelAuthClient.executeJsonRequest(
-                method = "POST",
-                url = config.webhookUrl,
-                body = bodyJson,
-                headers = mapOf("X-Pix-Webhook-Token" to config.webhookToken),
+            PanelAuthClient.requestExecutor(
+                "POST",
+                config.webhookUrl,
+                bodyJson,
+                mapOf("X-Pix-Webhook-Token" to config.webhookToken),
             )
         } catch (_: Exception) {
             return SendOutcome.RetryableFailure("Sem conexão — reenvio automático agendado")
         }
 
-        if (resp.statusCode in 200..299) {
-            val root = PanelAuthClient.parseJsonSafely(resp.body)
+        val root = PanelAuthClient.parseJsonSafely(resp.body)
+        return classifyWebhookResponse(resp.statusCode, root)
+    }
+
+    internal fun classifyWebhookResponse(
+        statusCode: Int,
+        root: JSONObject,
+    ): SendOutcome {
+        if (statusCode in 200..299) {
             val data = PanelAuthClient.unwrapDataObject(root)
             val matched = data.optBoolean("matched", false)
             val ignored = data.optBoolean("ignored", false)
             val duplicateIgnored = data.optBoolean("duplicate_ignored", false)
             val needsReview = data.optBoolean("needs_review", false)
-            val matchedCustomer = data.optJSONObject("matched_customer")?.optString("name", "")?.trim().orEmpty()
+            val matchedCustomer = data.optJSONObject("matched_customer")?.optStringClean("name").orEmpty()
 
             return when {
+                duplicateIgnored -> {
+                    SendOutcome.Delivered(PixEventStatus.RECEIVED, "Já processado anteriormente")
+                }
+
                 matched -> {
                     val detail = if (matchedCustomer.isNotEmpty()) {
                         "Baixa automática: $matchedCustomer"
@@ -253,10 +278,6 @@ object PixWebhookDispatcher {
                     SendOutcome.Delivered(PixEventStatus.IGNORED_OUTGOING, "Ignorado pelo servidor")
                 }
 
-                duplicateIgnored -> {
-                    SendOutcome.Delivered(PixEventStatus.RECEIVED, "Já processado anteriormente")
-                }
-
                 needsReview -> {
                     SendOutcome.Delivered(PixEventStatus.RECEIVED, "Recebido — aguardando vínculo no painel")
                 }
@@ -267,20 +288,20 @@ object PixWebhookDispatcher {
             }
         }
 
-        if (resp.statusCode == 401 || resp.statusCode == 403) {
+        if (statusCode == 401 || statusCode == 403) {
             return SendOutcome.PermanentFailure(
                 PixEventStatus.AUTH_ERROR,
-                "Token inválido (HTTP ${resp.statusCode})",
+                "Token inválido (HTTP $statusCode)",
             )
         }
 
-        if (resp.statusCode in 500..599 || resp.statusCode == 429 || resp.statusCode == 408) {
-            return SendOutcome.RetryableFailure("Servidor indisponível (HTTP ${resp.statusCode}) — na fila")
+        if (statusCode in 500..599 || statusCode == 429 || statusCode == 408) {
+            return SendOutcome.RetryableFailure("Servidor indisponível (HTTP $statusCode) — na fila")
         }
 
         return SendOutcome.PermanentFailure(
             PixEventStatus.SERVER_ERROR,
-            "Erro HTTP ${resp.statusCode}",
+            "Erro HTTP $statusCode",
         )
     }
 

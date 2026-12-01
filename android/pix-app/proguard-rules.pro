@@ -1,4 +1,4 @@
-# NewLauncher PIX v1.0.0 - Regras R8 / ProGuard
+# NewLauncher PIX v1.0.1 - Regras R8 / ProGuard
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 

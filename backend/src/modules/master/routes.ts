@@ -598,6 +598,8 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       ipAddress: ctx.ip,
       justification:
         optionalString(ctx.body, 'justification') ??
+        optionalString(ctx.body, 'notes') ??
+        optionalString(ctx.body, 'reason') ??
         String(ctx.headers['x-audit-justification'] ?? 'Confirmação 1-clique de PIX Master'),
     });
     sendJson(ctx.res, 200, result);
@@ -612,6 +614,8 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       ipAddress: ctx.ip,
       justification:
         optionalString(ctx.body, 'justification') ??
+        optionalString(ctx.body, 'notes') ??
+        optionalString(ctx.body, 'reason') ??
         String(ctx.headers['x-audit-justification'] ?? 'Cancelamento manual de pedido PIX'),
     });
     sendJson(ctx.res, 200, { ...order, order });

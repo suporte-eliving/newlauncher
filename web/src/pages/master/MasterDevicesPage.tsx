@@ -8,6 +8,7 @@ import {
   Sparkles,
   Terminal,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import { apiClient, ApiClientError } from '../../api/client';
 import { DeviceCleanHistoryModal } from '../../components/DeviceCleanHistoryModal';
@@ -23,7 +24,7 @@ import {
   getOnlineStatusBadge,
   getVpnStatusBadge,
 } from '../../components/ui';
-import { REMOTE_COMMANDS_16, type DeviceItem } from '../../types/api';
+import { REMOTE_COMMANDS_20, type DeviceItem } from '../../types/api';
 import { formatRelativeSeen } from '../../utils/format';
 
 export const MasterDevicesPage: React.FC = () => {
@@ -156,7 +157,7 @@ export const MasterDevicesPage: React.FC = () => {
     <>
       <PageHeader
         title="Aparelhos Globais — Galeria Visual 16:9"
-        subtitle="Visualização cinematográfica unificada, saúde de limpeza on-device e 16 comandos remotos em todos os revendedores."
+        subtitle="Visualização cinematográfica unificada, saúde de limpeza on-device e 20 comandos remotos em todos os revendedores."
         actions={
           <>
             <button
@@ -365,7 +366,7 @@ export const MasterDevicesPage: React.FC = () => {
       <Modal
         open={Boolean(selectedDevice)}
         size="lg"
-        title={`16 Comandos Remotos (Master) — ${selectedDevice?.alias || selectedDevice?.model || ''}`}
+        title={`20 Comandos Remotos (Master) — ${selectedDevice?.alias || selectedDevice?.model || ''}`}
         subtitle={`Tenant: ${selectedDevice?.tenant_name || selectedDevice?.tenant_id || ''} • Dispositivo: ${selectedDevice?.id || ''}`}
         onClose={() => setSelectedDevice(null)}
       >
@@ -374,20 +375,28 @@ export const MasterDevicesPage: React.FC = () => {
             {cmdFeedback ? <div className="nl-banner nl-banner-success" role="status">{cmdFeedback}</div> : null}
             {cmdError ? <div className="nl-banner nl-banner-danger" role="alert">{cmdError}</div> : null}
             <div className="nl-grid-2">
-              {REMOTE_COMMANDS_16.map((cmd) => (
+              {REMOTE_COMMANDS_20.map((cmd) => (
                 <div
                   key={cmd.type}
                   style={{
                     padding: 12,
                     borderRadius: 10,
                     border:
-                      cmd.highlight === 'clean'
-                        ? '1px solid rgba(16, 185, 129, 0.45)'
-                        : '1px solid var(--nl-border)',
+                      cmd.highlight === 'vpn'
+                        ? '1px solid rgba(52, 211, 153, 0.55)'
+                        : cmd.highlight === 'clean'
+                          ? '1px solid rgba(16, 185, 129, 0.45)'
+                          : cmd.highlight === 'install'
+                            ? '1px solid rgba(56, 189, 248, 0.42)'
+                            : cmd.highlight === 'credentials'
+                              ? '1px solid rgba(251, 191, 36, 0.42)'
+                              : '1px solid var(--nl-border)',
                     background:
-                      cmd.highlight === 'clean'
-                        ? 'linear-gradient(135deg, rgba(6, 182, 212, 0.1), rgba(16, 185, 129, 0.1))'
-                        : 'rgba(255,255,255,0.025)',
+                      cmd.highlight === 'vpn'
+                        ? 'linear-gradient(135deg, rgba(4, 120, 87, 0.2), rgba(15, 118, 110, 0.14))'
+                        : cmd.highlight === 'clean'
+                          ? 'linear-gradient(135deg, rgba(6, 182, 212, 0.1), rgba(16, 185, 129, 0.1))'
+                          : 'rgba(255,255,255,0.025)',
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'space-between',
@@ -413,14 +422,22 @@ export const MasterDevicesPage: React.FC = () => {
                     className={`nl-btn nl-btn-sm ${
                       cmd.danger
                         ? 'nl-btn-danger'
-                        : cmd.highlight === 'clean'
-                          ? 'nl-btn-clean'
-                          : 'nl-btn-secondary'
+                        : cmd.highlight === 'vpn'
+                          ? 'nl-btn-vpn'
+                          : cmd.highlight === 'clean'
+                            ? 'nl-btn-clean'
+                            : cmd.highlight === 'install'
+                              ? 'nl-btn-ai'
+                              : cmd.highlight === 'credentials'
+                                ? 'nl-btn-warning'
+                                : 'nl-btn-secondary'
                     }`}
                     disabled={cmdBusy === cmd.type}
                     onClick={() => void handleSendCommand(cmd.type)}
                   >
-                    {cmd.highlight === 'clean' ? (
+                    {cmd.highlight === 'vpn' ? (
+                      <Zap size={13} aria-hidden="true" />
+                    ) : cmd.highlight === 'clean' ? (
                       <Sparkles size={13} aria-hidden="true" />
                     ) : (
                       <Send size={13} aria-hidden="true" />

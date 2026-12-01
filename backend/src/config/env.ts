@@ -150,7 +150,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const launcherApkDownloadUrl = env.LAUNCHER_APK_DOWNLOAD_URL?.trim() || null;
   const pixAppApkDownloadUrl =
     env.PIX_APP_APK_DOWNLOAD_URL?.trim() ||
-    'https://media.nossacidade.site/releases/newlauncher-pix-v1.0.0-release.apk';
+    'https://media.nossacidade.site/releases/newlauncher-pix-v1.0.1-release.apk';
 
   const jwtSecret = env.JWT_SECRET ?? env.JWT_ACCESS_SECRET ?? DEV_DEFAULT_SECRETS.jwtSecret;
   const jwtRefreshSecret = env.JWT_REFRESH_SECRET ?? jwtSecret;

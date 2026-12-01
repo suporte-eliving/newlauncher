@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { AppRoutes } from '../App';
+import { AuthProvider } from '../auth/AuthContext';
+import { MasterDevicesPage } from '../pages/master/MasterDevicesPage';
 import { MasterMonetizationAiPage } from '../pages/master/MasterMonetizationAiPage';
 import { PartnerPixPage } from '../pages/partner/PartnerPixPage';
 import { PixAppDownloadPage } from '../pages/PixAppDownloadPage';
@@ -263,7 +265,10 @@ describe('App Próprio NewLauncher PIX — Painel Master, Painel Partner e Pági
 
     const cta = screen.getByTestId('pix-app-download-cta');
     expect(cta).toHaveAttribute('href', '/api/v1/public/pix-app/download');
-    expect(cta).toHaveTextContent(/Baixar NewLauncher PIX v1\.0\.0 \(\.APK\)/i);
+    expect(cta).toHaveTextContent(/Baixar NewLauncher PIX v1\.0\.1 \(\.APK\)/i);
+    expect(page).toHaveTextContent(/v1\.0\.1 · ANDROID/i);
+    expect(page).toHaveTextContent(/44\+ bancos/i);
+    expect(page).not.toHaveTextContent(/v1\.0\.0/i);
 
     expect(page).toHaveTextContent(/Como instalar e ativar no Android em 3 passos/i);
 
@@ -290,6 +295,9 @@ describe('App Próprio NewLauncher PIX — Painel Master, Painel Partner e Pági
       'Sicoob',
       'Will Bank',
       'Efí / Gerencianet',
+      'Digio',
+      'BRB',
+      'Banestes',
       'Modo Universal',
     ]) {
       expect(banksSection).toHaveTextContent(bank);
@@ -305,6 +313,76 @@ describe('App Próprio NewLauncher PIX — Painel Master, Painel Partner e Pági
       </MemoryRouter>,
     );
     expect(screen.getByTestId('pix-app-download-page')).toBeInTheDocument();
+    expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
+  });
+
+  it('redireciona /cadastro para /login?tab=register sem disparar consulta /:slug ou 404', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    const LocationProbe = () => {
+      const loc = useLocation();
+      return <output data-testid="current-location">{`${loc.pathname}${loc.search}`}</output>;
+    };
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/cadastro']}>
+        <AuthProvider initialUser={null}>
+          <LocationProbe />
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId('current-location')).toHaveTextContent('/login?tab=register');
+    expect(screen.getByRole('tab', { name: /Testar Grátis \(2h\)/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByLabelText(/Nome da sua marca \/ revenda/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('landing-not-found-page')).not.toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
+  });
+
+  it('exibe todos os 20 comandos remotos em MasterDevicesPage (incluindo ENABLE_TV_VPN e controles v4.2)', async () => {
+    const user = userEvent.setup({ delay: null });
+
+    mockFetchRoutes({
+      '/api/v1/master/devices': [
+        {
+          id: 'dev-master-20',
+          tenant_id: 'tenant-alpha',
+          tenant_name: 'Revenda Alpha',
+          customer_name: 'Carlos Silva',
+          alias: 'TV Sala Master',
+          model: 'MXQ Pro 4K',
+          online_status: 'ONLINE',
+          vpn_status: 'OFF',
+          direct_ok: true,
+          clean_health_status: 'CLEAN',
+          remaining_risk_count: 0,
+        },
+      ],
+    });
+
+    const { container } = render(<MasterDevicesPage />);
+
+    expect(await screen.findByRole('heading', { name: 'TV Sala Master' })).toBeInTheDocument();
+    expect(screen.getByText(/20 comandos remotos em todos os revendedores/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Comandos & Detalhes/i }));
+
+    expect(await screen.findByText(/20 Comandos Remotos \(Master\)/i)).toBeInTheDocument();
+    for (const commandType of [
+      'UNINSTALL_ALL_THIRD_PARTY_APPS',
+      'INSTALL_APK_REMOTE',
+      'DELIVER_APP_CREDENTIALS',
+      'ENABLE_TV_VPN',
+    ]) {
+      expect(
+        screen.getByRole('button', { name: new RegExp(`Executar ${commandType}`, 'i') }),
+      ).toBeInTheDocument();
+    }
     expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
   });
 });

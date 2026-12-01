@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createNewLauncherApp, type NewLauncherAppInstance } from '../src/app.js';
+import { buildAiChatPayload, usesReasoningOrNextGenOpenAiParams } from '../src/modules/ai/service.js';
 import { generateTotpCode } from '../src/shared/crypto.js';
 import { verifyPixBrCodeCrc } from '../src/shared/pix-brcode.js';
 
@@ -1267,5 +1268,44 @@ describe('NewLauncher v4.0 — Monetização Sob Demanda, 4 Blindagens, PIX Mast
     });
     assert.equal(realAppChange.status, 402);
     assert.equal(realAppChange.json.error?.code, 'INSUFFICIENT_CHANGE_CREDITS');
+  });
+
+  it('9) Compatibilidade nativa GPT-6 Luna / GPT-5 / o-series: usa max_completion_tokens e omite temperature', () => {
+    assert.equal(usesReasoningOrNextGenOpenAiParams('gpt-6-luna'), true);
+    assert.equal(usesReasoningOrNextGenOpenAiParams('openai/gpt-6-luna'), true);
+    assert.equal(usesReasoningOrNextGenOpenAiParams('gpt-5.6-luna'), true);
+    assert.equal(usesReasoningOrNextGenOpenAiParams('gpt-5-mini'), true);
+    assert.equal(usesReasoningOrNextGenOpenAiParams('o3-mini'), true);
+    assert.equal(usesReasoningOrNextGenOpenAiParams('gpt-4o-mini'), false);
+    assert.equal(usesReasoningOrNextGenOpenAiParams('gpt-4.1-mini'), false);
+
+    const lunaTestPayload = buildAiChatPayload({
+      model: 'gpt-6-luna',
+      maxTokens: 16,
+      temperature: 0,
+      messages: [{ role: 'user', content: 'OK' }],
+    });
+    assert.equal(lunaTestPayload.max_completion_tokens, 32);
+    assert.equal('max_tokens' in lunaTestPayload, false);
+    assert.equal('temperature' in lunaTestPayload, false);
+
+    const lunaParsePayload = buildAiChatPayload({
+      model: 'gpt-6-luna',
+      temperature: 0.1,
+      responseFormatJson: true,
+      messages: [{ role: 'user', content: 'Maria' }],
+    });
+    assert.deepEqual(lunaParsePayload.response_format, { type: 'json_object' });
+    assert.equal('temperature' in lunaParsePayload, false);
+
+    const legacyPayload = buildAiChatPayload({
+      model: 'gpt-4o-mini',
+      maxTokens: 16,
+      temperature: 0,
+      messages: [{ role: 'user', content: 'OK' }],
+    });
+    assert.equal(legacyPayload.max_tokens, 16);
+    assert.equal(legacyPayload.temperature, 0);
+    assert.equal('max_completion_tokens' in legacyPayload, false);
   });
 });

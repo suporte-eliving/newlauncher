@@ -46,6 +46,40 @@ function getChatEndpoint(provider: AiProviderType): string {
     : 'https://api.openai.com/v1/chat/completions';
 }
 
+export function usesReasoningOrNextGenOpenAiParams(model: string): boolean {
+  const m = model.trim().toLowerCase();
+  const bare = m.includes('/') ? m.slice(m.lastIndexOf('/') + 1) : m;
+  return /^(gpt-[56]|o[134])($|[.-])/i.test(bare);
+}
+
+export function buildAiChatPayload(params: {
+  model: string;
+  messages: unknown[];
+  responseFormatJson?: boolean;
+  maxTokens?: number;
+  temperature?: number;
+}): Record<string, unknown> {
+  const nextGen = usesReasoningOrNextGenOpenAiParams(params.model);
+  const payload: Record<string, unknown> = {
+    model: params.model,
+    messages: params.messages,
+  };
+  if (params.responseFormatJson) {
+    payload.response_format = { type: 'json_object' };
+  }
+  if (typeof params.maxTokens === 'number' && params.maxTokens > 0) {
+    if (nextGen) {
+      payload.max_completion_tokens = Math.max(32, params.maxTokens);
+    } else {
+      payload.max_tokens = params.maxTokens;
+    }
+  }
+  if (!nextGen && typeof params.temperature === 'number') {
+    payload.temperature = params.temperature;
+  }
+  return payload;
+}
+
 function buildProviderHeaders(
   provider: AiProviderType,
   apiKey: string,
@@ -350,15 +384,15 @@ export async function parseCustomersWithAi(
   const endpoint = getChatEndpoint(settings.ai_provider);
   const headers = buildProviderHeaders(settings.ai_provider, apiKey, app.config.publicApiBaseUrl);
 
-  const reqPayload = {
+  const reqPayload = buildAiChatPayload({
     model: settings.ai_model,
     temperature: 0.1,
-    response_format: { type: 'json_object' },
+    responseFormatJson: true,
     messages: [
       { role: 'system', content: CUSTOMER_EXTRACTION_SYSTEM_PROMPT },
       { role: 'user', content: userContent },
     ],
-  };
+  });
 
   let resp: Response;
   try {
@@ -659,17 +693,19 @@ export async function testAiConnection(
     resp = await fetchFn(endpoint, {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        model,
-        max_tokens: 16,
-        temperature: 0,
-        messages: [
-          {
-            role: 'user',
-            content: 'Responda apenas OK para confirmar conectividade do NewLauncher v4.0.',
-          },
-        ],
-      }),
+      body: JSON.stringify(
+        buildAiChatPayload({
+          model,
+          maxTokens: 16,
+          temperature: 0,
+          messages: [
+            {
+              role: 'user',
+              content: 'Responda apenas OK para confirmar conectividade do NewLauncher v4.0.',
+            },
+          ],
+        }),
+      ),
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Falha de rede';

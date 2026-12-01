@@ -168,7 +168,7 @@ describe('NewLauncher v4.3 — Site Comercial (Landing Page) e Simulador Cinema 
     expect(sim.getByTestId('sim-tv-due-pill')).toHaveTextContent(/Em dia · Dia 15/i);
   }, 30_000);
 
-  it('executa interações reais dentro da TV OLED 4K v4.3: Assistir TV -> Conexão Direta -> Simular bloqueio -> VPN Própria -> Voltar ao Menu, YouTube, Limpar TV, Carrossel e Modo Fácil', async () => {
+  it('executa interações reais dentro da TV OLED 4K v4.3: Assistir TV -> Conexão Direta -> Simular bloqueio -> VPN Própria -> Voltar ao Menu, Streaming, Limpar TV, Carrossel e Modo Fácil', async () => {
     render(<InteractiveTvSimulator />);
 
     const sim = within(screen.getByTestId('landing-tv-simulator'));
@@ -186,11 +186,11 @@ describe('NewLauncher v4.3 — Site Comercial (Landing Page) e Simulador Cinema 
     fireEvent.click(within(sideCard).getByRole('button', { name: /Ver cartão de WhatsApp do revendedor na TV/i }));
     expect(sideCard).toHaveTextContent(/WhatsApp do Revendedor/i);
 
-    // 3. Clicar em "YouTube" no dock exibe aviso limpo dentro da TV
+    // 3. Clicar em "Streaming" no dock exibe aviso limpo dentro da TV
     const dock = sim.getByTestId('sim-tv-glass-dock');
-    fireEvent.click(within(dock).getByRole('button', { name: /YouTube/i }));
-    expect(sim.getByTestId('sim-tv-youtube-toast')).toHaveTextContent(
-      /YouTube aberto em 1 clique direto pela tela inicial da TV/i,
+    fireEvent.click(within(dock).getByRole('button', { name: /Streaming/i }));
+    expect(sim.getByTestId('sim-tv-streaming-toast')).toHaveTextContent(
+      /Streaming aberto em 1 clique direto pela tela inicial da TV/i,
     );
 
     // 4. Clicar em "Assistir TV" abre Canal Ao Vivo Full HD em Conexão Direta (VPN Própria pronta)

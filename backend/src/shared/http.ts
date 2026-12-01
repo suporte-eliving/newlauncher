@@ -458,11 +458,47 @@ export function optionalString(obj: Record<string, unknown>, key: string): strin
   return trimmed === '' ? null : trimmed;
 }
 
+const PG_INT4_MIN = -2_147_483_648;
+const PG_INT4_MAX = 2_147_483_647;
+
 export function optionalNumber(obj: Record<string, unknown>, key: string): number | null {
   const val = obj[key];
   if (val === undefined || val === null || val === '') return null;
   const n = Number(val);
   return Number.isFinite(n) ? n : null;
+}
+
+export function optionalInt(
+  obj: Record<string, unknown>,
+  key: string,
+  opts?: { min?: number; max?: number; label?: string },
+): number | null {
+  const val = obj[key];
+  if (val === undefined || val === null) return null;
+  if (typeof val === 'string' && val.trim() === '') return null;
+  const fieldLabel = opts?.label ?? key;
+  if (typeof val !== 'number' && typeof val !== 'string') {
+    throw new BadRequestError(
+      `O campo '${fieldLabel}' deve ser um número inteiro válido.`,
+      'VALIDATION_ERROR',
+    );
+  }
+  const n = typeof val === 'number' ? val : Number(val.trim());
+  if (!Number.isFinite(n) || !Number.isInteger(n)) {
+    throw new BadRequestError(
+      `O campo '${fieldLabel}' deve ser um número inteiro válido.`,
+      'VALIDATION_ERROR',
+    );
+  }
+  const min = opts?.min !== undefined ? Math.max(PG_INT4_MIN, opts.min) : PG_INT4_MIN;
+  const max = opts?.max !== undefined ? Math.min(PG_INT4_MAX, opts.max) : PG_INT4_MAX;
+  if (n < min || n > max) {
+    throw new BadRequestError(
+      `O campo '${fieldLabel}' está fora do intervalo inteiro permitido (${min} a ${max}).`,
+      'VALIDATION_ERROR',
+    );
+  }
+  return n === 0 ? 0 : n;
 }
 
 export function optionalBoolean(obj: Record<string, unknown>, key: string): boolean | null {

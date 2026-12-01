@@ -5,6 +5,7 @@ import { hashPassword, randomId, toEpochMsSafe, toIsoStringSafe } from '../../sh
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors.js';
 import {
   optionalBoolean,
+  optionalInt,
   optionalNumber,
   optionalString,
   requireString,
@@ -82,6 +83,11 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       enriched.push({
         ...r,
         billing_mode: mode,
+        devices_count: asNumber(r.devices_count, 0),
+        active_clients_count: asNumber(r.active_clients_count, 0),
+        customers_count: asNumber(r.customers_count, 0),
+        active_licenses_count: asNumber(r.active_licenses_count, 0),
+        licenses_count: asNumber(r.licenses_count, 0),
         ...timing,
         quota_summary: quotaSummary,
       });
@@ -144,13 +150,14 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       (isTrial ? TRIAL_PLAN_NAME : `Plano Fixo ${settings.base_plan_max_clients} Clientes`);
     const planPriceBrl =
       optionalNumber(ctx.body, 'plan_price_brl') ?? (isTrial ? 0 : settings.base_plan_price_brl);
-    const maxClients = Math.max(
-      1,
-      Math.floor(
-        optionalNumber(ctx.body, 'max_clients') ??
-          (isTrial ? settings.trial_max_clients ?? TRIAL_MAX_CLIENTS : settings.base_plan_max_clients),
-      ),
-    );
+    const maxClients =
+      optionalInt(ctx.body, 'max_clients', { min: 1 }) ??
+      Math.max(
+        1,
+        Math.floor(
+          isTrial ? settings.trial_max_clients ?? TRIAL_MAX_CLIENTS : settings.base_plan_max_clients,
+        ),
+      );
     const planExpiresRaw = optionalString(ctx.body, 'plan_expires_at');
     const planExpiresAt = planExpiresRaw
       ? toIsoStringSafe(planExpiresRaw)
@@ -158,9 +165,9 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
         ? new Date(Date.now() + trialHours * 3600_000).toISOString()
         : new Date(Date.now() + 30 * 24 * 3600_000).toISOString();
 
-    const unitPriceCents = optionalNumber(ctx.body, 'unit_price_cents') ?? 1500;
-    const initialCredits = Math.max(0, Math.floor(optionalNumber(ctx.body, 'initial_credits') ?? 0));
-    const defaultGrace = optionalNumber(ctx.body, 'default_offline_grace_hours') ?? 72;
+    const unitPriceCents = optionalInt(ctx.body, 'unit_price_cents', { min: 0 }) ?? 1500;
+    const initialCredits = optionalInt(ctx.body, 'initial_credits', { min: 0 }) ?? 0;
+    const defaultGrace = optionalInt(ctx.body, 'default_offline_grace_hours', { min: 0 }) ?? 72;
     const planType = optionalString(ctx.body, 'plan_type') ?? (isTrial ? 'TRIAL' : 'PRO');
     const supportWhatsapp = normalizeRealWhatsapp(optionalString(ctx.body, 'support_whatsapp'));
     const supportEmail = optionalString(ctx.body, 'support_email') ?? ownerEmail;
@@ -332,7 +339,7 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
     let billingMode = optionalString(ctx.body, 'billing_mode')?.toUpperCase() ?? null;
     let planName = optionalString(ctx.body, 'plan_name');
     let planPriceBrl = optionalNumber(ctx.body, 'plan_price_brl');
-    let maxClients = optionalNumber(ctx.body, 'max_clients');
+    let maxClients = optionalInt(ctx.body, 'max_clients', { min: 1 });
     const planExpiresRaw = optionalString(ctx.body, 'plan_expires_at');
     let planExpiresAt = planExpiresRaw ? toIsoStringSafe(planExpiresRaw) : null;
 
@@ -364,8 +371,8 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
     }
 
     const brandName = optionalString(ctx.body, 'brand_name');
-    const unitPriceCents = optionalNumber(ctx.body, 'unit_price_cents');
-    const defaultGrace = optionalNumber(ctx.body, 'default_offline_grace_hours');
+    const unitPriceCents = optionalInt(ctx.body, 'unit_price_cents', { min: 0 });
+    const defaultGrace = optionalInt(ctx.body, 'default_offline_grace_hours', { min: 0 });
     const supportWhatsapp =
       ctx.body.support_whatsapp !== undefined
         ? normalizeRealWhatsapp(optionalString(ctx.body, 'support_whatsapp'))
@@ -391,7 +398,7 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
             optionalString(ctx.body, 'justification') ??
             'Ativação 1-clique do Plano Fixo via PATCH /master/resellers/:id',
           planPriceOverride: optionalNumber(ctx.body, 'plan_price_brl'),
-          maxClientsOverride: optionalNumber(ctx.body, 'max_clients'),
+          maxClientsOverride: optionalInt(ctx.body, 'max_clients', { min: 1 }),
           planExpiresAtOverride: planExpiresRaw ? toIsoStringSafe(planExpiresRaw) : null,
           planNameOverride: optionalString(ctx.body, 'plan_name'),
         });
@@ -728,6 +735,8 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
           ...r,
           direct_ok: asBool(r.direct_ok),
           launcher_locked: asBool(r.launcher_locked),
+          open_alerts_count: asNumber(r.open_alerts_count, 0),
+          alerts_count: asNumber(r.alerts_count, 0),
           locked_at: r.locked_at ? toIsoStringSafe(r.locked_at) : null,
           clean_health_status: clean?.clean_health_status ?? 'UNKNOWN',
           last_clean_at: clean?.last_clean_at ?? null,

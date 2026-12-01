@@ -28,6 +28,7 @@ import {
 } from '../../shared/errors.js';
 import {
   optionalBoolean,
+  optionalInt,
   optionalNumber,
   optionalString,
   requireString,
@@ -810,13 +811,13 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           optionalString(hardware, 'model'),
           optionalString(hardware, 'manufacturer'),
           optionalString(hardware, 'android_version'),
-          optionalNumber(hardware, 'api_level'),
+          optionalInt(hardware, 'api_level', { min: 0 }),
           optionalString(hardware, 'firmware_build'),
           optionalString(hardware, 'abi'),
           optionalString(hardware, 'cpu_info'),
-          optionalNumber(hardware, 'ram_mb'),
-          optionalNumber(hardware, 'storage_total_mb'),
-          optionalNumber(hardware, 'storage_free_mb'),
+          optionalInt(hardware, 'ram_mb', { min: 0 }),
+          optionalInt(hardware, 'storage_total_mb', { min: 0 }),
+          optionalInt(hardware, 'storage_free_mb', { min: 0 }),
           optionalString(hardware, 'resolution'),
           optionalString(hardware, 'local_ip'),
           resolvedPublicIp,
@@ -1481,15 +1482,15 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     const directOk = optionalBoolean(ctx.body, 'direct_ok') ?? true;
     const vpnActive = optionalBoolean(ctx.body, 'vpn_active') ?? false;
     const networkType = optionalString(ctx.body, 'network_type') ?? 'WIFI';
-    const wifiRssi = optionalNumber(ctx.body, 'wifi_rssi');
+    const wifiRssi = optionalInt(ctx.body, 'wifi_rssi');
     const vpnServerId = optionalString(ctx.body, 'vpn_server_id');
-    const ramMbRaw = optionalNumber(ctx.body, 'ram_mb');
-    const ramMb = ramMbRaw !== null && ramMbRaw > 0 ? Math.floor(ramMbRaw) : null;
-    const ramFreeMb = optionalNumber(ctx.body, 'ram_free_mb');
-    const storageTotalMbRaw = optionalNumber(ctx.body, 'storage_total_mb');
+    const ramMbRaw = optionalInt(ctx.body, 'ram_mb', { min: 0 });
+    const ramMb = ramMbRaw !== null && ramMbRaw > 0 ? ramMbRaw : null;
+    const ramFreeMb = optionalInt(ctx.body, 'ram_free_mb', { min: 0 });
+    const storageTotalMbRaw = optionalInt(ctx.body, 'storage_total_mb', { min: 0 });
     const storageTotalMb =
-      storageTotalMbRaw !== null && storageTotalMbRaw > 0 ? Math.floor(storageTotalMbRaw) : null;
-    const storageFreeMb = optionalNumber(ctx.body, 'storage_free_mb');
+      storageTotalMbRaw !== null && storageTotalMbRaw > 0 ? storageTotalMbRaw : null;
+    const storageFreeMb = optionalInt(ctx.body, 'storage_free_mb', { min: 0 });
     const rxBytes = Math.max(0, Math.floor(optionalNumber(ctx.body, 'rx_bytes') ?? 0));
     const txBytes = Math.max(0, Math.floor(optionalNumber(ctx.body, 'tx_bytes') ?? 0));
     const tvAppPackage = optionalString(ctx.body, 'tv_app_package');
@@ -2203,8 +2204,8 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           optionalBoolean(diag, 'dns_ok') ?? false,
           optionalBoolean(diag, 'internet_ok') ?? false,
           optionalBoolean(diag, 'tv_endpoint_ok') ?? false,
-          optionalNumber(diag, 'direct_latency_ms'),
-          optionalNumber(diag, 'vpn_latency_ms'),
+          optionalInt(diag, 'direct_latency_ms'),
+          optionalInt(diag, 'vpn_latency_ms'),
           optionalString(diag, 'diagnosis_code') ?? reasonCode,
           now,
         ],

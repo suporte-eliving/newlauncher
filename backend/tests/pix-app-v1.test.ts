@@ -6,7 +6,7 @@ import { after, before, describe, it } from 'node:test';
 import { createNewLauncherApp, type NewLauncherAppInstance } from '../src/app.js';
 import { loadConfig } from '../src/config/env.js';
 import { getCurrentRlsContext } from '../src/db/adapter.js';
-import { generateTotpCode } from '../src/shared/crypto.js';
+import { generateTotpCode, hashPassword } from '../src/shared/crypto.js';
 import {
   ANDROID_BANK_PACKAGES,
   BRAZILIAN_PIX_BANKS_CATALOG,
@@ -1171,6 +1171,487 @@ describe('NewLauncher PIX v1.0 — Integração HTTP (Ping, Bootstrap, Download 
         token: masterToken,
         body: { trial_max_clients: 5 },
       });
+    }
+  });
+
+  it('9) RBAC em GET /api/v1/pix-app/bootstrap: rejeita reseller_tech (403) e permite reseller_owner e super_admin (200)', async () => {
+    // Cria usuário técnico (reseller_tech) vinculado ao mesmo tenant da revenda
+    await app.db.execute(
+      `INSERT INTO users (
+        id, tenant_id, email, password_hash, role, mfa_secret, mfa_enabled,
+        failed_attempts, locked_until, status, token_state_json, created_at
+      ) VALUES (?, ?, ?, ?, 'reseller_tech', NULL, ?, 0, NULL, 'ACTIVE', '{"active_jtis":[],"revoked_jtis":[]}', ?)`,
+      [
+        'user-pixapp-tech-001',
+        partnerTenantId,
+        'tech@pixapptv.local',
+        hashPassword('TechPix@User2026!', app.config.passwordPepper),
+        false,
+        new Date().toISOString(),
+      ],
+    );
+
+    const techLogin = await reqJson<{ access_token: string }>(baseUrl, 'POST', '/api/v1/auth/login', {
+      body: { email: 'tech@pixapptv.local', password: 'TechPix@User2026!' },
+    });
+    assert.equal(techLogin.status, 200, techLogin.rawText);
+    const techToken = techLogin.json.data!.access_token;
+
+    // reseller_tech DEVE receber HTTP 403
+    const techBoot = await reqJson(baseUrl, 'GET', '/api/v1/pix-app/bootstrap', {
+      token: techToken,
+    });
+    assert.equal(techBoot.status, 403, techBoot.rawText);
+    assert.equal(techBoot.json.error?.code, 'FORBIDDEN');
+    assert.equal(
+      techBoot.json.error?.message,
+      'Apenas o administrador Master ou o dono da revenda pode vincular o app de baixa automática PIX.',
+    );
+
+    // reseller_owner e super_admin CONTINUAM recebendo HTTP 200
+    const ownerBoot = await reqJson<{ role: string }>(baseUrl, 'GET', '/api/v1/pix-app/bootstrap', {
+      token: partnerToken,
+    });
+    assert.equal(ownerBoot.status, 200, ownerBoot.rawText);
+    assert.equal(ownerBoot.json.data?.role, 'PARTNER');
+
+    const masterBoot = await reqJson<{ role: string }>(baseUrl, 'GET', '/api/v1/pix-app/bootstrap', {
+      token: masterToken,
+    });
+    assert.equal(masterBoot.status, 200, masterBoot.rawText);
+    assert.equal(masterBoot.json.data?.role, 'MASTER');
+  });
+
+  it('10) Blindagem PG16: optionalInt rejeita float/overflow com HTTP 400 (nunca 500), asNumber() tipa agregações e bulk import não abre 2ª conexão na transação', async () => {
+    // Helper ZIP APK mínimo válido (AndroidManifest.xml + classes.dex)
+    const buildMiniApkBase64 = (): string => {
+      const entries = [
+        { name: 'AndroidManifest.xml', data: Buffer.from('manifest-int4-test', 'utf8') },
+        { name: 'classes.dex', data: Buffer.from('dex\n035\0test', 'utf8') },
+      ];
+      const localParts: Buffer[] = [];
+      const centralParts: Buffer[] = [];
+      let offset = 0;
+      for (const e of entries) {
+        const nameBuf = Buffer.from(e.name, 'utf8');
+        const lh = Buffer.alloc(30);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt32LE(e.data.length, 18);
+        lh.writeUInt32LE(e.data.length, 22);
+        lh.writeUInt16LE(nameBuf.length, 26);
+        localParts.push(lh, nameBuf, e.data);
+
+        const ch = Buffer.alloc(46);
+        ch.writeUInt32LE(0x02014b50, 0);
+        ch.writeUInt16LE(20, 4);
+        ch.writeUInt16LE(20, 6);
+        ch.writeUInt32LE(e.data.length, 20);
+        ch.writeUInt32LE(e.data.length, 24);
+        ch.writeUInt16LE(nameBuf.length, 28);
+        ch.writeUInt32LE(offset, 42);
+        centralParts.push(ch, nameBuf);
+        offset += lh.length + nameBuf.length + e.data.length;
+      }
+      const cd = Buffer.concat(centralParts);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(entries.length, 8);
+      eocd.writeUInt16LE(entries.length, 10);
+      eocd.writeUInt32LE(cd.length, 12);
+      eocd.writeUInt32LE(offset, 16);
+      return Buffer.concat([...localParts, cd, eocd]).toString('base64');
+    };
+
+    // 10a) Master resellers POST/PATCH: float e int4 overflow -> HTTP 400
+    const badResellerFloat = await reqJson(baseUrl, 'POST', '/api/v1/master/resellers', {
+      token: masterToken,
+      body: {
+        name: 'Revenda Float',
+        owner_email: 'float@pixapptv.local',
+        owner_password: 'Float@User2026!',
+        unit_price_cents: 12.5,
+      },
+    });
+    assert.equal(badResellerFloat.status, 400, badResellerFloat.rawText);
+    assert.equal(badResellerFloat.json.error?.code, 'VALIDATION_ERROR');
+
+    const badResellerOverflow = await reqJson(baseUrl, 'POST', '/api/v1/master/resellers', {
+      token: masterToken,
+      body: {
+        name: 'Revenda Overflow',
+        owner_email: 'overflow@pixapptv.local',
+        owner_password: 'Overflow@User2026!',
+        default_offline_grace_hours: 9999999999999,
+      },
+    });
+    assert.equal(badResellerOverflow.status, 400, badResellerOverflow.rawText);
+    assert.equal(badResellerOverflow.json.error?.code, 'VALIDATION_ERROR');
+
+    const badPatchFloat = await reqJson(
+      baseUrl,
+      'PATCH',
+      `/api/v1/master/resellers/${partnerTenantId}`,
+      {
+        token: masterToken,
+        body: { unit_price_cents: 12.5 },
+      },
+    );
+    assert.equal(badPatchFloat.status, 400, badPatchFloat.rawText);
+
+    const badPatchOverflow = await reqJson(
+      baseUrl,
+      'PATCH',
+      `/api/v1/master/resellers/${partnerTenantId}`,
+      {
+        token: masterToken,
+        body: { default_offline_grace_hours: 9999999999999 },
+      },
+    );
+    assert.equal(badPatchOverflow.status, 400, badPatchOverflow.rawText);
+
+    // 10b) Applications quick-upload: float e int4 overflow -> HTTP 400
+    const miniApkBase64 = buildMiniApkBase64();
+    const badApkFloat = await reqJson(
+      baseUrl,
+      'POST',
+      '/api/v1/partner/applications/quick-upload',
+      {
+        token: partnerToken,
+        body: {
+          name: 'Int4 Test Player',
+          package_name: 'com.pixapptv.int4player',
+          filename: 'int4-test.apk',
+          file_base64: miniApkBase64,
+          version_code: 12.5,
+        },
+      },
+    );
+    assert.equal(badApkFloat.status, 400, badApkFloat.rawText);
+
+    const badApkOverflow = await reqJson(
+      baseUrl,
+      'POST',
+      '/api/v1/partner/applications/quick-upload',
+      {
+        token: partnerToken,
+        body: {
+          name: 'Int4 Test Player',
+          package_name: 'com.pixapptv.int4player',
+          filename: 'int4-test.apk',
+          file_base64: miniApkBase64,
+          min_sdk: 9999999999999,
+        },
+      },
+    );
+    assert.equal(badApkOverflow.status, 400, badApkOverflow.rawText);
+
+    // 10c) Enrollment, Heartbeat, Connectivity Events, Licenses e Installation Jobs: float e overflow -> HTTP 400
+    const custRes = await reqJson<{ id: string }>(baseUrl, 'POST', '/api/v1/partner/customers', {
+      token: partnerToken,
+      body: { name: 'Cliente Int4 Validation' },
+    });
+    assert.equal(custRes.status, 201, custRes.rawText);
+    const customerId = custRes.json.data!.id;
+
+    const tokRes = await reqJson<{ enrollment_token: string }>(
+      baseUrl,
+      'POST',
+      '/api/v1/enrollment/tokens',
+      {
+        token: partnerToken,
+        body: { customer_id: customerId, plan_type: 'MONTHLY' },
+      },
+    );
+    assert.equal(tokRes.status, 201, tokRes.rawText);
+    const enrToken = tokRes.json.data!.enrollment_token;
+
+    const badEnrollFloat = await reqJson(baseUrl, 'POST', '/api/v1/device/enroll', {
+      body: {
+        enrollment_token: enrToken,
+        device_public_key: 'ed25519_int4_test_000001',
+        wg_public_key: 'wg_int4_test_000000000000000000001=',
+        hardware: { api_level: 12.5 },
+      },
+    });
+    assert.equal(badEnrollFloat.status, 400, badEnrollFloat.rawText);
+
+    const badEnrollOverflow = await reqJson(baseUrl, 'POST', '/api/v1/device/enroll', {
+      body: {
+        enrollment_token: enrToken,
+        device_public_key: 'ed25519_int4_test_000001',
+        wg_public_key: 'wg_int4_test_000000000000000000001=',
+        hardware: { ram_mb: 9999999999999 },
+      },
+    });
+    assert.equal(badEnrollOverflow.status, 400, badEnrollOverflow.rawText);
+
+    // Enroll válido com inteiros limpos -> 201
+    const okEnroll = await reqJson<{ device_id: string; device_token: string }>(
+      baseUrl,
+      'POST',
+      '/api/v1/device/enroll',
+      {
+        body: {
+          enrollment_token: enrToken,
+          device_public_key: 'ed25519_int4_test_000001',
+          wg_public_key: 'wg_int4_test_000000000000000000001=',
+          hardware: {
+            api_level: 30,
+            ram_mb: 2048,
+            storage_total_mb: 16384,
+            storage_free_mb: 8192,
+          },
+        },
+      },
+    );
+    assert.equal(okEnroll.status, 201, okEnroll.rawText);
+    const { device_id: deviceId, device_token: deviceToken } = okEnroll.json.data!;
+
+    // Heartbeat: float/overflow -> 400; wifi_rssi negativo inteiro -> 200
+    const badHbFloat = await reqJson(baseUrl, 'POST', '/api/v1/device/heartbeat', {
+      token: deviceToken,
+      body: { wifi_rssi: -55.5 },
+    });
+    assert.equal(badHbFloat.status, 400, badHbFloat.rawText);
+
+    const badHbOverflow = await reqJson(baseUrl, 'POST', '/api/v1/device/heartbeat', {
+      token: deviceToken,
+      body: { ram_free_mb: 9999999999999 },
+    });
+    assert.equal(badHbOverflow.status, 400, badHbOverflow.rawText);
+
+    const okHb = await reqJson(baseUrl, 'POST', '/api/v1/device/heartbeat', {
+      token: deviceToken,
+      body: { wifi_rssi: -62, ram_free_mb: 1024, storage_free_mb: 4096 },
+    });
+    assert.equal(okHb.status, 200, okHb.rawText);
+
+    // Connectivity event diagnostic: float e overflow -> 400
+    const badDiagFloat = await reqJson(baseUrl, 'POST', '/api/v1/device/connectivity-events', {
+      token: deviceToken,
+      body: {
+        previous_state: 'DIRECT_OK',
+        new_state: 'DIRECT_DEGRADED',
+        reason_code: 'HIGH_LATENCY',
+        diagnostic: { direct_latency_ms: 12.5 },
+      },
+    });
+    assert.equal(badDiagFloat.status, 400, badDiagFloat.rawText);
+
+    const badDiagOverflow = await reqJson(baseUrl, 'POST', '/api/v1/device/connectivity-events', {
+      token: deviceToken,
+      body: {
+        previous_state: 'DIRECT_OK',
+        new_state: 'DIRECT_DEGRADED',
+        reason_code: 'HIGH_LATENCY',
+        diagnostic: { vpn_latency_ms: 9999999999999 },
+      },
+    });
+    assert.equal(badDiagOverflow.status, 400, badDiagOverflow.rawText);
+
+    // License offline_grace_hours: float e overflow -> 400
+    const badLicFloat = await reqJson(baseUrl, 'POST', '/api/v1/partner/licenses', {
+      token: partnerToken,
+      body: { device_id: deviceId, plan_type: 'MONTHLY', offline_grace_hours: 12.5 },
+    });
+    assert.equal(badLicFloat.status, 400, badLicFloat.rawText);
+
+    const badLicOverflow = await reqJson(baseUrl, 'POST', '/api/v1/partner/licenses', {
+      token: partnerToken,
+      body: { device_id: deviceId, plan_type: 'MONTHLY', offline_grace_hours: 9999999999999 },
+    });
+    assert.equal(badLicOverflow.status, 400, badLicOverflow.rawText);
+
+    // Installation job progress_percent: float e overflow -> 400
+    const jobCreate = await reqJson<{ id: string }>(
+      baseUrl,
+      'POST',
+      '/api/v1/partner/installation-jobs',
+      {
+        token: partnerToken,
+        body: { target_ip: '192.168.1.55', customer_id: customerId },
+      },
+    );
+    assert.equal(jobCreate.status, 201, jobCreate.rawText);
+    const jobId = jobCreate.json.data!.id;
+
+    const badJobFloat = await reqJson(
+      baseUrl,
+      'PATCH',
+      `/api/v1/partner/installation-jobs/${jobId}`,
+      {
+        token: partnerToken,
+        body: { progress_percent: 12.5 },
+      },
+    );
+    assert.equal(badJobFloat.status, 400, badJobFloat.rawText);
+
+    const badJobOverflow = await reqJson(
+      baseUrl,
+      'PATCH',
+      `/api/v1/partner/installation-jobs/${jobId}`,
+      {
+        token: partnerToken,
+        body: { progress_percent: 9999999999999 },
+      },
+    );
+    assert.equal(badJobOverflow.status, 400, badJobOverflow.rawText);
+
+    // 10d) Anti-pool-starvation no bulk import: NENHUMA query no pool raiz app.db dentro de app.db.transaction
+    const origTx = app.db.transaction.bind(app.db);
+    const origQueryOne = app.db.queryOne.bind(app.db);
+    let insideTxDepth = 0;
+    let rootQueryOneCallsInsideTx = 0;
+    let quickCodeChecksOutsideTx = 0;
+    let quickCodeChecksInsideTx = 0;
+
+    app.db.transaction = (async <T>(
+      fn: Parameters<typeof origTx>[0],
+      rlsCtx?: Parameters<typeof origTx>[1],
+    ): Promise<T> => {
+      insideTxDepth += 1;
+      try {
+        return (await origTx(async (tx) => {
+          const txWrapper: typeof tx = {
+            dialect: tx.dialect,
+            query: tx.query.bind(tx),
+            queryOne: origQueryOne as typeof tx.queryOne,
+            execute: tx.execute.bind(tx),
+          };
+          return fn(txWrapper);
+        }, rlsCtx)) as T;
+      } finally {
+        insideTxDepth -= 1;
+      }
+    }) as typeof app.db.transaction;
+
+    app.db.queryOne = (async <T = Record<string, unknown>>(
+      sql: string,
+      params?: Parameters<typeof origQueryOne>[1],
+    ): Promise<T | null> => {
+      if (sql.includes('FROM customers WHERE quick_install_code = ?')) {
+        if (insideTxDepth > 0) {
+          quickCodeChecksInsideTx += 1;
+        } else {
+          quickCodeChecksOutsideTx += 1;
+        }
+      }
+      if (insideTxDepth > 0) {
+        rootQueryOneCallsInsideTx += 1;
+      }
+      return origQueryOne<T>(sql, params);
+    }) as typeof app.db.queryOne;
+
+    try {
+      const bulkRes = await reqJson<{
+        imported_count: number;
+        customers: Array<{ id: string; quick_install_code: string }>;
+      }>(baseUrl, 'POST', '/api/v1/partner/customers/bulk', {
+        token: partnerToken,
+        body: {
+          source: 'MANUAL_BATCH',
+          customers: [
+            { name: 'Lote Pool Cliente 1', monthly_price_brl: 35.5 },
+            { name: 'Lote Pool Cliente 2', monthly_price_brl: 40 },
+            { name: 'Lote Pool Cliente 3', monthly_price_brl: 45 },
+          ],
+        },
+      });
+      assert.equal(bulkRes.status, 201, bulkRes.rawText);
+      assert.equal(
+        rootQueryOneCallsInsideTx,
+        0,
+        'Bulk import nunca deve abrir 2ª conexão no pool raiz dentro de app.db.transaction',
+      );
+      assert.equal(
+        quickCodeChecksInsideTx,
+        0,
+        'allocateUniqueQuickInstallCode nunca deve rodar dentro de app.db.transaction',
+      );
+      assert.ok(
+        quickCodeChecksOutsideTx >= 3,
+        'quick_install_code deve ser pré-alocado fora da transação para todos os itens do lote',
+      );
+      const codes = bulkRes.json.data!.customers.map((c) => c.quick_install_code);
+      assert.equal(codes.length, 3);
+      assert.equal(new Set(codes).size, 3, 'Códigos quick_install_code do lote devem ser únicos');
+      for (const code of codes) {
+        assert.match(code, /^\d{6}$/);
+      }
+    } finally {
+      app.db.transaction = origTx;
+      app.db.queryOne = origQueryOne;
+    }
+
+    // 10e) asNumber() em agregações de master/resellers, master/devices, partner/devices e master/metrics/bandwidth
+    const resellersList = await reqJson<Array<Record<string, unknown>>>(
+      baseUrl,
+      'GET',
+      '/api/v1/master/resellers',
+      { token: masterToken },
+    );
+    assert.equal(resellersList.status, 200);
+    const firstReseller = resellersList.json.data?.[0];
+    assert.ok(firstReseller);
+    for (const k of [
+      'devices_count',
+      'active_clients_count',
+      'customers_count',
+      'active_licenses_count',
+      'licenses_count',
+    ]) {
+      assert.equal(typeof firstReseller[k], 'number', `master/resellers.${k} deve ser number`);
+    }
+
+    const masterDevs = await reqJson<Array<Record<string, unknown>>>(
+      baseUrl,
+      'GET',
+      '/api/v1/master/devices',
+      { token: masterToken },
+    );
+    assert.equal(masterDevs.status, 200);
+    assert.ok((masterDevs.json.data?.length ?? 0) > 0);
+    assert.equal(typeof masterDevs.json.data![0]!.open_alerts_count, 'number');
+    assert.equal(typeof masterDevs.json.data![0]!.alerts_count, 'number');
+
+    const partnerDevs = await reqJson<Array<Record<string, unknown>>>(
+      baseUrl,
+      'GET',
+      '/api/v1/partner/devices',
+      { token: partnerToken },
+    );
+    assert.equal(partnerDevs.status, 200);
+    assert.ok((partnerDevs.json.data?.length ?? 0) > 0);
+    assert.equal(typeof partnerDevs.json.data![0]!.open_alerts_count, 'number');
+    assert.equal(typeof partnerDevs.json.data![0]!.alerts_count, 'number');
+
+    const bwRes = await reqJson<{
+      by_server: Array<Record<string, unknown>>;
+      by_reseller: Array<Record<string, unknown>>;
+      by_device: Array<Record<string, unknown>>;
+    }>(baseUrl, 'GET', '/api/v1/master/metrics/bandwidth', { token: masterToken });
+    assert.equal(bwRes.status, 200);
+    if (bwRes.json.data!.by_server.length > 0) {
+      const s = bwRes.json.data!.by_server[0]!;
+      assert.equal(typeof s.measured_vpn_rx_bytes, 'number');
+      assert.equal(typeof s.measured_vpn_tx_bytes, 'number');
+      assert.equal(typeof s.vpn_sessions_count, 'number');
+      assert.equal(typeof s.estimated_saved_bytes, 'number');
+    }
+    if (bwRes.json.data!.by_reseller.length > 0) {
+      const t = bwRes.json.data!.by_reseller[0]!;
+      assert.equal(typeof t.measured_vpn_rx_bytes, 'number');
+      assert.equal(typeof t.direct_sessions_count, 'number');
+      assert.equal(typeof t.vpn_sessions_count, 'number');
+      assert.equal(typeof t.estimated_saved_bytes, 'number');
+    }
+    if (bwRes.json.data!.by_device.length > 0) {
+      const d = bwRes.json.data!.by_device[0]!;
+      assert.equal(typeof d.measured_vpn_rx_bytes, 'number');
+      assert.equal(typeof d.direct_sessions_count, 'number');
+      assert.equal(typeof d.vpn_sessions_count, 'number');
+      assert.equal(typeof d.estimated_saved_bytes, 'number');
     }
   });
 });

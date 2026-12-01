@@ -5,7 +5,7 @@ import { randomId } from '../../shared/crypto.js';
 import { BadRequestError, NotFoundError, UnprocessableError } from '../../shared/errors.js';
 import {
   optionalBoolean,
-  optionalNumber,
+  optionalInt,
   optionalString,
   requireString,
   sendJson,
@@ -37,7 +37,7 @@ export function registerLicensingRoutes(router: MiniRouter, app: AppContext): vo
   router.post('/api/v1/master/credits/grant', async (ctx) => {
     const master = await requireMaster(app, ctx);
     const tenantId = requireString(ctx.body, 'tenant_id', 'tenant_id');
-    const amount = optionalNumber(ctx.body, 'amount');
+    const amount = optionalInt(ctx.body, 'amount', { min: 1 });
     const idempotencyKey =
       optionalString(ctx.body, 'idempotency_key') ??
       String(ctx.headers['x-idempotency-key'] ?? '').trim();
@@ -45,7 +45,7 @@ export function registerLicensingRoutes(router: MiniRouter, app: AppContext): vo
     if (!idempotencyKey) {
       throw new BadRequestError('idempotency_key é obrigatório para distribuição de créditos.');
     }
-    if (amount === null || !Number.isInteger(amount) || amount <= 0) {
+    if (amount === null) {
       throw new BadRequestError('amount deve ser um número inteiro positivo de créditos.');
     }
 
@@ -110,7 +110,7 @@ export function registerLicensingRoutes(router: MiniRouter, app: AppContext): vo
   // POST /api/v1/partner/credits/purchase (idempotência atômica; restrito a reseller_owner)
   router.post('/api/v1/partner/credits/purchase', async (ctx) => {
     const partner = await requirePartnerOwner(app, ctx);
-    const amount = optionalNumber(ctx.body, 'amount');
+    const amount = optionalInt(ctx.body, 'amount', { min: 1 });
     const idempotencyKey =
       optionalString(ctx.body, 'idempotency_key') ??
       String(ctx.headers['x-idempotency-key'] ?? '').trim();
@@ -118,7 +118,7 @@ export function registerLicensingRoutes(router: MiniRouter, app: AppContext): vo
     if (!idempotencyKey) {
       throw new BadRequestError('idempotency_key é obrigatório para compra de créditos.');
     }
-    if (amount === null || !Number.isInteger(amount) || amount <= 0) {
+    if (amount === null) {
       throw new BadRequestError('amount deve ser um número inteiro positivo.');
     }
 
@@ -249,7 +249,7 @@ export function registerLicensingRoutes(router: MiniRouter, app: AppContext): vo
       [partner.tenantId],
     );
     const offlineGraceHours =
-      optionalNumber(ctx.body, 'offline_grace_hours') ??
+      optionalInt(ctx.body, 'offline_grace_hours', { min: 0 }) ??
       asNumber(resellerProfile?.default_offline_grace_hours, 72);
 
     const created = await app.db.transaction(async (tx) => {

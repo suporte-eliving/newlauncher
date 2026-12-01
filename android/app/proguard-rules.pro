@@ -1,10 +1,9 @@
-# NewLauncher TV v2.1.0 - Regras R8 / ProGuard
+# NewLauncher TV v4.3.2 - Regras R8 / ProGuard
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
 -keep class com.newlauncher.tv.NewLauncherActivity { *; }
 -keep class com.newlauncher.tv.NewLauncherDeviceAdminReceiver { *; }
--keep class com.newlauncher.tv.ui.NewLauncherActivity { *; }
 -keep class com.newlauncher.tv.system.BootHomeReceiver { *; }
 -keep class com.newlauncher.tv.system.EnrollmentReceiver { *; }
 -keep class com.newlauncher.tv.cleaner.** { *; }

@@ -1114,6 +1114,12 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
       return;
     }
 
+    if (user.role !== 'reseller_owner') {
+      throw new ForbiddenError(
+        'Apenas o administrador Master ou o dono da revenda pode vincular o app de baixa automática PIX.',
+      );
+    }
+
     if (!user.tenantId) {
       throw new ForbiddenError('Conta autenticada sem revendedor associado.');
     }

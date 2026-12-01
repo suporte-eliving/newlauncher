@@ -54,11 +54,11 @@ export function isRealPix(raw?: string | null): boolean {
 
 export const DEFAULT_FRONT_SHORTCUTS: readonly FrontShortcutItem[] = [
   {
-    id: 'youtube',
-    label: 'YouTube',
+    id: 'streaming',
+    label: 'Streaming',
     subtitle: 'Internet direta',
     package_name: 'com.google.android.youtube.tv',
-    icon_type: 'youtube',
+    icon_type: 'streaming',
     enabled: true,
   },
   {
@@ -215,6 +215,13 @@ function renderShortcutIcon(iconType: FrontShortcutItem['icon_type'], compact: b
   const size = compact ? 11 : 15;
   const normalized = String(iconType || '').trim().toLowerCase();
   switch (normalized) {
+    case 'streaming':
+      return {
+        bg: 'rgba(239, 68, 68, 0.22)',
+        border: 'rgba(248, 113, 113, 0.34)',
+        color: '#f87171',
+        node: <Play size={size} aria-hidden="true" />,
+      };
     case 'youtube':
       return {
         bg: 'rgba(239, 68, 68, 0.22)',

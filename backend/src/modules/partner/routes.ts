@@ -12,6 +12,7 @@ import {
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors.js';
 import {
   optionalBoolean,
+  optionalInt,
   optionalNumber,
   optionalString,
   requireString,
@@ -571,6 +572,13 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       };
     });
 
+    // Pré-aloca códigos quick_install_code FORA da transação (anti-pool-starvation em PG16 + RLS super_admin)
+    const usedQuickCodes = new Set<string>();
+    const preAllocatedQuickCodes: string[] = [];
+    for (let i = 0; i < preparedItems.length; i++) {
+      preAllocatedQuickCodes.push(await allocateUniqueQuickInstallCode(app.db, usedQuickCodes));
+    }
+
     const createdRows = await app.db.transaction(async (tx) => {
       // 1. Verifica plano ativo e teto de clientes (HTTP 403 TRIAL_EXPIRED / 409 PLAN_CLIENT_LIMIT_REACHED)
       const planSummary = await assertTenantPlanActive(tx, partner.tenantId);
@@ -603,11 +611,11 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       // 3. Insere todos os clientes atomicamente com pix_cent_code único, quick_install_code 6 dígitos e senhas AES-256-GCM
       const now = nowIso();
       const inserted: Array<Record<string, unknown>> = [];
-      const usedQuickCodes = new Set<string>();
-      for (const item of preparedItems) {
+      for (let i = 0; i < preparedItems.length; i++) {
+        const item = preparedItems[i]!;
         const id = randomId();
         const pixCentCode = await allocateUniquePixCentCode(tx, partner.tenantId, id);
-        const quickInstallCode = await allocateUniqueQuickInstallCode(app.db, usedQuickCodes);
+        const quickInstallCode = preAllocatedQuickCodes[i]!;
         await tx.execute(
           `INSERT INTO customers (
             id, tenant_id, name, phone, email, notes, status,
@@ -1036,6 +1044,8 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
           direct_ok: asBool(r.direct_ok),
           launcher_locked: asBool(r.launcher_locked),
           device_owner_active: asBool(r.device_owner_active),
+          open_alerts_count: asNumber(r.open_alerts_count, 0),
+          alerts_count: asNumber(r.alerts_count, 0),
           customer_tv_username: (r.customer_tv_username as string | null) ?? null,
           locked_at: r.locked_at ? toIsoStringSafe(r.locked_at) : null,
           clean_health_status: clean?.clean_health_status ?? 'UNKNOWN',
@@ -1684,7 +1694,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       [
         deviceId,
         status,
-        optionalNumber(ctx.body, 'progress_percent'),
+        optionalInt(ctx.body, 'progress_percent', { min: 0, max: 100 }),
         optionalString(ctx.body, 'current_step'),
         ctx.body.before_metrics !== undefined ? JSON.stringify(ctx.body.before_metrics) : null,
         ctx.body.after_metrics !== undefined ? JSON.stringify(ctx.body.after_metrics) : null,

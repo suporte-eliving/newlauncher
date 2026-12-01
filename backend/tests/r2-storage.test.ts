@@ -94,7 +94,7 @@ test('CloudflareR2Client: assina requisições SigV4 (PUT/GET/DELETE) e gera URL
   };
 
   const client = new CloudflareR2Client({
-    endpoint: 'https://b56f53c3c31a48b5380991f84f9b202f.r2.cloudflarestorage.com',
+    endpoint: 'https://0000000000000000000000000000cafe.r2.cloudflarestorage.com',
     bucket: 'newlauncher-media',
     accessKeyId: 'ak_test_01',
     secretAccessKey: 'sk_test_secret_01',
@@ -154,8 +154,8 @@ test('Integração R2 no Backend: envia logos e APKs para R2, redireciona /api/v
     databaseUrl: 'sqlite::memory:',
     storageDir: tmpStorage,
     storageDriver: 'r2',
-    r2AccountId: 'b56f53c3c31a48b5380991f84f9b202f',
-    r2Endpoint: 'https://b56f53c3c31a48b5380991f84f9b202f.r2.cloudflarestorage.com',
+    r2AccountId: '0000000000000000000000000000cafe',
+    r2Endpoint: 'https://0000000000000000000000000000cafe.r2.cloudflarestorage.com',
     r2BucketName: 'newlauncher-media',
     r2AccessKeyId: 'ak_r2_demo',
     r2SecretAccessKey: 'sk_r2_demo_secret',
@@ -258,7 +258,7 @@ test('Integração R2 no Backend: envia logos e APKs para R2, redireciona /api/v
     const apkRedirect = apkDlRes.headers.get('location') ?? '';
     assert.match(
       apkRedirect,
-      /^https:\/\/b56f53c3c31a48b5380991f84f9b202f\.r2\.cloudflarestorage\.com\/newlauncher-media\/apks\//,
+      /^https:\/\/0000000000000000000000000000cafe\.r2\.cloudflarestorage\.com\/newlauncher-media\/apks\//,
     );
     assert.match(apkRedirect, /X-Amz-Signature=[a-f0-9]{64}/);
   } finally {

@@ -48,4 +48,3 @@ export { WarningCircle } from '@phosphor-icons/react/dist/csr/WarningCircle';
 export { WhatsappLogo } from '@phosphor-icons/react/dist/csr/WhatsappLogo';
 export { WifiHigh } from '@phosphor-icons/react/dist/csr/WifiHigh';
 export { X } from '@phosphor-icons/react/dist/csr/X';
-export { YoutubeLogo } from '@phosphor-icons/react/dist/csr/YoutubeLogo';

@@ -20,7 +20,6 @@ import {
   WhatsappLogo,
   WifiHigh,
   X,
-  YoutubeLogo,
 } from './icons';
 import { QrCodeSvg } from '../../components/QrCodeSvg';
 
@@ -159,7 +158,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
   const [cleanState, setCleanState] = useState<'idle' | 'scanning' | 'done'>('idle');
   const [unlockedToast, setUnlockedToast] = useState<string | null>(null);
   const [dockInfoToast, setDockInfoToast] = useState<{
-    kind: 'youtube' | 'apps' | 'vpn_off';
+    kind: 'streaming' | 'apps' | 'vpn_off';
     title: string;
     detail: string;
   } | null>(null);
@@ -232,11 +231,11 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
     }
   };
 
-  const handleOpenDockYoutube = () => {
+  const handleOpenDockStreaming = () => {
     setEasyModeOpen(false);
     setDockInfoToast({
-      kind: 'youtube',
-      title: 'YouTube aberto em 1 clique direto pela tela inicial da TV.',
+      kind: 'streaming',
+      title: 'Streaming aberto em 1 clique direto pela tela inicial da TV.',
       detail: 'Atalho rápido sempre acessível no controle remoto.',
     });
   };
@@ -571,7 +570,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                 </div>
               </div>
 
-              {/* Aviso interno dentro da TV (PIX liberado, YouTube direto, VPN desligada ou Modo Fácil) */}
+              {/* Aviso interno dentro da TV (PIX liberado, Streaming direto, VPN desligada ou Modo Fácil) */}
               {unlockedToast ? (
                 <div
                   data-testid="sim-tv-unlocked-toast"
@@ -595,8 +594,8 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
               {dockInfoToast ? (
                 <div
                   data-testid={
-                    dockInfoToast.kind === 'youtube'
-                      ? 'sim-tv-youtube-toast'
+                    dockInfoToast.kind === 'streaming'
+                      ? 'sim-tv-streaming-toast'
                       : dockInfoToast.kind === 'vpn_off'
                         ? 'sim-tv-vpnoff-toast'
                         : 'sim-tv-apps-toast'
@@ -798,7 +797,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                 <button
                   type="button"
                   className="nl-site-tv-shortcut"
-                  onClick={handleOpenDockYoutube}
+                  onClick={handleOpenDockStreaming}
                 >
                   <span
                     className="nl-site-tv-dock-capsule"
@@ -808,10 +807,10 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                       borderColor: 'rgba(248, 113, 113, 0.3)',
                     }}
                   >
-                    <YoutubeLogo size={14} weight="duotone" aria-hidden="true" />
+                    <Play size={14} weight="duotone" aria-hidden="true" />
                   </span>
                   <div style={{ minWidth: 0 }}>
-                    <div>YouTube</div>
+                    <div>Streaming</div>
                     <div style={{ fontSize: '0.62rem', color: '#94a3b8', fontWeight: 500 }}>Acesso rápido</div>
                   </div>
                 </button>
@@ -1171,7 +1170,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
       <div className="nl-site-sim-caption">
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <QrCode size={14} weight="duotone" aria-hidden="true" style={{ color: '#94a3b8', flexShrink: 0 }} />
-          Simulador interativo (dados demonstrativos): clique em Assistir TV, YouTube, Limpar TV ou no QR Code para testar ao vivo.
+          Simulador interativo (dados demonstrativos): clique em Assistir TV, Streaming, Limpar TV ou no QR Code para testar ao vivo.
         </span>
       </div>
     </div>

@@ -274,9 +274,32 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
       is_estimate_saved: true,
       estimation_disclaimer: disclaimer,
       note: disclaimer,
-      by_server: byServer.map((r) => ({ ...r, is_estimate_saved: true })),
-      by_reseller: byTenant.map((r) => ({ ...r, is_estimate_saved: true })),
-      by_device: byDevice.map((r) => ({ ...r, is_estimate_saved: true })),
+      by_server: byServer.map((r) => ({
+        ...r,
+        measured_vpn_rx_bytes: asNumber(r.measured_vpn_rx_bytes, 0),
+        measured_vpn_tx_bytes: asNumber(r.measured_vpn_tx_bytes, 0),
+        vpn_sessions_count: asNumber(r.vpn_sessions_count, 0),
+        estimated_saved_bytes: asNumber(r.estimated_saved_bytes, 0),
+        is_estimate_saved: true,
+      })),
+      by_reseller: byTenant.map((r) => ({
+        ...r,
+        measured_vpn_rx_bytes: asNumber(r.measured_vpn_rx_bytes, 0),
+        measured_vpn_tx_bytes: asNumber(r.measured_vpn_tx_bytes, 0),
+        direct_sessions_count: asNumber(r.direct_sessions_count, 0),
+        vpn_sessions_count: asNumber(r.vpn_sessions_count, 0),
+        estimated_saved_bytes: asNumber(r.estimated_saved_bytes, 0),
+        is_estimate_saved: true,
+      })),
+      by_device: byDevice.map((r) => ({
+        ...r,
+        measured_vpn_rx_bytes: asNumber(r.measured_vpn_rx_bytes, 0),
+        measured_vpn_tx_bytes: asNumber(r.measured_vpn_tx_bytes, 0),
+        direct_sessions_count: asNumber(r.direct_sessions_count, 0),
+        vpn_sessions_count: asNumber(r.vpn_sessions_count, 0),
+        estimated_saved_bytes: asNumber(r.estimated_saved_bytes, 0),
+        is_estimate_saved: true,
+      })),
     });
   });
 

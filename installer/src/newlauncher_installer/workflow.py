@@ -58,6 +58,10 @@ NEWLAUNCHER_TV_HOME_ACTIVITY = "com.newlauncher.tv/.NewLauncherActivity"
 NEWLAUNCHER_TV_ENROLL_ACTION = "com.newlauncher.tv.action.ENROLL"
 DEFAULT_API_BASE_URL = "https://newlauncher.d9v63q.easypanel.host"
 DEFAULT_NEWLAUNCHER_APK_CANDIDATES: tuple[str, ...] = (
+    "releases/newlauncher-tv-v4.3.2-release.apk",
+    "releases/newlauncher-tv-v4.3.1-release.apk",
+    "releases/newlauncher-tv-v4.3.0-release.apk",
+    "releases/newlauncher-tv-v4.1.0-release.apk",
     "releases/newlauncher-tv-v3.0.1-release.apk",
     "releases/newlauncher-tv-v3.0.0-release.apk",
     "releases/newlauncher-tv-v2.1.1-release.apk",
@@ -67,7 +71,7 @@ DEFAULT_NEWLAUNCHER_APK_CANDIDATES: tuple[str, ...] = (
 
 
 def locate_default_newlauncher_apk(search_roots: list[Path] | tuple[Path, ...] | None = None) -> str:
-    """Procura o APK padrão do NewLauncher TV priorizando v3.0.1 com fallback v3.0.0 / v2.1.1."""
+    """Procura o APK padrão do NewLauncher TV priorizando v4.3.2 com fallback para versões anteriores."""
     roots: list[Path] = []
     if search_roots is not None:
         roots.extend(Path(r) for r in search_roots)

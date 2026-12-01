@@ -53,18 +53,6 @@ services:
       HOST: "0.0.0.0"
       STORAGE_DIR: /var/lib/newlauncher/storage
       STORAGE_LOCAL_PATH: /var/lib/newlauncher/storage
-      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
-      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
-      R2_ENDPOINT: ${R2_ENDPOINT:-}
-      R2_BUCKET_NAME: ${R2_BUCKET_NAME:-newlauncher-media}
-      R2_BACKUP_BUCKET_NAME: ${R2_BACKUP_BUCKET_NAME:-newlauncher-backups}
-      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
-      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
-      R2_PUBLIC_BASE_URL: ${R2_PUBLIC_BASE_URL:-}
-      R2_REDIRECT_DOWNLOADS: ${R2_REDIRECT_DOWNLOADS:-true}
-      LAUNCHER_APK_DOWNLOAD_URL: ${LAUNCHER_APK_DOWNLOAD_URL:-}
-      PIX_APP_APK_DOWNLOAD_URL: ${PIX_APP_APK_DOWNLOAD_URL:-}
-      WG_AGENT_RECONCILE_URL: ${WG_AGENT_RECONCILE_URL:-}
       TRUST_PROXY_HOPS: "1"
     volumes:
       - /var/lib/newlauncher/storage:/var/lib/newlauncher/storage
@@ -140,6 +128,12 @@ services:
       NL_STATE_FILE: "/var/lib/newlauncher-wg-agent/traffic-state.json"
     volumes:
       - /var/lib/newlauncher/wg-agent:/var/lib/newlauncher-wg-agent
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9108/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 4
+      start_period: 15s
 
 networks:
   nl_internal:

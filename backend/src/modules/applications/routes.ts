@@ -6,7 +6,7 @@ import { randomId } from '../../shared/crypto.js';
 import { BadRequestError, NotFoundError, UnprocessableError } from '../../shared/errors.js';
 import {
   optionalBoolean,
-  optionalNumber,
+  optionalInt,
   optionalString,
   requireString,
   sendJson,
@@ -399,6 +399,19 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       });
     }
 
+    const versionCode = optionalInt(ctx.body, 'version_code', { min: 0 }) ?? Math.floor(Date.now() / 1000);
+    const versionName = optionalString(ctx.body, 'version_name') ?? '1.0.0';
+    const minSdk = optionalInt(ctx.body, 'min_sdk', { min: 1 }) ?? 21;
+    const channel = (optionalString(ctx.body, 'channel') ?? 'PRODUCTION').toUpperCase();
+    const rolloutPercent = Math.min(
+      100,
+      Math.max(0, optionalInt(ctx.body, 'rollout_percent', { min: 0, max: 100 }) ?? 100),
+    );
+
+    if (!['TEST', 'PRODUCTION'].includes(channel)) {
+      throw new BadRequestError('channel deve ser TEST ou PRODUCTION.');
+    }
+
     const stored = await app.storage.saveFileAsync(
       'apks',
       partner.tenantId,
@@ -406,15 +419,6 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       buffer,
       'application/vnd.android.package-archive',
     );
-    const versionCode = optionalNumber(ctx.body, 'version_code') ?? Math.floor(Date.now() / 1000);
-    const versionName = optionalString(ctx.body, 'version_name') ?? '1.0.0';
-    const minSdk = optionalNumber(ctx.body, 'min_sdk') ?? 21;
-    const channel = (optionalString(ctx.body, 'channel') ?? 'PRODUCTION').toUpperCase();
-    const rolloutPercent = Math.min(100, Math.max(0, optionalNumber(ctx.body, 'rollout_percent') ?? 100));
-
-    if (!['TEST', 'PRODUCTION'].includes(channel)) {
-      throw new BadRequestError('channel deve ser TEST ou PRODUCTION.');
-    }
 
     const versionId = randomId();
     const now = nowIso();
@@ -824,6 +828,19 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       });
     }
 
+    const versionCode = optionalInt(ctx.body, 'version_code', { min: 0 }) ?? Math.floor(Date.now() / 1000);
+    const versionName = optionalString(ctx.body, 'version_name') ?? '1.0.0';
+    const minSdk = optionalInt(ctx.body, 'min_sdk', { min: 1 }) ?? 21;
+    const channel = (optionalString(ctx.body, 'channel') ?? 'PRODUCTION').toUpperCase();
+    const rolloutPercent = Math.min(
+      100,
+      Math.max(0, optionalInt(ctx.body, 'rollout_percent', { min: 0, max: 100 }) ?? 100),
+    );
+
+    if (!['TEST', 'PRODUCTION'].includes(channel)) {
+      throw new BadRequestError('channel deve ser TEST ou PRODUCTION.');
+    }
+
     const bucketSegment = appRow.tenant_id ?? 'global-master';
     const stored = await app.storage.saveFileAsync(
       'apks',
@@ -832,15 +849,6 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       buffer,
       'application/vnd.android.package-archive',
     );
-    const versionCode = optionalNumber(ctx.body, 'version_code') ?? Math.floor(Date.now() / 1000);
-    const versionName = optionalString(ctx.body, 'version_name') ?? '1.0.0';
-    const minSdk = optionalNumber(ctx.body, 'min_sdk') ?? 21;
-    const channel = (optionalString(ctx.body, 'channel') ?? 'PRODUCTION').toUpperCase();
-    const rolloutPercent = Math.min(100, Math.max(0, optionalNumber(ctx.body, 'rollout_percent') ?? 100));
-
-    if (!['TEST', 'PRODUCTION'].includes(channel)) {
-      throw new BadRequestError('channel deve ser TEST ou PRODUCTION.');
-    }
 
     const versionId = randomId();
     const now = nowIso();
@@ -1007,6 +1015,16 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       });
     }
 
+    const versionCode =
+      optionalInt(ctx.body, 'version_code', { min: 0 }) ??
+      analysis.versionCode ??
+      Math.floor(Date.now() / 1000);
+    const versionName =
+      optionalString(ctx.body, 'version_name') ?? analysis.versionName ?? '1.0.0';
+    const minSdk = optionalInt(ctx.body, 'min_sdk', { min: 1 }) ?? analysis.minSdk ?? 21;
+    const channel = (optionalString(ctx.body, 'channel') ?? 'PRODUCTION').toUpperCase();
+    const versionId = randomId();
+
     const bucketSegment = scope.tenantId ?? 'global-master';
     const stored = await app.storage.saveFileAsync(
       'apks',
@@ -1016,16 +1034,6 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
       'application/vnd.android.package-archive',
     );
     const now = nowIso();
-
-    const versionCode =
-      optionalNumber(ctx.body, 'version_code') ??
-      analysis.versionCode ??
-      Math.floor(Date.now() / 1000);
-    const versionName =
-      optionalString(ctx.body, 'version_name') ?? analysis.versionName ?? '1.0.0';
-    const minSdk = optionalNumber(ctx.body, 'min_sdk') ?? analysis.minSdk ?? 21;
-    const channel = (optionalString(ctx.body, 'channel') ?? 'PRODUCTION').toUpperCase();
-    const versionId = randomId();
 
     const riskReport = {
       risk_level: analysis.riskLevel,

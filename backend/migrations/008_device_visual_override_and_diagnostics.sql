@@ -20,9 +20,9 @@ CREATE INDEX IF NOT EXISTS idx_devices_tenant_visual_override
 
 -- 2. Nova tabela de snapshots de Raio-X Remoto por dispositivo (isolada por tenant_id)
 CREATE TABLE IF NOT EXISTS device_diagnostic_snapshots (
-    id            UUID PRIMARY KEY,
-    tenant_id     UUID NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
-    device_id     UUID NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    id            TEXT PRIMARY KEY,
+    tenant_id     TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+    device_id     TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
     triggered_by  TEXT NOT NULL DEFAULT 'REMOTE_COMMAND',
     payload_json  JSONB NOT NULL DEFAULT '{}'::jsonb,
     summary_json  JSONB NOT NULL DEFAULT '{}'::jsonb,

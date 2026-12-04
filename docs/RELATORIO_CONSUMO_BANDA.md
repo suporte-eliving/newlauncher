@@ -1,24 +1,25 @@
-# Relatório de Arquitetura e Medição de Consumo de Banda — NewLauncher v2.0
+# Relatório de Arquitetura e Medição de Consumo de Banda — NewLauncher v4.4.0
 
-**Versão:** 2.0.0  
+**Versão de referência:** NewLauncher TV **`v4.4.0`** (`schema_version: 2.3.0`)  
 **Princípio de Honestidade Metrológica:** Este documento e todos os endpoints da plataforma separam estritamente **Medições Reais de Banda** (coletadas diretamente dos contadores do kernel WireGuard e de sessões encerradas) de **Economia Estimada** (projeção marcada explicitamente com `is_estimate_saved: true`). **Os dois números nunca são misturados nem apresentados como equivalentes.**
 
 ---
 
 ## 1. Arquitetura de Economia Extrema de Banda VPN
 
-O **NewLauncher v2.0** elimina o principal gargalo financeiro e operacional das VPNs tradicionais em TV Boxes: o roteamento indiscriminado de tráfego pesado pelas VPS.
+O **NewLauncher `v4.4.0`** elimina o principal gargalo financeiro e operacional das VPNs tradicionais em TV Boxes: o roteamento indiscriminado de tráfego pesado pelas VPS.
 
 ### 1.1. Matriz de Classificação de Tráfego
 | Tipo de Tráfego / Aplicativo | Rota Efetiva | Passa pela VPS VPN? | Mecanismo de Garantia |
 |---|---|---|---|
-| **YouTube, YouTube TV, SmartTube, YouTube Kids** | Internet direta do cliente | **NUNCA (0%)** | Lista imutável de 37 pacotes protegidos + allowlist positiva exclusiva |
-| **Netflix, Prime Video, Disney+, Max, HBO, Globoplay, Spotify** | Internet direta do cliente | **NUNCA (0%)** | Lista imutável de 37 pacotes protegidos + bloqueio HTTP `422` |
-| **Navegadores (Chrome, Firefox, Opera) & Google Play Store** | Internet direta do cliente | **NUNCA (0%)** | Lista imutável + prefixos `com.android.*` / `com.google.android.*` |
-| **Download de APKs (atualizações) e Banners/Logos White Label** | Internet direta via `files.*` / `/api/v1/files/:token` | **NUNCA (0%)** | `com.newlauncher.tv` protegido + Nginx bloqueia `geo $is_vpn_egress_ip` com HTTP `403` |
-| **Telemetria, Heartbeats, Licenças e Comandos (`/api/v1/device/*`)** | Internet direta do cliente | **NUNCA (0%)** | Processo `:app` nunca entra em `addAllowedApplication()` |
+| **YouTube, YouTube TV, SmartTube, YouTube Kids** | Internet direta do cliente | **NUNCA (0%)** | Lista imutável de **127 pacotes + 8 prefixos** protegidos + allowlist positiva exclusiva |
+| **Netflix, Prime Video, Disney+, Max, HBO, Globoplay, Apple TV, Paramount+, Claro tv+, Vivo Play, SKY+, Spotify, Deezer** | Internet direta do cliente | **NUNCA (0%)** | Lista imutável de **127 pacotes + 8 prefixos** protegidos + bloqueio HTTP `422` |
+| **Bancos Brasileiros, Carteiras Digitais & Gov.br (12 pacotes)** | Internet direta do cliente | **NUNCA (0%)** | Lista imutável antifraude fora da VPN |
+| **Navegadores, Downloaders (Downloader/Send Files/X-plore) & Lojas** | Internet direta do cliente | **NUNCA (0%)** | Lista imutável + 8 prefixos (`com.android.`, `com.google.android.`, `android.`, `com.newlauncher.`, `com.tvguard.`, `com.amazon.`, `com.apple.atve.`, `com.xiaomi.mitv.`) |
+| **Download de APKs (`/tv`, `/apk`, `/pix-apk`, `/b/:codigo`) e Banners/Logos White Label** | Internet direta via **Cloudflare R2** (`media.nossacidade.site`) / `/api/v1/files/:token` | **NUNCA (0%)** | `com.newlauncher.tv` protegido + entrega R2 (egress zero) + bloqueio `geo $is_vpn_egress_ip` (`403`) no Nginx standalone |
+| **Telemetria, Heartbeats, Licenças, Clean Report, Raio-X (`diagnostics-report` + `speedtest-chunk`) e Comandos (`/api/v1/device/*`)** | Internet direta do cliente | **NUNCA (0%)** | `DirectNetworkHttpClient` (`NOT_VPN`) e processo `:app` fora de `addAllowedApplication()` |
 | **App Comercial de TV Autorizado — rota direta saudável** | Internet direta do cliente (`DIRECT_OK`) | **NÃO (0%)** | Política **Direct-First**: abrir o app de TV não ativa VPN |
-| **App Comercial de TV Autorizado — falha comprovada de rota ISP** | Túnel WireGuard seletivo (SP) (`VPN_ACTIVE`) | **SIM (somente durante a falha)** | 8 Guardiões + checagem de retorno direto a cada `60s` + desligamento por inatividade em `300s` |
+| **App Comercial de TV Autorizado — falha de rota ISP ou Modo Turbo** | Túnel WireGuard seletivo (`wg1`/`wg0`, `25 Mbps/peer`, `Keepalive 15s`, `MTU 1280`) | **SIM (somente durante a falha / Modo Turbo)** | 8 Guardiões + checagem de retorno direto no modo automático + desligamento por inatividade (`5 min` automático / `10 min` no Modo Turbo com piso `5 KB/s`) |
 
 ---
 
@@ -36,10 +37,10 @@ flowchart LR
     API -- "GET /api/v1/master/metrics/bandwidth\nGET /api/v1/master/overview\nGET /api/v1/partner/overview" --> Web["Painéis Master e Partner"]
 ```
 
-> **Nota transparente sobre o schema de banco de dados:** Na implementação real (`backend/migrations/001_init_schema.sql`), os snapshots periódicos de uso de banda por servidor, revendedor, dispositivo e dia (`period_bucket = YYYY-MM-DD`) residem na tabela **`traffic_metrics`** (além do histórico por sessão em **`vpn_sessions`** e acumulados instantâneos por servidor em **`vpn_servers`**). Não existe tabela separada chamada `bandwidth_usage_snapshots` — `traffic_metrics` desempenha exatamente essa função no schema canônico de 31 entidades.
+> **Nota transparente sobre o schema de banco de dados:** Na implementação real (`backend/migrations/001`–`008`, **37 entidades** / **30 com `FORCE RLS`**), os snapshots periódicos de uso de banda por servidor, revendedor, dispositivo e dia (`period_bucket = YYYY-MM-DD`) residem na tabela **`traffic_metrics`** (além do histórico por sessão em **`vpn_sessions`**, snapshots de Raio-X em **`device_diagnostic_snapshots`** e acumulados instantâneos por servidor em **`vpn_servers`**).
 
 ### 2.2. Cálculo Exato no `wg-agent` (`infra/wireguard-vps/wg-agent/src/metrics-calculator.ts`)
-A cada ciclo de sincronização (`NL_SYNC_INTERVAL_SECONDS=30`):
+A cada ciclo de sincronização (`NL_SYNC_INTERVAL_SECONDS=2` na produção Hostinger KVM4 sobre `wg1`, com reconciliação imediata `POST /reconcile-now`; configurável `>= 1s` em VPS dedicadas):
 1. O agente executa `wg show wg0 dump` via `execFile` (sem shell) e extrai os contadores cumulativos reais `rx_bytes` e `tx_bytes` por `client_public_key`.
 2. `TrafficTracker.recordSample()` calcula os deltas por peer tratando corretamente reinicializações da interface (`delta = atual >= anterior ? atual - anterior : atual`).
 3. **Banda instantânea real (Mbps):**

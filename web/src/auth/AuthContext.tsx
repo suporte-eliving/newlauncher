@@ -101,6 +101,7 @@ export const AuthProvider: React.FC<{
       email: payload.email.trim(),
       password: payload.password,
       ...(payload.whatsapp?.trim() ? { whatsapp: payload.whatsapp.trim() } : {}),
+      ...(payload.slug?.trim() ? { slug: payload.slug.trim() } : {}),
     });
 
     if (res.user) {

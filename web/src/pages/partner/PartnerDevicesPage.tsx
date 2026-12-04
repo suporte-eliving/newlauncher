@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Clock,
   KeyRound,
   LayoutGrid,
   List,
+  Palette,
   RefreshCw,
   Repeat,
   Send,
@@ -21,11 +23,13 @@ import {
   suggestUpgradeItemFromError,
 } from '../../api/client';
 import { DeviceCleanHistoryModal } from '../../components/DeviceCleanHistoryModal';
+import { DeviceDiagnosticsModal } from '../../components/DeviceDiagnosticsModal';
 import { DeviceGalleryCard } from '../../components/DeviceGalleryCard';
 import {
   DeviceRemoteControlPanel,
   type RemoteControlAction,
 } from '../../components/DeviceRemoteControlPanel';
+import { DeviceVisualOverrideModal } from '../../components/DeviceVisualOverrideModal';
 import { EnrollmentActivationModal } from '../../components/EnrollmentActivationModal';
 import { emitQuotasUpdated } from '../../components/PartnerQuotaBar';
 import { UpgradePixModal } from '../../components/UpgradePixModal';
@@ -44,6 +48,7 @@ import {
 import { validatePackageForVpn } from '../../security/protectedApps';
 import {
   REMOTE_COMMANDS_20,
+  REMOTE_COMMANDS_21,
   type ApplicationItem,
   type CustomerItem,
   type DeviceItem,
@@ -57,7 +62,7 @@ import {
 import { formatRelativeSeen } from '../../utils/format';
 
 function getCommandFriendlyName(commandType: string): string {
-  const found = REMOTE_COMMANDS_20.find((c) => c.type === commandType);
+  const found = REMOTE_COMMANDS_21.find((c) => c.type === commandType);
   return found ? found.label : commandType;
 }
 
@@ -100,6 +105,11 @@ export const PartnerDevicesPage: React.FC = () => {
   const [licenseFilter, setLicenseFilter] = useState('');
   const [vpnFilter, setVpnFilter] = useState('');
   const [cleanFilter, setCleanFilter] = useState('');
+  const [onlyAttention, setOnlyAttention] = useState(false);
+
+  // Modais v4.4.0 — Personalização Individual + Raio-X da TV
+  const [overrideDevice, setOverrideDevice] = useState<DeviceItem | null>(null);
+  const [diagnosticsDevice, setDiagnosticsDevice] = useState<DeviceItem | null>(null);
 
   // Ação rápida Limpar TV + Modal Histórico de Limpeza + Modal Vincular TV v3.0.1 + Vínculo 1-clique
   const [quickCleanDeviceId, setQuickCleanDeviceId] = useState<string | null>(null);
@@ -207,7 +217,11 @@ export const PartnerDevicesPage: React.FC = () => {
     setSelectedRemoteAction(action);
     setCmdFeedback(null);
     setCmdError(null);
+    setReplaceAppId('');
+    setReplaceVersionId('');
+    setReplaceVpnAuthorized(false);
     setConfirmVpnInvalidation(false);
+    setSupportCmdMessage('');
   };
 
   const defaultTenantProfile = useMemo(
@@ -224,9 +238,19 @@ export const PartnerDevicesPage: React.FC = () => {
     [devices],
   );
 
+  const attentionDevices = useMemo(
+    () => devices.filter((d) => d.attention_level && d.attention_level !== 'OK'),
+    [devices],
+  );
+  const hasCriticalAttention = useMemo(
+    () => attentionDevices.some((d) => d.attention_level === 'CRITICAL'),
+    [attentionDevices],
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return devices.filter((d) => {
+      if (onlyAttention && (!d.attention_level || d.attention_level === 'OK')) return false;
       if (customerFilter && d.customer_id !== customerFilter) return false;
       if (statusFilter && d.online_status !== statusFilter) return false;
       if (modelFilter && d.model !== modelFilter) return false;
@@ -243,6 +267,7 @@ export const PartnerDevicesPage: React.FC = () => {
     });
   }, [
     devices,
+    onlyAttention,
     search,
     customerFilter,
     statusFilter,
@@ -513,6 +538,23 @@ export const PartnerDevicesPage: React.FC = () => {
       />
 
       <section className="nl-card" aria-label="Filtros da galeria de aparelhos">
+        {attentionDevices.length > 0 ? (
+          <div style={{ marginBottom: 12 }}>
+            <button
+              type="button"
+              className={`nl-v44-attention-chip ${hasCriticalAttention ? 'critical' : ''} ${onlyAttention ? 'active' : ''}`}
+              aria-pressed={onlyAttention}
+              data-testid="partner-attention-filter-chip"
+              onClick={() => setOnlyAttention((prev) => !prev)}
+            >
+              <AlertTriangle size={15} aria-hidden="true" />
+              <span>
+                {attentionDevices.length} TV(s) precisando de atenção
+              </span>
+              {onlyAttention ? <span>(Filtro ativo)</span> : null}
+            </button>
+          </div>
+        ) : null}
         <div className="nl-filter-bar">
           <div className="nl-field" style={{ flex: '1 1 200px' }}>
             <label htmlFor="p-dev-search" className="nl-label">
@@ -708,6 +750,8 @@ export const PartnerDevicesPage: React.FC = () => {
               onQuickRemoteAction={(d, action) => openDeviceModal(d, action)}
               onQuickClean={(d) => void handleQuickClean(d)}
               onOpenCleanHistory={(d) => setCleanHistoryDevice(d)}
+              onCustomizeScreen={(d) => setOverrideDevice(d)}
+              onOpenDiagnostics={(d) => setDiagnosticsDevice(d)}
               onManage={(d) => openDeviceModal(d, null)}
               onRemove={(d) => setRemoveTarget(d)}
             />
@@ -739,7 +783,22 @@ export const PartnerDevicesPage: React.FC = () => {
                   return (
                     <tr key={d.id}>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{d.alias || d.model}</div>
+                        <div className="nl-row" style={{ gap: 6 }}>
+                          <span style={{ fontWeight: 600 }}>{d.alias || d.model}</span>
+                          {d.has_visual_override ? (
+                            <StatusBadge tone="primary">
+                              <Palette size={10} aria-hidden="true" /> Tela Personalizada
+                            </StatusBadge>
+                          ) : null}
+                          {d.attention_level && d.attention_level !== 'OK' ? (
+                            <StatusBadge
+                              tone={d.attention_level === 'CRITICAL' ? 'danger' : 'warning'}
+                              title={d.attention_reason || undefined}
+                            >
+                              <AlertTriangle size={10} aria-hidden="true" /> Atenção
+                            </StatusBadge>
+                          ) : null}
+                        </div>
                         <div className="nl-helper">
                           {d.model} • v{d.launcher_version || '—'}
                         </div>
@@ -764,6 +823,20 @@ export const PartnerDevicesPage: React.FC = () => {
                       <td>{formatRelativeSeen(d.last_seen_at)}</td>
                       <td>
                         <div className="nl-row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-custom-screen"
+                            onClick={() => setOverrideDevice(d)}
+                          >
+                            <Palette size={13} aria-hidden="true" /> Personalizar Tela
+                          </button>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-diag"
+                            onClick={() => setDiagnosticsDevice(d)}
+                          >
+                            <Activity size={13} aria-hidden="true" /> Raio-X
+                          </button>
                           <button
                             type="button"
                             className="nl-btn nl-btn-sm nl-btn-clean"
@@ -816,6 +889,25 @@ export const PartnerDevicesPage: React.FC = () => {
       >
         {selectedDevice ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div className="nl-row" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-custom-screen"
+                data-testid="manage-modal-customize-btn"
+                onClick={() => setOverrideDevice(selectedDevice)}
+              >
+                <Palette size={14} aria-hidden="true" /> Personalizar Tela
+              </button>
+              <button
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-diag"
+                data-testid="manage-modal-diagnostics-btn"
+                onClick={() => setDiagnosticsDevice(selectedDevice)}
+              >
+                <Activity size={14} aria-hidden="true" /> Raio-X
+              </button>
+            </div>
+
             {/* Bloco em Destaque no Topo: Controle Total à Distância v4.2 */}
             <DeviceRemoteControlPanel
               device={selectedDevice}
@@ -878,39 +970,59 @@ export const PartnerDevicesPage: React.FC = () => {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {recentCommands.slice(0, 8).map((cmd) => {
                     const st = getCommandStatusBadge(cmd.status);
+                    const resultMessage =
+                      typeof cmd.result?.message === 'string' && cmd.result.message.trim()
+                        ? cmd.result.message.trim()
+                        : typeof cmd.result?.reason_code === 'string' && cmd.result.reason_code.trim()
+                          ? cmd.result.reason_code.trim()
+                          : null;
                     return (
                       <div
                         key={cmd.id}
-                        className="nl-between"
                         style={{
                           padding: '8px 12px',
                           borderRadius: 10,
                           border: '1px solid var(--nl-border)',
                           background: 'rgba(255,255,255,0.025)',
-                          gap: 8,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
                         }}
                       >
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 600, fontSize: 13 }}>
-                            {getCommandFriendlyName(cmd.command_type)}
+                        <div className="nl-between" style={{ gap: 8 }}>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 600, fontSize: 13 }}>
+                              {getCommandFriendlyName(cmd.command_type)}
+                            </div>
+                            <div className="nl-helper nl-mono" style={{ fontSize: 11.5 }}>
+                              {cmd.command_type}
+                              {cmd.nonce ? ` • Protocolo ${cmd.nonce.slice(0, 12)}` : ''}
+                            </div>
                           </div>
-                          <div className="nl-helper nl-mono" style={{ fontSize: 11.5 }}>
-                            {cmd.command_type}
-                            {cmd.nonce ? ` • Protocolo ${cmd.nonce.slice(0, 12)}` : ''}
+                          <div className="nl-row" style={{ gap: 8 }}>
+                            <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
+                            {cmd.created_at ? (
+                              <span
+                                className="nl-helper"
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                              >
+                                <Clock size={11} aria-hidden="true" />
+                                {formatRelativeSeen(cmd.created_at)}
+                              </span>
+                            ) : null}
                           </div>
                         </div>
-                        <div className="nl-row" style={{ gap: 8 }}>
-                          <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
-                          {cmd.created_at ? (
-                            <span
-                              className="nl-helper"
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                            >
-                              <Clock size={11} aria-hidden="true" />
-                              {formatRelativeSeen(cmd.created_at)}
-                            </span>
-                          ) : null}
-                        </div>
+                        {resultMessage ? (
+                          <div
+                            data-testid={`recent-cmd-result-${cmd.id}`}
+                            style={{
+                              fontSize: 12.5,
+                              color: st.tone === 'danger' ? '#fca5a5' : 'var(--nl-text-muted)',
+                            }}
+                          >
+                            Motivo / retorno: <strong>{resultMessage}</strong>
+                          </div>
+                        ) : null}
                       </div>
                     );
                   })}
@@ -1150,6 +1262,21 @@ export const PartnerDevicesPage: React.FC = () => {
         onClose={() => setCleanHistoryDevice(null)}
         onTriggerClean={handleQuickClean}
         cleaningNow={Boolean(cleanHistoryDevice && quickCleanDeviceId === cleanHistoryDevice.id)}
+      />
+
+      <DeviceVisualOverrideModal
+        device={overrideDevice}
+        scope="partner"
+        onClose={() => setOverrideDevice(null)}
+        onSaved={() => void load()}
+      />
+
+      <DeviceDiagnosticsModal
+        device={diagnosticsDevice}
+        scope="partner"
+        onClose={() => setDiagnosticsDevice(null)}
+        onActionCompleted={() => void load()}
+        onOpenInstallApp={(dev) => openDeviceModal(dev, 'install')}
       />
 
       <Modal

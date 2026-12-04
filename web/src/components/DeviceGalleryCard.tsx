@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Clock,
   Download,
   HardDrive,
   KeyRound,
+  Palette,
   Shield,
   ShieldCheck,
   Sparkles,
@@ -36,6 +38,8 @@ interface DeviceGalleryCardProps {
   onManage?: (device: DeviceItem) => void;
   onQuickClean?: (device: DeviceItem) => void;
   onOpenCleanHistory?: (device: DeviceItem) => void;
+  onCustomizeScreen?: (device: DeviceItem) => void;
+  onOpenDiagnostics?: (device: DeviceItem) => void;
   onRemove?: (device: DeviceItem) => void;
 }
 
@@ -51,6 +55,8 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
   onManage,
   onQuickClean,
   onOpenCleanHistory,
+  onCustomizeScreen,
+  onOpenDiagnostics,
   onRemove,
 }) => {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(device.customer_id || '');
@@ -90,6 +96,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
           ...profile,
           tv_app_package: device.tv_app_package ?? profile?.tv_app_package,
         }}
+        resolvedHeroBannerUrl={device.visual_override_banner_url || undefined}
         deviceStatus={device.online_status}
         vpnStatus={device.vpn_status}
         directOk={device.direct_ok}
@@ -129,6 +136,23 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
       </div>
 
       <div className="nl-row" style={{ gap: 6 }}>
+        {device.has_visual_override ? (
+          <StatusBadge
+            tone="primary"
+            title="Esta TV Box usa imagem ou visual exclusivo personalizado"
+          >
+            <Palette size={11} aria-hidden="true" /> Tela Personalizada
+          </StatusBadge>
+        ) : null}
+        {device.attention_level && device.attention_level !== 'OK' ? (
+          <StatusBadge
+            tone={device.attention_level === 'CRITICAL' ? 'danger' : 'warning'}
+            title={device.attention_reason || 'Esta TV Box precisa de atenção'}
+          >
+            <AlertTriangle size={11} aria-hidden="true" />{' '}
+            {device.attention_reason || 'Precisa de atenção'}
+          </StatusBadge>
+        ) : null}
         {device.launcher_locked ? (
           <StatusBadge tone="danger">TV Travada</StatusBadge>
         ) : null}
@@ -182,8 +206,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
               </label>
               <select
                 id={cardSelectId}
-                className="nl-select"
-                style={{ flex: '1 1 140px', minHeight: 36, padding: '6px 10px', fontSize: 12.5 }}
+                className="nl-select nl-card-select"
                 value={selectedCustomerId}
                 onChange={(e) => setSelectedCustomerId(e.target.value)}
               >
@@ -260,14 +283,14 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
         </div>
         <div>
           <dt style={{ color: 'var(--nl-text-muted)' }}>Launcher / App TV</dt>
-          <dd style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 4 }}>
+          <dd className="nl-tabular" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 4 }}>
             <Tv size={12} aria-hidden="true" />
             v{device.launcher_version || '—'} / {device.tv_app_version || '—'}
           </dd>
         </div>
         <div>
           <dt style={{ color: 'var(--nl-text-muted)' }}>Espaço livre</dt>
-          <dd style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 4 }}>
+          <dd className="nl-tabular" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 4 }}>
             <HardDrive size={12} aria-hidden="true" />
             {storageTotal > 0 ? `${storageFree} MB / ${storageTotal} MB` : 'Não reportado'}
           </dd>
@@ -275,7 +298,13 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
       </dl>
 
       {storageTotal > 0 ? (
-        <div aria-label={`Uso de armazenamento: ${usedPercent}%`}>
+        <div
+          role="progressbar"
+          aria-valuenow={usedPercent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label={`Uso de armazenamento: ${usedPercent}%`}
+        >
           <div className="nl-progress-track">
             <div
               className="nl-progress-fill"
@@ -290,6 +319,31 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
               }}
             />
           </div>
+        </div>
+      ) : null}
+
+      {(onCustomizeScreen || onOpenDiagnostics) ? (
+        <div className="nl-v44-card-quick-row">
+          {onCustomizeScreen ? (
+            <button
+              type="button"
+              className="nl-btn nl-btn-custom-screen nl-btn-sm"
+              data-testid={`device-card-customize-btn-${device.id}`}
+              onClick={() => onCustomizeScreen(device)}
+            >
+              <Palette size={14} aria-hidden="true" /> Personalizar Tela
+            </button>
+          ) : null}
+          {onOpenDiagnostics ? (
+            <button
+              type="button"
+              className="nl-btn nl-btn-diag nl-btn-sm"
+              data-testid={`device-card-diagnostics-btn-${device.id}`}
+              onClick={() => onOpenDiagnostics(device)}
+            >
+              <Activity size={14} aria-hidden="true" /> Raio-X
+            </button>
+          ) : null}
         </div>
       ) : null}
 

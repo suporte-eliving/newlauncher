@@ -322,7 +322,8 @@
     "UNINSTALL_ALL_THIRD_PARTY_APPS",
     "INSTALL_APK_REMOTE",
     "DELIVER_APP_CREDENTIALS",
-    "ENABLE_TV_VPN"
+    "ENABLE_TV_VPN",
+    "COLLECT_DIAGNOSTICS"
   ],
   "on_device_cleaner_policy": {
     "policy_version": "4.1.0",

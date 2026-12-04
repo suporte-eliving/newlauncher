@@ -193,21 +193,16 @@ export const InteractivePanelTour: React.FC = memo(() => {
         </div>
 
         <div className="nl-cmd-shell" data-testid="landing-panel-tour">
-          {/* Top Chrome Bar estilo macOS / Linear */}
+          {/* Top Chrome Bar limpa do painel */}
           <div className="nl-cmd-topbar">
             <div className="nl-cmd-chrome-left">
-              <span className="nl-cmd-window-dots" aria-hidden="true">
-                <span className="nl-cmd-window-dot" />
-                <span className="nl-cmd-window-dot" />
-                <span className="nl-cmd-window-dot" />
-              </span>
+              <Television size={16} weight="duotone" aria-hidden="true" className="nl-cmd-brand-icon" />
               <span className="nl-cmd-window-title">
                 NewLauncher Partner v4.3 • Sua Conta Isolada
               </span>
             </div>
 
             <span className="nl-cmd-demo-badge">
-              <span className="nl-sc-dot nl-sc-dot-emerald" aria-hidden="true" />
               Demo interativa
             </span>
           </div>
@@ -320,7 +315,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                 <div data-testid="tour-ai-panel" style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
                   <div className="nl-cmd-stage-head">
                     <strong className="nl-cmd-stage-title">
-                      Cadastros por IA — Foto em Lote e Voz
+                      Cadastros por IA: foto em lote e voz
                     </strong>
                     <span className="nl-cmd-stage-meta">Foto de 5–20 clientes ou Voz</span>
                   </div>
@@ -338,7 +333,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                         }}
                       >
                         <Camera size={14} weight="bold" aria-hidden="true" />
-                        Foto em Lote (Caderno / WhatsApp / Planilha)
+                        Foto em Lote (5–20)
                       </button>
                       <button
                         type="button"
@@ -436,7 +431,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                         {formatBrl(monthlyReceived)}
                       </strong>
                     </div>
-                    <span className="nl-sc-tag nl-sc-tag-emerald">Taxa: R$ 0,00</span>
+                    <span className="nl-sc-meta-accent">Taxa R$ 0,00</span>
                   </div>
 
                   <div className="nl-cmd-list">
@@ -502,7 +497,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                           <FileZip size={18} weight="duotone" aria-hidden="true" style={{ color: '#34d399' }} />
                           PlayTV_v4.2.apk
                         </span>
-                        <span className={`nl-sc-tag${apkExtracted ? ' nl-sc-tag-emerald' : ''}`}>
+                        <span className={`nl-cmd-state-label${apkExtracted ? ' nl-cmd-state-label-ok' : ''}`}>
                           {apkExtracted ? 'Validado' : 'Aguardando extração'}
                         </span>
                       </div>
@@ -524,7 +519,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
                         </div>
                       ) : (
                         <p className="nl-cmd-helper">
-                          Envie o arquivo .apk em 1 clique e o painel prepara tudo automaticamente para suas TVs — identifica o aplicativo, a versão e deixa pronto para instalar.
+                          Envie o arquivo .apk em 1 clique e o painel prepara tudo automaticamente para suas TVs: identifica o aplicativo, a versão e deixa pronto para instalar.
                         </p>
                       )}
 

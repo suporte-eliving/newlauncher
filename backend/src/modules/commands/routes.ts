@@ -20,6 +20,7 @@ import {
   type MiniRouter,
 } from '../../shared/http.js';
 import { findTenantResourceOr404, requireMaster, requirePartner } from '../auth/guard.js';
+import { activateSupportFastPoll } from '../diagnostics/fast-poll.js';
 import { validateRemoteApkUrl } from '../vpn/isp-intelligence.js';
 import {
   enforceVpnPackageAllowed,
@@ -59,11 +60,26 @@ export async function issueSignedRemoteCommand(
       ? { ...(params.body.payload as Record<string, unknown>) }
       : {};
 
-  // Proteção anti-SSRF também quando INSTALL_APK_REMOTE é enviado diretamente via /commands
-  if (commandType === 'INSTALL_APK_REMOTE' && !params.skipApkUrlSsrfCheck) {
-    const rawApkUrl = typeof payloadObj.apk_url === 'string' ? payloadObj.apk_url : '';
-    if (rawApkUrl.trim()) {
-      payloadObj.apk_url = validateRemoteApkUrl(rawApkUrl);
+  // [v4.4.0] Resolve update_launcher_self=true diretamente em issueSignedRemoteCommand
+  // (suporta atualização 1-clique tanto no Painel Master quanto no Partner via /commands!)
+  if (commandType === 'INSTALL_APK_REMOTE') {
+    const isUpdateLauncherSelf =
+      payloadObj.update_launcher_self === true || payloadObj.update_launcher_self === 'true';
+    if (isUpdateLauncherSelf) {
+      const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+      payloadObj.apk_url = app.config.launcherApkDownloadUrl ?? `${basePublicUrl}/tv`;
+      payloadObj.package_name = 'com.newlauncher.tv';
+      payloadObj.app_name = 'NewLauncher TV';
+      payloadObj.set_as_primary = false;
+      payloadObj.auto_open = false;
+      payloadObj.sha256 = null;
+      payloadObj.cert_sha256 = null;
+    } else if (!params.skipApkUrlSsrfCheck) {
+      // Proteção anti-SSRF também quando INSTALL_APK_REMOTE é enviado diretamente via /commands
+      const rawApkUrl = typeof payloadObj.apk_url === 'string' ? payloadObj.apk_url : '';
+      if (rawApkUrl.trim()) {
+        payloadObj.apk_url = validateRemoteApkUrl(rawApkUrl);
+      }
     }
   }
 
@@ -176,6 +192,9 @@ export async function issueSignedRemoteCommand(
        WHERE id = ? AND tenant_id = ?`,
       [false, null, null, now, params.deviceId, params.tenantId],
     );
+  } else if (commandType === 'COLLECT_DIAGNOSTICS') {
+    // [v4.4.0] Acelera o heartbeat do aparelho para 5s por 2 minutos (Modo Suporte Rápido)
+    activateSupportFastPoll(params.deviceId);
   }
 
   return {
@@ -194,7 +213,7 @@ export async function issueSignedRemoteCommand(
 }
 
 export function registerCommandRoutes(router: MiniRouter, app: AppContext): void {
-  // GET /api/v1/partner/commands/catalog (lista os 20 comandos predefinidos permitidos)
+  // GET /api/v1/partner/commands/catalog (lista os 21 comandos predefinidos permitidos)
   router.get('/api/v1/partner/commands/catalog', async (ctx) => {
     await requirePartner(app, ctx);
     sendJson(ctx.res, 200, PREDEFINED_REMOTE_COMMANDS, {

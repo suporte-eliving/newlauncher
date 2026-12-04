@@ -265,9 +265,9 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     }
   });
 
-  it('1) Cria exatamente as 36 tabelas canônicas (32 + 4 tabelas v4.0), valida migrations PG16 (com FORCE RLS) e popula protected_applications', async () => {
+  it('1) Cria exatamente as 37 tabelas canônicas (32 + 4 tabelas v4.0 + 1 tabela v4.4.0), valida migrations PG16 (com FORCE RLS) e popula protected_applications', async () => {
     const tables = await app.db.listTables();
-    assert.equal(tables.length, 36, `Esperava 36 tabelas, encontrou ${tables.length}: ${tables.join(', ')}`);
+    assert.equal(tables.length, 37, `Esperava 37 tabelas, encontrou ${tables.length}: ${tables.join(', ')}`);
 
     const expectedTables = [
       'ai_usage_logs',
@@ -282,6 +282,7 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
       'customers',
       'device_capabilities',
       'device_credentials',
+      'device_diagnostic_snapshots',
       'device_heartbeats',
       'devices',
       'enrollment_tokens',
@@ -334,7 +335,7 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
       '/api/v1/health',
     );
     assert.equal(health.status, 200);
-    assert.equal(health.json.data?.tables_count, 36);
+    assert.equal(health.json.data?.tables_count, 37);
     assert.ok((health.json.data?.protected_apps_count ?? 0) >= 37);
   });
 
@@ -1117,8 +1118,8 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     assert.ok(promText.includes('newlauncher_security_events_total{event_type="PROTECTED_APP_VPN_BLOCKED"}'));
   });
 
-  it('9) Comandos remotos seguros (20 comandos, HMAC, anti-replay, expiração) + White Label (*_json, URLs assinadas, bloqueio SVG [A-03])', async () => {
-    assert.equal(PREDEFINED_REMOTE_COMMANDS.length, 20);
+  it('9) Comandos remotos seguros (21 comandos, HMAC, anti-replay, expiração) + White Label (*_json, URLs assinadas, bloqueio SVG [A-03])', async () => {
+    assert.equal(PREDEFINED_REMOTE_COMMANDS.length, 21);
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('RUN_DEVICE_CLEAN'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('LOCK_LAUNCHER'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('UNLOCK_LAUNCHER'));
@@ -1126,6 +1127,7 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('INSTALL_APK_REMOTE'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('DELIVER_APP_CREDENTIALS'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('ENABLE_TV_VPN'));
+    assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('COLLECT_DIAGNOSTICS'));
 
     const cmdRes = await reqJson<{ id: string; nonce: string; signature: string; expires_at: string }>(
       baseUrl,
@@ -2321,8 +2323,8 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
       'short_code deve seguir formato numérico rápido de 6 dígitos sem letras (ex.: 482915)',
     );
     assert.ok(
-      tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.3.2-release.apk'),
-      'download_apk_url deve apontar para o APK v4.3.2',
+      tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.4.0-release.apk'),
+      'download_apk_url deve apontar para o APK v4.4.0',
     );
 
     // 14b) POST /api/v1/device/enroll aceita short_code numérico com espaços via activation_code e retorna signing_keys isoladas!

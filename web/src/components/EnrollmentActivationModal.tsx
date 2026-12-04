@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, ExternalLink, KeyRound, Laptop, Link2, Tv } from 'lucide-react';
 import type { CustomerItem, EnrollmentTokenResponse } from '../types/api';
-import { formatDateTime } from '../utils/format';
+import { copyTextToClipboard, formatDateTime } from '../utils/format';
 import { Modal, StatusBadge } from './ui';
 
 export const DEFAULT_APK_DOWNLOAD_URL = 'https://nossacidade.site/tv';
@@ -16,6 +16,16 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
   customerName,
 }) => {
   const [copiedKey, setCopiedKey] = useState<'code' | 'apk' | 'token' | 'quick_url' | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const primaryCode = (tokenInfo.short_code || '').trim() || tokenInfo.enrollment_token;
   const hasShortCode = Boolean((tokenInfo.short_code || '').trim());
@@ -24,11 +34,10 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
   const quickInstallCode = (tokenInfo.quick_install_code || '').trim();
 
   const handleCopy = (value: string, key: 'code' | 'apk' | 'token' | 'quick_url') => {
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(value);
-    }
+    void copyTextToClipboard(value);
     setCopiedKey(key);
-    window.setTimeout(() => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
       setCopiedKey((prev) => (prev === key ? null : prev));
     }, 2200);
   };
@@ -147,9 +156,9 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
 
         <div
           data-testid="enrollment-short-code"
-          className="nl-mono"
+          className="nl-mono nl-tabular"
           style={{
-            fontSize: hasShortCode ? 34 : 18,
+            fontSize: hasShortCode ? 'clamp(1.5rem, 7vw, 2.125rem)' : 18,
             fontWeight: 800,
             letterSpacing: hasShortCode ? '0.16em' : '0.02em',
             color: '#f8fafc',
@@ -201,7 +210,7 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
 
         <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, lineHeight: 1.45 }}>
           <li>
-            Instale o aplicativo oficial <strong>NewLauncher TV v4.3.2</strong> na TV Box ou Android TV usando o link abaixo.
+            Instale o aplicativo oficial <strong>NewLauncher TV v4.4.0</strong> na TV Box ou Android TV usando o link abaixo.
           </li>
           <li>
             Abra o app na TV e digite apenas os 6 números <strong className="nl-mono">{primaryCode}</strong> — ela ativa e já começa a baixar o app de TV automaticamente!
@@ -266,11 +275,8 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
 
       {/* Opção 2: Com PC Windows — NewLauncher Installer */}
       <div
+        className="nl-subcard"
         style={{
-          padding: '12px 14px',
-          borderRadius: 10,
-          background: 'rgba(255, 255, 255, 0.03)',
-          border: '1px solid var(--nl-border)',
           display: 'flex',
           flexDirection: 'column',
           gap: 8,
@@ -312,6 +318,10 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
           </button>
         </div>
       </div>
+
+      <span className="sr-only" aria-live="polite">
+        {copiedKey ? 'Copiado para a área de transferência.' : ''}
+      </span>
     </div>
   );
 };
@@ -375,6 +385,7 @@ export const EnrollmentActivationModal: React.FC<EnrollmentActivationModalProps>
               type="button"
               className="nl-btn nl-btn-primary"
               disabled={!selectedCustomerId || generating}
+              aria-busy={generating}
               onClick={onGenerate}
             >
               <KeyRound size={15} aria-hidden="true" />
@@ -393,11 +404,11 @@ export const EnrollmentActivationModal: React.FC<EnrollmentActivationModalProps>
           <EnrollmentTokenDetails tokenInfo={tokenInfo} customerName={customerName} />
         ) : (
           <div className="nl-banner nl-banner-info">
-            Selecione o cliente acima e clique em <strong>Gerar Código de Ativação</strong> para obter o código rápido de 6 números sem letras (ex.: <code className="nl-mono">482915</code>) e o link do APK v4.3.2.
+            Selecione o cliente acima e clique em <strong>Gerar Código de Ativação</strong> para obter o código rápido de 6 números sem letras (ex.: <code className="nl-mono">482915</code>) e o link do APK v4.4.0.
           </div>
         )}
 
-        <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+        <div className="nl-modal-actions">
           <button type="button" className="nl-btn nl-btn-secondary" onClick={onClose}>
             Fechar
           </button>

@@ -1,6 +1,19 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { AlertTriangle, Inbox, Info, RefreshCw, ShieldAlert, X } from 'lucide-react';
 import { formatBytes } from '../utils/format';
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  'summary',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+let openModalCount = 0;
+let previousBodyOverflow = '';
 
 export const PageHeader: React.FC<{
   title: string;
@@ -167,9 +180,14 @@ export const ErrorBanner: React.FC<{
   message: string;
   onRetry?: () => void;
 }> = ({ message, onRetry }) => (
-  <div className="nl-banner nl-banner-danger" role="alert" aria-live="assertive">
+  <div
+    className="nl-banner nl-banner-danger"
+    role="alert"
+    aria-live="assertive"
+    style={{ flexWrap: 'wrap', alignItems: 'center' }}
+  >
     <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
-    <div style={{ flex: 1 }}>
+    <div style={{ flex: '1 1 200px', minWidth: 0 }}>
       <strong>Não foi possível concluir agora</strong>
       <div style={{ marginTop: 2 }}>{message}</div>
     </div>
@@ -189,7 +207,7 @@ export const EmptyState: React.FC<{
   <div className="nl-empty">
     <Inbox size={30} color="var(--nl-text-muted)" aria-hidden="true" />
     <h3 style={{ margin: 0, fontSize: 16 }}>{title}</h3>
-    <p style={{ margin: 0, color: 'var(--nl-text-muted)', maxWidth: 480 }}>{description}</p>
+    <p style={{ margin: 0, color: 'var(--nl-text-muted)', maxWidth: '52ch' }}>{description}</p>
     {action ? <div style={{ marginTop: 8 }}>{action}</div> : null}
   </div>
 );
@@ -197,8 +215,13 @@ export const EmptyState: React.FC<{
 export const LoadingBlock: React.FC<{ label?: string }> = ({
   label = 'Carregando informações...',
 }) => (
-  <div className="nl-card" role="status" aria-live="polite" aria-busy="true">
-    <p style={{ margin: 0, color: 'var(--nl-text-muted)' }}>{label}</p>
+  <div className="nl-card nl-loading-card" role="status" aria-live="polite" aria-busy="true">
+    <p style={{ margin: 0, color: 'var(--nl-text-muted)', fontWeight: 500 }}>{label}</p>
+    <div aria-hidden="true" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div className="nl-skeleton-line" style={{ width: '58%' }} />
+      <div className="nl-skeleton-line" style={{ width: '82%' }} />
+      <div className="nl-skeleton-line" style={{ width: '40%' }} />
+    </div>
   </div>
 );
 
@@ -273,6 +296,9 @@ export const Modal: React.FC<{
   onClose: () => void;
   children: React.ReactNode;
 }> = ({ open, title, subtitle, size = 'md', onClose, children }) => {
+  const titleId = useId();
+  const subtitleId = useId();
+  const modalRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -283,16 +309,55 @@ export const Modal: React.FC<{
     previousFocusRef.current = document.activeElement as HTMLElement | null;
     closeBtnRef.current?.focus();
 
+    if (openModalCount === 0) {
+      previousBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
+    openModalCount += 1;
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         onCloseRef.current();
+        return;
+      }
+
+      if (event.key === 'Tab' && modalRef.current) {
+        const focusables = Array.from(
+          modalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        ).filter((el) => el.tabIndex !== -1 && !el.hasAttribute('disabled'));
+
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+
+        if (event.shiftKey) {
+          if (!active || active === first || !modalRef.current.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !modalRef.current.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
+
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      previousFocusRef.current?.focus();
+      openModalCount = Math.max(0, openModalCount - 1);
+      if (openModalCount === 0) {
+        document.body.style.overflow = previousBodyOverflow;
+      }
+      if (previousFocusRef.current && document.contains(previousFocusRef.current)) {
+        previousFocusRef.current.focus();
+      }
     };
   }, [open]);
 
@@ -303,23 +368,28 @@ export const Modal: React.FC<{
       className="nl-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="nl-modal-title"
+      aria-labelledby={titleId}
+      aria-describedby={subtitle ? subtitleId : undefined}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className={`nl-modal ${size === 'lg' ? 'nl-modal-lg' : ''}`}>
-        <div className="nl-card-header">
-          <div>
-            <h2 id="nl-modal-title" style={{ margin: 0, fontSize: 18 }}>
+      <div ref={modalRef} className={`nl-modal ${size === 'lg' ? 'nl-modal-lg' : ''}`}>
+        <div className="nl-modal-header">
+          <div className="nl-modal-title-group">
+            <h2 id={titleId} className="nl-modal-title">
               {title}
             </h2>
-            {subtitle ? <p className="nl-page-subtitle">{subtitle}</p> : null}
+            {subtitle ? (
+              <p id={subtitleId} className="nl-page-subtitle">
+                {subtitle}
+              </p>
+            ) : null}
           </div>
           <button
             ref={closeBtnRef}
             type="button"
-            className="nl-btn nl-btn-sm nl-btn-secondary"
+            className="nl-btn nl-btn-sm nl-btn-secondary nl-modal-close"
             aria-label="Fechar janela"
             onClick={onClose}
           >

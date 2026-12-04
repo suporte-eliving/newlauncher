@@ -64,6 +64,7 @@ export const LandingPage: React.FC = () => {
   const prefersReducedMotion = useReducedMotion();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<string>('');
+  const [isScrolled, setIsScrolled] = useState(false);
 
   const { scrollYProgress } = useScroll();
   const smoothProgress = useSpring(scrollYProgress, {
@@ -73,6 +74,15 @@ export const LandingPage: React.FC = () => {
   });
 
   const panelPath = user ? getHomePathForRole(user.role) : '/login';
+
+  useEffect(() => {
+    const onScroll = () => {
+      setIsScrolled(window.scrollY > 24);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -116,14 +126,14 @@ export const LandingPage: React.FC = () => {
         Pular para o conteúdo principal
       </a>
 
-      {/* Navbar Apple-Style Vidro Fosco + Scroll-Spy + Progresso */}
-      <header className="nl-site-nav">
+      {/* Navbar borderless no topo (y=0) com separação nítida ao rolar */}
+      <header className={`nl-site-nav${isScrolled || mobileMenuOpen ? ' nl-site-nav-scrolled' : ''}`}>
         <div className="nl-site-container nl-site-nav-inner">
           <a href="#topo" className="nl-site-brand">
             <span className="nl-site-brand-badge">
               <NewLauncherLogoMark />
             </span>
-            <span>NewLauncher</span>
+            <span className="nl-site-brand-wordmark">NewLauncher</span>
             <span className="nl-site-brand-version nl-site-mono">v4.3</span>
           </a>
 
@@ -154,8 +164,8 @@ export const LandingPage: React.FC = () => {
               </Link>
             ) : (
               <>
-                <Link to="/login" className="nl-site-btn nl-site-btn-secondary">
-                  <SignIn size={16} weight="bold" aria-hidden="true" />
+                <Link to="/login" className="nl-site-nav-signin">
+                  <SignIn size={15} weight="bold" aria-hidden="true" />
                   Entrar
                 </Link>
                 <a href="#testar-gratis" className="nl-site-btn nl-site-btn-primary">
@@ -196,22 +206,13 @@ export const LandingPage: React.FC = () => {
             <a
               key={item.href}
               href={item.href}
-              className="nl-site-btn nl-site-btn-secondary"
-              style={{ justifyContent: 'flex-start' }}
+              className="nl-site-btn nl-site-btn-secondary nl-site-mobile-drawer-link"
               onClick={() => setMobileMenuOpen(false)}
             >
               {item.label}
             </a>
           ))}
-          <div
-            style={{
-              borderTop: '1px solid var(--nls-border)',
-              paddingTop: 14,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
-            }}
-          >
+          <div className="nl-site-mobile-drawer-actions">
             {user ? (
               <Link
                 to={panelPath}
@@ -246,7 +247,7 @@ export const LandingPage: React.FC = () => {
       ) : null}
 
       <main id="conteudo-principal" tabIndex={-1}>
-        {/* 1. Hero Assimétrico (0.92fr / 1.08fr) + Palco Smart TV OLED 4K */}
+        {/* 1. Hero Cinema 4K sangrando até o topo + Palco Smart TV OLED 4K */}
         <section id="topo" className="nl-site-hero" aria-labelledby="hero-headline">
           <div className="nl-site-hero-backdrop" aria-hidden="true" />
           <div className="nl-site-container nl-site-hero-grid">
@@ -257,36 +258,21 @@ export const LandingPage: React.FC = () => {
               </h1>
 
               <p className="nl-site-lead">
-                Multi-Marca Android 5–14 para Mi Box, Fire TV Stick, Google TV, TV Box e Smart TVs. O cliente liga a TV e entra nos canais em 3 segundos, você importa carteiras com Cadastros por IA por foto ou voz, conta com VPN Própria livre de bloqueio de qualquer operadora e recebe PIX direto no seu banco.
+                Sua marca em TV Box e Smart TVs Android. Abre nos canais em 3 segundos, com VPN Própria, PIX taxa zero e Cadastros por IA.
               </p>
 
               <div className="nl-site-cta-row">
-                <a href="#testar-gratis" className="nl-site-btn nl-site-btn-primary nl-site-btn-lg">
-                  Testar Grátis 2h (sem cartão)
-                  <ArrowRight size={17} weight="bold" aria-hidden="true" />
-                </a>
-                <Link to={panelPath} className="nl-site-btn nl-site-btn-secondary nl-site-btn-lg">
-                  {user ? 'Ir para meu Painel' : 'Já tenho conta — Entrar'}
-                </Link>
-              </div>
-
-              <div className="nl-site-metrics-strip" aria-label="Principais diferenciais da plataforma">
-                <div className="nl-site-metric-cell">
-                  <div className="nl-site-metric-val">R$ 100 único</div>
-                  <div className="nl-site-metric-lbl">Pagamento único · até 100 clientes</div>
-                </div>
-                <div className="nl-site-metric-cell">
-                  <div className="nl-site-metric-val">3 segundos</div>
-                  <div className="nl-site-metric-lbl">Entra direto na TV ao ligar</div>
-                </div>
-                <div className="nl-site-metric-cell">
-                  <div className="nl-site-metric-val">Foto ou Voz</div>
-                  <div className="nl-site-metric-lbl">Cadastros por IA em lote</div>
-                </div>
-                <div className="nl-site-metric-cell">
-                  <div className="nl-site-metric-val">Taxa R$ 0,00</div>
-                  <div className="nl-site-metric-lbl">PIX direto no seu banco</div>
-                </div>
+                {user ? (
+                  <Link to={panelPath} className="nl-site-btn nl-site-btn-primary nl-site-btn-lg">
+                    Ir para meu Painel
+                    <ArrowRight size={17} weight="bold" aria-hidden="true" />
+                  </Link>
+                ) : (
+                  <a href="#testar-gratis" className="nl-site-btn nl-site-btn-primary nl-site-btn-lg">
+                    Testar Grátis 2h (sem cartão)
+                    <ArrowRight size={17} weight="bold" aria-hidden="true" />
+                  </a>
+                )}
               </div>
             </div>
 
@@ -341,16 +327,16 @@ export const LandingPage: React.FC = () => {
       {/* Barra Mobile Fixa na Thumb-Zone */}
       <div className="nl-site-mobile-sticky-cta" aria-label="Atalhos rápidos">
         {user ? (
-          <Link to={panelPath} className="nl-site-btn nl-site-btn-primary" style={{ flex: 1 }}>
+          <Link to={panelPath} className="nl-site-btn nl-site-btn-primary nl-site-sticky-primary">
             <SquaresFour size={16} weight="bold" aria-hidden="true" />
             Ir para meu Painel
           </Link>
         ) : (
           <>
-            <Link to="/login" className="nl-site-btn nl-site-btn-secondary" style={{ flex: '0 0 auto' }}>
+            <Link to="/login" className="nl-site-btn nl-site-btn-secondary nl-site-sticky-secondary">
               Entrar
             </Link>
-            <a href="#testar-gratis" className="nl-site-btn nl-site-btn-primary" style={{ flex: 1 }}>
+            <a href="#testar-gratis" className="nl-site-btn nl-site-btn-primary nl-site-sticky-primary">
               Testar Grátis 2h
             </a>
           </>

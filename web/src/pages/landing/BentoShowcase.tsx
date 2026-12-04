@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { useReducedMotion } from 'motion/react';
 import {
   Broom,
   Camera,
@@ -185,20 +185,10 @@ function handleSpotlightPointerMove(event: React.PointerEvent<HTMLElement>): voi
 }
 
 export const BentoShowcase: React.FC = memo(() => {
-  const prefersReducedMotion = useReducedMotion();
   const [selectedIsp, setSelectedIsp] = useState<IspKey>('claro');
   const [aiPreviewMode, setAiPreviewMode] = useState<'photo' | 'voice'>('photo');
 
   const activeIsp = ISP_PROFILES.find((item) => item.id === selectedIsp) ?? ISP_PROFILES[0];
-
-  const reveal = prefersReducedMotion
-    ? {}
-    : {
-        initial: { opacity: 1, y: 0 },
-        whileInView: { opacity: 1, y: 0 },
-        viewport: { once: true, amount: 'some' as const },
-        transition: { duration: 0.24, ease: [0.23, 1, 0.32, 1] as const },
-      };
 
   return (
     <section id="recursos" className="nl-site-section" aria-labelledby="recursos-titulo">
@@ -213,18 +203,17 @@ export const BentoShowcase: React.FC = memo(() => {
         </div>
 
         <div className="nl-sc-grid">
-          {/* LINHA 1A (7 cols): VPN Própria — Livre de bloqueio de qualquer operadora */}
-          <motion.article
+          {/* LINHA 1A (7 cols): VPN Própria livre de bloqueio de qualquer operadora */}
+          <article
             id="smart-vpn"
             className="nl-sc-card nl-sc-card-vpn nl-sc-col-7"
             onPointerMove={handleSpotlightPointerMove}
-            {...reveal}
           >
             <div>
               <div className="nl-sc-card-head">
                 <div style={{ minWidth: 0, flex: '1 1 240px' }}>
                   <h3 className="nl-sc-title nl-sc-title-lg">
-                    VPN Própria — Livre de bloqueio de qualquer operadora
+                    VPN Própria livre de bloqueio de qualquer operadora
                   </h3>
                 </div>
 
@@ -351,7 +340,7 @@ export const BentoShowcase: React.FC = memo(() => {
                     y="79"
                     fill="#94a3b8"
                     fontSize="9.5"
-                    fontFamily="var(--nls-font-mono, monospace)"
+                    fontFamily="var(--nls-font-body, system-ui, sans-serif)"
                   >
                     {activeIsp.shortLabel}
                   </text>
@@ -392,7 +381,7 @@ export const BentoShowcase: React.FC = memo(() => {
                     y="42"
                     fill="#7dd3fc"
                     fontSize="9"
-                    fontFamily="var(--nls-font-mono, monospace)"
+                    fontFamily="var(--nls-font-body, system-ui, sans-serif)"
                   >
                     Conexão Protegida
                   </text>
@@ -424,7 +413,7 @@ export const BentoShowcase: React.FC = memo(() => {
                     y="44"
                     fill="#7dd3fc"
                     fontSize="9.2"
-                    fontFamily="var(--nls-font-mono, monospace)"
+                    fontFamily="var(--nls-font-body, system-ui, sans-serif)"
                   >
                     {activeIsp.metrics}
                   </text>
@@ -455,7 +444,7 @@ export const BentoShowcase: React.FC = memo(() => {
                     y="110"
                     fill="#6ee7b7"
                     fontSize="9"
-                    fontFamily="var(--nls-font-mono, monospace)"
+                    fontFamily="var(--nls-font-body, system-ui, sans-serif)"
                   >
                     Anti-Bloqueio Ativo
                   </text>
@@ -487,7 +476,7 @@ export const BentoShowcase: React.FC = memo(() => {
                     y="112"
                     fill="#6ee7b7"
                     fontSize="9.2"
-                    fontFamily="var(--nls-font-mono, monospace)"
+                    fontFamily="var(--nls-font-body, system-ui, sans-serif)"
                   >
                     Sem travamentos na TV
                   </text>
@@ -499,8 +488,8 @@ export const BentoShowcase: React.FC = memo(() => {
                 <div className="nl-sc-vpn-rail">
                   <div className="nl-sc-rail-head">
                     <span className="nl-sc-rail-label nl-sc-rail-label-cyan">
-                      <ShieldCheck size={14} weight="duotone" aria-hidden="true" />
-                      INFRAESTRUTURA PRÓPRIA
+                      <ShieldCheck size={15} weight="duotone" aria-hidden="true" />
+                      Infraestrutura própria
                     </span>
                     <span className="nl-sc-rail-meta">{activeIsp.statusTag}</span>
                   </div>
@@ -513,18 +502,18 @@ export const BentoShowcase: React.FC = memo(() => {
                 <div className="nl-sc-vpn-rail">
                   <div className="nl-sc-rail-head">
                     <span className="nl-sc-rail-label nl-sc-rail-label-emerald">
-                      <WifiHigh size={14} weight="duotone" aria-hidden="true" />
-                      OPERADORAS COBERTAS
+                      <WifiHigh size={15} weight="duotone" aria-hidden="true" />
+                      Operadoras cobertas
                     </span>
                     <span className="nl-sc-rail-meta">Brasil inteiro</span>
                   </div>
-                  <div className="nl-sc-app-pills">
+                  <ul className="nl-sc-operator-list">
                     {OPERATOR_PILLS.map((operator) => (
-                      <span key={operator} className="nl-sc-app-pill">
+                      <li key={operator} className="nl-sc-operator-item">
                         {operator}
-                      </span>
+                      </li>
                     ))}
-                  </div>
+                  </ul>
                 </div>
               </div>
             </div>
@@ -534,21 +523,20 @@ export const BentoShowcase: React.FC = memo(() => {
                 Infraestrutura de <strong>VPN Própria</strong> integrada ao seu app de TV, deixando seus clientes livres de bloqueio em qualquer operadora do Brasil.
               </p>
             </div>
-          </motion.article>
+          </article>
 
           {/* LINHA 1B (5 cols): Controle Total à Distância & Otimização Multi-Marca */}
-          <motion.article
+          <article
             className="nl-sc-card nl-sc-col-5"
             onPointerMove={handleSpotlightPointerMove}
-            {...reveal}
           >
             <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
               <div className="nl-sc-card-head nl-sc-card-head-tight">
                 <h3 className="nl-sc-title">
                   Controle Total à Distância &amp; Otimização Multi-Marca
                 </h3>
-                <span className="nl-sc-tag nl-sc-tag-emerald">
-                  <Broom size={13} weight="duotone" aria-hidden="true" />
+                <span className="nl-sc-meta-accent">
+                  <Broom size={14} weight="duotone" aria-hidden="true" />
                   1 clique
                 </span>
               </div>
@@ -571,18 +559,17 @@ export const BentoShowcase: React.FC = memo(() => {
                 Resolva travamentos, troque o APK e envie login direto para a tela pelo celular em Mi Box, Fire TV, Google TV, TX3, X96, MXQ e Smart TVs Android.
               </p>
             </div>
-          </motion.article>
+          </article>
 
           {/* LINHA 2A (5 cols): PIX Automático Taxa Zero */}
-          <motion.article
+          <article
             className="nl-sc-card nl-sc-col-5"
             onPointerMove={handleSpotlightPointerMove}
-            {...reveal}
           >
             <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
               <div className="nl-sc-card-head nl-sc-card-head-tight">
                 <h3 className="nl-sc-title">PIX Automático Taxa Zero</h3>
-                <span className="nl-sc-tag nl-sc-tag-emerald">Taxa R$ 0,00</span>
+                <span className="nl-sc-meta-accent">Taxa R$ 0,00</span>
               </div>
 
               <LivePixNotificationTicker />
@@ -593,14 +580,13 @@ export const BentoShowcase: React.FC = memo(() => {
                 Receba direto na sua conta Nubank, Inter, Itaú, Caixa, PicPay ou Mercado Pago com taxa <strong>R$ 0,00</strong>. O painel reconhece quem pagou pelos centavos e destrava a TV sozinho.
               </p>
             </div>
-          </motion.article>
+          </article>
 
           {/* LINHA 2B (7 cols): Cadastros por IA: Foto em lote e Cadastro por Voz */}
-          <motion.article
+          <article
             className="nl-sc-card nl-sc-col-7"
             data-testid="bento-ai-cadastros"
             onPointerMove={handleSpotlightPointerMove}
-            {...reveal}
           >
             <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
               <div className="nl-sc-card-head nl-sc-card-head-tight">
@@ -609,7 +595,7 @@ export const BentoShowcase: React.FC = memo(() => {
                     Cadastros por IA: Foto em lote e Cadastro por Voz
                   </h3>
                   <p className="nl-sc-desc">
-                    Fotografe caderno, print do WhatsApp ou planilha com <strong>5 a 20 clientes</strong> de uma vez — ou dite falando no celular. O painel organiza tudo em uma tabela editável antes de salvar.
+                    Fotografe caderno, print do WhatsApp ou planilha com <strong>5 a 20 clientes</strong> de uma vez, ou dite falando no celular. O painel organiza tudo em uma tabela editável antes de salvar.
                   </p>
                 </div>
               </div>
@@ -711,13 +697,12 @@ export const BentoShowcase: React.FC = memo(() => {
                 </div>
               )}
             </div>
-          </motion.article>
+          </article>
 
           {/* LINHA 3A (4 cols): Link curto pronto no WhatsApp */}
-          <motion.article
+          <article
             className="nl-sc-card nl-sc-col-4"
             onPointerMove={handleSpotlightPointerMove}
-            {...reveal}
           >
             <div>
               <div className="nl-sc-link-display">
@@ -743,16 +728,15 @@ export const BentoShowcase: React.FC = memo(() => {
             <div className="nl-sc-card-foot-plain">
               <h3 className="nl-sc-title">Link curto pronto no WhatsApp</h3>
               <p className="nl-sc-desc">
-                Cadastrou o cliente, o link sai pronto na hora. Ele baixa na TV ou celular e digita 6 números — ou você instala pelo Pendrive em segundos.
+                Cadastrou o cliente, o link sai pronto na hora. Ele baixa na TV ou celular e digita 6 números, ou você instala pelo Pendrive em segundos.
               </p>
             </div>
-          </motion.article>
+          </article>
 
           {/* LINHA 3B (4 cols): Entrada direta na TV em 3 segundos */}
-          <motion.article
+          <article
             className="nl-sc-card nl-sc-col-4"
             onPointerMove={handleSpotlightPointerMove}
-            {...reveal}
           >
             <div>
               <div className="nl-sc-boot-timeline">
@@ -784,13 +768,12 @@ export const BentoShowcase: React.FC = memo(() => {
                 Modo Fácil pensado para idosos e leigos: ligou a TV Box ou Smart TV Android, a tela abre direto nos canais sem menus complicados.
               </p>
             </div>
-          </motion.article>
+          </article>
 
           {/* LINHA 3C (4 cols): Sua marca livre na tela 16:9 */}
-          <motion.article
+          <article
             className="nl-sc-card nl-sc-col-4 nl-sc-col-4-last"
             onPointerMove={handleSpotlightPointerMove}
-            {...reveal}
           >
             <div className="nl-sc-brand-specs">
               <div className="nl-sc-brand-spec-row">
@@ -829,7 +812,7 @@ export const BentoShowcase: React.FC = memo(() => {
                 Simule cores, logotipo e até 6 banners na prévia 16:9 ao vivo, envie avisos na tela e ative a trava remota com QR PIX legível a 3 metros.
               </p>
             </div>
-          </motion.article>
+          </article>
         </div>
       </div>
     </section>

@@ -22,6 +22,7 @@ export const MasterAlertsPage: React.FC = () => {
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
+  const [busyAlertId, setBusyAlertId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -42,11 +43,15 @@ export const MasterAlertsPage: React.FC = () => {
   }, [load]);
 
   const updateStatus = async (id: string, status: AlertItem['status']) => {
+    setBusyAlertId(id);
+    setError(null);
     try {
       await apiClient.updateMasterAlert(id, status);
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Falha ao atualizar alerta.');
+    } finally {
+      setBusyAlertId(null);
     }
   };
 
@@ -105,6 +110,7 @@ export const MasterAlertsPage: React.FC = () => {
                     <button
                       type="button"
                       className="nl-btn nl-btn-sm nl-btn-secondary"
+                      disabled={busyAlertId === a.id}
                       onClick={() => void updateStatus(a.id, 'ACKNOWLEDGED')}
                     >
                       <Eye size={14} aria-hidden="true" /> Reconhecer
@@ -114,6 +120,7 @@ export const MasterAlertsPage: React.FC = () => {
                     <button
                       type="button"
                       className="nl-btn nl-btn-sm nl-btn-success"
+                      disabled={busyAlertId === a.id}
                       onClick={() => void updateStatus(a.id, 'RESOLVED')}
                     >
                       <CheckCircle2 size={14} aria-hidden="true" /> Resolver
@@ -137,6 +144,8 @@ export const MasterSecurityPage: React.FC = () => {
   const [mfaSetup, setMfaSetup] = useState<MfaSetupResponse | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const [mfaFeedback, setMfaFeedback] = useState<string | null>(null);
+  const [startingMfa, setStartingMfa] = useState(false);
+  const [verifyingMfa, setVerifyingMfa] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -156,6 +165,7 @@ export const MasterSecurityPage: React.FC = () => {
   }, [load]);
 
   const startMfaSetup = async () => {
+    setStartingMfa(true);
     setError(null);
     setMfaFeedback(null);
     try {
@@ -163,20 +173,30 @@ export const MasterSecurityPage: React.FC = () => {
       setMfaSetup(res);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Falha ao iniciar configuração MFA.');
+    } finally {
+      setStartingMfa(false);
     }
   };
 
   const confirmMfa = async (event: React.FormEvent) => {
     event.preventDefault();
     setError(null);
+    const cleanCode = totpCode.trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      setError('Digite os 6 dígitos numéricos do seu aplicativo autenticador.');
+      return;
+    }
+    setVerifyingMfa(true);
     try {
-      await apiClient.verifyMfa(totpCode.trim());
+      await apiClient.verifyMfa(cleanCode);
       setMfaFeedback('MFA TOTP ativado e validado com sucesso na conta Master!');
       setMfaSetup(null);
       setTotpCode('');
       await refreshUser();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Código TOTP inválido.');
+    } finally {
+      setVerifyingMfa(false);
     }
   };
 
@@ -221,8 +241,19 @@ export const MasterSecurityPage: React.FC = () => {
             Configure o autenticador TOTP (RFC 6238) para blindar o acesso administrativo global.
           </p>
           {!mfaSetup ? (
-            <button type="button" className="nl-btn nl-btn-primary" style={{ marginTop: 12 }} onClick={() => void startMfaSetup()}>
-              <KeyRound size={15} aria-hidden="true" /> {user?.mfa_enabled ? 'Rotacionar Segredo TOTP' : 'Configurar MFA TOTP'}
+            <button
+              type="button"
+              className="nl-btn nl-btn-primary"
+              style={{ marginTop: 12 }}
+              disabled={startingMfa}
+              onClick={() => void startMfaSetup()}
+            >
+              <KeyRound size={15} aria-hidden="true" />{' '}
+              {startingMfa
+                ? 'Gerando segredo...'
+                : user?.mfa_enabled
+                  ? 'Rotacionar Segredo TOTP'
+                  : 'Configurar MFA TOTP'}
             </button>
           ) : (
             <form onSubmit={confirmMfa} style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
@@ -239,15 +270,30 @@ export const MasterSecurityPage: React.FC = () => {
                 <input
                   id="mfa-verify-code"
                   className="nl-input nl-mono"
+                  inputMode="numeric"
                   maxLength={6}
                   required
                   value={totpCode}
                   onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 />
               </div>
-              <button type="submit" className="nl-btn nl-btn-success">
-                <ShieldCheck size={15} aria-hidden="true" /> Confirmar e Ativar MFA
-              </button>
+              <div className="nl-row" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-secondary"
+                  disabled={verifyingMfa}
+                  onClick={() => {
+                    setMfaSetup(null);
+                    setTotpCode('');
+                  }}
+                >
+                  Cancelar
+                </button>
+                <button type="submit" className="nl-btn nl-btn-success" disabled={verifyingMfa}>
+                  <ShieldCheck size={15} aria-hidden="true" />{' '}
+                  {verifyingMfa ? 'Validando...' : 'Confirmar e Ativar MFA'}
+                </button>
+              </div>
             </form>
           )}
         </section>
@@ -282,9 +328,12 @@ export const MasterSecurityPage: React.FC = () => {
                       <div className="nl-helper">{ev.ip_address || '—'}</div>
                     </td>
                     <td className="nl-mono" style={{ fontSize: 11.5 }}>
-                      {typeof ev.details_json === 'string'
-                        ? ev.details_json
-                        : JSON.stringify(ev.details_json || {})}
+                      {(() => {
+                        const rawDetails = ev.details_json ?? ev.details;
+                        return typeof rawDetails === 'string'
+                          ? rawDetails
+                          : JSON.stringify(rawDetails || {});
+                      })()}
                     </td>
                   </tr>
                 ))}

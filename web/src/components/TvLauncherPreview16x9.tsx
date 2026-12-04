@@ -531,6 +531,13 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
 
   useEffect(() => {
     if (compact || locked || activeSlides.length <= 1) return;
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
     const ms = Math.max(3, currentSlide?.duration_sec || 8) * 1000;
     const timer = window.setInterval(() => {
       setSlideIdx((prev) => {
@@ -668,6 +675,7 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
   return (
     <div style={{ width: '100%', maxWidth: '100%' }}>
       <div
+        role="region"
         className={`nl-tv-frame ${compact ? 'nl-tv-frame-compact' : ''}`}
         data-testid="tv-launcher-preview-16x9"
         data-bg-src={effectiveBgSrc}
@@ -737,6 +745,7 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
                 style={{ color: '#f4f4f5' }}
               >
                 <span
+                  aria-hidden="true"
                   className={isConnected ? 'nl-tv-pulse-dot nl-tv-status-dot' : 'nl-tv-status-dot'}
                   style={{
                     background: networkDotColor,
@@ -861,7 +870,7 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
                 <div className="nl-tv-hero-top-row">
                   {shouldShowHeroTextBlock ? (
                     <span className="nl-tv-live-badge">
-                      <span className="nl-tv-pulse-dot nl-tv-live-dot" />
+                      <span aria-hidden="true" className="nl-tv-pulse-dot nl-tv-live-dot" />
                       AO VIVO · HD
                     </span>
                   ) : (
@@ -988,6 +997,7 @@ export const TvLauncherPreview16x9: React.FC<TvPreviewProps> = ({
                         {activeSlides.map((s, idx) => (
                           <span
                             key={s.id}
+                            aria-hidden="true"
                             className="nl-tv-carousel-dot"
                             style={{
                               width: idx === safeSlideIdx ? 14 : 5,

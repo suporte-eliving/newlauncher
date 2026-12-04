@@ -31,8 +31,8 @@ class RemoteCommandExecutorTest {
     }
 
     @Test
-    fun catalogHasExactly20PredefinedCommandsAndExecutesValidSignedCommand() {
-        assertEquals(20, PredefinedRemoteCommand.values().size)
+    fun catalogHasExactly21PredefinedCommandsAndExecutesValidSignedCommand() {
+        assertEquals(21, PredefinedRemoteCommand.values().size)
         var executedCmd: PredefinedRemoteCommand? = null
         val executor = RemoteCommandExecutor(
             expectedDeviceId = { "dev-1" },
@@ -86,6 +86,12 @@ class RemoteCommandExecutorTest {
         )
         assertEquals(CommandAckStatus.EXECUTED, vpnAck.status)
         assertEquals(PredefinedRemoteCommand.ENABLE_TV_VPN, executedCmd)
+
+        val diagAck = executor.process(
+            signedEnvelope(id = "cmd-diag-1", commandType = "COLLECT_DIAGNOSTICS", nonce = "nonce-diag-1")
+        )
+        assertEquals(CommandAckStatus.EXECUTED, diagAck.status)
+        assertEquals(PredefinedRemoteCommand.COLLECT_DIAGNOSTICS, executedCmd)
     }
 
     @Test

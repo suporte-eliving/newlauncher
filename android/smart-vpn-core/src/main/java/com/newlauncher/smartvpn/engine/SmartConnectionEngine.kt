@@ -855,22 +855,76 @@ class SmartConnectionEngine(
 
     /**
      * Chamado quando a tela da TV/TV Box apaga (`ACTION_SCREEN_OFF`):
-     * encerra imediatamente eventual túnel seletivo ativo para não consumir banda da VPS
-     * com a TV desligada.
+     * - Se o túnel seletivo estiver ativo, encerra imediatamente para não consumir banda da VPS;
+     * - Se `vpnActive == false`, reconcilia o estado em standby limpando `activeTvPackage` e
+     *   saindo de estados degradados/transitórios (`DIRECT_DEGRADED`, `ROUTE_FAILURE_SUSPECTED`, etc.)
+     *   para evitar ficar congelado em `PLAYING` + `DIRECT_DEGRADED` durante toda a madrugada.
      */
     @Synchronized
     fun onScreenOff(): SmartConnectionState {
         cancelPendingProbes()
         consecutiveRouteFailures = 0
         manualVpnSessionActive = false
+        isActivelyPlaying = false
+        lastSafeTransitionPoint = true
+        pendingSafeRecoveryDisconnect = false
+        consecutiveDirectRecoveries = 0
+        resetTrafficIdleTracking()
+
         if (tunnelAdapter.isTunnelActive()) {
-            isActivelyPlaying = false
-            pendingSafeRecoveryDisconnect = false
-            consecutiveDirectRecoveries = 0
-            resetTrafficIdleTracking()
+            activeTvPackage = null
             stopActiveTunnel(VpnEndReason.INACTIVITY_TIMEOUT, recoveryConfirmed = false, unnecessary = false)
             return transitionTo(SmartConnectionState.DIRECT_OK, "SCREEN_OFF_VPN_OFF")
         }
+
+        val hadActiveTv = activeTvPackage != null
+        activeTvPackage = null
+        val shouldResetToDirect = currentState == SmartConnectionState.DIRECT_DEGRADED ||
+            currentState == SmartConnectionState.DIRECT_CHECKING ||
+            currentState == SmartConnectionState.ROUTE_FAILURE_SUSPECTED ||
+            currentState == SmartConnectionState.ROUTE_RECOVERY_ELIGIBLE ||
+            currentState == SmartConnectionState.VPN_CONNECTING ||
+            currentState == SmartConnectionState.VPN_VALIDATING ||
+            currentState == SmartConnectionState.VPN_FAILED
+
+        if (shouldResetToDirect) {
+            return transitionTo(SmartConnectionState.DIRECT_OK, "SCREEN_OFF_STANDBY_RESET")
+        }
+        if (hadActiveTv) {
+            publishSnapshot()
+        }
+        return currentState
+    }
+
+    /**
+     * Chamado quando a tela da TV/TV Box liga novamente (`ACTION_SCREEN_ON`):
+     * invalida cache de sonda e reconcilia estado degradado/offline quando a conexão direta já voltou.
+     */
+    @Synchronized
+    fun onScreenOn(): SmartConnectionState {
+        invalidateProbeCache()
+        lastActivityEpochMs = clock.nowEpochMs()
+        consecutiveRouteFailures = 0
+        if (!tunnelAdapter.isTunnelActive()) {
+            val needsReconciliation = currentState == SmartConnectionState.DIRECT_DEGRADED ||
+                currentState == SmartConnectionState.DIRECT_CHECKING ||
+                currentState == SmartConnectionState.ROUTE_FAILURE_SUSPECTED ||
+                currentState == SmartConnectionState.VPN_FAILED ||
+                currentState == SmartConnectionState.NETWORK_OFFLINE
+            if (needsReconciliation) {
+                return if (diagnosticProbe.isInternetReachable()) {
+                    reconnectAttempts = 0
+                    nextAllowedConnectEpochMs = 0L
+                    transitionTo(SmartConnectionState.DIRECT_OK, "SCREEN_ON_DIRECT_RECONCILED")
+                } else if (currentState != SmartConnectionState.NETWORK_OFFLINE) {
+                    transitionTo(SmartConnectionState.NETWORK_OFFLINE, "SCREEN_ON_NETWORK_OFFLINE")
+                } else {
+                    publishSnapshot()
+                    currentState
+                }
+            }
+        }
+        publishSnapshot()
         return currentState
     }
 

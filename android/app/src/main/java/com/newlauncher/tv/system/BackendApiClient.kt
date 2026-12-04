@@ -6,6 +6,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.os.SystemClock
 import com.newlauncher.smartvpn.engine.ServerSyncedClockProvider
 import com.newlauncher.smartvpn.model.ConnectivityEvent
 import com.newlauncher.smartvpn.model.SmartConnectionSnapshot
@@ -13,11 +14,14 @@ import com.newlauncher.smartvpn.model.VpnPeerConfig
 import com.newlauncher.smartvpn.model.VpnServerProfile
 import com.newlauncher.smartvpn.model.VpnSessionTelemetry
 import com.newlauncher.smartvpn.player.EndpointProbeOutcome
+import com.newlauncher.smartvpn.tunnel.AndroidPackageInspector
+import com.newlauncher.smartvpn.tunnel.AndroidThirdPartyVpnDetector
 import com.newlauncher.tv.BuildConfig
 import com.newlauncher.tv.NewLauncherDeviceAdminReceiver
 import com.newlauncher.tv.cleaner.CleanExecutionReport
 import com.newlauncher.tv.core.CommandExecutionAck
 import com.newlauncher.tv.core.CommercialV3Parser
+import com.newlauncher.tv.core.DiagnosticEventLog
 import com.newlauncher.tv.core.HardwareMemoryParser
 import com.newlauncher.tv.core.RemoteCommandEnvelope
 import com.newlauncher.tv.core.RemoteConfigBundle
@@ -25,6 +29,7 @@ import com.newlauncher.tv.core.VpnConsentUiPolicy
 import com.newlauncher.tv.core.WhiteLabelConfigParser
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 data class EnrollmentOutcome(
     val success: Boolean,
@@ -38,7 +43,9 @@ data class HeartbeatOutcome(
     val licenseStatus: String = "",
     val pendingCommands: List<RemoteCommandEnvelope> = emptyList(),
     val directRecoveryHint: Boolean = false,
-    val recommendedDirectCheckIntervalSeconds: Int = 180
+    val recommendedDirectCheckIntervalSeconds: Int = 180,
+    val recommendedHeartbeatIntervalSeconds: Int = 60,
+    val supportFastPollActive: Boolean = false
 )
 
 class BackendApiClient(
@@ -46,8 +53,11 @@ class BackendApiClient(
     private val http: DirectNetworkHttpClient,
     private val store: DeviceCredentialsStore,
     private val appsRepo: InstalledAppsRepository,
-    private val syncedClock: ServerSyncedClockProvider? = null
+    private val syncedClock: ServerSyncedClockProvider? = null,
+    private val eventLog: DiagnosticEventLog? = null
 ) {
+    private val packageInspector by lazy { AndroidPackageInspector(context.applicationContext) }
+    private val thirdPartyVpnDetector by lazy { AndroidThirdPartyVpnDetector(context.applicationContext) }
 
     private fun currentNowEpochMs(): Long = syncedClock?.nowEpochMs() ?: System.currentTimeMillis()
 
@@ -165,6 +175,7 @@ class BackendApiClient(
         return http.getJson("$base/api/v1/device/config", bearerToken = token).mapCatching { resp ->
             if (resp.statusCode !in 200..299) {
                 syncClockFromResponse(null, resp.serverDateHeaderEpochMs)
+                eventLog?.warn("NETWORK", "CONFIG_HTTP_${resp.statusCode}", "Falha ao sincronizar /device/config (HTTP ${resp.statusCode})")
                 throw IllegalStateException("HTTP ${resp.statusCode} em /device/config")
             }
             val root = JSONObject(resp.body)
@@ -193,7 +204,8 @@ class BackendApiClient(
     fun sendHeartbeat(
         snapshot: SmartConnectionSnapshot,
         tvAppPackage: String,
-        fallbackPrimaryDownloadPackage: String = ""
+        fallbackPrimaryDownloadPackage: String = "",
+        isScreenOn: Boolean = true
     ): HeartbeatOutcome {
         val token = store.getDeviceToken()
         val base = store.getServerUrl()
@@ -206,7 +218,24 @@ class BackendApiClient(
             primaryDownloadPackage = fallbackPrimaryDownloadPackage,
             activeTvPackage = snapshot.activeTvPackage
         )
+        val tvAppInstalled = effectiveTvPkg.isNotBlank() && appsRepo.isPackageInstalled(effectiveTvPkg)
+        val tvAppVersion = if (tvAppInstalled) appsRepo.getPackageVersionName(effectiveTvPkg).orEmpty() else ""
+        val tvAppVersionCode = if (tvAppInstalled) appsRepo.getPackageVersionCode(effectiveTvPkg) else 0
+        val tvAppCertSha256 = if (tvAppInstalled) {
+            runCatching { packageInspector.getSigningCertificateSha256(effectiveTvPkg)?.lowercase(Locale.US) }.getOrNull().orEmpty()
+        } else {
+            ""
+        }
         val isDeviceOwner = NewLauncherDeviceAdminReceiver.isDeviceOwner(context)
+        val isDefaultHome = runCatching { appsRepo.isDefaultHomeLauncher() }.getOrDefault(false)
+        val uptimeSec = runCatching { SystemClock.elapsedRealtime() / 1_000L }.getOrDefault(0L).coerceAtLeast(0L)
+        val clockSkewSec = DeviceDiagnosticsCollector.computeClockSkewSeconds(syncedClock)
+        val installNonMarketApps = DeviceDiagnosticsCollector.readInstallNonMarketAppsFlag(context)
+        val screenOnNow = DeviceDiagnosticsCollector.readIsScreenOn(context, isScreenOn)
+        val thirdPartyVpnActive = runCatching {
+            thirdPartyVpnDetector.detect(ownTunnelActive = snapshot.vpnActive).isActive
+        }.getOrDefault(false)
+
         val body = JSONObject()
             .put("state", snapshot.state.name)
             .put("is_playing", snapshot.activeTvPackage != null)
@@ -214,22 +243,44 @@ class BackendApiClient(
             .put("vpn_active", snapshot.vpnActive)
             .put("network_type", net.medium.name)
             .put("wifi_rssi", net.wifiRssiDbm)
+            .put("local_ip", net.localIp ?: "")
             .put("vpn_server_id", snapshot.activeServerId)
             .put("ram_mb", memStorage.ramTotalMb)
             .put("ram_free_mb", memStorage.ramFreeMb)
+            .put("ram_spoofed", memStorage.ramSpoofed)
             .put("storage_total_mb", memStorage.storageTotalMb)
             .put("storage_free_mb", memStorage.storageFreeMb)
+            .put("storage_spoofed", memStorage.storageSpoofed)
             .put("tv_app_package", effectiveTvPkg)
-            .put("tv_app_version", appsRepo.getPackageVersionName(effectiveTvPkg) ?: "")
+            .put("tv_app_installed", tvAppInstalled)
+            .put("tv_app_version", tvAppVersion)
+            .put("tv_app_version_code", tvAppVersionCode)
+            .put("tv_app_cert_sha256", tvAppCertSha256)
+            .put("is_default_home", isDefaultHome)
+            .put("uptime_sec", uptimeSec)
+            .put("clock_skew_sec", clockSkewSec)
+            .put("install_non_market_apps", installNonMarketApps)
+            .put("is_screen_on", screenOnNow)
+            .put("third_party_vpn_active", thirdPartyVpnActive)
+            .put("engine_reason_code", snapshot.lastReasonCode)
             .put("device_owner_active", isDeviceOwner)
             .put("is_device_owner", isDeviceOwner)
             .put("launcher_version", BuildConfig.VERSION_NAME)
             .put("launcher_version_code", BuildConfig.VERSION_CODE)
 
-        val resp = http.postJson("$base/api/v1/device/heartbeat", body.toString(), bearerToken = token).getOrNull()
-            ?: return HeartbeatOutcome(ok = false)
+        val respResult = http.postJson("$base/api/v1/device/heartbeat", body.toString(), bearerToken = token)
+        val resp = respResult.getOrNull()
+        if (resp == null) {
+            eventLog?.warn(
+                "NETWORK",
+                "HEARTBEAT_IO_ERROR",
+                respResult.exceptionOrNull()?.message ?: "Sem resposta do servidor no heartbeat"
+            )
+            return HeartbeatOutcome(ok = false)
+        }
         if (resp.statusCode !in 200..299) {
             syncClockFromResponse(null, resp.serverDateHeaderEpochMs)
+            eventLog?.warn("NETWORK", "HEARTBEAT_HTTP_${resp.statusCode}", "Heartbeat rejeitado (HTTP ${resp.statusCode})")
             return HeartbeatOutcome(ok = false)
         }
 
@@ -261,6 +312,13 @@ class BackendApiClient(
                     }
                 }
             }
+            val recommendedHbSeconds = data
+                .optInt("recommended_heartbeat_interval_seconds", root.optInt("recommended_heartbeat_interval_seconds", 60))
+                .let { if (it > 0) it else 60 }
+            val fastPollActive = data.optBoolean(
+                "support_fast_poll_active",
+                recommendedHbSeconds in 5..59
+            )
             HeartbeatOutcome(
                 ok = true,
                 licenseStatus = data.optString("license_status", ""),
@@ -268,7 +326,9 @@ class BackendApiClient(
                 directRecoveryHint = data.optBoolean("direct_recovery_hint", false),
                 recommendedDirectCheckIntervalSeconds = data
                     .optInt("recommended_direct_check_interval_seconds", 180)
-                    .let { if (it > 0) it else 180 }
+                    .let { if (it > 0) it else 180 },
+                recommendedHeartbeatIntervalSeconds = recommendedHbSeconds,
+                supportFastPollActive = fastPollActive
             )
         } catch (_: Exception) {
             HeartbeatOutcome(ok = true)
@@ -445,11 +505,45 @@ class BackendApiClient(
         return resp.statusCode in 200..299
     }
 
+    /**
+     * Envia o relatório completo de Raio-X Remoto (`POST /api/v1/device/diagnostics-report`)
+     * SEMPRE via rede física direta (`DirectNetworkHttpClient`, nunca via VPN).
+     */
+    fun reportDeviceDiagnostics(payload: JSONObject): Pair<Boolean, String> {
+        val token = store.getDeviceToken()
+        val base = store.getServerUrl().trim().removeSuffix("/")
+        if (token.isBlank() || base.isBlank()) {
+            return false to "DEVICE_NOT_ENROLLED"
+        }
+        val respResult = http.postJson(
+            "$base/api/v1/device/diagnostics-report",
+            payload.toString(),
+            bearerToken = token
+        )
+        val resp = respResult.getOrNull()
+            ?: return false to (respResult.exceptionOrNull()?.message ?: "NETWORK_IO_ERROR")
+        if (resp.statusCode !in 200..299) {
+            syncClockFromResponse(null, resp.serverDateHeaderEpochMs)
+            return false to "HTTP_${resp.statusCode}"
+        }
+        return try {
+            val root = JSONObject(resp.body)
+            val data = root.optJSONObject("data") ?: root
+            syncClockFromResponse(data, resp.serverDateHeaderEpochMs)
+            val snapshotId = data.optString("snapshot_id", "").trim().ifEmpty { "ok" }
+            true to snapshotId
+        } catch (_: Exception) {
+            true to "ok"
+        }
+    }
+
     private data class MemoryAndStorageMb(
         val ramTotalMb: Long,
         val ramFreeMb: Long,
+        val ramSpoofed: Boolean,
         val storageTotalMb: Long,
-        val storageFreeMb: Long
+        val storageFreeMb: Long,
+        val storageSpoofed: Boolean
     )
 
     private fun resolveEffectiveTvAppPackage(
@@ -480,12 +574,13 @@ class BackendApiClient(
             activityAvailBytes = mi.availMem
         } catch (_: Exception) {
         }
+        val has64BitAbi = Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
         val procMem = HardwareMemoryParser.readProcMemInfoFromSystem()
         val resolvedRam = HardwareMemoryParser.resolveRealRamMb(
             procMemInfo = procMem,
             activityTotalMemBytes = activityTotalBytes,
             activityAvailMemBytes = activityAvailBytes,
-            has64BitAbi = Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
+            has64BitAbi = has64BitAbi
         )
         var totalStorageMb = 0L
         var freeStorageMb = 0L
@@ -495,7 +590,15 @@ class BackendApiClient(
             freeStorageMb = stat.availableBytes / (1024L * 1024L)
         } catch (_: Exception) {
         }
-        return MemoryAndStorageMb(resolvedRam.totalMb, resolvedRam.freeMb, totalStorageMb, freeStorageMb)
+        val storageSpoofed = HardwareMemoryParser.isStorageSpoofed(totalStorageMb, has64BitAbi)
+        return MemoryAndStorageMb(
+            ramTotalMb = resolvedRam.totalMb,
+            ramFreeMb = resolvedRam.freeMb,
+            ramSpoofed = resolvedRam.spoofedDetected,
+            storageTotalMb = totalStorageMb,
+            storageFreeMb = freeStorageMb,
+            storageSpoofed = storageSpoofed
+        )
     }
 
     companion object {

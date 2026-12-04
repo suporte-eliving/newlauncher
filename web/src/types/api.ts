@@ -448,6 +448,7 @@ export interface CleanReportRecord {
   remaining_risk_packages: string[];
   system_dropper_packages: string[];
   preserved_safe_packages: string[];
+  firmware_compromise_signals?: string[];
   recorded_at: string;
 }
 
@@ -548,6 +549,18 @@ export interface LauncherProfile {
   updated_at?: string;
 }
 
+export type DeviceAttentionLevel = 'OK' | 'WARNING' | 'CRITICAL';
+
+export interface DeviceLastHeartbeatSummary {
+  network_type?: string | null;
+  wifi_rssi?: number | null;
+  ram_free_mb?: number | null;
+  storage_free_mb?: number | null;
+  storage_total_mb?: number | null;
+  state?: string | null;
+  reported_at?: string | null;
+}
+
 export interface DeviceItem {
   id: string;
   tenant_id: string;
@@ -569,10 +582,14 @@ export interface DeviceItem {
   storage_free_mb?: number;
   resolution?: string;
   local_ip?: string;
+  public_ip?: string | null;
   current_launcher?: string;
   launcher_version?: string;
   tv_app_package?: string | null;
   tv_app_version?: string | null;
+  tv_app_cert_sha256?: string | null;
+  is_default_home?: boolean | null;
+  install_non_market_apps?: number | null;
   online_status: DeviceOnlineStatus;
   vpn_status: DeviceVpnStatus;
   direct_ok?: boolean;
@@ -589,7 +606,17 @@ export interface DeviceItem {
   locked_at?: string | null;
   direct_message_json?: string | DirectMessagePayload | null;
   last_seen_at?: string | null;
+  last_config_sync_at?: string | null;
   created_at?: string;
+  // v4.4.0 — Personalização Individual + Saúde / Atenção Proativa
+  has_visual_override?: boolean;
+  visual_override_banner_url?: string | null;
+  visual_override_updated_at?: string | null;
+  last_heartbeat?: DeviceLastHeartbeatSummary | null;
+  pending_commands_count?: number;
+  failed_commands_count?: number;
+  attention_level?: DeviceAttentionLevel;
+  attention_reason?: string | null;
   launcher_profile?: Partial<LauncherProfile> | null;
   visual_preview?: {
     display_brand?: string;
@@ -602,6 +629,243 @@ export interface DeviceItem {
     theme?: LauncherThemeConfig;
     layout?: LauncherLayoutConfig;
   } | null;
+}
+
+export type DeviceScope = 'partner' | 'master';
+
+export type PinnedCardMessageValue =
+  | string
+  | {
+      badge?: string;
+      title: string;
+      subtitle?: string;
+    };
+
+export interface DeviceVisualOverridePayload {
+  banner_asset_id?: string | null;
+  banner_image_asset_id?: string | null;
+  background_asset_id?: string | null;
+  logo_asset_id?: string | null;
+  banner_title?: string | null;
+  banner_subtitle?: string | null;
+  show_hero_text?: boolean | null;
+  display_brand?: string | null;
+  primary_button_label?: string | null;
+  accent_color?: string | null;
+  primary_color?: string | null;
+  pinned_card_message?: PinnedCardMessageValue | null;
+  carousel_slides?: CarouselSlide[] | null;
+  auto_open_tv_seconds?: number | null;
+  auto_open_tv_on_start?: boolean | null;
+  auto_open_tv_delay_sec?: number | null;
+  sync_now?: boolean;
+  justification?: string;
+}
+
+export interface DeviceVisualOverrideState {
+  banner_asset_id?: string | null;
+  background_asset_id?: string | null;
+  logo_asset_id?: string | null;
+  banner_image_url?: string | null;
+  background_url?: string | null;
+  logo_url?: string | null;
+  banner_title?: string | null;
+  banner_subtitle?: string | null;
+  show_hero_text?: boolean | null;
+  display_brand?: string | null;
+  primary_button_label?: string | null;
+  accent_color?: string | null;
+  primary_color?: string | null;
+  pinned_card_message?: PinnedCardMessageValue | null;
+  carousel_slides?: CarouselSlide[] | null;
+  auto_open_tv_seconds?: number | null;
+  auto_open_tv_on_start?: boolean | null;
+}
+
+export interface DeviceVisualOverrideResponse {
+  device_id?: string;
+  has_override: boolean;
+  updated_at: string | null;
+  override: DeviceVisualOverrideState;
+  inherited_profile: LauncherProfile | null;
+  effective_profile: LauncherProfile | null;
+  sync_command?: RemoteCommandRecord | null;
+}
+
+export type DiagnosticIssueSeverity = 'CRITICAL' | 'WARNING' | 'INFO' | 'OK';
+
+export type DiagnosticActionType =
+  | 'RUN_DEVICE_CLEAN'
+  | 'ENABLE_TV_VPN'
+  | 'UPDATE_LAUNCHER'
+  | 'INSTALL_TV_APP'
+  | 'UNLOCK_LAUNCHER'
+  | 'SYNC_CONFIG'
+  | 'COLLECT_DIAGNOSTICS'
+  | 'COPY_WHATSAPP'
+  | 'NONE';
+
+export interface DiagnosticIssueItem {
+  code: string;
+  severity: DiagnosticIssueSeverity;
+  title: string;
+  description: string;
+  recommendation?: string | null;
+  action_type: DiagnosticActionType;
+  action_label: string;
+}
+
+export interface DiagnosticEventItem {
+  ts?: string;
+  timestamp?: string;
+  at?: string;
+  level?: string;
+  category?: string;
+  code?: string;
+  message: string;
+  details?: string | null;
+}
+
+export interface DiagnosticInstalledAppItem {
+  package_name: string;
+  label?: string;
+  version_name?: string | null;
+  version_code?: number | null;
+  is_tv_app?: boolean;
+}
+
+export interface DiagnosticSnapshotPayload {
+  triggered_by?: string | null;
+  collected_at?: string | null;
+  command_id?: string | null;
+  network_type?: string | null;
+  wifi_rssi?: number | null;
+  wifi_rssi_dbm?: number | null;
+  wifi_link_speed_mbps?: number | null;
+  wifi_frequency_mhz?: number | null;
+  local_ip?: string | null;
+  public_ip?: string | null;
+  has_ipv4?: boolean | null;
+  has_ipv6?: boolean | null;
+  dns_ok?: boolean | null;
+  internet_ok?: boolean | null;
+  tv_endpoint_ok?: boolean | null;
+  dns_servers?: string[];
+  server_latency_ms?: number | null;
+  jitter_ms?: number | null;
+  download_mbps?: number | null;
+  third_party_vpn_active?: boolean | null;
+  vpn_permission_granted?: boolean | null;
+  ram_total_mb?: number | null;
+  ram_free_mb?: number | null;
+  ram_spoofed?: boolean | null;
+  storage_total_mb?: number | null;
+  storage_free_mb?: number | null;
+  storage_spoofed?: boolean | null;
+  uptime_sec?: number | null;
+  clock_skew_sec?: number | null;
+  timezone_id?: string | null;
+  device_time_iso?: string | null;
+  is_device_owner?: boolean | null;
+  is_default_home?: boolean | null;
+  current_home_package?: string | null;
+  install_non_market_apps?: number | null;
+  is_screen_on?: boolean | null;
+  android_version?: string | null;
+  api_level?: number | null;
+  launcher_version?: string | null;
+  launcher_version_code?: number | null;
+  tv_app_package?: string | null;
+  tv_app_installed?: boolean | null;
+  tv_app_version?: string | null;
+  tv_app_version_code?: number | null;
+  tv_app_cert_sha256?: string | null;
+  third_party_apps?: DiagnosticInstalledAppItem[];
+  active_parasites?: string[];
+  system_droppers?: string[];
+  firmware_compromise_signals?: string[];
+  recent_events?: DiagnosticEventItem[];
+  [key: string]: unknown;
+}
+
+export interface DeviceDiagnosticSnapshotRecord {
+  id: string;
+  device_id?: string;
+  triggered_by?: string | null;
+  created_at: string;
+  payload: DiagnosticSnapshotPayload;
+  summary?: DeviceDiagnosticsAnalysis | Record<string, unknown> | null;
+}
+
+export interface DeviceHeartbeatRecord {
+  id?: string;
+  state?: string | null;
+  is_playing?: boolean;
+  network_type?: string | null;
+  wifi_rssi?: number | null;
+  vpn_active?: boolean;
+  ram_free_mb?: number | null;
+  storage_free_mb?: number | null;
+  storage_total_mb?: number | null;
+  rx_bytes?: number;
+  tx_bytes?: number;
+  direct_ok?: boolean | null;
+  reported_at: string;
+}
+
+export interface DeviceConnectivityEventRecord {
+  id?: string;
+  previous_state?: string | null;
+  new_state?: string | null;
+  event_type?: string | null;
+  reason_code?: string | null;
+  direct_ok?: boolean | null;
+  vpn_active?: boolean | null;
+  severity?: string | null;
+  message?: string | null;
+  details?: Record<string, unknown> | null;
+  occurred_at?: string;
+  created_at?: string;
+}
+
+export interface CatalogTvAppInfo {
+  package_name: string;
+  name: string;
+  latest_version_name: string | null;
+  latest_version_code: number | null;
+  cert_sha256: string | null;
+}
+
+export interface DiagnosticsDeviceInfo extends DeviceItem {
+  capabilities?: Record<string, unknown> | null;
+  license?: Record<string, unknown> | null;
+  vpn_policy?: Record<string, unknown> | null;
+  catalog_tv_app?: CatalogTvAppInfo | null;
+}
+
+export interface DeviceDiagnosticsAnalysis {
+  health_score: number;
+  overall_status: DeviceAttentionLevel;
+  storage_spoofed: boolean;
+  ram_spoofed: boolean;
+  storage_drop_percent_7d: number | null;
+  whatsapp_summary_text: string;
+  issues: DiagnosticIssueItem[];
+}
+
+export interface DeviceDiagnosticsResponse {
+  device: DiagnosticsDeviceInfo;
+  support_fast_poll_active?: boolean;
+  latest_launcher_version?: string;
+  latest_launcher_version_code?: number;
+  latest_snapshot: DeviceDiagnosticSnapshotRecord | null;
+  recent_heartbeats: DeviceHeartbeatRecord[];
+  recent_commands: RemoteCommandRecord[];
+  recent_connectivity_events: DeviceConnectivityEventRecord[];
+  recent_vpn_sessions?: Array<Record<string, unknown>>;
+  open_alerts?: Array<Record<string, unknown>>;
+  latest_clean_report: CleanReportRecord | null;
+  analysis: DeviceDiagnosticsAnalysis;
 }
 
 export interface LicenseEntitlement {
@@ -897,11 +1161,12 @@ export interface RemoteCommandDefinition {
     | 'UNINSTALL_ALL_THIRD_PARTY_APPS'
     | 'INSTALL_APK_REMOTE'
     | 'DELIVER_APP_CREDENTIALS'
-    | 'ENABLE_TV_VPN';
+    | 'ENABLE_TV_VPN'
+    | 'COLLECT_DIAGNOSTICS';
   label: string;
   description: string;
   danger?: boolean;
-  highlight?: 'clean' | 'unlock' | 'install' | 'credentials' | 'vpn';
+  highlight?: 'clean' | 'unlock' | 'install' | 'credentials' | 'vpn' | 'diagnostics';
   requiresMessage?: boolean;
   interactiveAction?: 'purge' | 'install' | 'credentials';
 }
@@ -1101,6 +1366,20 @@ export const REMOTE_COMMANDS_20: readonly RemoteCommandDefinition[] = [
     description:
       'Ativa a VPN Própria deixando o App de TV livre de bloqueio de qualquer operadora.',
     highlight: 'vpn',
+  },
+] as const;
+
+/**
+ * Catálogo completo v4.4.0 — 21 comandos oficiais (20 anteriores + Raio-X Remoto COLLECT_DIAGNOSTICS).
+ */
+export const REMOTE_COMMANDS_21: readonly RemoteCommandDefinition[] = [
+  ...REMOTE_COMMANDS_20,
+  {
+    type: 'COLLECT_DIAGNOSTICS',
+    label: 'Fazer Raio-X Remoto da TV',
+    description:
+      'Coleta telemetria completa de rede, velocidade, memória, disco, apps e últimos erros da TV Box sem reiniciar o aparelho.',
+    highlight: 'diagnostics',
   },
 ] as const;
 

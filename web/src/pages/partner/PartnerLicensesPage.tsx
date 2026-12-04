@@ -13,7 +13,7 @@ import {
 } from '../../components/ui';
 import { validatePackageForVpn } from '../../security/protectedApps';
 import type { ApplicationItem, CustomerItem, DeviceItem, LicenseItem } from '../../types/api';
-import { formatDateTime, generateIdempotencyKey } from '../../utils/format';
+import { formatDateTime, generateIdempotencyKey, parseFiniteNumber } from '../../utils/format';
 
 export const PartnerLicensesPage: React.FC = () => {
   const [licenses, setLicenses] = useState<LicenseItem[]>([]);
@@ -31,6 +31,7 @@ export const PartnerLicensesPage: React.FC = () => {
   const [planType, setPlanType] = useState<'MONTHLY' | 'ANNUAL' | 'LIFETIME' | 'TRIAL'>('MONTHLY');
   const [graceHours, setGraceHours] = useState('72');
   const [saving, setSaving] = useState(false);
+  const [busyLicenseId, setBusyLicenseId] = useState<string | null>(null);
 
   // Entitlements
   const [entitlementLicense, setEntitlementLicense] = useState<LicenseItem | null>(null);
@@ -81,11 +82,12 @@ export const PartnerLicensesPage: React.FC = () => {
         device_id: deviceId,
         customer_id: customerId || undefined,
         plan_type: planType,
-        offline_grace_hours: Number(graceHours) || 72,
+        offline_grace_hours: parseFiniteNumber(graceHours, 72, { min: 1, integer: true }),
         idempotency_key: generateIdempotencyKey('license'),
       });
       setCreateOpen(false);
       setDeviceId('');
+      setCustomerId('');
       setFeedback('Licença emitida com sucesso.');
       await load();
     } catch (err) {
@@ -96,6 +98,7 @@ export const PartnerLicensesPage: React.FC = () => {
   };
 
   const handleSuspend = async (license: LicenseItem) => {
+    setBusyLicenseId(license.id);
     setError(null);
     try {
       await apiClient.suspendPartnerLicense(license.id, 'Suspensão solicitada pelo revendedor');
@@ -103,10 +106,13 @@ export const PartnerLicensesPage: React.FC = () => {
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao suspender licença.');
+    } finally {
+      setBusyLicenseId(null);
     }
   };
 
   const handleReactivate = async (license: LicenseItem) => {
+    setBusyLicenseId(license.id);
     setError(null);
     try {
       await apiClient.reactivatePartnerLicense(license.id);
@@ -114,6 +120,8 @@ export const PartnerLicensesPage: React.FC = () => {
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao reativar licença.');
+    } finally {
+      setBusyLicenseId(null);
     }
   };
 
@@ -230,6 +238,10 @@ export const PartnerLicensesPage: React.FC = () => {
                             className="nl-btn nl-btn-sm nl-btn-secondary"
                             onClick={() => {
                               setEntitlementLicense(lic);
+                              setEntAppId('');
+                              setEntPackageName('');
+                              setEntIsPrimary(false);
+                              setEntVpnAuthorized(false);
                               setError(null);
                             }}
                           >
@@ -240,6 +252,7 @@ export const PartnerLicensesPage: React.FC = () => {
                             <button
                               type="button"
                               className="nl-btn nl-btn-sm nl-btn-warning"
+                              disabled={busyLicenseId === lic.id}
                               onClick={() => void handleSuspend(lic)}
                             >
                               <PauseCircle size={14} aria-hidden="true" /> Suspender
@@ -248,6 +261,7 @@ export const PartnerLicensesPage: React.FC = () => {
                             <button
                               type="button"
                               className="nl-btn nl-btn-sm nl-btn-success"
+                              disabled={busyLicenseId === lic.id}
                               onClick={() => void handleReactivate(lic)}
                             >
                               <PlayCircle size={14} aria-hidden="true" /> Reativar

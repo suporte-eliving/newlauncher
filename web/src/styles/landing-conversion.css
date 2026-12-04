@@ -61,10 +61,11 @@
 .nl-conv-matrix-coltitle {
   margin: 0;
   font-family: var(--nls-font-display, 'Sora', system-ui, sans-serif);
-  font-size: 1.08rem;
+  font-size: var(--nls-text-title, 1.125rem);
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--nls-text, #f3f6fb);
+  text-wrap: balance;
 }
 
 .nl-conv-matrix-coltitle-muted {
@@ -94,8 +95,8 @@
   justify-content: center;
   gap: 6px;
   padding: 20px 28px;
-  font-size: 0.94rem;
-  line-height: 1.55;
+  font-size: var(--nls-text-body, 0.9375rem);
+  line-height: 1.58;
 }
 
 .nl-conv-matrix-cell-body {
@@ -167,9 +168,9 @@
   border: 1px solid var(--nls-border-strong, rgba(255, 255, 255, 0.16));
   box-shadow: var(--nls-specular, inset 0 1px 0 rgba(255, 255, 255, 0.08));
   color: var(--nls-text, #f3f6fb);
-  font-family: var(--nls-font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-family: var(--nls-font-display, 'Sora', system-ui, sans-serif);
   font-variant-numeric: tabular-nums;
-  font-size: 0.92rem;
+  font-size: var(--nls-text-body, 0.9375rem);
   font-weight: 700;
   flex-shrink: 0;
   transition:
@@ -190,7 +191,7 @@
 .nl-conv-step-title {
   margin: 0;
   font-family: var(--nls-font-display, 'Sora', system-ui, sans-serif);
-  font-size: 1.16rem;
+  font-size: var(--nls-text-title, 1.125rem);
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.25;
@@ -200,7 +201,7 @@
 
 .nl-conv-step-desc {
   margin: 0;
-  font-size: 0.94rem;
+  font-size: var(--nls-text-body, 0.9375rem);
   line-height: 1.62;
   color: var(--nls-text-muted, #94a3b8);
   max-width: 38ch;
@@ -253,9 +254,22 @@
     0 10px 24px -10px rgba(5, 7, 11, 0.48);
 }
 
+.nl-conv-plan-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.nl-conv-plan-top {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-height: 152px;
+}
+
 .nl-conv-plan-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
@@ -269,20 +283,27 @@
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.2;
+  text-wrap: balance;
 }
 
-.nl-conv-plan-tag {
+.nl-conv-plan-label {
   display: inline-flex;
   align-items: center;
-  padding: 5px 11px;
-  border-radius: 999px;
-  background-color: var(--nls-ink-titanium, #090e17);
-  color: var(--nls-surface-titanium, #f8fafc);
+  gap: 6px;
+  color: #047857;
   font-family: var(--nls-font-body, 'Manrope', system-ui, sans-serif);
-  font-size: 0.74rem;
+  font-size: var(--nls-text-sm, 0.8125rem);
   font-weight: 700;
-  letter-spacing: 0.01em;
   white-space: nowrap;
+}
+
+.nl-conv-plan-label::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background-color: #059669;
+  flex-shrink: 0;
 }
 
 .nl-conv-plan-price-row {
@@ -303,7 +324,7 @@
 }
 
 .nl-conv-plan-period {
-  font-size: 0.92rem;
+  font-size: var(--nls-text-body, 0.9375rem);
   font-weight: 600;
 }
 
@@ -319,7 +340,7 @@
 
 .nl-conv-plan-sub {
   margin: 0 0 22px;
-  font-size: 0.9rem;
+  font-size: var(--nls-text-sm, 0.8125rem);
   line-height: 1.5;
 }
 
@@ -339,8 +360,8 @@
   align-items: flex-start;
   gap: 10px;
   padding: 12px 0;
-  font-size: 0.92rem;
-  line-height: 1.48;
+  font-size: var(--nls-text-body, 0.9375rem);
+  line-height: 1.5;
   border-bottom: 1px solid var(--nls-border, rgba(255, 255, 255, 0.085));
 }
 
@@ -405,17 +426,19 @@
 .nl-conv-calc-title {
   margin: 0 0 6px;
   font-family: var(--nls-font-display, 'Sora', system-ui, sans-serif);
-  font-size: 1.28rem;
+  font-size: var(--nls-text-title, 1.125rem);
   font-weight: 700;
   letter-spacing: -0.025em;
   color: var(--nls-text, #f3f6fb);
+  text-wrap: balance;
 }
 
 .nl-conv-calc-sub {
   margin: 0;
-  font-size: 0.9rem;
-  line-height: 1.55;
+  font-size: var(--nls-text-body, 0.9375rem);
+  line-height: 1.58;
   color: var(--nls-text-muted, #94a3b8);
+  max-width: 58ch;
 }
 
 .nl-conv-slider-group {
@@ -433,26 +456,22 @@
 }
 
 .nl-conv-slider-label {
-  font-size: 0.9rem;
+  font-size: var(--nls-text-body, 0.9375rem);
   font-weight: 600;
   color: var(--nls-text, #f3f6fb);
 }
 
-.nl-conv-slider-badge {
-  font-family: var(--nls-font-mono, 'JetBrains Mono', ui-monospace, monospace);
+.nl-conv-slider-value {
+  font-family: var(--nls-font-display, 'Sora', system-ui, sans-serif);
   font-variant-numeric: tabular-nums;
-  font-size: 1.04rem;
+  font-size: var(--nls-text-title, 1.125rem);
   font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--nls-text, #f3f6fb);
-  padding: 3px 10px;
-  border-radius: 8px;
-  background-color: var(--nls-surface-2, #111826);
-  border: 1px solid var(--nls-border-strong, rgba(255, 255, 255, 0.16));
 }
 
-.nl-conv-slider-badge-accent {
+.nl-conv-slider-value-accent {
   color: #34d399;
-  border-color: rgba(16, 185, 129, 0.36);
 }
 
 /* Slider customizado com area de toque 44px e thumb Titanium-White */
@@ -527,10 +546,10 @@
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-family: var(--nls-font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-family: var(--nls-font-body, 'Manrope', system-ui, sans-serif);
   font-variant-numeric: tabular-nums;
-  font-size: 0.74rem;
-  color: var(--nls-text-subtle, #64748b);
+  font-size: var(--nls-text-sm, 0.8125rem);
+  color: var(--nls-text-muted, #94a3b8);
 }
 
 .nl-conv-ai-toggle {
@@ -541,8 +560,8 @@
   padding-top: 18px;
   border-top: 1px solid var(--nls-border, rgba(255, 255, 255, 0.085));
   cursor: pointer;
-  font-size: 0.88rem;
-  line-height: 1.45;
+  font-size: var(--nls-text-body, 0.9375rem);
+  line-height: 1.48;
   color: var(--nls-text, #f3f6fb);
   transition: color 160ms var(--nls-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
@@ -555,9 +574,14 @@
   cursor: pointer;
 }
 
+.nl-conv-ai-checkbox:focus-visible {
+  outline: 2px solid var(--nls-accent, #10b981);
+  outline-offset: 2px;
+}
+
 .nl-conv-ai-price {
   color: #34d399;
-  font-family: var(--nls-font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-family: var(--nls-font-body, 'Manrope', system-ui, sans-serif);
   font-variant-numeric: tabular-nums;
   font-weight: 700;
 }
@@ -588,13 +612,13 @@
 }
 
 .nl-conv-calc-metric-label {
-  font-size: 0.82rem;
+  font-size: var(--nls-text-sm, 0.8125rem);
   font-weight: 600;
   color: var(--nls-text-muted, #94a3b8);
 }
 
 .nl-conv-calc-metric-value {
-  font-family: var(--nls-font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-family: var(--nls-font-display, 'Sora', system-ui, sans-serif);
   font-variant-numeric: tabular-nums;
   font-size: 1.24rem;
   font-weight: 700;
@@ -603,8 +627,8 @@
 }
 
 .nl-conv-calc-metric-meta {
-  font-size: 0.76rem;
-  color: var(--nls-text-subtle, #64748b);
+  font-size: var(--nls-text-sm, 0.8125rem);
+  color: var(--nls-text-muted, #94a3b8);
 }
 
 .nl-conv-calc-hero-result {
@@ -614,13 +638,13 @@
 }
 
 .nl-conv-calc-net-label {
-  font-size: 0.9rem;
+  font-size: var(--nls-text-body, 0.9375rem);
   font-weight: 600;
   color: var(--nls-text, #f3f6fb);
 }
 
 .nl-conv-calc-net-value {
-  font-family: var(--nls-font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-family: var(--nls-font-display, 'Sora', system-ui, sans-serif);
   font-variant-numeric: tabular-nums;
   font-size: clamp(2.1rem, 3.4vw, 2.85rem);
   font-weight: 700;
@@ -655,27 +679,27 @@
 
 .nl-conv-margin-caption {
   margin: 0;
-  font-size: 0.84rem;
+  font-size: var(--nls-text-sm, 0.8125rem);
   color: var(--nls-text-muted, #94a3b8);
 }
 
 .nl-conv-margin-caption strong {
   color: var(--nls-text, #f3f6fb);
-  font-family: var(--nls-font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-family: var(--nls-font-body, 'Manrope', system-ui, sans-serif);
   font-variant-numeric: tabular-nums;
 }
 
 .nl-conv-calc-footnote {
   padding-top: 18px;
   border-top: 1px solid var(--nls-border, rgba(255, 255, 255, 0.085));
-  font-size: 0.82rem;
-  line-height: 1.5;
+  font-size: var(--nls-text-sm, 0.8125rem);
+  line-height: 1.54;
   color: var(--nls-text-muted, #94a3b8);
 }
 
 .nl-conv-calc-footnote strong {
   color: #34d399;
-  font-family: var(--nls-font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-family: var(--nls-font-body, 'Manrope', system-ui, sans-serif);
   font-variant-numeric: tabular-nums;
 }
 
@@ -738,7 +762,7 @@
 }
 
 .nl-conv-addon-price strong {
-  font-family: var(--nls-font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-family: var(--nls-font-display, 'Sora', system-ui, sans-serif);
   font-variant-numeric: tabular-nums;
   font-size: 1.2rem;
   font-weight: 700;
@@ -746,14 +770,14 @@
 }
 
 .nl-conv-addon-price span {
-  font-size: 0.84rem;
+  font-size: var(--nls-text-sm, 0.8125rem);
   color: var(--nls-text-muted, #94a3b8);
 }
 
 .nl-conv-addon-desc {
   margin: 0;
-  font-size: 0.84rem;
-  line-height: 1.5;
+  font-size: var(--nls-text-sm, 0.8125rem);
+  line-height: 1.52;
   color: var(--nls-text-muted, #94a3b8);
 }
 
@@ -822,11 +846,12 @@
   border: none;
   color: var(--nls-text, #f3f6fb);
   font-family: var(--nls-font-display, 'Sora', system-ui, sans-serif);
-  font-size: 1.04rem;
+  font-size: 1.02rem;
   font-weight: 600;
   line-height: 1.38;
   letter-spacing: -0.015em;
   text-align: left;
+  text-wrap: balance;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -862,10 +887,10 @@
 
 .nl-conv-faq-panel {
   padding: 0 12px 22px;
-  font-size: 0.95rem;
-  line-height: 1.68;
+  font-size: var(--nls-text-body, 0.9375rem);
+  line-height: 1.66;
   color: var(--nls-text-muted, #94a3b8);
-  max-width: 74ch;
+  max-width: 64ch;
 }
 
 .nl-conv-faq-panel p {
@@ -895,10 +920,10 @@
 
 .nl-conv-register-sub {
   margin: 0 0 24px;
-  font-size: 0.98rem;
+  font-size: var(--nls-text-body, 0.9375rem);
   line-height: 1.62;
   color: var(--nls-text-muted, #94a3b8);
-  max-width: 48ch;
+  max-width: 50ch;
   text-wrap: pretty;
 }
 
@@ -915,7 +940,7 @@
   gap: 12px;
   padding: 13px 0;
   border-bottom: 1px solid var(--nls-border, rgba(255, 255, 255, 0.085));
-  font-size: 0.92rem;
+  font-size: var(--nls-text-body, 0.9375rem);
   color: #dbe3ee;
 }
 
@@ -929,8 +954,29 @@
   flex-shrink: 0;
 }
 
-.nl-conv-register-login {
+.nl-conv-register-login-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   align-self: flex-start;
+  min-height: 44px;
+  color: var(--nls-text-muted, #94a3b8);
+  font-size: var(--nls-text-body, 0.9375rem);
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 8px;
+  transition:
+    color 160ms var(--nls-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform 150ms var(--nls-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.nl-conv-register-login-link:active {
+  transform: scale(0.97);
+}
+
+.nl-conv-register-login-link:focus-visible {
+  outline: 2px solid var(--nls-accent, #10b981);
+  outline-offset: 4px;
 }
 
 .nl-conv-register-form {
@@ -1153,6 +1199,7 @@
   display: grid;
   place-items: center;
   padding: 16px;
+  animation: nlConvBackdropIn 180ms var(--nls-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both;
 }
 
 .nl-conv-modal-dialog {
@@ -1167,6 +1214,28 @@
     var(--nls-specular, inset 0 1px 0 rgba(255, 255, 255, 0.08)),
     0 28px 64px -20px rgba(5, 7, 11, 0.86);
   padding: clamp(22px, 3vw, 32px);
+  transform-origin: center;
+  animation: nlConvModalIn 210ms var(--nls-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both;
+}
+
+@keyframes nlConvBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes nlConvModalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }
 
 .nl-conv-modal-head {
@@ -1182,10 +1251,11 @@
 .nl-conv-modal-title {
   margin: 0;
   font-family: var(--nls-font-display, 'Sora', system-ui, sans-serif);
-  font-size: 1.22rem;
+  font-size: var(--nls-text-title, 1.125rem);
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--nls-text, #f3f6fb);
+  text-wrap: balance;
 }
 
 .nl-conv-modal-close {
@@ -1220,9 +1290,10 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  font-size: 0.92rem;
+  font-size: var(--nls-text-body, 0.9375rem);
   line-height: 1.65;
   color: var(--nls-text-muted, #94a3b8);
+  max-width: 62ch;
 }
 
 .nl-conv-modal-body p {
@@ -1277,7 +1348,8 @@
     background-color: rgba(255, 255, 255, 0.07);
   }
 
-  .nl-conv-footer-link:hover {
+  .nl-conv-footer-link:hover,
+  .nl-conv-register-login-link:hover {
     color: var(--nls-text, #f3f6fb);
   }
 
@@ -1295,6 +1367,10 @@
   .nl-conv-calc,
   .nl-conv-register {
     grid-template-columns: 1fr;
+  }
+
+  .nl-conv-plan-top {
+    min-height: 0;
   }
 
   .nl-conv-calc-results,
@@ -1351,11 +1427,10 @@
 
   .nl-conv-matrix-mobile-label {
     display: inline-block;
-    font-family: var(--nls-font-mono, 'JetBrains Mono', ui-monospace, monospace);
-    font-size: 0.7rem;
+    font-family: var(--nls-font-body, 'Manrope', system-ui, sans-serif);
+    font-size: var(--nls-text-sm, 0.8125rem);
     font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    letter-spacing: 0;
   }
 
   .nl-conv-matrix-mobile-label-before {
@@ -1425,5 +1500,10 @@
 
   .nl-conv-plan-titanium {
     transform: none !important;
+  }
+
+  .nl-conv-modal-backdrop,
+  .nl-conv-modal-dialog {
+    animation: none !important;
   }
 }

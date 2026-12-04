@@ -1,4 +1,7 @@
-# NewLauncher v2.0 — Contrato Canônico de API REST (`/api/v1`)
+# NewLauncher — Contrato Canônico de API REST (`/api/v1` — 163 Rotas HTTP + 2 Aliases `HEAD` = 165 Handlers em 17 Módulos)
+
+> **Auditado contra o código real (`backend/src/modules/*/routes.ts` + `backend/src/modules/whitelabel/override.ts`, release `v4.4.0`).**  
+> **Domínio de produção:** `https://nossacidade.site` (coexistência legada `https://newlauncher.d9v63q.easypanel.host`).
 
 Envelope padrão de sucesso:
 ```json
@@ -8,50 +11,84 @@ Envelope padrão de erro:
 ```json
 { "success": false, "error": { "code": "ERROR_CODE", "message": "Mensagem em PT-BR" } }
 ```
+*(Exceções: `GET /api/v1/files/:token` retorna binário ou `302` R2; `GET /api/v1/device/speedtest-chunk` retorna `application/octet-stream` com `Cache-Control: no-store`; `GET /api/v1/infra/metrics` retorna texto Prometheus 0.0.4; `/api/v1/public/dl*`, `/api/v1/public/pix-app/download` e `/pix` podem retornar `302`.)*
 
-## 1. Autenticação, MFA e Sessão
-- `POST /api/v1/auth/login` — `{ email, password, totp_code? }` -> retorna `{ access_token, refresh_token, user, mfa_required? }` (lockout após 5 falhas!)
-- `POST /api/v1/auth/refresh` — `{ refresh_token }` -> rotação de refresh token + revogação do `jti` anterior
+---
+
+## 1. Autenticação, Auto-Cadastro Trial, MFA e Sessão (`auth` — 8 rotas)
+- `POST /api/v1/auth/register` e `POST /api/v1/auth/register-partner` — auto-cadastro público de novo revendedor em `TRIAL` (`2h`, até `5` clientes, `role='reseller_owner'` fixo, rate limit `10 req/h` por IP)
+- `POST /api/v1/auth/login` — `{ email, password, totp_code? }` → `{ access_token, refresh_token, user, mfa_required? }` (lockout após 5 falhas)
+- `POST /api/v1/auth/refresh` — rotação de refresh token + revogação do `jti` anterior
 - `POST /api/v1/auth/logout` — revoga `jti`
-- `POST /api/v1/auth/mfa/setup` — gera segredo TOTP + `otpauth://` URI
-- `POST /api/v1/auth/mfa/verify` — ativa MFA TOTP
+- `POST /api/v1/auth/mfa/setup` — gera segredo TOTP Base32 + `otpauth://` URI
+- `POST /api/v1/auth/mfa/verify` — ativa MFA TOTP RFC 6238
 - `GET /api/v1/auth/me` — perfil autenticado + permissões + `tenant_id`
 
-## 2. Provisionamento & Dispositivo (NewLauncher TV + Installer)
-- `POST /api/v1/enrollment/tokens` (auth técnico/revendedor) — cria sessão temporária de registro sem código na TV `{ customer_id, profile_id?, tv_app_id?, plan_type }` -> retorna `{ enrollment_token, expires_at }`
-- `POST /api/v1/device/enroll` (sem código manual na TV — usa `enrollment_token` de uso único!) — `{ enrollment_token, device_public_key, wg_public_key, hardware: { model, manufacturer, android_version, api_level, firmware_build, abi, cpu_info, ram_mb, storage_total_mb, storage_free_mb, resolution, local_ip, current_launcher }, capabilities: { has_vpn_service, supports_per_app_vpn, shared_uid_risk, has_gms, is_device_owner } }` -> retorna `{ device_id, device_token, launcher_profile, vpn_policy, assigned_apps, license }`
-- `GET /api/v1/device/config` (`Authorization: Bearer <device_token>`) — retorna perfil white-label, política VPN assinada (com `policy_signature`), servidores VPN elegíveis ordenados por balanceamento/failover, atualizações disponíveis e licença atual
-- `POST /api/v1/device/heartbeat` (`Authorization: Bearer <device_token>`) — envia estado operacional (online vs playing, direct_ok, vpn_active, métricas sanitizadas LGPD) e recebe comandos remotos pendentes assinados!
-- `POST /api/v1/device/vpn/session/start` (`Authorization: Bearer <device_token>`) — solicita peer WireGuard em servidor saudável (rejeita se licença inválida, política inválida ou app protegido!) -> retorna `{ session_id, server: { id, endpoint, port, public_key }, peer: { address_v4, address_v6, dns_v4, dns_v6, mtu } }`
-- `POST /api/v1/device/vpn/session/end` (`Authorization: Bearer <device_token>`) — encerra sessão e registra `{ session_id, end_reason, rx_bytes, tx_bytes, recovery_confirmed, unnecessary_activation_flag }`
-- `POST /api/v1/device/connectivity-events` — registra transições de estado do Smart Connection Engine e diagnósticos leves
+## 2. Provisionamento, Telemetria & Diagnóstico de Dispositivo (`enrollment` — 9 rotas + `cleaner` — 1 rota + `diagnostics` — 2 rotas)
+- `POST /api/v1/enrollment/tokens` — cria token de uso único + código curto `XXXX-XXXX` (`short_code_hash` SHA-256)
+- `POST /api/v1/device/enroll` — vincula TV Box via `enrollment_token` ou `short_code`, retorna `device_id`, `device_token`, `signing_keys` isoladas por `device_id`, `launcher_profile` (já com merge de `visual_override` quando existir), `vpn_policy`, `assigned_apps`, `license` e `server_time` / `server_time_epoch_ms`
+- `GET /api/v1/device/config` (`Bearer <device_token>`) — perfil white-label efetivo (global + `devices.visual_override` com URLs assinadas e `pinned_card_message`), atualiza `last_config_sync_at`, carrossel PIX/banners, política VPN assinada (`policy_signature`, com fallback seguro de `diagnostic_endpoints` e múltiplos `trusted_cert_sha256s`), servidores VPN elegíveis, política Limpar TV Turbo (`4.1.0`), `tenant_trial`, atualizações e `server_time_epoch_ms`
+- `POST /api/v1/device/heartbeat` (`Bearer <device_token>`) — estado operacional, métricas sanitizadas LGPD (v4.4.0 aceita campos extras opcionais: `local_ip`, `tv_app_installed`, `tv_app_version_code`, `tv_app_cert_sha256`, `is_default_home`, `ram_spoofed`, `storage_spoofed`, `uptime_sec`, `clock_skew_sec`, `install_non_market_apps`, `third_party_vpn_active`, `is_screen_on`, `engine_reason_code`), `public_ip`, entrega de comandos remotos assinados pendentes e **Modo Suporte Fast-Poll** (`recommended_heartbeat_interval_seconds`: `5` por 2 min ou `60` normal, `support_fast_poll_active`)
+- `POST /api/v1/device/vpn/probe-upstream` (`Bearer <device_token>`) — sonda upstream inteligente para diagnóstico de bloqueio de operadora (ISP)
+- `POST /api/v1/device/vpn/session/start` (`Bearer <device_token>`) — provisiona peer WireGuard em VPS saudável (rejeita licença/política inválida ou qualquer dos **127 apps protegidos / 8 prefixos**; recicla pool IPv4 se `< 30` IPs livres; aciona `POST /reconcile-now` no `wg-agent`)
+- `POST /api/v1/device/vpn/session/end` (`Bearer <device_token>`) — encerra sessão com `rx_bytes`, `tx_bytes`, `recovery_confirmed`, `unnecessary_activation_flag`
+- `POST /api/v1/device/connectivity-events` — registra transições da máquina de **18 estados** do Smart Connection Engine
 - `POST /api/v1/device/commands/:id/ack` — confirma execução/rejeição de comando remoto com anti-replay
+- `POST /api/v1/device/clean-report` (`cleaner`) — recebe relatório do **Limpar TV Turbo** (`90` assinaturas, droppers neutralizados vs ativos, `firmware_compromise_signals` persistido na v4.4.0 elevando para `FIRMWARE_RISK` + alerta `CRITICAL`) exclusivamente fora da VPN (`NOT_VPN`)
+- `GET /api/v1/device/speedtest-chunk` (`diagnostics`, `Bearer <device_token>`, v4.4.0) — retorna chunk binário bruto (`application/octet-stream`, `Cache-Control: no-store`, `bytes` entre `16384` e `1048576`, default `1048576`, rate-limit `1 req / 60s` por aparelho, `429` se exceder) exclusivamente fora da VPN (`NOT_VPN`)
+- `POST /api/v1/device/diagnostics-report` (`diagnostics`, `Bearer <device_token>`, v4.4.0) — recebe snapshot plano completo do **Raio-X Remoto** (rede, latência/jitter/download, RAM/disco reais e spoofed, uptime, clock skew, Device Owner/Home, app de TV + `tv_app_cert_sha256`, até 40 `third_party_apps`, `active_parasites`, `firmware_compromise_signals` e até 30 `recent_events`), persiste em `device_diagnostic_snapshots` (retenção `20`/device), atualiza `devices`/`network_diagnostics` e retorna `201 { ok, snapshot_id, summary }`
 
-## 3. Painel Master (`/api/v1/master/*` — `super_admin` + auditoria obrigatória)
-- `GET /api/v1/master/overview` — KPIs reais (total/online/playing/offline/pendentes/bloqueados/direto vs VPN/banda medida vs economia estimada/receita/alertas/falhas)
-- `GET|POST /api/v1/master/resellers`, `PATCH /api/v1/master/resellers/:id` (criar, preços, bloquear/desbloquear, distribuir créditos atômicos!)
-- `POST /api/v1/master/credits/grant` — com `idempotency_key` obrigatório
-- `GET|POST|PATCH /api/v1/master/vpn-servers` — CRUD múltiplas VPS BR (São Paulo prioridade), failover, status saúde, sobrecarga
-- `GET|POST /api/v1/master/protected-apps` — lista de aplicativos protegidos que NUNCA podem entrar na VPN
-- `GET /api/v1/master/devices` — visão global + filtros + galeria visual
-- `GET /api/v1/master/alerts`, `PATCH /api/v1/master/alerts/:id`
-- `GET /api/v1/master/audit-logs`, `GET /api/v1/master/security-events`
-- `GET /api/v1/master/metrics/bandwidth` — métricas por servidor/revendedor/dispositivo (separando `measured` vs `estimated_saved`)
+## 3. Portal Público, Vitrine `/:slug`, Links Curtos e App NewLauncher PIX (`public-portal` — 10 rotas `GET`/`PATCH` + 2 aliases `HEAD` = 12 handlers + `commercial` — 1 rota)
+- `GET /api/v1/public/slug-availability/:slug` — checa disponibilidade de slug (rejeita reservados e puramente numéricos)
+- `GET /api/v1/public/resellers/:slug` — dados públicos seguros da vitrine White-Label `https://nossacidade.site/:slug` (zero dados privados/clientes)
+- `GET /api/v1/public/install/:code` — página/metadados de instalação rápida por código do cliente (`quick_install_code`)
+- `GET /api/v1/public/dl` e `GET /api/v1/public/dl/:code` — download direto do APK (usado pelo proxy Nginx `/b/:codigo`; registra `last_download_ip`/`last_download_at` e redireciona 302 para Cloudflare R2)
+- `GET|HEAD /api/v1/public/pix-app/download`, `GET|HEAD /pix`, `GET /api/v1/public/pix-app/meta` — download (incluindo os 2 aliases `HEAD` registrados via `router.add('HEAD', ...)`) e metadados do app **NewLauncher PIX `v1.0.1`**
+- `GET /api/v1/pix-app/bootstrap` (`commercial`) — pareamento/bootstrap autenticado do app NewLauncher PIX com a conta do revendedor
+- `GET /api/v1/partner/slug` e `PATCH /api/v1/partner/slug` — consulta e alteração de slug da vitrine do revendedor
 
-## 4. Painel Revendedor Multi-Tenant (`/api/v1/partner/*` — `tenant_id` sempre do JWT!)
-- `GET /api/v1/partner/overview` — KPIs isolados do revendedor + saldo de créditos
-- `GET|POST|PATCH /api/v1/partner/customers`
-- `GET|PATCH /api/v1/partner/devices`, `GET /api/v1/partner/devices/:id`, `POST /api/v1/partner/devices/:id/commands` (13 comandos predefinidos com assinatura e anti-replay!), `POST /api/v1/partner/devices/:id/replace-tv-app` (substituição segura invalidando VPN anterior!)
-- `GET|POST /api/v1/partner/licenses`, `POST /api/v1/partner/licenses/:id/suspend`, `POST /api/v1/partner/licenses/:id/reactivate`, `POST /api/v1/partner/licenses/:id/entitlements` (rejeita VPN para apps protegidos!)
-- `GET|POST /api/v1/partner/credits/transactions`, `POST /api/v1/partner/credits/purchase` (idempotência atômica)
-- `GET|POST|PATCH /api/v1/partner/profiles` (White Label: todos/grupo/dispositivo + histórico + `POST /api/v1/partner/profiles/:id/restore`)
-- `POST /api/v1/partner/assets` (upload de logo/banner/fundo com armazenamento privado + URL temporária assinada!)
-- `GET|POST /api/v1/partner/applications`, `POST /api/v1/partner/applications/:id/versions` (upload real de APK com extração de metadados, SHA-256, análise de risco e bloqueio de pacotes protegidos para VPN!)
-- `GET|POST /api/v1/partner/installation-jobs`, `PATCH /api/v1/partner/installation-jobs/:id` (usado pelo NewLauncher Installer Windows!)
-- `GET|POST /api/v1/partner/update-jobs`
-- `GET /api/v1/partner/alerts`, `PATCH /api/v1/partner/alerts/:id`
+## 4. Painel Master (`/api/v1/master/*` — `super_admin` + `audit_logs` obrigatório)
+- **Visão Geral & Métricas (`metrics`):** `GET /api/v1/master/overview`, `GET /api/v1/master/metrics/bandwidth` (separa `measured_*` vs `estimated_saved_bytes` com `is_estimate_saved: true`)
+- **Revendedores / Tenants (`master`):** `GET|POST /api/v1/master/resellers`, `GET|POST /api/v1/master/tenants`, `PATCH /api/v1/master/resellers/:id`, `PATCH /api/v1/master/tenants/:id`, `POST /api/v1/master/resellers/:id/quota-action`, `POST /api/v1/master/tenants/:id/quota-action`
+- **Monetização Sob Demanda & Pedidos PIX Master (`master`):** `GET /api/v1/master/monetization`, `GET|PUT /api/v1/master/monetization/settings`, `GET /api/v1/master/upgrade-orders`, `POST /api/v1/master/upgrade-orders/:id/confirm`, `POST /api/v1/master/upgrade-orders/:id/cancel`
+- **IA GPT-6 Luna (`ai`):** `POST /api/v1/master/ai/test-connection` (envia `max_completion_tokens` e omite `temperature` para `gpt-5*`/`gpt-6*`/`o1/o3/o4`), `GET /api/v1/master/ai/metrics`
+- **Infra VPN & Apps Protegidos (`vpn`):** `GET|POST /api/v1/master/vpn-servers`, `PATCH /api/v1/master/vpn-servers/:id`, `GET|POST /api/v1/master/protected-apps` (lista imutável base de **127 pacotes + 8 prefixos**; adicionar novo app revoga políticas/peers em cascata)
+- **Dispositivos, Clientes, Licenças, Créditos & Operações (`master`, `licensing`, `applications`, `commands`, `cleaner`, `commercial`, `whitelabel`, `diagnostics`):**
+  - `GET /api/v1/master/devices` *(enriquecido em lote sem N+1 na v4.4.0 com `has_visual_override`, `visual_override_banner_url`, `last_heartbeat`, `pending_commands_count`, `failed_commands_count`, `attention_level` e `attention_reason`)*, `DELETE /api/v1/master/devices/:id`, `POST /api/v1/master/devices/:id/{lock,unlock}`
+  - `GET|PATCH|DELETE /api/v1/master/devices/:id/visual-override` *(v4.4.0 — personalização visual individual da TV Box com merge parcial, reset para herdar da marca, `SYNC_CONFIG` e `audit_logs`)*
+  - `GET|POST /api/v1/master/assets` *(v4.4.0 — galeria/upload de imagens por `tenant_id`, teto **4 MB** + magic bytes PNG/JPEG/WebP + bloqueio SVG XSS)*
+  - `GET /api/v1/master/devices/:id/diagnostics` *(v4.4.0 — Raio-X Remoto completo + ativação automática do Modo Suporte Fast-Poll `5s` por 2 min)*
+  - `GET|POST /api/v1/master/devices/:id/commands`, `GET /api/v1/master/devices/:id/clean-history`
+  - `GET /api/v1/master/customers` (omite campos `*_enc`), `GET /api/v1/master/licenses`, `GET /api/v1/master/credits/transactions`, `POST /api/v1/master/credits/grant` (`idempotency_key` obrigatório)
+  - `GET|POST /api/v1/master/applications`, `POST /api/v1/master/applications/:id/versions`, `POST /api/v1/master/applications/quick-upload`
+  - `GET /api/v1/master/profiles`, `GET /api/v1/master/installation-jobs`, `GET /api/v1/master/update-jobs`
+- **Governança (`alerts`, `master`):** `GET /api/v1/master/alerts`, `PATCH /api/v1/master/alerts/:id`, `GET /api/v1/master/audit-logs`, `GET /api/v1/master/security-events`
 
-## 5. Arquivos Assinados & Saúde
-- `GET /api/v1/health` — saúde do backend + banco
-- `GET /api/v1/files/:token` — download direto via URL temporária assinada (APKs e banners — nunca passa pela VPN!)
-- `POST /api/v1/infra/wg-agent/heartbeat` — autenticação por chave da VPS para sincronizar peers ativos e métricas reais de tráfego WireGuard!
+## 5. Painel Revendedor Multi-Tenant (`/api/v1/partner/*` — `tenant_id` exclusivamente do JWT; cross-tenant = HTTP `404`)
+- **Visão Geral & Plano (`metrics`, `commercial`):** `GET /api/v1/partner/overview`, `GET /api/v1/partner/plan`, `GET /api/v1/partner/quotas`, `GET|POST /api/v1/partner/upgrade-orders`, `GET /api/v1/partner/upgrade-orders/:id`
+- **Cadastro por IA GPT-6 Luna (`ai`):**
+  - `POST /api/v1/partner/ai/parse-customers` — extração de clientes em lote por `PHOTO` (até 10 MB JPEG/PNG/WEBP) ou `VOICE_TEXT` (até 20.000 chars)
+  - `POST /api/v1/partner/ai/transcribe` — transcrição de áudio (até 25 MB; OpenAI `gpt-4o-mini-transcribe` → fallback `whisper-1`)
+- **Clientes (`partner`, `commercial`):** `GET|POST /api/v1/partner/customers`, `POST /api/v1/partner/customers/bulk`, `GET|PATCH|DELETE /api/v1/partner/customers/:id`, `POST /api/v1/partner/customers/:id/pix-charge`, `POST /api/v1/partner/customers/:id/mark-paid`
+- **PIX Automático & Webhooks (`commercial`):**
+  - `GET|PUT /api/v1/partner/pix-config` (chave PIX real, `use_unique_cents`, `webhook_url_with_token`)
+  - `GET /api/v1/partner/payments`, `POST /api/v1/partner/payments/:id/confirm` (aceita `customer_id` para vínculo 1-clique), `POST /api/v1/partner/pix/test-notification` (`dry_run: true|false`)
+  - `POST /api/v1/webhooks/pix/:tenantSlug` (recebe notificações do **NewLauncher PIX v1.0.1**, MacroDroid ou Atalhos iPhone; parser bancário BR + deduplicação 180s)
+  - `POST /api/v1/webhooks/pix-master` (confirmação automática de pedidos de upgrade PIX Master)
+- **Dispositivos, Controle Remoto, Raio-X & Limpeza (`partner`, `commands`, `cleaner`, `commercial`, `applications`, `whitelabel`, `diagnostics`):**
+  - `GET /api/v1/partner/devices` *(enriquecido em lote sem N+1 na v4.4.0 com `has_visual_override`, `visual_override_banner_url`, `last_heartbeat`, `pending_commands_count`, `failed_commands_count`, `attention_level` e `attention_reason`)*, `GET|PATCH|DELETE /api/v1/partner/devices/:id`
+  - `GET|PATCH|DELETE /api/v1/partner/devices/:id/visual-override` *(v4.4.0 — personalização visual individual desta TV Box; `PATCH` faz merge parcial e `null` volta a herdar da marca; dispara `SYNC_CONFIG`)*
+  - `GET /api/v1/partner/devices/:id/diagnostics` *(v4.4.0 — Raio-X Remoto com `health_score`, `overall_status`, `storage_spoofed`, `ram_spoofed`, `storage_drop_percent_7d`, `whatsapp_summary_text`, `issues[]` e ativação automática de Fast-Poll `5s` por 2 min)*
+  - `POST /api/v1/partner/devices/:id/{lock,unlock,message}`, `POST /api/v1/partner/messages/broadcast`
+  - `POST /api/v1/partner/devices/:id/{purge-apps,install-apk,send-credentials,replace-tv-app}`
+  - `GET /api/v1/partner/commands/catalog` (**21 comandos** predefinidos de `PREDEFINED_REMOTE_COMMANDS`, incluindo #21 `COLLECT_DIAGNOSTICS`), `GET|POST /api/v1/partner/devices/:id/commands`
+  - `GET /api/v1/partner/devices/:id/clean-history`
+- **Licenças & Créditos (`licensing`):** `GET /api/v1/partner/credits/transactions`, `POST /api/v1/partner/credits/purchase`, `GET|POST /api/v1/partner/licenses`, `POST /api/v1/partner/licenses/:id/{suspend,reactivate,transfer,entitlements}` (bloqueia VPN para os 127 apps protegidos com HTTP `422`)
+- **White Label & Assets (`whitelabel`):** `GET|POST /api/v1/partner/profiles`, `PATCH /api/v1/partner/profiles/:id`, `GET /api/v1/partner/profiles/:id/history`, `POST /api/v1/partner/profiles/:id/restore`, `GET|POST /api/v1/partner/assets` *(v4.4.0: teto rígido **4 MB** `IMAGE_TOO_LARGE` + validação de **magic bytes** PNG/JPEG/WebP `INVALID_IMAGE_MAGIC_BYTES` + bloqueio SVG XSS + rate-limit `30/min/tenant`)*, `DELETE /api/v1/partner/assets/:id`, `POST /api/v1/partner/white-label/preview-cost`, `GET|POST|PUT|PATCH /api/v1/partner/white-label`
+- **Aplicativos, Jobs & Alertas (`applications`, `partner`, `alerts`):** `GET|POST /api/v1/partner/applications`, `POST /api/v1/partner/applications/test-endpoint`, `PATCH /api/v1/partner/applications/:id`, `POST /api/v1/partner/applications/:id/versions`, `POST /api/v1/partner/applications/quick-upload`, `GET|POST /api/v1/partner/installation-jobs`, `PATCH /api/v1/partner/installation-jobs/:id`, `GET|POST /api/v1/partner/update-jobs`, `GET /api/v1/partner/alerts`, `PATCH /api/v1/partner/alerts/:id`
+
+## 6. Arquivos Assinados, Saúde & Infraestrutura (`files`, `vpn`, `metrics`)
+- `GET /api/v1/health` — saúde do backend + contagem de tabelas do banco (`37`)
+- `GET /api/v1/files/:token` — download direto via URL temporária assinada ou redirect `302` Cloudflare R2 (APKs e banners — **nunca** passa pela VPN)
+- `POST /api/v1/infra/wg-agent/heartbeat` — autenticação por `X-VPN-Server-Key` para sincronizar peers ativos e métricas reais de tráfego WireGuard
+- `GET /api/v1/infra/metrics` — métricas Prometheus 0.0.4 (bloqueado externamente via Traefik/Nginx; acesso restrito à rede interna/Bearer token)

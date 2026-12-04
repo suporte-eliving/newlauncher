@@ -1,8 +1,7 @@
-# Relatório de Desempenho e Homologação — NewLauncher v3.2.0
+# Relatório de Desempenho e Homologação — NewLauncher v4.4.0
 
-**Versão:** 3.2.0 *(PIX Automático 100% Grátis — Qualquer Banco Brasileiro, sobre base v3.1.0/v3.0.1 em produção na Hostinger KVM4 + comparativo histórico v2.0.0 → v2.1.0 → v2.1.1 → v3.0.0 → v3.0.1 → v3.1.0 → v3.2.0)*  
-**Data da Medição:** 2026-11-28  
-**Origem dos Dados:** Todas as métricas de tamanho, tempo, memória, CPU, produção Hostinger e suítes de testes abaixo são **MEDIÇÕES REAIS** extraídas diretamente do hardware físico MXQ (`192.168.15.7:5555`), do ambiente de produção Hostinger KVM4 (`72.60.159.48`), das execuções de build/testes do monorepo e dos logs arquivados em `d:\dev-2027\vpn\newlauncher\logs\`.
+**Versão:** NewLauncher TV **`v4.4.0`** (`versionCode 40400`) · NewLauncher PIX **`v1.0.1`** (`versionCode 10001`) · Comparativo histórico completo `v2.0.0 → v4.4.0`  
+**Origem dos Dados:** Todas as métricas de tamanho, SHA-256, tempo, memória PSS e CPU abaixo são **MEDIÇÕES REAIS** extraídas de `releases/SHA256SUMS.txt`, da bancada física MXQ (`192.168.15.7:5555`), do ambiente de produção Hostinger KVM4 (`https://nossacidade.site`) e dos logs arquivados em `d:\dev-2027\vpn\newlauncher\logs\`.
 
 ---
 
@@ -20,19 +19,23 @@
 
 ---
 
-## 2. Medições Reais do NewLauncher TV (`com.newlauncher.tv`) na MXQ (v2.0.0 → v2.1.0 → v3.0.0)
+## 2. Medições Reais do NewLauncher TV (`com.newlauncher.tv`) e NewLauncher PIX (`com.newlauncher.pix`)
 
-### 2.1. Evolução Real dos Artefatos APK Release Assinados (`v1+v2+v3`, RSA 4096-bit)
+### 2.1. Evolução Real dos Artefatos APK Release Assinados (`v1+v2+v3`, `releases/SHA256SUMS.txt`)
 | Versão (`versionCode`) | Arquivo em `releases/` | Tamanho Real | SHA-256 Oficial (`releases/SHA256SUMS.txt`) | Marcos Arquiteturais |
 |---|---|---|---|---|
-| **v2.0.0** (`20000`) | `newlauncher-tv-v2.0.0-release.apk` | `7.158.050 B` (`6,83 MB`) | `39fb02855dc53d56993c93a3715a41620d75ebf556a061b3b32a34063e0af626` | Base Smart VPN + White Label 16:9 + 13 comandos |
-| **v2.1.0** (`20100`) | `newlauncher-tv-v2.1.0-release.apk` | `7.236.437 B` (`6,90 MB`) | `9974fe250380102415b57d61c328198d6b741dfb87bc211f2de712c10e7f72b1` | Clean On-Device + Radar 60 FPS + 3 WebPs (`35,60 KB`) + 14 comandos |
-| **v2.1.1** (`20101`) | `newlauncher-tv-v2.1.1-release.apk` | `7.240.533 B` (`6,91 MB`) | `fc9827dae38a664455e9952631c0653b435fb3cf1c62510770b0a47e1931fe91` | Droppers neutralizados vs ativos (`CLEAN` verde) + sanitização RAM spoofada 32-bit |
-| **v3.0.0** (`30000`) | `newlauncher-tv-v3.0.0-release.apk` | `7.269.654 B` (`6,93 MB`) | `e50c03c6ccd51a2fbaa870d71b0ef2e65bb5c70f75b03665075fefdc3f48a5b7` | Carrossel GPU (1–5 slides), `MiniQrEncoder` V1–V10 (PIX EMV 271 B), vencimento, `front_shortcuts[]`, `lockOverlay` anti-brick + 16 comandos |
-| **v3.0.1** (`30001`) *(Atual em Produção)* | `newlauncher-tv-v3.0.1-release.apk` | **`7.278.014 B` (`6,94 MB`)** | **`92d50c9030d16260f312f7f37f8018e5c9b17b8d9eda3b834f0bd0b869036f6c`** | Chaves HMAC `signing_keys` isoladas por dispositivo no enroll, URL padrão `https://newlauncher.d9v63q.easypanel.host`, ativação **Sem PC** (`Vincular TV` + `XXXX-XXXX`); publicado em `https://newlauncher.d9v63q.easypanel.host/downloads/newlauncher-tv-v3.0.1-release.apk` |
+| **TV v2.0.0** (`20000`) | `newlauncher-tv-v2.0.0-release.apk` | `7.158.050 B` (`6,83 MB`) | `39fb02855dc53d56993c93a3715a41620d75ebf556a061b3b32a34063e0af626` | Base Smart VPN + White Label 16:9 + 13 comandos |
+| **TV v2.1.0** (`20100`) | `newlauncher-tv-v2.1.0-release.apk` | `7.236.437 B` (`6,90 MB`) | `9974fe250380102415b57d61c328198d6b741dfb87bc211f2de712c10e7f72b1` | Clean On-Device + Radar 60 FPS + 3 WebPs (`35,60 KB`) |
+| **TV v3.0.1** (`30001`) | `newlauncher-tv-v3.0.1-release.apk` | `7.278.014 B` (`6,94 MB`) | `92d50c9030d16260f312f7f37f8018e5c9b17b8d9eda3b834f0bd0b869036f6c` | `signing_keys` isoladas por `device_id`, ativação Sem PC `XXXX-XXXX`, Carrossel PIX + `MiniQrEncoder` |
+| **TV v4.3.0** (`40300`) | `newlauncher-tv-v4.3.0-release.apk` | `7.348.262 B` (`7,01 MB`) | `98741adfcefe497852746b0f8a96b78d1e5451cef95b08514caffd8be5f3a188` | Fluxo fácil v4.1–v4.3, controle remoto v4.2 (`20` comandos), link curto, abertura automática TV |
+| **TV v4.3.3** (`40303`) | `newlauncher-tv-v4.3.3-release.apk` | `7.397.470 B` (`7,05 MB`) | `3a7f4b46567fcecf0e76558bc695cf6dd9534b045f14474dc884486f53d479f9` | Blindagem multi-marca (`127` apps fora da VPN, `97` anti-brick + `31` prefixos), **`90` assinaturas** (+5 parasitas Rockchip/AirPlay/FlyMarket) e auto-neutralização no boot |
+| **TV v4.3.4** (`40304`) | `newlauncher-tv-v4.3.4-release.apk` | `7.397.470 B` (`7,05 MB`) | `8b08850251196647b8e7bd4d327f1dd1264ba36ef9d0e0b3a489d77a64d377f1` | Limpar TV Express protegendo `17` apps essenciais (`CORE_PRESERVED_CLIENT_APPS`) e pré-selecionando apps extras/pesados |
+| **TV v4.3.5** (`40305`) | `newlauncher-tv-v4.3.5-release.apk` | `7.397.470 B` (`7,05 MB`) | `f31005051c403e3762fa19f47d31a92d28b1ea2ec5e2b7fe836eaf579bc44ca7` | **Regra P0 Device Owner:** remove e limpa `DISALLOW_INSTALL_UNKNOWN_SOURCES`/`DISALLOW_INSTALL_APPS` (+ `install_non_market_apps=1` em Android `< 8.0`) para nunca travar updates de apps de TV (UniTV) |
+| **TV v4.4.0** (`40400`) *(Atual em Produção)* | `newlauncher-tv-v4.4.0-release.apk` | **`7.413.854 B` (`7,07 MB`)** | **`a47e2b7c9ea09e5958d5d4a936fa1dc6da5c490e22ccbb0ba1650dee669c4690`** | **Personalização Individual (`devices.visual_override`), Raio-X Remoto (`COLLECT_DIAGNOSTICS`, `speedtest-chunk`, Fast-Poll `5s`, `DiagnosticEventLog`), heartbeat/comandos em background no watchdog, reconciliação standby `onScreenOff`/`onScreenOn`, fallback Smart VPN sem `NO_AUTHORIZED_ENDPOINTS` e cache LRU 16 imagens**; publicado em `https://nossacidade.site/tv` e `/apk` (302 → Cloudflare R2) |
+| **PIX v1.0.1** (`10001`) *(Atual em Produção)* | `newlauncher-pix-v1.0.1-release.apk` | — *(R2)* | **`73205e907f4da95ebba8b585460071fb201f7f1ba6ad7308ea0035f84ea6a9da`** | App companheiro Android (`minSdk 23`, `targetSdk 35`, `FGS specialUse` Android 15, `44` bancos BR + `2` apps de e-mail); publicado em `https://nossacidade.site/pix` e `/pix-apk` (302 → Cloudflare R2) |
 
-- **Alinhamento & Assinatura (todas as versões):** `zipalign -c -v -p 4` OK; `apksigner verify` (`v1=true`, `v2=true`, `v3=true`, Cert SHA-256 `62ceedfe21486bd8ef91b0a49f4198fb2d05b76de056ae8e5cd7c3b1d6443f54`, 4 ABIs `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`).
-- **Eficiência de Empacotamento:** toda a evolução da v2.0.0 até a **v3.0.1** completa acrescentou apenas **`+119,9 KB`** (+1,68%) ao APK universal!
+- **Alinhamento & Assinatura:** `zipalign -p 4` + `apksigner` (`v1+v2+v3`, keystore oficial local em `keystore/prod/newlauncher-release.jks`, 4 ABIs `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`).
+- **Eficiência de Empacotamento:** toda a evolução da `v2.0.0` até a **`v4.4.0`** completa (Smart VPN multi-marca, 127 apps protegidos, 90 assinaturas, Carrossel PIX, Limpar TV Express, Personalização Individual, Raio-X Remoto e 21 comandos) acrescentou apenas **`+249,8 KB`** (+3,57%) ao APK universal!
 
 ### 2.2. Tempos de Instalação, Upgrade In-Place, Boot e Comandos Remotos
 | Métrica | Valor Real Medido | Condição da Medição | Log de Origem |
@@ -82,16 +85,13 @@ Todas as capturas reais da tela da MXQ estão arquivadas em `d:\dev-2027\vpn\new
 
 ---
 
-## 4. Desempenho das Suítes Automatizadas e Builds do Monorepo v3.2.0
+## 4. Suítes Automatizadas e Builds do Monorepo (`v4.4.0`)
 
-Total consolidado v3.2.0: **`142/142` testes automatizados PASS nos 4 módulos de aplicação** (`Backend 16/16`, `Web 25/25`, `Android 73/73`, `Installer 28/28`) **+ `10/10` PASS no `wg-agent` de infra (`152/152` no monorepo) + `10/10` E2E HTTP real PASS + selo independente `#222` (`0 BLOQUEADORES`)**:
-
-| Módulo | Comando / Suíte Executada | Resultado v3.2.0 | Tempo / Métrica de Artefato |
-|---|---|---|---|
-| **Backend (`backend/`)** | `npx tsc --noEmit`, `npm run build`, `npm test` (`node --test`) | **16/16 PASS** (0 erros TS) | **113 rotas REST**, **32 tabelas** (`FORCE RLS` PG16 + `customers.pix_cent_code`), **PIX Automático Grátis** (`pix-notification-parser.ts`, centavos únicos `1..99`, deduplicação 180s, `NEEDS_REVIEW` + `confirm` com `customer_id`, simulador `/partner/pix/test-notification`), `TRIAL` 2h/5 clientes, presença real (>5 min), `DELETE /{partner,master}/devices/:id`, `signing_keys`, `short_code`, 37 apps protegidos, **16 comandos** |
-| **Produção Real Hostinger KVM4** | `https://newlauncher.d9v63q.easypanel.host` (`72.60.159.48`) | **ONLINE & HEALTHY** | Traefik TLS coexistente, PostgreSQL 16 (`32` tabelas + `FORCE RLS`), `SEED_ENABLED=false`, `newlauncher-backup.timer` (`03:30 UTC`, 14 dias), `newlauncher-nft.service` (boot `wg1`), `wg1` (`51821/UDP`) + `wg-agent` `HEALTHY`, `/downloads/newlauncher-tv-v3.0.1-release.apk` (`6,94 MB`) |
-| **Web (`web/`)** | `npx tsc --noEmit`, `npm test` (Vitest), `npm run build` (Vite) | **25/25 PASS** | Build Vite com `manualChunks` (`0 warnings`, `0` `transition: all`), card **PIX Automático Grátis** (MacroDroid Android / Atalhos iPhone, link + JSON copiáveis, simulador ao vivo, revisão 1-clique, auto-refresh 20s, `PIX TV: R$ 35,01`), aba `Testar Grátis (2h)`, `TrialCountdownBanner` `HH:MM:SS`, upgrade 1-clique Master e `Remover TV` |
-| **Infra (`infra/wireguard-vps/wg-agent/`)** | `npm test` (`node --test`), `sh -n` (4 scripts), YAML (3), Nginx precedência (12 rotas) | **10/10 PASS** (+ 4/4 `sh -n`) | **`520 ms`** (0 falhas), transação atômica `nft -f -` + `infra/hostinger-coexist/` (`migrate-export.sh`) |
-| **Installer (`installer/`)** | `python -m unittest discover -s tests -v` + `build_exe.ps1` | **28/28 PASS** (`2,48 s`) | `dist\NewLauncherInstaller.exe` v3.0.1 = **`12.131.106 bytes` (`11,57 MB`)**, `--help` **`EXIT 0`**, URL padrão `https://newlauncher.d9v63q.easypanel.host`, SHA-256 `3877E1A51CC4A7EF283DE364112A1E43250F537519A3BBAE07D607FE8AE80016` |
-| **Android `:smart-vpn-core`** | `gradlew.bat :smart-vpn-core:testReleaseUnitTest :assembleRelease` | **46/46 PASS** | `smart-vpn-core-release.aar` = **`236.914 bytes`**, 30/30 `T01`–`T30` PASS |
-| **Android `:app`** | `gradlew.bat :app:testReleaseUnitTest :assembleRelease` | **27/27 PASS** | `newlauncher-tv-v3.0.1-release.apk` = **`7.278.014 bytes` (`6,94 MB`)**, `zipalign` + `apksigner v1+v2+v3` OK (total Android **`73/73 PASS`**) |
+| Módulo | Comando Oficial de Verificação | Escopo Real das Suítes no Repositório |
+|---|---|---|
+| **Backend (`backend/`)** | `npm run typecheck`, `npm run build`, `npm test` (Node `>= 22`) | **`15` suítes (`84` testes `backend/tests/*.test.ts`)** cobrindo **163 rotas HTTP (`+ 2` aliases `HEAD` = `165` handlers)** em **17 módulos**, **37 tabelas** (`30` `FORCE RLS`), **127 apps protegidos**, **21 comandos**, Personalização Individual `visual_override`, Raio-X Remoto + Fast-Poll `5s` + `speedtest-chunk`, hardening 4 MB + magic bytes, logs estruturados, monetização v4, IA GPT-6 Luna, R2, vitrine `/:slug`, link curto `/b/:codigo`, Smart VPN v4.3.1–v4.4.0 e NewLauncher PIX v1 |
+| **Produção Real Hostinger KVM4** | `https://nossacidade.site` + Cloudflare R2 `https://media.nossacidade.site` | Traefik TLS coexistente (`newlauncher.yaml`), PostgreSQL 16 (`37` tabelas + `30` `FORCE RLS`), `SEED_ENABLED=false` + `SEED_DEMO_RESELLERS=false`, `wg1` (`51821/UDP`) + `wg-agent` (`2s`, `25 Mbps/peer`), `table inet newlauncher_wg` (**sem `nft flush ruleset`**), `/tv` → `v4.4.0` e `/pix-apk` → `v1.0.1` |
+| **Web (`web/`)** | `npm run typecheck`, `npm test` (Vitest), `npm run build` (Vite 6) | **`17` suítes (`101` testes `web/src/**/*.test.*`)** cobrindo React 19, 19 módulos Master, 11 módulos Partner (incl. `/partner/pix`), landing, vitrine `/:slug`, IA, controle remoto v4.2, segurança multi-marca v4.3.2, `DeviceVisualOverrideModal` e `DeviceDiagnosticsModal` (`v4.4.0`) |
+| **Infra (`infra/wireguard-vps/wg-agent/`)** | `npm test` (`node --test`, Node `>= 22.18`) | **`6` suítes** cobrindo parser `wg dump`, cálculo de banda/franquia, reconciliador `nft -f -`, shaping `25 Mbps/peer`, sync E2E e `POST /reconcile-now` |
+| **Installer (`installer/`)** | `$env:PYTHONPATH="src"; python -m pytest -v` (ou `unittest`) | **`6` suítes `installer/tests/test_*.py`** (`v3.0.1`), `run_installer.bat` e build `build_exe.ps1` |
+| **Android (`:smart-vpn-core`, `:app`, `:pix-app`)** | Com **JDK 17 ou 21** (Gradle 8.9 falha em JDK 25!): `gradlew.bat :smart-vpn-core:testReleaseUnitTest :app:testReleaseUnitTest :pix-app:testReleaseUnitTest --no-daemon` | **`7` suítes `:smart-vpn-core`** (`73` testes: `T01`–`T30`, IPC, Modo Turbo v4.3.1, Resiliência v4.3.2, `DiagnosticsAndStandbyV440Test`) + **`17` suítes `:app`** (`82` testes: Limpar TV `90` assinaturas, pré-seleção v4.3.4, Device Owner P0, `21` comandos, `DiagnosticsAndReliabilityV440Test`) + **`5` suítes `:pix-app`** (`44` bancos BR + `2` apps de e-mail) |

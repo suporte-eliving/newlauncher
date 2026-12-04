@@ -1,12 +1,14 @@
-/* NewLauncher v2.0 — Design System Dark Cloud-Platform (WCAG 2.2 AA) */
+/* NewLauncher v4.3.5 — Design System Dark Cloud-Platform (WCAG 2.2 AA) */
 :root {
-  /* Cores base */
+  /* Cores base e hierarquia de superfícies */
   --nl-bg: #09090b;
-  --nl-bg-elevated: #111114;
-  --nl-surface: rgba(24, 24, 27, 0.78);
-  --nl-surface-solid: #18181b;
-  --nl-surface-hover: rgba(39, 39, 42, 0.85);
-  --nl-border: rgba(255, 255, 255, 0.09);
+  --nl-bg-elevated: #111115;
+  --nl-surface: rgba(22, 23, 28, 0.82);
+  --nl-surface-solid: #16171c;
+  --nl-surface-nested: rgba(255, 255, 255, 0.032);
+  --nl-surface-hover: rgba(39, 41, 48, 0.86);
+  --nl-border: rgba(255, 255, 255, 0.085);
+  --nl-border-subtle: rgba(255, 255, 255, 0.055);
   --nl-border-strong: rgba(255, 255, 255, 0.16);
 
   /* Paleta semântica oficial */
@@ -25,13 +27,16 @@
   --nl-info: #38bdf8;
   --nl-info-soft: rgba(56, 189, 248, 0.16);
 
-  /* Tipografia com contraste WCAG AA+ */
+  /* Tipografia com contraste WCAG AA (>= 4.5:1 em todas as superfícies) */
   --nl-text: #fafafa;
-  --nl-text-muted: #a1a1aa;
-  --nl-text-subtle: #8b8b96;
+  --nl-text-muted: #a8a8b3;
+  --nl-text-subtle: #9696a3;
+  --nl-placeholder: #8e8e9c;
 
-  --nl-font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --nl-font-mono: 'IBM Plex Mono', 'IBM Plex Sans', ui-monospace, SFMono-Regular, monospace;
+  /* Famílias alinhadas às 2 Google Fonts carregadas em index.html (Sora + Manrope) */
+  --nl-font-sans: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --nl-font-display: 'Sora', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --nl-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   /* Escala tipográfica 12 / 14 / 16 / 20 / 24 / 32 */
   --nl-text-xs: 0.75rem;
@@ -50,12 +55,27 @@
   --nl-space-6: 24px;
   --nl-space-8: 32px;
 
-  /* Raios e sombras */
+  /* Raios e sombras tintadas */
   --nl-radius-sm: 6px;
   --nl-radius-md: 10px;
   --nl-radius-lg: 14px;
   --nl-radius-pill: 9999px;
 
-  --nl-shadow-card: 0 8px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  --nl-shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.72);
+  --nl-shadow-card: 0 8px 28px rgba(2, 6, 18, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --nl-shadow-modal: 0 24px 64px rgba(2, 6, 18, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+
+  /* Curvas e durações de Motion (Emil Design Engineering) */
+  --nl-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --nl-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --nl-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --nl-dur-fast: 150ms;
+  --nl-dur-base: 180ms;
+  --nl-dur-modal: 220ms;
+
+  /* Escala controlada de camadas (z-index) */
+  --nl-z-topbar: 20;
+  --nl-z-backdrop: 45;
+  --nl-z-sidebar: 50;
+  --nl-z-modal: 100;
+  --nl-z-skip: 200;
 }

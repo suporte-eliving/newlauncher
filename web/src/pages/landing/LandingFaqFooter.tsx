@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronDown } from 'lucide-react';
 import '../../styles/landing-conversion.css';
 import {
+  CaretDown,
   CheckCircle,
   DownloadSimple,
   Prohibit,
@@ -64,7 +64,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'Em quais marcas de TV Box e Smart TV funciona? A VPN Própria libera qualquer operadora?',
-    a: 'Sim! É Multi-Marca Universal para Android 5 a 14: roda leve em Xiaomi Mi Box/Stick, Amazon Fire TV Stick, Chromecast com Google TV, Intelbras Izy Play, Aquário STV, Elsys Smarty, Onn 4K, Mecool, HTV, BTV, TX3/TX6/TX9, X96, H96, Tanix, T95, MXQ e Smart TVs Android (TCL, Philips, Philco, Sony e Hisense), com limpeza segura que protege o aparelho. Nossa VPN Própria integrada deixa seu app livre de bloqueio de qualquer operadora no Brasil, mantendo seus canais estáveis mesmo nos horários de pico. (Aparelhos sem Android, como Apple TV tvOS, Roku e TVs Samsung/LG sem TV Box, precisam de um Stick ou TV Box Android.)',
+    a: 'Sim. É Multi-Marca Universal para Android 5 a 14: roda leve em Xiaomi Mi Box/Stick, Amazon Fire TV Stick, Chromecast com Google TV, Intelbras Izy Play, Aquário STV, Elsys Smarty, Onn 4K, Mecool, HTV, BTV, TX3/TX6/TX9, X96, H96, Tanix, T95, MXQ e Smart TVs Android (TCL, Philips, Philco, Sony e Hisense), com limpeza segura que protege o aparelho. Nossa VPN Própria integrada deixa seu app livre de bloqueio de qualquer operadora no Brasil, mantendo seus canais estáveis mesmo nos horários de pico. (Aparelhos sem Android, como Apple TV tvOS, Roku e TVs Samsung/LG sem TV Box, precisam de um Stick ou TV Box Android.)',
   },
   {
     q: 'O PIX cai direto na minha conta sem taxa?',
@@ -72,7 +72,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'Cliente idoso ou leigo consegue instalar e usar sozinho?',
-    a: 'Sim! Cada cliente recebe um link curto (nossacidade.site/CODIGO) com botão gigante para baixar e um código de 6 números — ou você instala via Pendrive. Com o Modo Fácil ativado, o cliente liga a TV e em 3 segundos já entra direto nos canais.',
+    a: 'Sim. Cada cliente recebe um link curto (nossacidade.site/CODIGO) com botão gigante para baixar e um código de 6 números, ou você instala via Pendrive. Com o Modo Fácil ativado, o cliente liga a TV e em 3 segundos já entra direto nos canais.',
   },
   {
     q: 'E se eu crescer acima de 100 clientes ou quiser mudar minha arte/app depois?',
@@ -206,8 +206,9 @@ export const LandingFaqSection: React.FC = () => {
                     onClick={() => setOpenIndex((prev) => (prev === index ? null : index))}
                   >
                     <span>{item.q}</span>
-                    <ChevronDown
-                      size={20}
+                    <CaretDown
+                      size={18}
+                      weight="bold"
                       aria-hidden="true"
                       className="nl-conv-faq-chevron"
                     />
@@ -305,8 +306,8 @@ export const LandingFooter: React.FC = () => {
             <div className="nl-conv-modal-head">
               <h2 id="nl-legal-title" className="nl-conv-modal-title">
                 {legalModal === 'terms'
-                  ? 'Termos de Uso — NewLauncher v4.3'
-                  : 'Política de Privacidade (LGPD) — NewLauncher'}
+                  ? 'Termos de Uso: NewLauncher v4.3'
+                  : 'Política de Privacidade (LGPD): NewLauncher'}
               </h2>
               <button
                 type="button"

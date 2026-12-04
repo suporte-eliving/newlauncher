@@ -175,6 +175,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
 
   // Estado semi-preenchido do Editor White Label v4.3
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
   const [profileName, setProfileName] = useState('Perfil Padrão Smart TV');
   const [scope, setScope] = useState<'TENANT_DEFAULT' | 'GROUP' | 'DEVICE'>('TENANT_DEFAULT');
   const [targetId, setTargetId] = useState('');
@@ -568,11 +569,12 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     if (!file) return;
     setUploadingKind(kind);
     setError(null);
-    const localPreviewUrl =
-      typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null;
     try {
       const res = await apiClient.uploadPartnerAsset(kind, file);
-      const resolvedUrl = res.signed_url || res.url || localPreviewUrl;
+      const resolvedUrl =
+        res.signed_url ||
+        res.url ||
+        (typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null);
       upsertPartnerAsset({ ...res, signed_url: resolvedUrl ?? undefined, url: resolvedUrl ?? undefined });
       if (kind === 'LOGO') {
         setLogoAssetId(res.id);
@@ -636,11 +638,12 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     if (!file) return;
     setUploadingSlideId(slideId);
     setError(null);
-    const localPreviewUrl =
-      typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null;
     try {
       const res = await apiClient.uploadPartnerAsset('BANNER', file);
-      const resolvedUrl = res.signed_url || res.url || localPreviewUrl;
+      const resolvedUrl =
+        res.signed_url ||
+        res.url ||
+        (typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null);
       upsertPartnerAsset({ ...res, signed_url: resolvedUrl ?? undefined, url: resolvedUrl ?? undefined });
       applyImageToSlide(slideId, res.id, resolvedUrl);
       setFeedback(
@@ -845,9 +848,17 @@ export const PartnerWhiteLabelPage: React.FC = () => {
 
   const handleSave = async (event: React.FormEvent, asNewVersion = false) => {
     event.preventDefault();
-    setSaving(true);
     setError(null);
     setFeedback(null);
+    if (!displayBrand.trim() || !primaryButtonLabel.trim() || !profileName.trim()) {
+      setError('Preencha o nome exibido na TV, o texto do botão principal e o nome do tema.');
+      return;
+    }
+    if (scope !== 'TENANT_DEFAULT' && !targetId.trim()) {
+      setError('Selecione o grupo ou aparelho de destino antes de publicar este tema.');
+      return;
+    }
+    setSaving(true);
     const payload: Record<string, unknown> = {
       ...liveProfileDraft,
       theme: themePayload,
@@ -913,6 +924,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
   };
 
   const handleRestore = async (profileId: string) => {
+    setRestoringId(profileId);
     setError(null);
     setFeedback(null);
     try {
@@ -921,6 +933,8 @@ export const PartnerWhiteLabelPage: React.FC = () => {
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao restaurar versão.');
+    } finally {
+      setRestoringId(null);
     }
   };
 
@@ -1133,9 +1147,11 @@ export const PartnerWhiteLabelPage: React.FC = () => {
                       <button
                         type="button"
                         className="nl-btn nl-btn-sm nl-btn-primary"
+                        disabled={restoringId === p.id}
                         onClick={() => void handleRestore(p.id)}
                       >
-                        <RotateCcw size={13} aria-hidden="true" /> Restaurar
+                        <RotateCcw size={13} aria-hidden="true" />{' '}
+                        {restoringId === p.id ? 'Restaurando...' : 'Restaurar'}
                       </button>
                     </div>
                   </div>
@@ -2232,7 +2248,11 @@ export const PartnerWhiteLabelPage: React.FC = () => {
                       accept="image/png,image/jpeg,image/webp"
                       className="nl-input"
                       disabled={uploadingKind === slot.kind}
-                      onChange={(e) => void handleAssetUpload(slot.kind, e.target.files?.[0] ?? null)}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] ?? null;
+                        e.currentTarget.value = '';
+                        void handleAssetUpload(slot.kind, file);
+                      }}
                     />
                     {uploadingKind === slot.kind ? (
                       <span className="nl-helper">

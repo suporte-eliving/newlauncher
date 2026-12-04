@@ -1,22 +1,21 @@
-# Relatório de Testes de Isolamento da Smart VPN — NewLauncher v3.0.1
+# Relatório de Testes de Isolamento da Smart VPN — NewLauncher v4.4.0
 
-**Versão:** 3.0.1 *(suíte `:smart-vpn-core` 46/46 intocada desde v2.0 + `:app` expandido para 27/27 = **73/73 Android PASS**)*  
-**Data da Homologação:** 2026-11-28  
-**Veredicto Técnico:** **73/73 TESTES AUTOMATIZADOS ANDROID PASS (100%) + VALIDAÇÃO FÍSICA REAL NA MXQ PASS + `wg1` / `wg-agent` `HEALTHY` EM PRODUÇÃO HOSTINGER KVM4** — **0 bytes** de aplicativos não autorizados no túnel VPN e **0 chamadas** a `addDisallowedApplication()`.
+**Versão de referência:** NewLauncher TV **`v4.4.0`** (`versionCode 40400` | `schema_version: 2.3.0`)  
+**Veredicto Técnico:** **0 bytes** de aplicativos não autorizados no túnel VPN, **0 chamadas** a `addDisallowedApplication()`, **127 pacotes + 8 prefixos** imutáveis fora da VPN (matching case-insensitive), **8 Guardiões** invioláveis, processo `:vpn` isolado via IPC `signature` e infraestrutura `wg1` (`51821/UDP`) + `wg-agent` (`2s` + `POST /reconcile-now`) em produção Hostinger KVM4 (`https://nossacidade.site`).
 
 ---
 
-## 1. Resumo Consolidado das Suítes Executadas
+## 1. Resumo Consolidado das Suítes de Isolamento e Resiliência (`v4.4.0`)
 
-| Módulo / Camada | Suíte de Testes | Resultado Real | Garantias Comprovadas |
-|---|---|---|---|
-| **`:smart-vpn-core`** | `VpnIsolationCritical30Tests` (`T01`–`T30`) | **30/30 PASS** | 0 bytes vazados de apps protegidos/sistema/launcher; 0 `addDisallowedApplication`; 0 `establish()` com allowlist vazia |
-| **`:smart-vpn-core`** | `SmartVpnCoreUnitTests` | **8/8 PASS** | Sincronismo 100% com `contracts/security-policy.json` (18 estados, 37 pacotes, 3 prefixos), `WireGuardConfigFactory`, HMAC, Modalidade A/B, estabilidade, `GoRuntimeTuner` (`GOGC=20`, `18MiB`), anti-loop |
-| **`:smart-vpn-core`** | `SmartVpnIpcAndPreflightTests` | **8/8 PASS** | IPC multi-processo `signature` (`:vpn` ↔ `:app`), bloqueio de allowlist vazia/protegida no encode/decode, monitor autônomo em `:vpn`, `AndroidPreflightVpnGateway`, `ON_TUNNEL_FAILED` → `VPN_FAILED` (`B-12/IPC-FAIL`), round-trip `rx/tx` (`APP-A3`) |
-| **`:app`** | `CommercialV3Test` (5), `DeviceCleanerEngineTest` (6), `WhiteLabelConfigParserTest` (5), `ClientStatusMapperTest` (3), `LauncherPoliciesTest` (3), `RemoteCommandExecutorTest` (3), `UpdateVerifierTest` (2) | **27/27 PASS** | `ActivateDeviceDialog` (`XXXX-XXXX`) e `signing_keys` exclusivamente em `DirectNetworkHttpClient` (`NOT_VPN`), `front_shortcuts[]` streaming sempre fora da VPN, `MiniQrEncoder` V1–V10 + `lockOverlay` anti-brick, Clean v2.1.1, 16 comandos fail-closed |
-| **Subtotal Android** | `:smart-vpn-core` (46) + `:app` (27) | **73/73 PASS** | `failures=0, errors=0, skipped=0` (`gradlew.bat testReleaseUnitTest --no-daemon`) |
-| **Backend + Produção Hostinger** | `14/14` unit/integração + `10/10` E2E + Hostinger KVM4 (`wg1` `51821/UDP`) | **PASS + `wg-agent` `HEALTHY`** | Bloqueio HTTP `422` (`PROTECTED_APP_FORBIDDEN_IN_VPN`) inclusive no `quick-upload`, chaves `signing_keys` isoladas por `device_id`, IPv6 `fd90:4e4c:1::/64`, PG16 `FORCE RLS`, `wg1` + `wg-agent` `HEALTHY` + `newlauncher-nft.service` |
-| **Hardware Físico MXQ** | `mxq_physical_verification.txt`, `mxq_final_verification.txt`, `mxq_v21_verification.txt` | **PASS** | `com.newlauncher.tv:vpn` = `No process found` no cold start, pós-enrollment, durante Clean On-Device, pós-`RUN_DEVICE_CLEAN`, abrindo YouTube TV (`PID 6127`) e abrindo UniTV (`PIDs 7852/7874`); coexistência intacta com `com.tvguard.vpn` (`tun0 UP`) |
+| Módulo / Camada | Suítes de Testes no Código | Garantias Comprovadas |
+|---|---|---|
+| **`:smart-vpn-core`** | `VpnIsolationCritical30Tests` (`T01`–`T30`) | 0 bytes vazados de apps protegidos/sistema/launcher; 0 `addDisallowedApplication`; 0 `establish()` com allowlist vazia |
+| **`:smart-vpn-core`** | `SmartVpnCoreUnitTests` | Sincronismo 100% com `contracts/security-policy.json` (`2.3.0`: **18 estados, 127 pacotes, 8 prefixos**), `WireGuardConfigFactory`, HMAC, Modalidade A/B, `GoRuntimeTuner`, anti-loop |
+| **`:smart-vpn-core`** | `SmartVpnIpcAndPreflightTests` | IPC multi-processo `signature` (`:vpn` ↔ `:app`), bloqueio de allowlist vazia/protegida no encode/decode, monitor autônomo em `:vpn`, `ON_TUNNEL_FAILED` → `VPN_FAILED`, round-trip `rx/tx` |
+| **`:smart-vpn-core`** | `SmartVpnEconomicaTests`, `ManualSelectiveVpnV431Test`, `VpnResilienceV432Test`, `DiagnosticsAndStandbyV440Test` (`73` testes no total) | Modo Turbo 1 clique sem corte por checagem direta, `ServerSyncedClockProvider` (±5 min), FGS Android 12–15, fila serializada `wgExecutor`, handshake real validado, debounce `4,5s` + soft-rebind Wi-Fi ↔ Cabo, rotação APK v3, reconciliação standby `onScreenOff`/`onScreenOn` e fallback direto seguro sem `NO_AUTHORIZED_ENDPOINTS` (`v4.4.0`) |
+| **`:app`** | `17` suítes JUnit (`82` testes: `DiagnosticsAndReliabilityV440Test`, `MultiBrandCleanerAndVpnV432Test`, `EnableTvVpnCommandV431Test`, `RemoteControlV42Test`, `DeviceCleanerTurboTest`, `RemoteCommandExecutorTest`, etc.) | `ActivateDeviceDialog` (`XXXX-XXXX`), `signing_keys`, `clean-report`, `diagnostics-report` e `speedtest-chunk` exclusivamente via `DirectNetworkHttpClient` (`NOT_VPN`), **21 comandos** fail-closed (incl. `COLLECT_DIAGNOSTICS`), heartbeat/comandos em background no watchdog + Fast-Poll `5s`, `90` assinaturas + `97` anti-brick + `17` `CORE_PRESERVED_CLIENT_APPS`, Regra P0 Device Owner `v4.3.5+` |
+| **Backend + Infra Hostinger** | `15` suítes (`84` testes `backend/tests/*.test.ts`) + `6` suítes `wg-agent` | Bloqueio HTTP `422` (`PROTECTED_APP_FORBIDDEN_IN_VPN`) para os **127 apps + 8 prefixos**, fallback seguro de `diagnostic_endpoints` + múltiplos `trusted_cert_sha256s`, reciclagem automática de pool IPv4 (`< 30` IPs livres), `POST /reconcile-now` + ciclo `2s`, **37 tabelas / 30 `FORCE RLS`** PG16, `table inet newlauncher_wg` isolada |
+| **Hardware Físico MXQ** | `mxq_physical_verification.txt`, `mxq_final_verification.txt`, `mxq_v21_verification.txt` | `com.newlauncher.tv:vpn` = `No process found` no cold start, pós-enrollment, durante Clean On-Device, abrindo YouTube TV (`PID 6127`) e abrindo UniTV (`PIDs 7852/7874`); coexistência intacta com `com.tvguard.vpn` (`tun0 UP`) |
 
 ---
 
@@ -61,8 +60,8 @@ Extraídos diretamente de `android/smart-vpn-core/src/test/java/com/newlauncher/
 
 ## 3. Testes Complementares de IPC Multi-Processo, Preflight e Contrato (`+32 testes`)
 
-### 3.1. `:smart-vpn-core` — `SmartVpnCoreUnitTests` (8/8 PASS) e `SmartVpnIpcAndPreflightTests` (8/8 PASS)
-- **Sincronismo contratual:** valida que os 18 estados, 37 pacotes protegidos, 3 prefixos e regra `STRICT_POSITIVE_ALLOWLIST_ONLY` batem 100% com `contracts/security-policy.json`.
+### 3.1. `:smart-vpn-core` — `SmartVpnCoreUnitTests`, `SmartVpnIpcAndPreflightTests`, `ManualSelectiveVpnV431Test`, `VpnResilienceV432Test` e `DiagnosticsAndStandbyV440Test`
+- **Sincronismo contratual:** valida que os **18 estados**, **127 pacotes protegidos**, **8 prefixos** e a regra `STRICT_POSITIVE_ALLOWLIST_ONLY` batem 100% com `contracts/security-policy.json` (`schema_version: 2.3.0`, case-insensitive).
 - **WireGuard Config Factory:** garante `includedApplications` positivo exclusivo, `excludedApplications` sempre vazio e `SecurityException` para allowlist vazia ou pacote protegido.
 - **IPC Multi-Processo (`:vpn` ↔ `:app`) com permissão `signature` (`com.newlauncher.tv.permission.SMART_VPN_IPC`):**
   - Round-trip completo dos 7 tipos de evento (`ON_REVOKE`, `ON_PACKAGE_REMOVED`, `ON_PACKAGE_REPLACED`, `ON_NETWORK_LOST`, `ON_TUNNEL_STOPPED`, `ON_TUNNEL_STARTED`, `ON_TUNNEL_FAILED`) e comandos (`START_TUNNEL`, `STOP_TUNNEL`, `RELOAD`), rejeitando lista vazia ou app protegido tanto no encode (`:app`) quanto no decode (`:vpn`).
@@ -70,7 +69,7 @@ Extraídos diretamente de `android/smart-vpn-core/src/test/java/com/newlauncher/
   - **`[APP-A3]`:** `ipcTrafficStats_roundTripRxTxBytesAndPreservesValuesInEventPayload` valida propagação de `rx_bytes` e `tx_bytes` via IPC.
 - **`[A-07]` Preflight Anti-Conflito:** `preflightThirdPartyVpnDetector_blocksActivationEvenWhenCapabilitiesFlagIsFalse` comprova bloqueio de VPN externa mesmo se o `:app` reportar `thirdPartyVpnActive=false`, e `preflightDetector_ignoresOwnTunnelToPreventFalsePositiveConflict` previne falso positivo no próprio túnel.
 
-### 3.2. `:app` — Suíte de Unidade (16/16 PASS)
+### 3.2. `:app` — Suíte de Unidade (`17` suítes / `82/82 PASS` na `v4.4.0`)
 - `WhiteLabelConfigParserTest` (**5/5**): inclui validação cruzada real sobre JSON canônico do backend invocando `HmacPolicySignatureVerifier.verify()` (`POLICY_SIGNATURE_OK`) com `allowed_endpoints` populado + cálculo de luminância WCAG.
 - `RemoteCommandExecutorTest` (**3/3**): comprova comportamento estritamente **fail-closed** (`COMMAND_HMAC_SECRET_MISSING`) quando o segredo HMAC não está configurado, além de validação anti-replay (`nonce`) e expiração (`expires_at`).
 - `ClientStatusMapperTest` (**3/3**), `LauncherPoliciesTest` (**3/3**) e `UpdateVerifierTest` (**2/2**).

@@ -751,6 +751,12 @@ export async function deleteDeviceSafely(
       ]);
     });
 
+    // 3b. Remove snapshots de diagnóstico do aparelho antes de deletar devices
+    await tx.execute('DELETE FROM device_diagnostic_snapshots WHERE device_id = ? AND tenant_id = ?', [
+      params.deviceId,
+      params.tenantId,
+    ]);
+
     // 4. Remove o dispositivo (cascateia device_credentials, device_capabilities, heartbeats, licenses,
     //    license_entitlements, application_assignments, vpn_app_policies, diagnostics, metrics, commands)
     await tx.execute('DELETE FROM devices WHERE id = ? AND tenant_id = ?', [

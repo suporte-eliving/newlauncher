@@ -52,7 +52,7 @@ describe('NewLauncher v4.3 — Auditoria "Pronto para Vender Amanhã"', () => {
 
     const indexHtml = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
     expect(indexHtml).toContain('NewLauncher v4.3');
-    expect(indexHtml).toContain('"softwareVersion": "4.3.2"');
+    expect(indexHtml).toContain('"softwareVersion": "4.4.0"');
     expect(indexHtml).not.toMatch(/\bv4\.0\b/i);
     expect(indexHtml).not.toMatch(/easypanel/i);
   });

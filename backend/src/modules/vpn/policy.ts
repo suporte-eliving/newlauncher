@@ -116,6 +116,29 @@ export async function enforceVpnPackageAllowed(
   }
 }
 
+export const DEFAULT_SAFE_VPN_DIAGNOSTIC_ENDPOINT = 'https://nossacidade.site/api/v1/health';
+
+export function resolveEffectiveVpnDiagnosticEndpoints(
+  app: AppContext,
+  rawEndpoints: string[] | undefined,
+): { endpoints: string[]; usesDefaultFallback: boolean } {
+  const cleaned = (rawEndpoints ?? [])
+    .map((e) => (typeof e === 'string' ? e.trim() : ''))
+    .filter((e) => e.length > 0);
+  if (cleaned.length > 0) {
+    return { endpoints: cleaned, usesDefaultFallback: false };
+  }
+  const base = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+  const isPublicHttps =
+    base.startsWith('https://') &&
+    !base.includes('localhost') &&
+    !base.includes('127.0.0.1');
+  return {
+    endpoints: [isPublicHttps ? `${base}/api/v1/health` : DEFAULT_SAFE_VPN_DIAGNOSTIC_ENDPOINT],
+    usesDefaultFallback: true,
+  };
+}
+
 export function buildCanonicalInputFromPolicyRow(row: VpnPolicyDbRow): CanonicalVpnPolicyInput {
   const allowedEndpoints = parseJsonSafe<string[]>(row.allowed_endpoints_json, []);
   const diag = parseJsonSafe<Record<string, unknown>>(row.diagnostic_profile_json, {});
@@ -160,6 +183,17 @@ export function formatSignedVpnPolicyForApi(row: VpnPolicyDbRow): Record<string,
   const canonical = buildCanonicalInputFromPolicyRow(row);
   const diag = parseJsonSafe<Record<string, unknown>>(row.diagnostic_profile_json, {});
   const diagnosticEndpoints = canonical.allowed_apps[0]?.diagnostic_endpoints ?? [];
+  const trustedCertsRaw = Array.isArray(diag.trusted_cert_sha256s)
+    ? diag.trusted_cert_sha256s.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+    : [];
+  const trustedCerts = Array.from(
+    new Set([
+      ...(row.cert_sha256 && row.cert_sha256 !== 'PENDING_APK_CERT'
+        ? [normalizeAndroidCertSha256(row.cert_sha256)]
+        : []),
+      ...trustedCertsRaw.map((c) => normalizeAndroidCertSha256(c)),
+    ]),
+  );
   return {
     id: row.id,
     policy_id: row.id,
@@ -168,6 +202,8 @@ export function formatSignedVpnPolicyForApi(row: VpnPolicyDbRow): Record<string,
     application_id: row.application_id,
     package_name: row.package_name,
     cert_sha256: row.cert_sha256,
+    trusted_cert_sha256s: trustedCerts,
+    uses_default_fallback_endpoint: asBool(diag.uses_default_fallback_endpoint),
     mode: row.mode,
     allowed_apps: canonical.allowed_apps,
     allowed_endpoints: canonical.allowed_endpoints,
@@ -193,6 +229,7 @@ export async function upsertSignedVpnPolicy(
     applicationId: string;
     packageName: string;
     certSha256: string;
+    trustedCertSha256s?: string[];
     isPrimaryTv?: boolean;
     allowedEndpoints?: string[];
     diagnosticEndpoints?: string[];
@@ -231,9 +268,26 @@ export async function upsertSignedVpnPolicy(
   const mode = 'STRICT_ALLOWLIST_ON_DEMAND';
   const normalizedPkg = normalizeAndroidPackageName(params.packageName);
   const normalizedCert = normalizeAndroidCertSha256(params.certSha256);
-  const allowedEndpoints = params.allowedEndpoints ?? [];
-  const diagnosticEndpoints = params.diagnosticEndpoints ?? [];
+
+  // [v4.4.0 Caso Fátima] Garante endpoint seguro padrão quando o app de TV não possui diagnostic_endpoints cadastrados,
+  // evitando NO_AUTHORIZED_ENDPOINTS nas TV Boxes já em campo (v4.3.5 e v4.4.0).
+  const resolvedDiag = resolveEffectiveVpnDiagnosticEndpoints(
+    app,
+    params.diagnosticEndpoints ?? params.allowedEndpoints,
+  );
+  const diagnosticEndpoints = resolvedDiag.endpoints;
+  const rawAllowed = (params.allowedEndpoints ?? []).map((e) => e.trim()).filter(Boolean);
+  const allowedEndpoints = rawAllowed.length > 0 ? rawAllowed : diagnosticEndpoints;
   const isPrimaryTv = params.isPrimaryTv ?? true;
+
+  const trustedCerts = Array.from(
+    new Set(
+      [
+        ...(normalizedCert && normalizedCert !== 'PENDING_APK_CERT' ? [normalizedCert] : []),
+        ...(params.trustedCertSha256s ?? []).map((c) => normalizeAndroidCertSha256(c)),
+      ].filter((c) => c.length > 0 && c !== 'PENDING_APK_CERT'),
+    ),
+  );
 
   const canonicalInput: CanonicalVpnPolicyInput = {
     policy_id: policyId,
@@ -268,6 +322,8 @@ export async function upsertSignedVpnPolicy(
     ...(params.diagnosticProfile ?? {}),
     is_primary_tv: isPrimaryTv,
     diagnostic_endpoints: diagnosticEndpoints,
+    uses_default_fallback_endpoint: resolvedDiag.usesDefaultFallback,
+    trusted_cert_sha256s: trustedCerts,
     issued_at_epoch_ms: nowMs,
     valid_until_epoch_ms: validUntilMs,
   };
@@ -456,12 +512,22 @@ export async function syncApplicationVpnPolicies(
       preservedDiag.direct_first = existingDiag.direct_first;
     }
 
+    const preservedTrusted = Array.isArray(existingDiag.trusted_cert_sha256s)
+      ? existingDiag.trusted_cert_sha256s.filter((x): x is string => typeof x === 'string')
+      : [];
+    const mergedTrusted = [
+      ...preservedTrusted,
+      ...(row.cert_sha256 ? [row.cert_sha256] : []),
+      ...(resolvedLatestCert ? [resolvedLatestCert] : []),
+    ];
+
     const updated = await upsertSignedVpnPolicy(app, db, {
       tenantId: params.tenantId,
       deviceId: row.device_id,
       applicationId: params.applicationId,
       packageName: row.package_name || params.packageName,
       certSha256: resolvedLatestCert ?? row.cert_sha256,
+      trustedCertSha256s: mergedTrusted,
       isPrimaryTv: typeof existingDiag.is_primary_tv === 'boolean' ? existingDiag.is_primary_tv : true,
       allowedEndpoints: params.diagnosticEndpoints,
       diagnosticEndpoints: params.diagnosticEndpoints,
@@ -701,16 +767,38 @@ export async function ensureDevicePrimaryAppVpnPolicy(
   }
 
   const certToUse = latestCert ?? existingPolicy?.cert_sha256 ?? 'PENDING_APK_CERT';
+  const existingDiagParsed = existingPolicy
+    ? parseJsonSafe<Record<string, unknown>>(existingPolicy.diagnostic_profile_json, {})
+    : {};
+  const existingHasDiagEndpoints =
+    Array.isArray(existingDiagParsed.diagnostic_endpoints) &&
+    existingDiagParsed.diagnostic_endpoints.length > 0;
+  const existingTrustedCerts = Array.isArray(existingDiagParsed.trusted_cert_sha256s)
+    ? existingDiagParsed.trusted_cert_sha256s
+        .filter((x): x is string => typeof x === 'string')
+        .map((c) => normalizeAndroidCertSha256(c))
+    : [];
+  const devCertRow = await db.queryOne<{ tv_app_cert_sha256: string | null }>(
+    'SELECT tv_app_cert_sha256 FROM devices WHERE id = ? AND tenant_id = ?',
+    [params.deviceId, params.tenantId],
+  );
+  const deviceObservedCert =
+    devCertRow?.tv_app_cert_sha256 && /^[0-9a-fA-F]{64}$/.test(devCertRow.tv_app_cert_sha256.trim())
+      ? normalizeAndroidCertSha256(devCertRow.tv_app_cert_sha256)
+      : null;
+
+  const effectivePrimaryCert = deviceObservedCert ?? certToUse;
   const policyUnexpired = Boolean(
     existingPolicy && toEpochMsSafe(existingPolicy.valid_until, 0) > Date.now(),
   );
   const alreadyUpToDate =
     policyUnexpired &&
+    existingHasDiagEndpoints &&
     existingPolicy!.application_id === appRow.id &&
     normalizeAndroidPackageName(existingPolicy!.package_name) ===
       normalizeAndroidPackageName(appRow.package_name) &&
     normalizeAndroidCertSha256(existingPolicy!.cert_sha256) ===
-      normalizeAndroidCertSha256(certToUse);
+      normalizeAndroidCertSha256(effectivePrimaryCert);
 
   await ensureLicenseEntitlementVpnAuthorized(db, {
     licenseId: license.id,
@@ -727,15 +815,12 @@ export async function ensureDevicePrimaryAppVpnPolicy(
     };
   }
 
-  const existingDiag = existingPolicy
-    ? parseJsonSafe<Record<string, unknown>>(existingPolicy.diagnostic_profile_json, {})
-    : {};
   const preservedDiag: Record<string, unknown> = {};
-  if (typeof existingDiag.probe_timeout_ms === 'number') {
-    preservedDiag.probe_timeout_ms = existingDiag.probe_timeout_ms;
+  if (typeof existingDiagParsed.probe_timeout_ms === 'number') {
+    preservedDiag.probe_timeout_ms = existingDiagParsed.probe_timeout_ms;
   }
-  if (typeof existingDiag.direct_first === 'boolean') {
-    preservedDiag.direct_first = existingDiag.direct_first;
+  if (typeof existingDiagParsed.direct_first === 'boolean') {
+    preservedDiag.direct_first = existingDiagParsed.direct_first;
   }
 
   const diagnosticEndpoints = extractDiagnosticEndpointsFromTechnicalProfile(
@@ -747,7 +832,12 @@ export async function ensureDevicePrimaryAppVpnPolicy(
     deviceId: params.deviceId,
     applicationId: appRow.id,
     packageName: appRow.package_name,
-    certSha256: certToUse,
+    certSha256: effectivePrimaryCert,
+    trustedCertSha256s: [
+      ...existingTrustedCerts,
+      ...(latestCert ? [latestCert] : []),
+      ...(deviceObservedCert ? [deviceObservedCert] : []),
+    ],
     isPrimaryTv: true,
     allowedEndpoints: diagnosticEndpoints,
     diagnosticEndpoints,
@@ -769,6 +859,104 @@ export async function ensureDevicePrimaryAppVpnPolicy(
     policyRow: freshRow,
     formattedPolicy,
   };
+}
+
+/**
+ * [v4.4.0 Caso Fátima] Reconcilia automaticamente o `cert_sha256` observado no dispositivo
+ * quando o app de TV comercial oficial (ex.: UniTV 4.16.1 -> 4.22.0) atualiza externamente,
+ * adicionando-o a `trusted_cert_sha256s` e re-assinando a política daquele dispositivo
+ * SEM JAMAIS liberar nenhum dos 127 apps protegidos nem os 8 prefixos bloqueados.
+ */
+export async function reconcileObservedTvAppCertInVpnPolicy(
+  app: AppContext,
+  db: DbExecutor,
+  params: {
+    tenantId: string;
+    deviceId: string;
+    packageName: string | null;
+    observedCertSha256: string | null;
+    ipAddress?: string | null;
+  },
+): Promise<{ updated: boolean }> {
+  if (!params.packageName || !params.observedCertSha256) {
+    return { updated: false };
+  }
+  const normalizedObserved = normalizeAndroidCertSha256(params.observedCertSha256);
+  if (!/^[0-9A-F]{64}$/.test(normalizedObserved)) {
+    return { updated: false };
+  }
+
+  // Lei inviolável Smart VPN: nunca reconcilia pacote protegido
+  const pkgCheck = await checkVpnPackageBlocked(app, db, params.packageName);
+  if (pkgCheck.blocked) {
+    return { updated: false };
+  }
+
+  const activePolicy = await db.queryOne<VpnPolicyDbRow>(
+    `SELECT * FROM vpn_app_policies
+     WHERE tenant_id = ? AND device_id = ? AND enabled = ?
+     ORDER BY policy_version DESC
+     LIMIT 1`,
+    [params.tenantId, params.deviceId, true],
+  );
+  if (
+    !activePolicy ||
+    normalizeAndroidPackageName(activePolicy.package_name) !==
+      normalizeAndroidPackageName(params.packageName)
+  ) {
+    return { updated: false };
+  }
+
+  const license = await db.queryOne<{ status: string; expires_at: string | Date | null }>(
+    `SELECT status, expires_at FROM licenses
+     WHERE tenant_id = ? AND device_id = ?
+     ORDER BY created_at DESC LIMIT 1`,
+    [params.tenantId, params.deviceId],
+  );
+  if (
+    !license ||
+    license.status !== 'ACTIVE' ||
+    (license.expires_at && toEpochMsSafe(license.expires_at, 0) <= Date.now())
+  ) {
+    return { updated: false };
+  }
+
+  const currentNormCert = normalizeAndroidCertSha256(activePolicy.cert_sha256);
+  const existingDiag = parseJsonSafe<Record<string, unknown>>(activePolicy.diagnostic_profile_json, {});
+  const existingTrusted = Array.isArray(existingDiag.trusted_cert_sha256s)
+    ? existingDiag.trusted_cert_sha256s
+        .filter((x): x is string => typeof x === 'string')
+        .map((c) => normalizeAndroidCertSha256(c))
+    : [];
+
+  if (currentNormCert === normalizedObserved && existingTrusted.includes(normalizedObserved)) {
+    return { updated: false };
+  }
+
+  const existingEps = Array.isArray(existingDiag.diagnostic_endpoints)
+    ? existingDiag.diagnostic_endpoints.filter((x): x is string => typeof x === 'string')
+    : [];
+  const usesFallback = asBool(existingDiag.uses_default_fallback_endpoint);
+
+  await upsertSignedVpnPolicy(app, db, {
+    tenantId: params.tenantId,
+    deviceId: params.deviceId,
+    applicationId: activePolicy.application_id,
+    packageName: activePolicy.package_name,
+    certSha256: normalizedObserved,
+    trustedCertSha256s: [
+      ...existingTrusted,
+      ...(currentNormCert !== 'PENDING_APK_CERT' ? [currentNormCert] : []),
+      normalizedObserved,
+    ],
+    isPrimaryTv: typeof existingDiag.is_primary_tv === 'boolean' ? existingDiag.is_primary_tv : true,
+    allowedEndpoints: usesFallback ? [] : existingEps,
+    diagnosticEndpoints: usesFallback ? [] : existingEps,
+    actorUserId: null,
+    ipAddress: params.ipAddress ?? null,
+  });
+
+  return { updated: true };
 }
 
 /**

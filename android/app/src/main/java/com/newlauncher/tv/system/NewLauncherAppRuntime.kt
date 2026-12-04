@@ -42,11 +42,14 @@ import com.newlauncher.tv.core.CommercialV3Bundle
 import com.newlauncher.tv.core.CommercialV3Parser
 import com.newlauncher.tv.core.CommonAppsResolver
 import com.newlauncher.tv.core.DeliveredAppCredentials
+import com.newlauncher.tv.core.DiagnosticEventLog
 import com.newlauncher.tv.core.DirectSupportMessage
+import com.newlauncher.tv.core.HeartbeatScheduleController
 import com.newlauncher.tv.core.LauncherLockState
 import com.newlauncher.tv.core.PredefinedRemoteCommand
 import com.newlauncher.tv.core.RemoteCommandActionHandler
 import com.newlauncher.tv.core.RemoteCommandExecutor
+import com.newlauncher.tv.core.CommandAckStatus
 import com.newlauncher.tv.core.UpdateVerifier
 import com.newlauncher.tv.core.VpnConsentDecision
 import com.newlauncher.tv.core.VpnConsentUiPolicy
@@ -56,6 +59,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -70,7 +74,7 @@ import java.util.concurrent.atomic.AtomicReference
  * - `:smart-vpn-core` (`SmartVpnCore.createAndroidEngine`) com VPN DESLIGADA por padrão
  * - Cache offline-first do perfil White Label
  * - Sincronização direta com `/api/v1/device/config` e `/api/v1/device/heartbeat`
- * - Executor seguro dos 20 comandos remotos predefinidos com anti-replay e ACK
+ * - Executor seguro dos 21 comandos remotos predefinidos com anti-replay e ACK (inclui COLLECT_DIAGNOSTICS)
  * - Controle remoto silencioso de pacotes em Device Owner (`SilentPackageController`)
  * - Motor seguro de limpeza local (`DeviceCleanerEngine`) sem nunca ativar VPN.
  */
@@ -83,10 +87,15 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         minValidEpochMs = BuildConfig.MIN_VALID_EPOCH_MS,
         onServerTimeSynced = { epochMs -> store.saveLastServerEpochMs(epochMs) }
     )
+    val eventLog = DiagnosticEventLog(
+        storageFile = resolveDiagnosticLogFile(appContext),
+        nowEpochMsProvider = { syncedClock.nowEpochMs() }
+    )
+    val heartbeatSchedule = HeartbeatScheduleController()
     val directHttp = DirectNetworkHttpClient(appContext)
     val appsRepo = InstalledAppsRepository(appContext)
-    val apiClient = BackendApiClient(appContext, directHttp, store, appsRepo, syncedClock)
-    val apkDownloader = DirectApkDownloader(appContext, directHttp)
+    val apiClient = BackendApiClient(appContext, directHttp, store, appsRepo, syncedClock, eventLog)
+    val apkDownloader = DirectApkDownloader(appContext, directHttp, eventLog)
     val packageController = SilentPackageController(appContext, apkDownloader)
 
     private val vpnCtrlThreadSeq = AtomicInteger(1)
@@ -128,6 +137,18 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         authorizedTvPackagesProvider = { collectAuthorizedAndChosenPackages() },
         activeTvPackageProvider = { engine.snapshotFlow.value.activeTvPackage }
     )
+
+    val diagnosticsCollector: DeviceDiagnosticsCollector = DeviceDiagnosticsCollector(
+        context = appContext,
+        directHttp = directHttp,
+        store = store,
+        appsRepo = appsRepo,
+        cleanerEngine = cleanerEngine,
+        syncedClock = syncedClock,
+        eventLog = eventLog
+    )
+
+    private val activeRemoteCommandId = ThreadLocal<String?>()
 
     val cleanSummaryFlow: StateFlow<CleanSummaryCache> = cleanerEngine.summaryFlow
 
@@ -218,11 +239,33 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         }
 
         override fun reportConnectivityEvent(event: ConnectivityEvent) {
+            if (event.newState == SmartConnectionState.VPN_FAILED ||
+                event.newState == SmartConnectionState.DNS_FAILURE ||
+                event.newState == SmartConnectionState.NETWORK_OFFLINE ||
+                event.newState == SmartConnectionState.POLICY_RESTRICTED ||
+                event.newState == SmartConnectionState.SERVICE_UNAVAILABLE ||
+                event.newState == SmartConnectionState.DIRECT_DEGRADED ||
+                event.newState == SmartConnectionState.VPN_ACTIVE
+            ) {
+                val lvl = when (event.newState) {
+                    SmartConnectionState.VPN_ACTIVE -> "INFO"
+                    SmartConnectionState.VPN_FAILED, SmartConnectionState.DNS_FAILURE -> "ERROR"
+                    else -> "WARN"
+                }
+                val cat = if (event.vpnActive || event.newState.name.startsWith("VPN")) "VPN" else "NETWORK"
+                eventLog.record(
+                    level = lvl,
+                    category = cat,
+                    code = event.newState.name,
+                    message = "${event.previousState.name}->${event.newState.name} (${event.reasonCode})"
+                )
+            }
             telemetryExecutor.execute { apiClient.reportConnectivityEvent(event) }
         }
 
         override fun reportSecurityEvent(event: SecurityAuditEvent) {
             Log.w(TAG, "SecurityAuditEvent: ${event.eventType} [${event.severity}] ${event.details}")
+            eventLog.warn("VPN", event.eventType, "${event.packageName.orEmpty()} ${event.details}".trim())
         }
     }
 
@@ -243,6 +286,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
     }
     private val watchdogLock = Any()
     private var watchdogFuture: ScheduledFuture<*>? = null
+    private var fastPollHeartbeatFuture: ScheduledFuture<*>? = null
     private var hysteresisFuture: ScheduledFuture<*>? = null
 
     @Volatile
@@ -290,12 +334,19 @@ class NewLauncherAppRuntime private constructor(context: Context) {
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenOn = false
                     cancelPendingHysteresisConfirm()
+                    eventLog.info("LAUNCHER", "SCREEN_OFF", "Tela apagada — reconciliando estado em standby")
                     vpnControlExecutor.execute {
                         engine.onScreenOff()
+                        sendHeartbeatAndProcessCommandsAsync(force = true)
                     }
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     isScreenOn = true
+                    eventLog.info("LAUNCHER", "SCREEN_ON", "Tela acesa — reconciliando conectividade direta")
+                    vpnControlExecutor.execute {
+                        engine.onScreenOn()
+                        sendHeartbeatAndProcessCommandsAsync(force = true)
+                    }
                 }
             }
         }
@@ -335,7 +386,18 @@ class NewLauncherAppRuntime private constructor(context: Context) {
     )
 
     init {
+        eventLog.installUncaughtExceptionHook()
+        eventLog.info(
+            "LAUNCHER",
+            "RUNTIME_STARTED",
+            "NewLauncher TV v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) API=${Build.VERSION.SDK_INT}"
+        )
         cleanerEngine.realtimeThreatListener = { threat, removedSilently ->
+            eventLog.warn(
+                "CLEANER",
+                if (removedSilently) "THREAT_REMOVED_SILENTLY" else "THREAT_DETECTED",
+                "${threat.packageName} (${threat.category})"
+            )
             if (removedSilently) {
                 clearPendingRealtimeThreat(threat.packageName)
             } else {
@@ -428,6 +490,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
      */
     fun onTvAppLaunched(packageName: String, skipEngineDirectOpen: Boolean = false) {
         isScreenOn = true
+        eventLog.info("TV_APP", "TV_APP_LAUNCHED", "Abrindo $packageName")
         startSmartRouteWatchdog()
         cancelPendingHysteresisConfirm()
         vpnControlExecutor.execute {
@@ -461,8 +524,35 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         synchronized(watchdogLock) {
             watchdogFuture?.cancel(false)
             watchdogFuture = null
+            fastPollHeartbeatFuture?.cancel(false)
+            fastPollHeartbeatFuture = null
             hysteresisFuture?.cancel(false)
             hysteresisFuture = null
+        }
+    }
+
+    fun getEffectiveHeartbeatIntervalMs(): Long {
+        return heartbeatSchedule.currentIntervalMs(syncedClock.nowEpochMs())
+    }
+
+    private fun syncFastPollLoopIfNeeded() {
+        val nowMs = syncedClock.nowEpochMs()
+        val fastPollActive = heartbeatSchedule.isFastPollActive(nowMs)
+        val delayMs = heartbeatSchedule.currentIntervalMs(nowMs)
+        synchronized(watchdogLock) {
+            fastPollHeartbeatFuture?.cancel(false)
+            fastPollHeartbeatFuture = null
+            if (fastPollActive && store.isEnrolled()) {
+                fastPollHeartbeatFuture = watchdogScheduler.schedule(
+                    {
+                        if (heartbeatSchedule.isFastPollActive(syncedClock.nowEpochMs())) {
+                            sendHeartbeatAndProcessCommandsAsync(force = false)
+                        }
+                    },
+                    delayMs,
+                    TimeUnit.MILLISECONDS
+                )
+            }
         }
     }
 
@@ -488,7 +578,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
                                 triggerHint = "HYSTERESIS_CONFIRM"
                             )
                             if (confirmedState == SmartConnectionState.VPN_ACTIVE) {
-                                sendHeartbeatAndProcessCommandsAsync()
+                                sendHeartbeatAndProcessCommandsAsync(force = true)
                             }
                         }
                     }
@@ -502,8 +592,19 @@ class NewLauncherAppRuntime private constructor(context: Context) {
     private fun runWatchdogTickSafely() {
         try {
             val snapshot = engine.snapshotFlow.value
+
+            // [v4.4.0] Fim do "falso offline" e comandos travados enquanto assiste TV:
+            // drena heartbeat + comandos pendentes SEMPRE em processo (mesmo com vpnActive == false,
+            // mesmo com usuário no UniTV/YouTube após NewLauncherActivity.onStop(), e mesmo sem activeTvPackage).
+            if (store.isEnrolled()) {
+                sendHeartbeatAndProcessCommandsAsync(force = false)
+            }
+
             if (!isScreenOn) {
-                if (snapshot.vpnActive) {
+                if (snapshot.vpnActive ||
+                    snapshot.activeTvPackage != null ||
+                    snapshot.state == SmartConnectionState.DIRECT_DEGRADED
+                ) {
                     engine.onScreenOff()
                 }
                 return
@@ -514,7 +615,6 @@ class NewLauncherAppRuntime private constructor(context: Context) {
                 val isSafeMoment = NewLauncherActivity.isCurrentlyVisible
                 engine.runPeriodicDirectRecoveryCheck(isSafeMomentNow = isSafeMoment)
                 engine.checkIdleTrafficShutdown()
-                sendHeartbeatAndProcessCommandsAsync()
             } else if (
                 snapshot.state == SmartConnectionState.DIRECT_OK ||
                 snapshot.state == SmartConnectionState.ROUTE_FAILURE_SUSPECTED ||
@@ -547,6 +647,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
             }
         } catch (t: Throwable) {
             Log.w(TAG, "SmartRouteWatchdog tick falhou: ${t.message}")
+            eventLog.warn("LAUNCHER", "WATCHDOG_ERROR", t.message ?: t.javaClass.simpleName)
         }
     }
 
@@ -645,21 +746,33 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         }
     }
 
-    fun sendHeartbeatAndProcessCommandsAsync() {
+    fun sendHeartbeatAndProcessCommandsAsync(force: Boolean = false) {
         if (!store.isEnrolled()) return
+        val dispatchNowMs = syncedClock.nowEpochMs()
+        if (!heartbeatSchedule.shouldSendHeartbeatNow(dispatchNowMs, force = force)) {
+            return
+        }
+        heartbeatSchedule.markHeartbeatDispatched(dispatchNowMs)
         telemetryExecutor.execute {
             val snapshot = engine.snapshotFlow.value
             val primaryDownloadPkg = _commercialV3Flow.value.primaryTvAppDownload?.packageName.orEmpty()
             val outcome = apiClient.sendHeartbeat(
                 snapshot = snapshot,
                 tvAppPackage = _profileFlow.value.tvAppPackage,
-                fallbackPrimaryDownloadPackage = primaryDownloadPkg
+                fallbackPrimaryDownloadPackage = primaryDownloadPkg,
+                isScreenOn = isScreenOn
             )
             if (!outcome.ok) {
                 engine.setControlPlaneOffline(true)
+                syncFastPollLoopIfNeeded()
                 return@execute
             }
             engine.setControlPlaneOffline(false)
+            heartbeatSchedule.onServerRecommendedInterval(
+                recommendedSeconds = outcome.recommendedHeartbeatIntervalSeconds,
+                nowEpochMs = syncedClock.nowEpochMs()
+            )
+            syncFastPollLoopIfNeeded()
             if (outcome.directRecoveryHint && engine.snapshotFlow.value.vpnActive) {
                 engine.runPeriodicDirectRecoveryCheck(
                     isSafeMomentNow = NewLauncherActivity.isCurrentlyVisible,
@@ -667,7 +780,19 @@ class NewLauncherAppRuntime private constructor(context: Context) {
                 )
             }
             for (cmd in outcome.pendingCommands) {
-                val ack = remoteCommandExecutor.process(cmd)
+                activeRemoteCommandId.set(cmd.id)
+                val ack = try {
+                    remoteCommandExecutor.process(cmd)
+                } finally {
+                    activeRemoteCommandId.remove()
+                }
+                if (ack.status != CommandAckStatus.EXECUTED) {
+                    eventLog.warn(
+                        "COMMAND",
+                        "CMD_${ack.status.name}",
+                        "${cmd.commandType}: ${ack.reasonCode} — ${ack.message}"
+                    )
+                }
                 apiClient.sendCommandAck(ack)
             }
         }
@@ -731,7 +856,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
             if (state == SmartConnectionState.VPN_PERMISSION_REQUIRED) {
                 onVpnConsentRequiredForBoost?.invoke(targetPkg)
             }
-            sendHeartbeatAndProcessCommandsAsync()
+            sendHeartbeatAndProcessCommandsAsync(force = true)
             onResult?.invoke(state, formatManualVpnMessage(state, reason))
         }
     }
@@ -745,7 +870,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
     ) {
         vpnControlExecutor.execute {
             engine.disconnectVpn(reason)
-            sendHeartbeatAndProcessCommandsAsync()
+            sendHeartbeatAndProcessCommandsAsync(force = true)
             onResult?.invoke()
         }
     }
@@ -867,7 +992,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
             }
             PredefinedRemoteCommand.DISCONNECT_VPN -> {
                 engine.disconnectVpn(VpnEndReason.MANUAL_STOP)
-                sendHeartbeatAndProcessCommandsAsync()
+                sendHeartbeatAndProcessCommandsAsync(force = true)
                 true to "Conexão alternativa encerrada com segurança."
             }
             PredefinedRemoteCommand.ENABLE_TV_VPN -> {
@@ -900,7 +1025,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
                             }
                         }
                         SmartConnectionState.VPN_ACTIVE -> {
-                            sendHeartbeatAndProcessCommandsAsync()
+                            sendHeartbeatAndProcessCommandsAsync(force = true)
                             true to "Modo Turbo VPN ativado somente para $targetPkg."
                         }
                         else -> {
@@ -979,6 +1104,11 @@ class NewLauncherAppRuntime private constructor(context: Context) {
                 val report = cleanerEngine.executeClean(
                     triggeredBy = "REMOTE_COMMAND",
                     visualStepDelayMs = 0L
+                )
+                eventLog.info(
+                    "CLEANER",
+                    "REMOTE_CLEAN_DONE",
+                    "mode=${report.mode} threats=${report.threatsDetected} removed=${report.threatsRemoved}"
                 )
                 true to "Limpeza concluída (${report.mode}): ${report.threatsDetected} detectada(s), ${report.threatsRemoved} removida(s), ${report.remainingRiskPackages.size} pendente(s), ${report.systemDroppersDetected} dropper(s)."
             }
@@ -1136,6 +1266,39 @@ class NewLauncherAppRuntime private constructor(context: Context) {
                     true to "Credenciais de ${creds.displayAppName()} salvas e exibidas na TV."
                 }
             }
+            PredefinedRemoteCommand.COLLECT_DIAGNOSTICS -> {
+                val includeSpeedtest = payload.optBoolean(
+                    "include_speedtest",
+                    payload.optBoolean("include_speed_test", true)
+                )
+                val triggeredBy = payload.optString("triggered_by", "").trim().ifEmpty { "REMOTE_COMMAND" }
+                val commandId = payload.optString("command_id", "").trim()
+                    .ifEmpty { activeRemoteCommandId.get().orEmpty() }
+                    .ifEmpty { null }
+                eventLog.info("COMMAND", "COLLECT_DIAGNOSTICS_START", "include_speedtest=$includeSpeedtest")
+                val diagPayload = diagnosticsCollector.collectDiagnosticsPayload(
+                    snapshot = engine.snapshotFlow.value,
+                    tvAppPackage = _profileFlow.value.tvAppPackage,
+                    fallbackPrimaryDownloadPackage = _commercialV3Flow.value.primaryTvAppDownload?.packageName.orEmpty(),
+                    isScreenOnFallback = isScreenOn,
+                    includeSpeedtest = includeSpeedtest,
+                    triggeredBy = triggeredBy,
+                    commandId = commandId
+                )
+                val (sent, detail) = apiClient.reportDeviceDiagnostics(diagPayload)
+                if (sent) {
+                    val netType = diagPayload.optString("network_type", "NONE")
+                    val rssiText = if (diagPayload.isNull("wifi_rssi")) "N/A" else "${diagPayload.optInt("wifi_rssi")}dBm"
+                    val latText = if (diagPayload.isNull("server_latency_ms")) "N/A" else "${diagPayload.optLong("server_latency_ms")}ms"
+                    val speedText = if (diagPayload.isNull("download_mbps")) "N/A" else "${diagPayload.optDouble("download_mbps")}Mbps"
+                    val freeMb = diagPayload.optLong("storage_free_mb", 0L)
+                    eventLog.info("COMMAND", "COLLECT_DIAGNOSTICS_OK", "snapshot=$detail net=$netType lat=$latText speed=$speedText")
+                    true to "Raio-X enviado ($detail): rede=$netType, sinal=$rssiText, latência=$latText, vel=$speedText, disco livre=${freeMb}MB."
+                } else {
+                    eventLog.error("COMMAND", "COLLECT_DIAGNOSTICS_FAILED", detail)
+                    false to "Falha ao enviar Raio-X ao servidor ($detail)."
+                }
+            }
         }
     }
 
@@ -1143,6 +1306,15 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         private const val TAG = "NewLauncherRuntime"
         private const val WATCHDOG_INTERVAL_MS = 60_000L
         private const val HYSTERESIS_CONFIRM_DELAY_MS = 1_800L
+        private const val DIAG_LOG_FILE_NAME = "nl_diag_events.jsonl"
+
+        private fun resolveDiagnosticLogFile(context: Context): File? {
+            return runCatching {
+                val appCtx = context.applicationContext
+                val baseDir = appCtx.noBackupFilesDir ?: appCtx.filesDir
+                File(baseDir, DIAG_LOG_FILE_NAME)
+            }.getOrNull()
+        }
 
         @Volatile
         private var instance: NewLauncherAppRuntime? = null

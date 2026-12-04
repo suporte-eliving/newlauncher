@@ -11,6 +11,7 @@ import { registerAuthRoutes } from './modules/auth/routes.js';
 import { registerCleanerRoutes } from './modules/cleaner/routes.js';
 import { registerCommandRoutes } from './modules/commands/routes.js';
 import { registerCommercialRoutes } from './modules/commercial/routes.js';
+import { registerDiagnosticsRoutes } from './modules/diagnostics/routes.js';
 import { registerEnrollmentAndDeviceRoutes } from './modules/enrollment/routes.js';
 import { registerFileAndHealthRoutes } from './modules/files/routes.js';
 import { registerLicensingRoutes } from './modules/licensing/routes.js';
@@ -19,9 +20,10 @@ import { registerMetricRoutes } from './modules/metrics/routes.js';
 import { registerPartnerRoutes } from './modules/partner/routes.js';
 import { registerPublicPortalRoutes } from './modules/public-portal/routes.js';
 import { registerVpnRoutes } from './modules/vpn/routes.js';
+import { registerDeviceVisualOverrideRoutes } from './modules/whitelabel/override.js';
 import { registerWhiteLabelRoutes } from './modules/whitelabel/routes.js';
 import type { AppContext } from './shared/context.js';
-import { NotFoundError } from './shared/errors.js';
+import { AppError, NotFoundError } from './shared/errors.js';
 import {
   extractClientIp,
   MiniRouter,
@@ -30,6 +32,7 @@ import {
   sendError,
   setSecurityHeaders,
 } from './shared/http.js';
+import { logStructured } from './shared/logger.js';
 import { PrivateFileStorage } from './shared/storage.js';
 
 export interface NewLauncherAppInstance {
@@ -92,8 +95,10 @@ export async function createNewLauncherApp(
   registerEnrollmentAndDeviceRoutes(router, appCtx);
   registerApplicationRoutes(router, appCtx);
   registerWhiteLabelRoutes(router, appCtx);
+  registerDeviceVisualOverrideRoutes(router, appCtx);
   registerCommandRoutes(router, appCtx);
   registerCleanerRoutes(router, appCtx);
+  registerDiagnosticsRoutes(router, appCtx);
   registerCommercialRoutes(router, appCtx);
   registerAiRoutes(router, appCtx);
   registerAlertRoutes(router, appCtx);
@@ -113,15 +118,17 @@ export async function createNewLauncherApp(
     }
 
     let metricRoute = 'unmatched';
+    const startedAtMs = Date.now();
     const recordHttpMetric = () => {
       const key = `${method}|${metricRoute}|${res.statusCode || 200}`;
       httpMetrics.set(key, (httpMetrics.get(key) ?? 0) + 1);
     };
 
     await runWithRlsContext({ role: 'system', tenantId: null }, async () => {
+      let clientIp = 'unknown';
       try {
-        const ip = extractClientIp(req, config.trustProxyHops);
-        rateLimiter.check(`ip:${ip}`, 600, 60_000);
+        clientIp = extractClientIp(req, config.trustProxyHops);
+        rateLimiter.check(`ip:${clientIp}`, 600, 60_000);
 
         const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
         metricRoute = url.pathname;
@@ -139,13 +146,27 @@ export async function createNewLauncherApp(
           params: matched.params,
           query: url.searchParams,
           headers: req.headers,
-          ip,
+          ip: clientIp,
           body,
           rawBody,
           files,
         });
       } catch (err) {
         sendError(res, err);
+        const status = res.statusCode || 500;
+        if (status >= 400) {
+          const errCode = err instanceof AppError ? err.code : 'INTERNAL_SERVER_ERROR';
+          const errMsg = err instanceof Error ? err.message : 'Erro desconhecido';
+          logStructured(status >= 500 ? 'ERROR' : 'WARN', 'HTTP_REQUEST_ERROR', {
+            method,
+            path: metricRoute,
+            status,
+            code: errCode,
+            message: errMsg,
+            duration_ms: Date.now() - startedAtMs,
+            ip: clientIp,
+          });
+        }
       } finally {
         recordHttpMetric();
       }

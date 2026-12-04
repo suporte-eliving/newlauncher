@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff } from 'lucide-react';
 import '../../styles/landing-conversion.css';
 import {
   CheckCircle,
   DeviceMobile,
+  Eye,
+  EyeClosed,
   SignIn,
   Sparkle,
   UserPlus,
@@ -38,7 +39,8 @@ export const QuickTrialRegisterSection: React.FC = () => {
     if (!name.trim()) {
       nextErrors.name = 'Informe o nome da sua marca ou revenda.';
     }
-    if (!email.trim() || !email.includes('@') || !email.includes('.')) {
+    const trimmedEmail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       nextErrors.email = 'Informe um e-mail válido para acessar seu painel.';
     }
     if (password.length < 8) {
@@ -99,9 +101,9 @@ export const QuickTrialRegisterSection: React.FC = () => {
               </ul>
             </div>
 
-            <Link to="/login" className="nl-site-btn nl-site-btn-secondary nl-conv-register-login">
+            <Link to="/login" className="nl-conv-register-login-link">
               <SignIn size={16} weight="bold" aria-hidden="true" />
-              Já tenho conta — Entrar no Painel
+              Já tenho conta. Entrar no Painel
             </Link>
           </div>
 
@@ -205,9 +207,9 @@ export const QuickTrialRegisterSection: React.FC = () => {
                   onClick={() => setShowPassword((prev) => !prev)}
                 >
                   {showPassword ? (
-                    <EyeOff size={18} aria-hidden="true" />
+                    <EyeClosed size={18} weight="bold" aria-hidden="true" />
                   ) : (
-                    <Eye size={18} aria-hidden="true" />
+                    <Eye size={18} weight="bold" aria-hidden="true" />
                   )}
                 </button>
               </div>

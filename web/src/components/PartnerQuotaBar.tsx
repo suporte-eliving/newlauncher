@@ -41,29 +41,29 @@ export const PartnerQuotaBar: React.FC<PartnerQuotaBarProps> = ({ quotas, onOpen
     >
       <div className="nl-quota-items">
         <span className="nl-quota-chip">
-          <Image size={13} aria-hidden="true" style={{ color: '#38bdf8' }} />
+          <Image size={13} aria-hidden="true" style={{ color: '#38bdf8', flexShrink: 0 }} />
           <span>
             Imagem grátis:{' '}
-            <strong>
+            <strong className="nl-tabular">
               {quotas.free_image_remaining}/{quotas.free_image_quota_total}
             </strong>
           </span>
         </span>
 
         <span className="nl-quota-chip">
-          <AppWindow size={13} aria-hidden="true" style={{ color: '#a78bfa' }} />
+          <AppWindow size={13} aria-hidden="true" style={{ color: '#a78bfa', flexShrink: 0 }} />
           <span>
             App grátis:{' '}
-            <strong>
+            <strong className="nl-tabular">
               {quotas.free_app_remaining}/{quotas.free_app_quota_total}
             </strong>
           </span>
         </span>
 
         <span className="nl-quota-chip">
-          <Coins size={13} aria-hidden="true" style={{ color: '#fbbf24' }} />
+          <Coins size={13} aria-hidden="true" style={{ color: '#fbbf24', flexShrink: 0 }} />
           <span>
-            Créditos: <strong>{quotas.change_credits}</strong>
+            Créditos: <strong className="nl-tabular">{quotas.change_credits}</strong>
           </span>
         </span>
 

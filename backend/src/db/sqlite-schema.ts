@@ -93,6 +93,12 @@ CREATE TABLE IF NOT EXISTS devices (
                         CHECK (vpn_status IN ('OFF', 'CONNECTING', 'ACTIVE', 'FAILED', 'RESTRICTED', 'UNSUPPORTED')),
     direct_ok           INTEGER NOT NULL DEFAULT 1,
     last_seen_at        TEXT,
+    visual_override     TEXT NOT NULL DEFAULT '{}',
+    visual_override_updated_at TEXT,
+    last_config_sync_at TEXT,
+    tv_app_cert_sha256  TEXT,
+    is_default_home     INTEGER,
+    install_non_market_apps INTEGER,
     created_at          TEXT NOT NULL,
     updated_at          TEXT NOT NULL
 );
@@ -521,6 +527,16 @@ CREATE TABLE IF NOT EXISTS security_events (
     created_at     TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS device_diagnostic_snapshots (
+    id            TEXT PRIMARY KEY,
+    tenant_id     TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+    device_id     TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    triggered_by  TEXT NOT NULL DEFAULT 'REMOTE_COMMAND',
+    payload_json  TEXT NOT NULL DEFAULT '{}',
+    summary_json  TEXT NOT NULL DEFAULT '{}',
+    created_at    TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_users_tenant_role ON users (tenant_id, role);
 CREATE INDEX IF NOT EXISTS idx_customers_tenant_status ON customers (tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_devices_tenant_status ON devices (tenant_id, online_status, vpn_status);
@@ -549,4 +565,6 @@ CREATE INDEX IF NOT EXISTS idx_remote_commands_tenant_device ON remote_commands 
 CREATE INDEX IF NOT EXISTS idx_alerts_tenant_fingerprint ON alerts (tenant_id, fingerprint, status);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_target_tenant ON audit_logs (target_tenant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_security_events_tenant_type ON security_events (tenant_id, event_type, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_devices_tenant_visual_override ON devices (tenant_id, visual_override_updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_device_diagnostic_snapshots_tenant_device ON device_diagnostic_snapshots (tenant_id, device_id, created_at DESC);
 `;

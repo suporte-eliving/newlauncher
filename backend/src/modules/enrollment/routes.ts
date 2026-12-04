@@ -36,8 +36,18 @@ import {
   type MiniRouter,
 } from '../../shared/http.js';
 import { pickRealWhatsapp } from '../../shared/pix-brcode.js';
+import { logStructured } from '../../shared/logger.js';
 import { authenticateDevice, findTenantResourceOr404, requirePartner } from '../auth/guard.js';
 import { ensureCustomerQuickInstallCode } from '../partner/routes.js';
+import {
+  computeStorageDropPercent7d,
+  detectHardwareSpoofing,
+} from '../diagnostics/analyzer.js';
+import {
+  getRecommendedHeartbeatIntervalSeconds,
+  isSupportFastPollActive,
+  recordWifiSignalSample,
+} from '../diagnostics/fast-poll.js';
 import {
   assertTenantPlanActive,
   computeCustomerEffectivePixAmount,
@@ -47,10 +57,6 @@ import {
   parseTenantPixConfig,
   resolveCarouselSlidesForDevice,
   resolveFrontShortcutsForDevice,
-  sanitizeStoredCarouselSlides,
-  sanitizeStoredHeroBanners,
-  signCarouselSlidesAssets,
-  signHeroBannersAssets,
 } from '../commercial/service.js';
 import {
   applyAtomicCreditTransaction,
@@ -70,9 +76,18 @@ import {
   ensureDevicePrimaryAppVpnPolicy,
   formatSignedVpnPolicyForApi,
   listEligibleVpnServers,
+  reconcileObservedTvAppCertInVpnPolicy,
   upsertSignedVpnPolicy,
   type VpnPolicyDbRow,
 } from '../vpn/policy.js';
+import {
+  batchLoadBrandingAssets,
+  collectProfileRowAssetIds,
+  collectVisualOverrideAssetIds,
+  injectPinnedCardMessageIntoSlides,
+  parseStoredDeviceVisualOverride,
+  resolveEffectiveDeviceProfile,
+} from '../whitelabel/override.js';
 
 const DEVICE_TOKEN_TTL_SEC = 365 * 24 * 60 * 60;
 const VALID_PLANS: LicensePlanType[] = ['MONTHLY', 'ANNUAL', 'LIFETIME', 'TRIAL'];
@@ -198,7 +213,11 @@ async function resolveDeviceLauncherProfile(
   tenantId: string,
   deviceId: string,
   explicitProfileId?: string | null,
-): Promise<Record<string, unknown> | null> {
+  deviceOverrideRaw?: unknown,
+): Promise<{
+  profile: Record<string, unknown> | null;
+  pinnedCardMessage: ReturnType<typeof parseStoredDeviceVisualOverride>['pinned_card_message'];
+}> {
   const candidates = [
     explicitProfileId
       ? await app.db.queryOne<Record<string, unknown>>(
@@ -220,98 +239,33 @@ async function resolveDeviceLauncherProfile(
     ),
   ];
 
-  const profile = candidates.find(Boolean) ?? null;
-  if (!profile) return null;
-
-  const signAsset = async (assetId: unknown): Promise<string | null> => {
-    if (typeof assetId !== 'string' || !assetId) return null;
-    const asset = await app.db.queryOne<{ storage_path: string; filename: string; mime_type: string }>(
-      'SELECT storage_path, filename, mime_type FROM branding_assets WHERE id = ? AND tenant_id = ?',
-      [assetId, tenantId],
+  const baseProfile = candidates.find(Boolean) ?? null;
+  let rawOverride = deviceOverrideRaw;
+  if (rawOverride === undefined) {
+    const devOverrideRow = await app.db.queryOne<{ visual_override: unknown }>(
+      'SELECT visual_override FROM devices WHERE id = ? AND tenant_id = ?',
+      [deviceId, tenantId],
     );
-    if (!asset) return null;
-    return app.storage.createSignedToken(asset.storage_path, asset.filename, asset.mime_type, 3600).url;
-  };
+    rawOverride = devOverrideRow?.visual_override ?? {};
+  }
 
-  const rawTheme = parseJsonSafe<Record<string, unknown>>(profile.theme_json, {});
-  const rawLayout = parseJsonSafe<Record<string, unknown>>(profile.layout_json, {});
-  const autoOpenTvOnStart =
-    rawTheme.auto_open_tv_on_start !== undefined
-      ? asBool(rawTheme.auto_open_tv_on_start)
-      : rawTheme.auto_open_tv_on_boot !== undefined
-        ? asBool(rawTheme.auto_open_tv_on_boot)
-        : rawLayout.auto_open_tv_on_start !== undefined
-          ? asBool(rawLayout.auto_open_tv_on_start)
-          : rawLayout.auto_open_tv_on_boot !== undefined
-            ? asBool(rawLayout.auto_open_tv_on_boot)
-            : true;
-  const rawAutoOpenDelay =
-    rawTheme.auto_open_tv_delay_sec !== undefined
-      ? rawTheme.auto_open_tv_delay_sec
-      : rawLayout.auto_open_tv_delay_sec;
-  const parsedDelay =
-    rawAutoOpenDelay !== undefined && rawAutoOpenDelay !== null && rawAutoOpenDelay !== ''
-      ? Number(rawAutoOpenDelay)
-      : Number.NaN;
-  const autoOpenTvDelaySec = Number.isFinite(parsedDelay)
-    ? Math.min(10, Math.max(0, Math.round(parsedDelay)))
-    : 3;
-
-  const showHeroText =
-    rawTheme.show_hero_text !== undefined ? asBool(rawTheme.show_hero_text) : true;
-  const sanitizedSupportContact = pickRealWhatsapp(profile.support_contact, rawTheme.support_whatsapp);
-  const signedConfiguredSlides = Array.isArray(rawTheme.carousel_slides)
-    ? await signCarouselSlidesAssets(
-        sanitizeStoredCarouselSlides(rawTheme.carousel_slides),
-        signAsset,
-      )
-    : undefined;
-  const signedHeroBanners = Array.isArray(rawTheme.hero_banners)
-    ? await signHeroBannersAssets(sanitizeStoredHeroBanners(rawTheme.hero_banners), signAsset)
-    : [];
-
-  const theme = {
-    ...rawTheme,
-    show_hero_text: showHeroText,
-    hero_banners: signedHeroBanners,
-    ...(signedConfiguredSlides !== undefined ? { carousel_slides: signedConfiguredSlides } : {}),
-    ...(rawTheme.support_whatsapp !== undefined
-      ? { support_whatsapp: sanitizedSupportContact ?? '' }
-      : {}),
-    auto_open_tv_on_start: autoOpenTvOnStart,
-    auto_open_tv_on_boot: autoOpenTvOnStart,
-    auto_open_tv_delay_sec: autoOpenTvDelaySec,
-  };
-  const layout = {
-    ...rawLayout,
-    auto_open_tv_on_start: autoOpenTvOnStart,
-    auto_open_tv_on_boot: autoOpenTvOnStart,
-    auto_open_tv_delay_sec: autoOpenTvDelaySec,
-  };
+  const parsedOverride = parseStoredDeviceVisualOverride(rawOverride);
+  const assetIds = [
+    ...collectProfileRowAssetIds(baseProfile),
+    ...collectVisualOverrideAssetIds(parsedOverride),
+  ];
+  const assetCache = await batchLoadBrandingAssets(app.db, assetIds, tenantId);
+  const resolved = await resolveEffectiveDeviceProfile(app, {
+    tenantId,
+    baseProfileRow: baseProfile,
+    deviceOverrideRaw: parsedOverride,
+    assetCache,
+    ttlSeconds: 3600,
+  });
 
   return {
-    id: profile.id,
-    name: profile.name,
-    scope: profile.scope,
-    version: profile.version,
-    display_brand: profile.display_brand,
-    primary_button_label: profile.primary_button_label,
-    tv_app_package: profile.tv_app_package,
-    show_common_apps_section: asBool(profile.show_common_apps_section),
-    common_apps: parseJsonSafe<string[]>(profile.common_apps_json, []),
-    theme,
-    layout,
-    show_hero_text: showHeroText,
-    hero_banners: signedHeroBanners,
-    auto_open_tv_on_start: autoOpenTvOnStart,
-    auto_open_tv_on_boot: autoOpenTvOnStart,
-    auto_open_tv_delay_sec: autoOpenTvDelaySec,
-    banner_title: profile.banner_title,
-    banner_subtitle: profile.banner_subtitle,
-    support_contact: sanitizedSupportContact,
-    banner_image_url: await signAsset(profile.banner_image_asset_id),
-    logo_url: await signAsset(profile.logo_asset_id),
-    background_url: await signAsset(profile.background_asset_id),
+    profile: resolved.effective_profile,
+    pinnedCardMessage: parsedOverride.pinned_card_message ?? null,
   };
 }
 
@@ -446,7 +400,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     );
     const downloadApkUrl =
       app.config.launcherApkDownloadUrl ??
-      `${basePublicUrl}/downloads/newlauncher-tv-v4.3.2-release.apk`;
+      `${basePublicUrl}/downloads/newlauncher-tv-v4.4.0-release.apk`;
 
     sendJson(ctx.res, 201, {
       id,
@@ -1051,11 +1005,18 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       };
     });
 
-    const launcherProfile = await resolveDeviceLauncherProfile(
+    const { profile: launcherProfile } = await resolveDeviceLauncherProfile(
       app,
       result.tenantId,
       result.deviceId,
       result.profileId,
+      {},
+    );
+
+    const enrollSyncNow = nowIso();
+    await app.db.execute(
+      'UPDATE devices SET last_config_sync_at = ? WHERE id = ? AND tenant_id = ?',
+      [enrollSyncNow, result.deviceId, result.tenantId],
     );
 
     // [v4.3] Já devolve o link direto do App de TV na própria resposta do enroll (0 latência extra pós-ativação!)
@@ -1093,7 +1054,6 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
   router.get('/api/v1/device/config', async (ctx) => {
     const dev = await authenticateDevice(app, ctx);
 
-    const launcherProfile = await resolveDeviceLauncherProfile(app, dev.tenantId, dev.deviceId);
     const deviceRow = await app.db.queryOne<{
       tv_app_package: string | null;
       customer_id: string | null;
@@ -1101,10 +1061,26 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       lock_message: string | null;
       locked_at: string | Date | null;
       direct_message_json: string | null;
+      visual_override: unknown;
     }>(
-      `SELECT tv_app_package, customer_id, launcher_locked, lock_message, locked_at, direct_message_json
+      `SELECT tv_app_package, customer_id, launcher_locked, lock_message, locked_at, direct_message_json, visual_override
        FROM devices WHERE id = ? AND tenant_id = ?`,
       [dev.deviceId, dev.tenantId],
+    );
+
+    const { profile: launcherProfile, pinnedCardMessage } = await resolveDeviceLauncherProfile(
+      app,
+      dev.tenantId,
+      dev.deviceId,
+      null,
+      deviceRow?.visual_override ?? {},
+    );
+
+    // [v4.4.0] Atualiza last_config_sync_at em toda sincronização bem-sucedida da TV Box
+    const configSyncNow = nowIso();
+    await app.db.execute(
+      'UPDATE devices SET last_config_sync_at = ? WHERE id = ? AND tenant_id = ?',
+      [configSyncNow, dev.deviceId, dev.tenantId],
     );
 
     // [v4.1/v4.3.2] Resolve download 1-clique do aplicativo de TV do revendedor ANTES da auto-cura VPN
@@ -1308,7 +1284,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       ? launcherProfile.hero_banners
       : [];
 
-    const { slides: carouselSlides, pixBrCode } = resolveCarouselSlidesForDevice({
+    const { slides: resolvedCarouselSlides, pixBrCode } = resolveCarouselSlidesForDevice({
       configuredSlides: themeObj.carousel_slides,
       brandName:
         (typeof launcherProfile?.display_brand === 'string' && launcherProfile.display_brand) ||
@@ -1325,9 +1301,16 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       txid: customerRow ? `CLI${customerRow.id.replace(/-/g, '').slice(0, 18).toUpperCase()}` : 'RENOVACAOTV',
     });
 
+    // [v4.4.0] Injeta pinned_card_message individual como 1º slide fixo no carrossel lateral (visível em TVs v4.1–v4.4.0!)
+    const carouselSlides = injectPinnedCardMessageIntoSlides(
+      resolvedCarouselSlides,
+      pinnedCardMessage,
+    );
+
     // Garante que launcher_profile também exponha apenas slides e WhatsApp reais (zero vazamento legado)
     if (launcherProfile) {
       launcherProfile.support_contact = effectiveSupportWhatsapp;
+      launcherProfile.carousel_slides = carouselSlides;
       if (typeof launcherProfile.theme === 'object' && launcherProfile.theme) {
         const lpTheme = launcherProfile.theme as Record<string, unknown>;
         lpTheme.carousel_slides = carouselSlides;
@@ -1495,8 +1478,14 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     const txBytes = Math.max(0, Math.floor(optionalNumber(ctx.body, 'tx_bytes') ?? 0));
     const tvAppPackage = optionalString(ctx.body, 'tv_app_package');
     const tvAppVersion = optionalString(ctx.body, 'tv_app_version');
+    const tvAppInstalled = optionalBoolean(ctx.body, 'tv_app_installed');
+    const rawTvAppCert = optionalString(ctx.body, 'tv_app_cert_sha256');
+    const tvAppCertSha256 = rawTvAppCert ? rawTvAppCert.replace(/[:\-\s]/g, '').toLowerCase() : null;
     const launcherVersion = optionalString(ctx.body, 'launcher_version');
     const localIp = optionalString(ctx.body, 'local_ip');
+    const isDefaultHome = optionalBoolean(ctx.body, 'is_default_home');
+    const installNonMarketApps = optionalInt(ctx.body, 'install_non_market_apps', { min: -1, max: 1 });
+    const reportedStorageSpoofed = optionalBoolean(ctx.body, 'storage_spoofed');
 
     const rawCapabilities =
       ctx.body.capabilities &&
@@ -1562,6 +1551,9 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
            storage_free_mb = COALESCE(?, storage_free_mb),
            tv_app_package = COALESCE(?, tv_app_package),
            tv_app_version = COALESCE(?, tv_app_version),
+           tv_app_cert_sha256 = COALESCE(?, tv_app_cert_sha256),
+           is_default_home = COALESCE(?, is_default_home),
+           install_non_market_apps = COALESCE(?, install_non_market_apps),
            launcher_version = COALESCE(?, launcher_version),
            last_seen_at = ?, updated_at = ?
        WHERE id = ? AND tenant_id = ?`,
@@ -1576,6 +1568,9 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         storageFreeMb,
         tvAppPackage,
         tvAppVersion,
+        tvAppCertSha256,
+        isDefaultHome,
+        installNonMarketApps,
         launcherVersion,
         now,
         now,
@@ -1583,6 +1578,16 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         dev.tenantId,
       ],
     );
+
+    if (tvAppCertSha256 && tvAppPackage) {
+      await reconcileObservedTvAppCertInVpnPolicy(app, app.db, {
+        tenantId: dev.tenantId,
+        deviceId: dev.deviceId,
+        packageName: tvAppPackage,
+        observedCertSha256: tvAppCertSha256,
+        ipAddress: ctx.ip,
+      });
+    }
 
     // Persiste capacidades de instalação silenciosa / Device Owner sem quebrar o schema existente
     if (reportedDeviceOwner !== null || rawCapabilities !== null) {
@@ -1725,6 +1730,129 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       vpnActive,
     });
 
+    // [v4.4.0] Alertas proativos no heartbeat (disco < 300 MB ou vazando > 5%, Wi-Fi < -80 dBm 3x seguidas, App de TV ausente)
+    try {
+      const devMetaForAlerts = await app.db.queryOne<{
+        abi: string | null;
+        api_level: number | null;
+        storage_total_mb: number | null;
+      }>(
+        'SELECT abi, api_level, storage_total_mb FROM devices WHERE id = ? AND tenant_id = ?',
+        [dev.deviceId, dev.tenantId],
+      );
+      const effectiveStorageTotal = storageTotalMb ?? devMetaForAlerts?.storage_total_mb ?? null;
+      const spoofInfo = detectHardwareSpoofing({
+        abi: devMetaForAlerts?.abi,
+        apiLevel: devMetaForAlerts?.api_level,
+        storageTotalMb: effectiveStorageTotal,
+        snapshotStorageSpoofed: reportedStorageSpoofed,
+      });
+
+      if (!spoofInfo.storage_spoofed && storageFreeMb !== null && storageFreeMb > 0) {
+        if (storageFreeMb < 300) {
+          await upsertGroupedAlert(app.db, {
+            tenantId: dev.tenantId,
+            deviceId: dev.deviceId,
+            severity: storageFreeMb < 150 ? 'CRITICAL' : 'WARNING',
+            category: 'DEVICE_LOW_STORAGE',
+            fingerprint: `low_storage:${dev.deviceId}`,
+            title:
+              storageFreeMb < 150
+                ? `Disco crítico na TV Box (${storageFreeMb} MB livres)`
+                : `Pouco espaço livre na TV Box (${storageFreeMb} MB livres)`,
+            message: `Armazenamento interno abaixo de 300 MB (${storageFreeMb} MB livres). Rode a Limpeza Remota.`,
+            webhookUrl: app.config.alertWebhookUrl,
+          });
+        } else {
+          await app.db.execute(
+            `UPDATE alerts SET status = 'RESOLVED', last_seen_at = ?
+             WHERE tenant_id = ? AND device_id = ? AND category = 'DEVICE_LOW_STORAGE' AND status != 'RESOLVED'`,
+            [now, dev.tenantId, dev.deviceId],
+          );
+        }
+      }
+
+      // Detecta queda anormal de armazenamento (> 5% nos últimos 7 dias — inclusive em TV Boxes spoofed!)
+      if (effectiveStorageTotal && effectiveStorageTotal > 0 && storageFreeMb !== null && storageFreeMb > 0) {
+        const sevenDaysAgoIso = new Date(nowMs - 7 * 24 * 60 * 60 * 1000).toISOString();
+        const oldestHb = await app.db.queryOne<{ storage_free_mb: number | null; reported_at: string }>(
+          `SELECT storage_free_mb, reported_at FROM device_heartbeats
+           WHERE tenant_id = ? AND device_id = ? AND reported_at >= ? AND storage_free_mb IS NOT NULL AND storage_free_mb > 0
+           ORDER BY reported_at ASC LIMIT 1`,
+          [dev.tenantId, dev.deviceId, sevenDaysAgoIso],
+        );
+        if (oldestHb?.storage_free_mb) {
+          const dropPct = computeStorageDropPercent7d(
+            [oldestHb, { storage_free_mb: storageFreeMb, reported_at: now }],
+            effectiveStorageTotal,
+            storageFreeMb,
+            nowMs,
+          );
+          if (dropPct !== null && dropPct > 5) {
+            await upsertGroupedAlert(app.db, {
+              tenantId: dev.tenantId,
+              deviceId: dev.deviceId,
+              severity: 'CRITICAL',
+              category: 'DEVICE_STORAGE_LEAK',
+              fingerprint: `storage_leak:${dev.deviceId}`,
+              title: `Vazamento de armazenamento detectado (-${dropPct}% em 7 dias)`,
+              message: `A TV Box perdeu ${dropPct}% do espaço livre em 7 dias${spoofInfo.storage_spoofed ? ' (disco adulterado de fábrica)' : ''}.`,
+              webhookUrl: app.config.alertWebhookUrl,
+            });
+          }
+        }
+      }
+
+      // Wi-Fi fraco (< -80 dBm) por 3 heartbeats consecutivos
+      const weakWifiStreak = recordWifiSignalSample(dev.deviceId, networkType, wifiRssi, nowMs);
+      if (weakWifiStreak >= 3) {
+        await upsertGroupedAlert(app.db, {
+          tenantId: dev.tenantId,
+          deviceId: dev.deviceId,
+          severity: wifiRssi !== null && wifiRssi < -85 ? 'CRITICAL' : 'WARNING',
+          category: 'DEVICE_WEAK_WIFI',
+          fingerprint: `weak_wifi:${dev.deviceId}`,
+          title: `Wi-Fi muito fraco persistente (${wifiRssi} dBm)`,
+          message: `Sinal Wi-Fi abaixo de -80 dBm em ${weakWifiStreak} leituras seguidas. Oriente aproximar o roteador ou usar cabo.`,
+          webhookUrl: app.config.alertWebhookUrl,
+        });
+      } else if (weakWifiStreak === 0) {
+        await app.db.execute(
+          `UPDATE alerts SET status = 'RESOLVED', last_seen_at = ?
+           WHERE tenant_id = ? AND device_id = ? AND category = 'DEVICE_WEAK_WIFI' AND status != 'RESOLVED'`,
+          [now, dev.tenantId, dev.deviceId],
+        );
+      }
+
+      // App de TV desinstalado / ausente
+      if (tvAppInstalled === false) {
+        await upsertGroupedAlert(app.db, {
+          tenantId: dev.tenantId,
+          deviceId: dev.deviceId,
+          severity: 'CRITICAL',
+          category: 'DEVICE_TV_APP_MISSING',
+          fingerprint: `tv_app_missing:${dev.deviceId}`,
+          title: 'App de TV não está instalado na TV Box',
+          message: 'O heartbeat reportou que o aplicativo de TV principal não foi encontrado no aparelho.',
+          webhookUrl: app.config.alertWebhookUrl,
+        });
+      } else if (tvAppInstalled === true) {
+        await app.db.execute(
+          `UPDATE alerts SET status = 'RESOLVED', last_seen_at = ?
+           WHERE tenant_id = ? AND device_id = ? AND category = 'DEVICE_TV_APP_MISSING' AND status != 'RESOLVED'`,
+          [now, dev.tenantId, dev.deviceId],
+        );
+      }
+    } catch {
+      // Alertas proativos nunca devem derrubar o ACK do heartbeat
+    }
+
+    const recommendedHeartbeatIntervalSeconds = getRecommendedHeartbeatIntervalSeconds(
+      dev.deviceId,
+      nowMs,
+    );
+    const supportFastPollActive = isSupportFastPollActive(dev.deviceId, nowMs);
+
     sendJson(ctx.res, 200, {
       ack: true,
       tenant_id: dev.tenantId,
@@ -1734,6 +1862,8 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       license_status: lic?.status ?? 'UNKNOWN',
       direct_recovery_hint: ispIntel.direct_recovery_hint,
       recommended_direct_check_interval_seconds: ispIntel.recommended_direct_check_interval_seconds,
+      recommended_heartbeat_interval_seconds: recommendedHeartbeatIntervalSeconds,
+      support_fast_poll_active: supportFastPollActive,
       pending_commands: pendingCommands.map((c) => ({
         id: c.id,
         tenant_id: c.tenant_id,
@@ -1800,15 +1930,18 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           activePolicy.diagnostic_profile_json,
           {},
         );
-        const policyDiagEndpoints = Array.isArray(diagProfile.diagnostic_endpoints)
-          ? diagProfile.diagnostic_endpoints.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-          : [];
-        const policyAllowedEndpoints = parseJsonSafe<string[]>(
-          activePolicy.allowed_endpoints_json,
-          [],
-        ).filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+        const usesDefaultFallback = asBool(diagProfile.uses_default_fallback_endpoint);
+        if (!usesDefaultFallback) {
+          const policyDiagEndpoints = Array.isArray(diagProfile.diagnostic_endpoints)
+            ? diagProfile.diagnostic_endpoints.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            : [];
+          const policyAllowedEndpoints = parseJsonSafe<string[]>(
+            activePolicy.allowed_endpoints_json,
+            [],
+          ).filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
 
-        candidateEndpoints = [...policyDiagEndpoints, ...policyAllowedEndpoints];
+          candidateEndpoints = [...policyDiagEndpoints, ...policyAllowedEndpoints];
+        }
 
         if (candidateEndpoints.length === 0 && activePolicy.application_id) {
           const appRow = await app.db.queryOne<{ technical_profile_json: string }>(
@@ -1924,6 +2057,12 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       timingSafeEqualHex(policy.policy_signature, expectedDerivedSig) ||
       timingSafeEqualHex(policy.policy_signature, expectedLegacySig);
     if (!policySignatureValid) {
+      logStructured('ERROR', 'VPN_POLICY_SIGNATURE_TAMPERED', {
+        tenant_id: dev.tenantId,
+        device_id: dev.deviceId,
+        policy_id: policy.id,
+        ip: ctx.ip,
+      });
       await recordSecurityEvent(app.db, {
         tenantId: dev.tenantId,
         deviceId: dev.deviceId,
@@ -2212,6 +2351,47 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       );
     }
 
+    // [v4.4.0] Alerta proativo: 3+ falhas de rede/VPN/operadora em 2 horas
+    const failureStates = new Set([
+      'VPN_FAILED',
+      'ROUTE_FAILURE_SUSPECTED',
+      'DNS_FAILURE',
+      'DIRECT_DEGRADED',
+      'NETWORK_OFFLINE',
+    ]);
+    if (
+      failureStates.has(newState.toUpperCase()) ||
+      reasonCode.toUpperCase() === 'NO_AUTHORIZED_ENDPOINTS'
+    ) {
+      try {
+        const twoHoursAgoIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+        const cntRow = await app.db.queryOne<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt FROM connectivity_events
+           WHERE tenant_id = ? AND device_id = ? AND occurred_at >= ?
+             AND (
+               new_state IN ('VPN_FAILED', 'ROUTE_FAILURE_SUSPECTED', 'DNS_FAILURE', 'DIRECT_DEGRADED', 'NETWORK_OFFLINE')
+               OR reason_code = 'NO_AUTHORIZED_ENDPOINTS'
+             )`,
+          [dev.tenantId, dev.deviceId, twoHoursAgoIso],
+        );
+        const failCount = asNumber(cntRow?.cnt, 0);
+        if (failCount >= 3) {
+          await upsertGroupedAlert(app.db, {
+            tenantId: dev.tenantId,
+            deviceId: dev.deviceId,
+            severity: failCount >= 6 || newState.toUpperCase() === 'VPN_FAILED' ? 'CRITICAL' : 'WARNING',
+            category: 'DEVICE_CONNECTIVITY_INSTABILITY',
+            fingerprint: `conn_instability:${dev.deviceId}`,
+            title: `Instabilidade de rede na TV Box (${failCount} falhas em 2h)`,
+            message: `Último evento: ${previousState} -> ${newState} (${reasonCode}). Abra o Raio-X ou ative o Modo Turbo.`,
+            webhookUrl: app.config.alertWebhookUrl,
+          });
+        }
+      } catch {
+        // Melhor esforço: não quebra o registro do evento
+      }
+    }
+
     sendJson(ctx.res, 201, { id: eventId, previous_state: previousState, new_state: newState, occurred_at: now });
   });
 
@@ -2298,6 +2478,12 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       !matchedExpectedSig ||
       (providedSignature && !timingSafeEqualHex(providedSignature, matchedExpectedSig))
     ) {
+      logStructured('ERROR', 'REMOTE_COMMAND_INVALID_SIGNATURE', {
+        tenant_id: dev.tenantId,
+        device_id: dev.deviceId,
+        command_id: cmd.id,
+        ip: ctx.ip,
+      });
       await recordSecurityEvent(app.db, {
         tenantId: dev.tenantId,
         deviceId: dev.deviceId,

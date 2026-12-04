@@ -60,3 +60,62 @@ export function generateIdempotencyKey(prefix: string): string {
       : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   return `${prefix}-${randomPart}`;
 }
+
+export const EMAIL_VALIDATION_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function isValidEmail(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  return EMAIL_VALIDATION_REGEX.test(raw.trim());
+}
+
+/**
+ * Converte texto/número (aceitando vírgula decimal PT-BR) preservando o valor 0
+ * quando estiver dentro dos limites permitidos. Evita o bug clássico `Number(v) || fallback`.
+ */
+export function parseFiniteNumber(
+  raw: string | number | null | undefined,
+  fallback: number,
+  opts?: { min?: number; max?: number; integer?: boolean },
+): number {
+  if (raw === null || raw === undefined) return fallback;
+  const cleaned = typeof raw === 'string' ? raw.trim().replace(',', '.') : raw;
+  if (cleaned === '') return fallback;
+  const parsed = Number(cleaned);
+  if (!Number.isFinite(parsed)) return fallback;
+  let value = opts?.integer ? Math.trunc(parsed) : parsed;
+  if (opts?.min !== undefined && value < opts.min) value = opts.min;
+  if (opts?.max !== undefined && value > opts.max) value = opts.max;
+  return value;
+}
+
+/**
+ * Copia texto para a área de transferência com fallback seguro (`execCommand`)
+ * para navegadores sem suporte ou sem permissão em `navigator.clipboard`.
+ */
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // tenta fallback via textarea abaixo
+    }
+  }
+  if (typeof document === 'undefined' || !document.body) return false;
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    textarea.style.pointerEvents = 'none';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}

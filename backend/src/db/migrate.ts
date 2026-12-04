@@ -17,10 +17,11 @@ const PG_MIGRATION_FILES = [
   '005_monetization_ai_v4.sql',
   '006_customer_quick_link_v41.sql',
   '007_device_ip_and_download_tracking_v41.sql',
+  '008_device_visual_override_and_diagnostics.sql',
 ] as const;
 
 /**
- * Executa todas as migrations oficiais PostgreSQL 16 (001..007) de forma 100% idempotente,
+ * Executa todas as migrations oficiais PostgreSQL 16 (001..008) de forma 100% idempotente,
  * garantindo compatibilidade tanto com bancos novos quanto com bancos PG16 já em produção.
  */
 export async function runPostgresMigrations(
@@ -304,5 +305,36 @@ export function runSqliteQuickLinkV41Migration(db: SqliteRawDb): void {
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_quick_install_code
       ON customers (quick_install_code) WHERE quick_install_code IS NOT NULL;
+  `);
+}
+
+/**
+ * Aplica a Migration 008 (Personalização Visual Individual + Raio-X Remoto v4.4.0)
+ * de forma 100% idempotente em bancos SQLite novos ou já existentes, espelhando 1:1 PG16.
+ */
+export function runSqliteVisualOverrideAndDiagnosticsV44Migration(db: SqliteRawDb): void {
+  addSqliteColumnIfMissing(db, 'devices', 'visual_override', "TEXT NOT NULL DEFAULT '{}'");
+  addSqliteColumnIfMissing(db, 'devices', 'visual_override_updated_at', 'TEXT');
+  addSqliteColumnIfMissing(db, 'devices', 'last_config_sync_at', 'TEXT');
+  addSqliteColumnIfMissing(db, 'devices', 'tv_app_cert_sha256', 'TEXT');
+  addSqliteColumnIfMissing(db, 'devices', 'is_default_home', 'INTEGER');
+  addSqliteColumnIfMissing(db, 'devices', 'install_non_market_apps', 'INTEGER');
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_devices_tenant_visual_override
+      ON devices (tenant_id, visual_override_updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS device_diagnostic_snapshots (
+      id            TEXT PRIMARY KEY,
+      tenant_id     TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+      device_id     TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+      triggered_by  TEXT NOT NULL DEFAULT 'REMOTE_COMMAND',
+      payload_json  TEXT NOT NULL DEFAULT '{}',
+      summary_json  TEXT NOT NULL DEFAULT '{}',
+      created_at    TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_device_diagnostic_snapshots_tenant_device
+      ON device_diagnostic_snapshots (tenant_id, device_id, created_at DESC);
   `);
 }

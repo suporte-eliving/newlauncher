@@ -43,6 +43,10 @@ export function asNumber(value: unknown, fallback = 0): number {
 }
 
 export function parseJsonSafe<T>(raw: unknown, fallback: T): T {
+  if (raw === null || raw === undefined) return fallback;
+  if (typeof raw === 'object') {
+    return raw as T;
+  }
   if (typeof raw !== 'string' || raw.trim() === '') return fallback;
   try {
     return JSON.parse(raw) as T;

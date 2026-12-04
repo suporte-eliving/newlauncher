@@ -4,7 +4,7 @@
  *
  * Fundamentos de Engenharia de Interface:
  * - Fundo obsidiana profundo (#05070b), zero roxo/lilás, apenas transições explícitas, zero gradiente em texto
- * - Tipografia autoral: Sora (Display) + Manrope (Body) + JetBrains Mono (Dados/Telemetria)
+ * - Tipografia autoral (2 famílias): Sora (Display) + Manrope (Body com tabular-nums)
  * - CTA Primário Branco Titânio (#f8fafc / #06090f) + superfícies obsidiana especulares
  * - Polimento de superfície do navegador (::selection, scrollbar, tabular-nums, caret-color)
  * - Acessibilidade WCAG AA, hover gating @media (hover: hover) and (pointer: fine),
@@ -43,7 +43,11 @@
   --nls-danger-border: rgba(248, 113, 113, 0.28);
   --nls-font-display: 'Sora', system-ui, -apple-system, sans-serif;
   --nls-font-body: 'Manrope', system-ui, -apple-system, sans-serif;
-  --nls-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --nls-font-mono: 'Manrope', system-ui, -apple-system, sans-serif;
+  --nls-text-heading: clamp(1.75rem, 3.1vw, 2.5rem);
+  --nls-text-title: 1.125rem;
+  --nls-text-body: 0.9375rem;
+  --nls-text-sm: 0.8125rem;
   --nls-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --nls-container-max: 1220px;
 }
@@ -165,7 +169,7 @@ html::-webkit-scrollbar-thumb:hover {
 
 .nl-site-h2 {
   font-family: var(--nls-font-display);
-  font-size: clamp(1.7rem, 3.1vw, 2.55rem);
+  font-size: var(--nls-text-heading);
   font-weight: 700;
   line-height: 1.1;
   letter-spacing: -0.032em;
@@ -175,7 +179,7 @@ html::-webkit-scrollbar-thumb:hover {
 }
 
 .nl-site-sub {
-  font-size: clamp(0.97rem, 1.2vw, 1.07rem);
+  font-size: var(--nls-text-body);
   color: var(--nls-text-muted);
   max-width: 62ch;
   margin: 0;
@@ -205,16 +209,30 @@ html::-webkit-scrollbar-thumb:hover {
 }
 
 /* ============================================================================
- * NAVBAR APPLE-STYLE VIDRO FOSCO OBSIDIANA + SCROLL PROGRESS
+ * NAVBAR BORDERLESS NO TOPO (y = 0) + SEPARAÇÃO EM VIDRO AO ROLAR
  * ============================================================================ */
 .nl-site-nav {
-  position: sticky;
+  position: fixed;
   top: 0;
+  left: 0;
+  right: 0;
   z-index: 50;
-  background-color: rgba(5, 7, 11, 0.8);
+  background-color: transparent;
+  background-image: linear-gradient(180deg, rgba(5, 7, 11, 0.72) 0%, rgba(5, 7, 11, 0) 100%);
+  border-bottom: 1px solid transparent;
+  transition:
+    background-color 200ms var(--nls-ease-out),
+    border-color 200ms var(--nls-ease-out),
+    box-shadow 200ms var(--nls-ease-out);
+}
+
+.nl-site-nav-scrolled {
+  background-color: rgba(5, 7, 11, 0.88);
+  background-image: none;
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
-  border-bottom: 1px solid var(--nls-border);
+  border-bottom-color: var(--nls-border);
+  box-shadow: 0 12px 32px -20px rgba(2, 4, 9, 0.85);
 }
 
 .nl-site-scroll-progress {
@@ -226,6 +244,12 @@ html::-webkit-scrollbar-thumb:hover {
   background: linear-gradient(90deg, rgba(248, 250, 252, 0.72) 0%, var(--nls-cyan) 62%, var(--nls-accent) 100%);
   transform-origin: left center;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms var(--nls-ease-out);
+}
+
+.nl-site-nav-scrolled .nl-site-scroll-progress {
+  opacity: 1;
 }
 
 .nl-site-nav-inner {
@@ -243,11 +267,15 @@ html::-webkit-scrollbar-thumb:hover {
   color: var(--nls-text);
   text-decoration: none;
   font-family: var(--nls-font-display);
-  font-weight: 700;
-  font-size: 1.08rem;
-  letter-spacing: -0.025em;
+  font-weight: 800;
+  font-size: 1.18rem;
+  letter-spacing: -0.03em;
   flex-shrink: 0;
   justify-self: start;
+}
+
+.nl-site-brand-wordmark {
+  line-height: 1;
 }
 
 .nl-site-brand:focus-visible {
@@ -268,17 +296,11 @@ html::-webkit-scrollbar-thumb:hover {
 }
 
 .nl-site-brand-version {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background-color: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--nls-border);
   color: var(--nls-text-muted);
-  font-size: 0.68rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  line-height: 1.3;
+  font-size: var(--nls-text-sm);
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1;
 }
 
 .nl-site-nav-links {
@@ -292,13 +314,21 @@ html::-webkit-scrollbar-thumb:hover {
 
 .nl-site-nav-link {
   position: relative;
+  display: inline-flex;
+  align-items: center;
   color: var(--nls-text-muted);
   text-decoration: none;
   text-underline-offset: 4px;
-  font-size: 0.88rem;
+  font-size: 0.875rem;
   font-weight: 500;
-  padding-block: 4px;
-  transition: color 160ms var(--nls-ease-out);
+  padding-block: 6px;
+  transition:
+    color 160ms var(--nls-ease-out),
+    transform 140ms var(--nls-ease-out);
+}
+
+.nl-site-nav-link:active {
+  transform: scale(0.97);
 }
 
 .nl-site-nav-link.nl-site-nav-link-active {
@@ -311,7 +341,7 @@ html::-webkit-scrollbar-thumb:hover {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -6px;
+  bottom: -4px;
   height: 1.5px;
   border-radius: 999px;
   background-color: var(--nls-cta-bg);
@@ -327,8 +357,34 @@ html::-webkit-scrollbar-thumb:hover {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 14px;
   justify-self: end;
+}
+
+.nl-site-nav-signin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding-inline: 10px;
+  border-radius: 10px;
+  color: var(--nls-text-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    color 160ms var(--nls-ease-out),
+    transform 140ms var(--nls-ease-out);
+}
+
+.nl-site-nav-signin:active {
+  transform: scale(0.97);
+}
+
+.nl-site-nav-signin:focus-visible {
+  outline: 2px solid var(--nls-cyan);
+  outline-offset: 2px;
 }
 
 .nl-site-mobile-toggle {
@@ -534,14 +590,15 @@ html::-webkit-scrollbar-thumb:hover {
 }
 
 /* ============================================================================
- * HERO ASSIMÉTRICO (0.92fr / 1.08fr) — PALCO PROTAGONISTA OLED 4K
+ * HERO CINEMA 4K SANGRANDO ATÉ y = 0 + PALCO PROTAGONISTA OLED 4K
  * ============================================================================ */
 .nl-site-hero {
   position: relative;
-  min-height: calc(100dvh - 68px);
+  min-height: 100dvh;
   display: flex;
   align-items: center;
-  padding-block: clamp(44px, 6.2vw, 84px);
+  padding-top: clamp(96px, 8.5vw, 124px);
+  padding-bottom: clamp(48px, 5vw, 76px);
   background-color: var(--nls-bg);
   border-bottom: 1px solid var(--nls-border);
   overflow: hidden;
@@ -554,8 +611,8 @@ html::-webkit-scrollbar-thumb:hover {
   pointer-events: none;
   background-image:
     radial-gradient(ellipse 68% 58% at 74% 38%, rgba(56, 189, 248, 0.08) 0%, transparent 72%),
-    linear-gradient(104deg, rgba(5, 7, 11, 0.96) 24%, rgba(5, 7, 11, 0.84) 58%, rgba(5, 7, 11, 0.92) 100%),
-    linear-gradient(180deg, rgba(5, 7, 11, 0.24) 0%, rgba(5, 7, 11, 0.98) 96%),
+    linear-gradient(104deg, rgba(5, 7, 11, 0.94) 24%, rgba(5, 7, 11, 0.76) 58%, rgba(5, 7, 11, 0.88) 100%),
+    linear-gradient(180deg, rgba(5, 7, 11, 0.16) 0%, rgba(5, 7, 11, 0.96) 96%),
     url('/site/hero-ambiente.webp');
   background-size: cover;
   background-position: center right;
@@ -565,8 +622,8 @@ html::-webkit-scrollbar-thumb:hover {
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
-  gap: clamp(28px, 4vw, 52px);
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: clamp(28px, 4vw, 56px);
   align-items: center;
 }
 
@@ -576,10 +633,10 @@ html::-webkit-scrollbar-thumb:hover {
 
 .nl-site-h1 {
   font-family: var(--nls-font-display);
-  font-size: clamp(2.15rem, 3.85vw, 3.35rem);
+  font-size: clamp(2.25rem, 4.1vw, 3.55rem);
   font-weight: 700;
-  line-height: 1.06;
-  letter-spacing: -0.035em;
+  line-height: 1.04;
+  letter-spacing: -0.038em;
   color: var(--nls-text);
   margin: 0 0 20px;
   text-wrap: balance;
@@ -591,11 +648,11 @@ html::-webkit-scrollbar-thumb:hover {
 }
 
 .nl-site-lead {
-  font-size: clamp(0.99rem, 1.25vw, 1.1rem);
+  font-size: clamp(1rem, 1.2vw, 1.08rem);
   color: var(--nls-text-muted);
-  max-width: 54ch;
+  max-width: 48ch;
   margin: 0 0 28px;
-  line-height: 1.66;
+  line-height: 1.64;
   text-wrap: pretty;
 }
 
@@ -604,41 +661,6 @@ html::-webkit-scrollbar-thumb:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  margin-bottom: 32px;
-}
-
-.nl-site-metrics-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  padding-top: 22px;
-  border-top: 1px solid var(--nls-border);
-}
-
-.nl-site-metric-cell {
-  min-width: 0;
-  padding-right: 12px;
-}
-
-.nl-site-metric-cell + .nl-site-metric-cell {
-  padding-left: 14px;
-  border-left: 1px solid var(--nls-border);
-}
-
-.nl-site-metric-val {
-  font-family: var(--nls-font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 1.02rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--nls-text);
-  line-height: 1.22;
-}
-
-.nl-site-metric-lbl {
-  font-size: 0.74rem;
-  color: var(--nls-text-muted);
-  margin-top: 4px;
-  line-height: 1.35;
 }
 
 /* ============================================================================
@@ -662,8 +684,8 @@ html::-webkit-scrollbar-thumb:hover {
   align-items: flex-start;
   gap: 10px;
   padding: 18px 16px;
-  font-size: 0.8rem;
-  line-height: 1.42;
+  font-size: var(--nls-text-sm);
+  line-height: 1.44;
   color: var(--nls-text-muted);
   min-width: 0;
 }
@@ -703,14 +725,14 @@ html::-webkit-scrollbar-thumb:hover {
 .nl-site-trust-title {
   color: var(--nls-text);
   font-weight: 600;
-  font-size: 0.82rem;
+  font-size: 0.875rem;
   letter-spacing: -0.01em;
 }
 
 .nl-site-trust-sub {
   color: var(--nls-text-muted);
-  font-size: 0.74rem;
-  line-height: 1.38;
+  font-size: var(--nls-text-sm);
+  line-height: 1.4;
 }
 
 /* ============================================================================
@@ -761,8 +783,9 @@ html::-webkit-scrollbar-thumb:hover {
   border: none;
   color: var(--nls-text);
   caret-color: var(--nls-cta-bg);
-  font-family: var(--nls-font-mono);
-  font-size: 0.8rem;
+  font-family: var(--nls-font-body);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.875rem;
   font-weight: 600;
   letter-spacing: 0.01em;
   width: 100%;
@@ -790,14 +813,14 @@ html::-webkit-scrollbar-thumb:hover {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 34px;
+  min-height: 36px;
   padding: 0 11px;
   border-radius: 8px;
   border: 1px solid transparent;
   background-color: transparent;
   color: var(--nls-text-muted);
   font-family: var(--nls-font-body);
-  font-size: 0.76rem;
+  font-size: var(--nls-text-sm);
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -1257,10 +1280,9 @@ html::-webkit-scrollbar-thumb:hover {
 }
 
 .nl-site-tv-side-badge {
-  font-size: 0.59rem;
+  font-size: 0.65rem;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: 0;
   white-space: nowrap;
 }
 
@@ -1731,6 +1753,33 @@ html::-webkit-scrollbar-thumb:hover {
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
+.nl-site-tv-toast-action:focus-visible,
+.nl-site-tv-toast-close:focus-visible,
+.nl-site-tv-easy-badge:focus-visible,
+.nl-site-tv-cta-pill:focus-visible,
+.nl-site-tv-side-toggle:focus-visible,
+.nl-site-tv-side-stage-btn:focus-visible,
+.nl-site-tv-shortcut:focus-visible,
+.nl-site-tv-live-action-warn:focus-visible,
+.nl-site-tv-live-action-ghost:focus-visible {
+  outline: 2px solid var(--nls-cyan);
+  outline-offset: 2px;
+}
+
+.nl-site-tv-lock-screen {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  height: 100%;
+  background:
+    radial-gradient(circle at top right, rgba(248, 113, 113, 0.14), transparent 55%),
+    rgba(7, 10, 16, 0.95);
+  border-radius: 12px;
+  padding: 12px;
+  border: 1px solid rgba(248, 113, 113, 0.36);
+}
+
 .nl-site-tv-lock-body {
   display: flex;
   align-items: center;
@@ -1765,14 +1814,14 @@ html::-webkit-scrollbar-thumb:hover {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 28px;
-  padding: 0 10px;
+  min-height: 32px;
+  padding: 0 11px;
   border-radius: 999px;
   border: 1px solid transparent;
   background-color: transparent;
   color: var(--nls-text-muted);
   font-family: var(--nls-font-body);
-  font-size: 0.71rem;
+  font-size: var(--nls-text-sm);
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -1798,15 +1847,31 @@ html::-webkit-scrollbar-thumb:hover {
   color: #f8fafc;
 }
 
+.nl-site-sim-meta {
+  font-size: var(--nls-text-sm);
+  color: var(--nls-text-muted);
+}
+
 .nl-site-sim-caption {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   margin-top: 9px;
-  font-size: 0.76rem;
+  font-size: var(--nls-text-sm);
   color: var(--nls-text-muted);
-  line-height: 1.45;
+  line-height: 1.48;
+}
+
+.nl-site-sim-caption-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.nl-site-sim-caption-icon {
+  color: var(--nls-text-muted);
+  flex-shrink: 0;
 }
 
 /* ============================================================================
@@ -1818,19 +1883,73 @@ html::-webkit-scrollbar-thumb:hover {
   place-items: center;
   padding: 24px;
   background-color: var(--nls-bg);
+  background-image: radial-gradient(ellipse 60% 45% at 50% 24%, rgba(16, 185, 129, 0.08), transparent 70%);
   color: var(--nls-text);
   font-family: var(--nls-font-body);
   overflow-x: clip;
   max-width: 100%;
 }
 
+.nl-site-notfound-card {
+  max-width: 480px;
+  width: 100%;
+  text-align: center;
+}
+
+.nl-site-notfound-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background-color: var(--nls-accent-soft);
+  border: 1px solid var(--nls-accent-border);
+  display: grid;
+  place-items: center;
+  color: #34d399;
+  margin-inline: auto;
+  margin-bottom: 18px;
+}
+
+.nl-site-notfound-title {
+  font-family: var(--nls-font-display);
+  font-size: clamp(1.5rem, 3vw, 1.85rem);
+  font-weight: 700;
+  letter-spacing: -0.028em;
+  line-height: 1.15;
+  margin: 0 0 10px;
+  text-wrap: balance;
+}
+
+.nl-site-notfound-desc {
+  font-size: var(--nls-text-body);
+  color: var(--nls-text-muted);
+  margin: 0 auto 24px;
+  max-width: 42ch;
+  line-height: 1.62;
+  text-wrap: pretty;
+}
+
+.nl-site-notfound-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+}
+
 .nl-site-mobile-sticky-cta {
   display: none;
 }
 
+.nl-site-sticky-primary {
+  flex: 1;
+}
+
+.nl-site-sticky-secondary {
+  flex: 0 0 auto;
+}
+
 .nl-site-mobile-drawer {
   position: fixed;
-  inset: 68px 0 0 0;
+  inset: 64px 0 0 0;
   z-index: 60;
   background-color: rgba(5, 7, 11, 0.96);
   backdrop-filter: blur(18px);
@@ -1840,13 +1959,38 @@ html::-webkit-scrollbar-thumb:hover {
   flex-direction: column;
   gap: 12px;
   overflow-y: auto;
+  animation: nlsDrawerEnter 190ms var(--nls-ease-out) both;
+}
+
+.nl-site-mobile-drawer-link {
+  justify-content: flex-start;
+}
+
+.nl-site-mobile-drawer-actions {
+  border-top: 1px solid var(--nls-border);
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@keyframes nlsDrawerEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 /* ============================================================================
  * HOVER STATES PROTEGIDOS CONTRA TOUCH (@media hover:hover)
  * ============================================================================ */
 @media (hover: hover) and (pointer: fine) {
-  .nl-site-nav-link:hover {
+  .nl-site-nav-link:hover,
+  .nl-site-nav-signin:hover {
     color: var(--nls-text);
   }
 
@@ -1988,23 +2132,12 @@ html::-webkit-scrollbar-thumb:hover {
 @media (max-width: 768px) {
   .nl-site-hero {
     min-height: auto;
-    padding-top: 24px;
+    padding-top: 86px;
     padding-bottom: 40px;
   }
 
   .nl-site-h1 {
     font-size: clamp(1.92rem, 7.6vw, 2.45rem);
-  }
-
-  .nl-site-metrics-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px 12px;
-  }
-
-  .nl-site-metric-cell,
-  .nl-site-metric-cell + .nl-site-metric-cell {
-    padding: 0;
-    border-left: none;
   }
 
   .nl-site-trust-list {
@@ -2162,10 +2295,6 @@ html::-webkit-scrollbar-thumb:hover {
     min-height: 44px;
   }
 
-  .nl-site-footer {
-    padding-bottom: 92px;
-  }
-
   .nl-site-mobile-sticky-cta {
     position: fixed;
     left: 0;
@@ -2183,6 +2312,13 @@ html::-webkit-scrollbar-thumb:hover {
   }
 }
 
+@media (max-width: 480px) {
+  .nl-site-tv-lock-body {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
 /* ============================================================================
  * ACESSIBILIDADE: REDUCED MOTION & REDUCED TRANSPARENCY (Apple HIG)
  * ============================================================================ */
@@ -2191,9 +2327,12 @@ html::-webkit-scrollbar-thumb:hover {
     scroll-behavior: auto;
   }
 
-  *,
-  *::before,
-  *::after {
+  .nl-site-root *,
+  .nl-site-root *::before,
+  .nl-site-root *::after,
+  .nl-site-notfound *,
+  .nl-site-notfound *::before,
+  .nl-site-notfound *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
@@ -2201,7 +2340,8 @@ html::-webkit-scrollbar-thumb:hover {
 
   .nl-site-tv-status-dot-pulse,
   .nl-site-tv-split-flow,
-  .nl-site-tv-radar-ring.is-scanning .nl-site-tv-radar-sweep {
+  .nl-site-tv-radar-ring.is-scanning .nl-site-tv-radar-sweep,
+  .nl-site-mobile-drawer {
     animation: none;
   }
 

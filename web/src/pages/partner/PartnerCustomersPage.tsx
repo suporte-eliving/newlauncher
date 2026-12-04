@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
   Calendar,
   CheckCircle2,
   Copy,
@@ -12,6 +13,7 @@ import {
   Lock,
   Megaphone,
   MessageSquare,
+  Palette,
   Plus,
   RefreshCw,
   Shield,
@@ -29,7 +31,9 @@ import {
 } from '../../api/client';
 import { AiCustomerImportModal } from '../../components/AiCustomerImportModal';
 import { CustomerQuickLinkModal } from '../../components/CustomerQuickLinkModal';
+import { DeviceDiagnosticsModal } from '../../components/DeviceDiagnosticsModal';
 import { DeviceRemoteControlPanel } from '../../components/DeviceRemoteControlPanel';
+import { DeviceVisualOverrideModal } from '../../components/DeviceVisualOverrideModal';
 import { EnrollmentActivationModal } from '../../components/EnrollmentActivationModal';
 import { HelpGuideButton } from '../../components/HelpGuideModal';
 import { emitQuotasUpdated, QUOTAS_UPDATED_EVENT } from '../../components/PartnerQuotaBar';
@@ -54,6 +58,7 @@ import type {
   RemoteCommandRecord,
   UpgradeItemCode,
 } from '../../types/api';
+import { copyTextToClipboard } from '../../utils/format';
 
 const MESSAGE_TEMPLATES = [
   {
@@ -256,13 +261,15 @@ export const PartnerCustomersPage: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<CustomerItem | null>(null);
   const [deleteLockDevices, setDeleteLockDevices] = useState(false);
 
-  // Modal Controle Total à Distância da TV Box do Cliente (v4.2)
+  // Modal Controle Total à Distância da TV Box do Cliente (v4.2) + Modais v4.4.0
   const [remoteTarget, setRemoteTarget] = useState<{
     customer: CustomerItem;
     device: DeviceItem;
   } | null>(null);
   const [remoteApps, setRemoteApps] = useState<ApplicationItem[]>([]);
   const [remoteCommands, setRemoteCommands] = useState<RemoteCommandRecord[]>([]);
+  const [overrideDevice, setOverrideDevice] = useState<DeviceItem | null>(null);
+  const [diagnosticsDevice, setDiagnosticsDevice] = useState<DeviceItem | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -350,6 +357,10 @@ export const PartnerCustomersPage: React.FC = () => {
 
   const handleSaveCustomer = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!name.trim()) {
+      setError('Informe o nome do cliente para salvar.');
+      return;
+    }
     setSaving(true);
     setError(null);
     setFeedback(null);
@@ -600,6 +611,7 @@ export const PartnerCustomersPage: React.FC = () => {
   };
 
   const handleGenerateToken = async (customerId: string) => {
+    setBusyAction(`token-${customerId}`);
     setError(null);
     const targetCustomer = customers.find((c) => c.id === customerId);
     try {
@@ -611,34 +623,44 @@ export const PartnerCustomersPage: React.FC = () => {
       setTokenInfo(res);
     } catch (err) {
       setError(formatPlanError(err, 'Erro ao gerar código de ativação.'));
+    } finally {
+      setBusyAction(null);
     }
   };
 
-  const copyText = (text: string, label: string) => {
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(text);
+  const copyText = async (text: string, label: string) => {
+    const copied = await copyTextToClipboard(text);
+    if (copied) {
+      setFeedback(`${label} copiado para a área de transferência.`);
+    } else {
+      setError(`Não foi possível copiar ${label.toLowerCase()} automaticamente.`);
     }
-    setFeedback(`${label} copiado para a área de transferência.`);
   };
+
+  const buildDeviceFromCustomerSummary = (
+    customer: CustomerItem,
+    summaryDevice: CustomerDeviceSummary,
+  ): DeviceItem => ({
+    id: summaryDevice.id,
+    tenant_id: customer.tenant_id,
+    customer_id: customer.id,
+    customer_name: customer.name,
+    customer_tv_username: customer.tv_username ?? null,
+    alias: summaryDevice.alias ?? null,
+    model: summaryDevice.model,
+    local_ip: summaryDevice.local_ip ?? undefined,
+    public_ip: summaryDevice.public_ip ?? null,
+    online_status: summaryDevice.online_status,
+    vpn_status: 'OFF',
+    launcher_locked: summaryDevice.launcher_locked,
+    lock_message: summaryDevice.lock_message ?? null,
+  });
 
   const openCustomerRemoteControl = async (
     customer: CustomerItem,
     summaryDevice: CustomerDeviceSummary,
   ) => {
-    const baseDevice: DeviceItem = {
-      id: summaryDevice.id,
-      tenant_id: customer.tenant_id,
-      customer_id: customer.id,
-      customer_name: customer.name,
-      customer_tv_username: customer.tv_username ?? null,
-      alias: summaryDevice.alias ?? null,
-      model: summaryDevice.model,
-      local_ip: summaryDevice.local_ip ?? undefined,
-      online_status: summaryDevice.online_status,
-      vpn_status: 'OFF',
-      launcher_locked: summaryDevice.launcher_locked,
-      lock_message: summaryDevice.lock_message ?? null,
-    };
+    const baseDevice = buildDeviceFromCustomerSummary(customer, summaryDevice);
     setRemoteTarget({ customer, device: baseDevice });
     setRemoteCommands([]);
 
@@ -1014,6 +1036,32 @@ export const PartnerCustomersPage: React.FC = () => {
                           {primaryDevice ? (
                             <button
                               type="button"
+                              className="nl-btn nl-btn-sm nl-btn-custom-screen"
+                              data-testid={`customer-screen-override-btn-${c.id}`}
+                              onClick={() =>
+                                setOverrideDevice(buildDeviceFromCustomerSummary(c, primaryDevice))
+                              }
+                            >
+                              <Palette size={13} aria-hidden="true" /> Tela da TV
+                            </button>
+                          ) : null}
+
+                          {primaryDevice ? (
+                            <button
+                              type="button"
+                              className="nl-btn nl-btn-sm nl-btn-diag"
+                              data-testid={`customer-diagnostics-btn-${c.id}`}
+                              onClick={() =>
+                                setDiagnosticsDevice(buildDeviceFromCustomerSummary(c, primaryDevice))
+                              }
+                            >
+                              <Activity size={13} aria-hidden="true" /> Raio-X
+                            </button>
+                          ) : null}
+
+                          {primaryDevice ? (
+                            <button
+                              type="button"
                               className="nl-btn nl-btn-sm nl-btn-ai"
                               data-testid={`customer-remote-control-btn-${c.id}`}
                               onClick={() => void openCustomerRemoteControl(c, primaryDevice)}
@@ -1090,9 +1138,11 @@ export const PartnerCustomersPage: React.FC = () => {
                           <button
                             type="button"
                             className="nl-btn nl-btn-sm nl-btn-secondary"
+                            disabled={busyAction === `token-${c.id}`}
                             onClick={() => void handleGenerateToken(c.id)}
                           >
-                            <KeyRound size={13} aria-hidden="true" /> Código / Token
+                            <KeyRound size={13} aria-hidden="true" />{' '}
+                            {busyAction === `token-${c.id}` ? 'Gerando...' : 'Código / Token'}
                           </button>
 
                           <button
@@ -1505,23 +1555,38 @@ export const PartnerCustomersPage: React.FC = () => {
               <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 12 }}>
                 <h3 style={{ margin: '0 0 8px', fontSize: 14 }}>Comandos recentes desta TV Box</h3>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {remoteCommands.slice(0, 5).map((cmd) => (
-                    <div
-                      key={cmd.id}
-                      className="nl-between"
-                      style={{
-                        padding: '7px 10px',
-                        borderRadius: 8,
-                        border: '1px solid var(--nl-border)',
-                        fontSize: 12.5,
-                      }}
-                    >
-                      <span className="nl-mono">{cmd.command_type}</span>
-                      <StatusBadge tone={cmd.status === 'EXECUTED' ? 'success' : 'warning'}>
-                        {cmd.status}
-                      </StatusBadge>
-                    </div>
-                  ))}
+                  {remoteCommands.slice(0, 5).map((cmd) => {
+                    const resultMessage =
+                      typeof cmd.result?.message === 'string' && cmd.result.message.trim()
+                        ? cmd.result.message.trim()
+                        : null;
+                    return (
+                      <div
+                        key={cmd.id}
+                        style={{
+                          padding: '7px 10px',
+                          borderRadius: 8,
+                          border: '1px solid var(--nl-border)',
+                          fontSize: 12.5,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
+                        }}
+                      >
+                        <div className="nl-between">
+                          <span className="nl-mono">{cmd.command_type}</span>
+                          <StatusBadge tone={cmd.status === 'EXECUTED' ? 'success' : cmd.status === 'FAILED' ? 'danger' : 'warning'}>
+                            {cmd.status}
+                          </StatusBadge>
+                        </div>
+                        {resultMessage ? (
+                          <span className="nl-helper" style={{ fontSize: 12 }}>
+                            {resultMessage}
+                          </span>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             ) : null}
@@ -1551,6 +1616,20 @@ export const PartnerCustomersPage: React.FC = () => {
             defaultItemCode: itemCode,
           });
         }}
+      />
+
+      <DeviceVisualOverrideModal
+        device={overrideDevice}
+        scope="partner"
+        onClose={() => setOverrideDevice(null)}
+        onSaved={() => void load()}
+      />
+
+      <DeviceDiagnosticsModal
+        device={diagnosticsDevice}
+        scope="partner"
+        onClose={() => setDiagnosticsDevice(null)}
+        onActionCompleted={() => void load()}
       />
 
       <UpgradePixModal

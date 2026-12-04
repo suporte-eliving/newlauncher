@@ -1,8 +1,8 @@
-# Guia de Implantação em Produção — NewLauncher v3.0.1
+# Guia de Implantação em Produção — NewLauncher v4.4.0
 
-**Versão do Documento:** 3.0.1 *(go-live em produção real na VPS Hostinger KVM4 + portabilidade para VPS dedicada)*  
-**Escopo:** Implantação completa da Stack Central (Control Plane, Banco PostgreSQL 16 com **32 tabelas + FORCE RLS**, Painéis Web, Nginx/Traefik TLS, Armazenamento Privado e Monitoramento), modo **Coexistente em Produção (`infra/hostinger-coexist/`)**, backup automático diário (`newlauncher-backup.timer`) e persistência de firewall `wg1` no boot (`newlauncher-nft.service`).  
-**Referências no Repositório:** `infra/docker-compose.yml`, `infra/.env.production.example`, `infra/nginx/newlauncher.conf`, `infra/wireguard-vps/`, `infra/hostinger-coexist/`, `infra/backup/`, `infra/monitoring/`, `backend/Dockerfile`, `web/Dockerfile`, `backend/migrations/` (`001`–`004`).
+**Versão do Documento:** 4.4.0 *(produção real coexistente na Hostinger KVM4 `https://nossacidade.site` + Cloudflare R2 `https://media.nossacidade.site` + portabilidade para VPS dedicada)*  
+**Escopo:** Implantação completa da Stack Central (Control Plane, Banco PostgreSQL 16 com **37 tabelas + 30 com `FORCE RLS`**, Painéis Web React 19, Nginx/Traefik TLS, Armazenamento **Cloudflare R2** e Monitoramento), modo **Coexistente em Produção (`infra/hostinger-coexist/`)**, backup automático diário (`newlauncher-backup.timer` + `r2-upload.mjs`) e persistência de firewall isolado `table inet newlauncher_wg` (`newlauncher-nft.service`, **proibido `nft flush ruleset`**).  
+**Referências no Repositório:** `infra/docker-compose.yml`, `infra/.env.production.example`, `infra/nginx/newlauncher.conf`, `infra/wireguard-vps/`, `infra/hostinger-coexist/`, `infra/backup/`, `infra/monitoring/`, `backend/Dockerfile`, `web/Dockerfile`, `backend/migrations/` (`001`–`008`).
 
 ---
 
@@ -24,7 +24,7 @@ flowchart TB
         Web["newlauncher-web\n(Nginx estático :80 | read_only)"]
         API["newlauncher-backend\n(Node 26 :3333 | read_only)"]
         Storage[("private_storage / MinIO\n(APKs e Banners via URL assinada)")]
-        PG[("PostgreSQL 16.6\n(31 tabelas + FORCE RLS)\nRede internal: true")]
+        PG[("PostgreSQL 16.6\n(37 tabelas + 30 FORCE RLS)\nRede internal: true")]
         Prom["Prometheus v2.55.1\n(127.0.0.1:9090)"]
         PGExp["postgres-exporter\n(:9187)"]
     end
@@ -121,23 +121,28 @@ Gere chaves criptográficas independentes com `openssl rand -hex 32` para **cada
 | `JWT_SECRET` | Assinatura HS256 dos tokens de acesso/dispositivo | `openssl rand -hex 32` (único) |
 | `PASSWORD_PEPPER` | Pepper global combinado ao `scrypt` + salt por usuário | `openssl rand -hex 32` (único) |
 | `POLICY_HMAC_SECRET` | Assinatura HMAC-SHA256 das políticas VPN (deve coincidir com a chave validada no app Android) | `openssl rand -hex 32` (único) |
-| `COMMAND_HMAC_SECRET` | Assinatura HMAC-SHA256 dos 13 comandos remotos | `openssl rand -hex 32` (único) |
+| `COMMAND_HMAC_SECRET` | Assinatura HMAC-SHA256 dos **21 comandos remotos** (`PREDEFINED_REMOTE_COMMANDS`) | `openssl rand -hex 32` (único) |
 | `FILE_URL_SECRET` | Assinatura HMAC dos links temporários `/api/v1/files/:token` | `openssl rand -hex 32` (único) |
 | `FILE_TOKEN_TTL_SECONDS` | Validade do link de download direto | `900` (15 minutos; mínimo 60s) |
 | `MFA_ISSUER` | Nome exibido no aplicativo autenticador TOTP | `NewLauncher Master` |
-| `TRUST_PROXY_HOPS` | Permite ler `X-Real-IP` do Nginx sem permitir spoof externo | `1` (obrigatório atrás do Nginx) |
-| `SEED_ENABLED` / `SEED_DEMO_RESELLERS` | Impede criação de credenciais padrão de desenvolvimento | `false` / `false` |
-| `STORAGE_DRIVER` / `STORAGE_DIR` / `STORAGE_LOCAL_PATH` | Driver de armazenamento privado (`local` ou `s3`) e caminho gravável pelo `USER node` no Dockerfile (`read_only: true`) | `local` e `/var/lib/newlauncher/storage` |
+| `TRUST_PROXY_HOPS` | Permite ler `X-Real-IP` do Nginx/Traefik sem permitir spoof externo | `1` (obrigatório atrás do proxy) |
+| `SEED_ENABLED` / `SEED_DEMO_RESELLERS` | Impede criação de credenciais padrão ou revendedores demo em produção | **`false` / `false`** |
+| `STORAGE_DRIVER` / `R2_*` / `STORAGE_DIR` | Armazenamento **Cloudflare R2** (`r2` recomendado em produção, fail-fast se faltar `R2_ENDPOINT`/`R2_BUCKET_NAME`/`R2_ACCESS_KEY_ID`/`R2_SECRET_ACCESS_KEY`) ou fallback `local` em `/var/lib/newlauncher/storage` | `r2` + `R2_REDIRECT_DOWNLOADS=true` |
+| `LAUNCHER_APK_DOWNLOAD_URL` / `PIX_APP_APK_DOWNLOAD_URL` | URLs públicas de produção no Cloudflare R2 para NewLauncher TV (`v4.4.0`) e NewLauncher PIX (`v1.0.1`) | `https://media.nossacidade.site/releases/newlauncher-tv-v4.4.0-release.apk` e `.../newlauncher-pix-v1.0.1-release.apk` |
 | `WG_AGENT_HMAC_PEPPER` | Segredo auxiliar de autenticação de agentes WireGuard | `openssl rand -hex 32` (único) |
 | `PROMETHEUS_SCRAPE_TOKEN` / `PROMETHEUS_SCRAPE_TOKEN_FILE` | Token Bearer exigido em `GET /api/v1/infra/metrics` e arquivo montado em `/etc/prometheus/secrets/scrape_token:ro` (25 variáveis totais alinhadas ao `docker-compose.yml`) | `openssl rand -hex 24` + gravar mesmo valor em `./monitoring/scrape_token` |
 | `ALERT_WEBHOOK_URL` | Webhook para alertas críticos (falha VPS, violação app protegido) | URL interna/HTTPS |
 
-### 3.3. Migrations PostgreSQL 16 + RLS Automático (**32 Tabelas**)
-O volume `../backend/migrations:/docker-entrypoint-initdb.d:ro` (e `migrate.ts` para upgrades idempotentes em bancos existentes) aplica:
+### 3.3. Migrations PostgreSQL 16 + RLS Automático (**37 Tabelas / 30 `FORCE RLS`**)
+O volume `../backend/migrations:/docker-entrypoint-initdb.d:ro` e o executor idempotente `runPostgresMigrations()` em `backend/src/db/migrate.ts` aplicam as **8 migrations oficiais**:
 1. `001_init_schema.sql` — cria as 31 tabelas base, constraints e chaves estrangeiras.
 2. `002_rls_and_indexes.sql` — cria os índices compostos liderados por `tenant_id`, as funções `nl_is_super_admin()` e `nl_current_tenant_id()`, e ativa `ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY` em 22 tabelas multi-tenant e 3 tabelas híbridas (`applications`, `alerts`, `security_events`).
-3. `003_seed_protected_apps.sql` — popula os **37 aplicativos protegidos imutáveis** (`ON CONFLICT (package_name) DO NOTHING`).
-4. `004_commercial_v3.sql` *(100% idempotente para PG16 novo ou já em produção)* — adiciona colunas de Plano Fixo e PIX em `tenants`, vencimento recorrente e dados protegidos AES-256-GCM (`tv_password_enc`, `protected_doc_enc`) em `customers`, trava/mensagem direta em `devices`, e cria a **32ª tabela `pix_payments`** com `ENABLE` + `FORCE ROW LEVEL SECURITY` e índices liderados por `tenant_id`.
+3. `003_seed_protected_apps.sql` — popula os **127 aplicativos protegidos imutáveis** fora da VPN (`schema_version: 2.3.0`, `ON CONFLICT (package_name) DO NOTHING`).
+4. `004_commercial_v3.sql` — adiciona colunas de Plano Fixo/PIX em `tenants`, vencimento/AES-256-GCM/`pix_cent_code` em `customers`, trava/mensagem em `devices`, `short_code_hash` em `enrollment_tokens` e cria a **32ª tabela `pix_payments`** (`ENABLE + FORCE RLS`).
+5. `005_monetization_ai_v4.sql` — adiciona cotas da 1ª montagem, `change_credits` e IA GPT-6 Luna em `tenants`, e cria **4 tabelas**: `platform_monetization_settings` (singleton), `reseller_upgrade_orders` (`FORCE RLS`), `reseller_quota_ledger` (`FORCE RLS`) e `ai_usage_logs` (`FORCE RLS`).
+6. `006_customer_quick_link_v41.sql` — adiciona `customers.quick_install_code` + índice único parcial.
+7. `007_device_ip_and_download_tracking_v41.sql` — adiciona `devices.public_ip`, `customers.last_download_ip` e `customers.last_download_at`.
+8. `008_device_visual_override_and_diagnostics.sql` — adiciona `devices.visual_override` (`JSONB`), `visual_override_updated_at`, `last_config_sync_at`, `tv_app_cert_sha256`, `is_default_home`, `install_non_market_apps`, índice parcial `idx_devices_tenant_visual_override` e a **37ª tabela `device_diagnostic_snapshots`** (`ENABLE + FORCE ROW LEVEL SECURITY`) — totalizando **37 tabelas** e **30 com `FORCE ROW LEVEL SECURITY`**.
 
 > **Importante:** Como `SEED_ENABLED=false` em produção, crie o primeiro usuário `super_admin` de produção via script controlado ou variável temporária de bootstrap controlada em manutenção (trocando imediatamente a senha e ativando MFA TOTP via `POST /api/v1/auth/mfa/setup` e `/verify`). Nunca deixe `SEED_ENABLED=true` com senha padrão exposto em produção.
 
@@ -261,16 +266,23 @@ Verifica 7 componentes (PostgreSQL + >= 31 tabelas, Backend `/api/v1/health`, Ng
 
 ## 6. Implantação Real em Produção Coexistente — Hostinger KVM4 (`infra/hostinger-coexist/`)
 
-A plataforma **NewLauncher v3.0.1** está implantada e endurecida em **produção real** na VPS Hostinger KVM4 (`72.60.159.48`), operando de forma **100% isolada e coexistente** com os serviços pré-existentes do EasyPanel (`easypanel`, `ids-app`, `helena`, `tvguard`), sem ocupar as portas `80`, `443`, `8080`, `8081` ou `51820`:
+A plataforma **NewLauncher v4.4.0** está implantada e endurecida em **produção real** na VPS Hostinger KVM4, operando de forma **100% isolada e coexistente** com os serviços pré-existentes do EasyPanel (`easypanel`, `ids-app`, `helena-automation`, `eliving-homolog`, `tvguard-server` e `wg0:51820/UDP`), sem ocupar as portas `80`, `443`, `8080`, `8081` ou `51820`:
 
 | Componente em Produção (Hostinger KVM4) | Configuração Real Validada |
 |---|---|
-| **URL Pública HTTPS (Traefik Hot-Reload)** | `https://newlauncher.d9v63q.easypanel.host` via `traefik-newlauncher.yaml` dedicado (**zero alteração** em `main.yaml` ou `tvguard-vpn.yaml`) |
-| **PostgreSQL 16 Real (`newlauncher-postgres`)** | `postgres:16-alpine` em rede `nl_internal` (`internal: true`), **`32` tabelas**, `FORCE ROW LEVEL SECURITY` ativo em todas as tabelas multi-tenant (incluindo `pix_payments` e `enrollment_tokens.short_code_hash` via `004_commercial_v3.sql`, `0` erros) |
-| **Backend API (`newlauncher-backend`)** | Node 26 em `127.0.0.1:3333` e `172.18.0.1:3333`, **108 rotas REST** ativas, `TRUST_PROXY_HOPS=1`, `/var/lib/newlauncher/storage`, **`SEED_ENABLED=false`** e **`SEED_DEMO_RESELLERS=false`** em `/etc/newlauncher/newlauncher.env` |
-| **Painel Web + Downloads Diretos (`newlauncher-web`)** | Nginx em `127.0.0.1:3334` / `172.18.0.1:3334` servindo SPA Master+Partner e download público direto em `https://newlauncher.d9v63q.easypanel.host/downloads/newlauncher-tv-v3.0.1-release.apk` (`7.278.014 B` / `6,94 MB`, `versionCode 30001`, `SHA-256: 92d50c9030d16260f312f7f37f8018e5c9b17b8d9eda3b834f0bd0b869036f6c`) |
-| **WireGuard Isolado (`wg1`) + `wg-agent` + Persistência Boot** | Interface dedicada **`wg1`** na porta **`51821/UDP`** (`10.90.1.0/24`, `fd90:4e4c:1::/64`), tabela isolada `table inet newlauncher_wg` (`newlauncher-wg.nft`), container `newlauncher-wg-agent` reportando **`HEALTHY`** e persistência automática das regras `DOCKER-USER` de `wg1` no boot via **`newlauncher-nft.service`** |
-| **Backup Automático Diário PG16 (`systemd` Timer)** | **`newlauncher-backup.timer`** agendado diariamente às **`03:30 UTC`**, gravando dumps comprimidos + arquivo `.sha256` em `/var/backups/newlauncher-pg/` com retenção automática de **14 dias** |
+| **Domínio Oficial & Traefik Hot-Reload** | **`https://nossacidade.site`** (`www.nossacidade.site` → apex) + coexistência legada `https://newlauncher.d9v63q.easypanel.host`, via `/etc/easypanel/traefik/config/newlauncher.yaml` (**zero alteração** em `main.yaml` ou `tvguard-vpn.yaml`) |
+| **PostgreSQL 16 Real (`newlauncher-postgres`)** | `postgres:16-alpine` em rede `nl_internal` (`internal: true`), **`37` tabelas** (`001`–`008`), **`30` tabelas com `FORCE ROW LEVEL SECURITY`**, `127` apps protegidos imutáveis |
+| **Backend API (`newlauncher-backend`)** | `node:26-alpine` em `127.0.0.1:3333` e `172.18.0.1:3333`, **163 rotas HTTP (`+ 2` aliases `HEAD` = `165` handlers)** em 17 módulos, Personalização Individual `devices.visual_override`, Raio-X Remoto + Fast-Poll `5s` + `speedtest-chunk`, hardening 4 MB + magic bytes, logs estruturados, `TRUST_PROXY_HOPS=1`, **Cloudflare R2** (`STORAGE_DRIVER=r2`, `media.nossacidade.site`), IA **GPT-6 Luna**, **`SEED_ENABLED=false`** e **`SEED_DEMO_RESELLERS=false`** em `/etc/newlauncher/newlauncher.env` |
+| **Painel Web + Redirects R2 (`newlauncher-web`)** | Nginx em `127.0.0.1:3334` / `172.18.0.1:3334` (`nginx.hostinger.conf` via bind-mount) servindo SPA React 19 + redirects `302` Cloudflare R2 (`/tv` e `/apk` → `newlauncher-tv-v4.4.0-release.apk` `7.413.854 B` SHA-256 `a47e2b7c...`; `/pix-apk` → `newlauncher-pix-v1.0.1-release.apk` SHA-256 `73205e90...`) + proxy `/b/:codigo` → `/api/v1/public/dl/:codigo` |
+| **WireGuard Isolado (`wg1`) + `wg-agent` + Firewall Isolado** | Interface dedicada **`wg1`** na porta **`51821/UDP`** (`10.90.1.0/24`, `fd90:4e4c:1::/64`), tabela isolada `table inet newlauncher_wg` (`newlauncher-wg.nft` — **JAMAIS usar `nft flush ruleset`!**), `newlauncher-wg-agent` (`node:22-alpine`, ciclo **`2s`**, **`25 Mbps/peer`**, `NL_SYNC_NFTABLES=false`, métricas em `127.0.0.1:9108`) e persistência no boot via **`newlauncher-nft.service`** |
+| **Backup Automático Diário PG16 + R2** | **`newlauncher-backup.timer`** agendado diariamente às **`03:30 UTC`**, gravando dumps comprimidos + `.sha256` em `/var/backups/newlauncher-pg/` (retenção 14 dias) + envio opcional para bucket Cloudflare R2 via `infra/backup/r2-upload.mjs` |
+
+> **ATENÇÃO OPERACIONAL — Bind-mount do `nginx.hostinger.conf`:** como `./nginx.hostinger.conf:/etc/nginx/nginx.conf:ro` é montado como arquivo único no container `newlauncher-web`, sempre que editar `nginx.hostinger.conf` em produção (ex.: ao atualizar `/tv`, `/apk` ou `/pix-apk`), execute **`--force-recreate web`**:
+> ```bash
+> docker compose --env-file /etc/newlauncher/newlauncher.env \
+>   -f /opt/newlauncher/infra/hostinger-coexist/docker-compose.hostinger.yml \
+>   up -d --force-recreate web
+> ```
 
 ### 6.1. Migração Portátil para Nova VPS + Novo Domínio (`migrate-export.sh`)
 Quando desejar mover o NewLauncher da Hostinger para uma VPS dedicada com domínio próprio, execute `infra/hostinger-coexist/migrate-export.sh`:

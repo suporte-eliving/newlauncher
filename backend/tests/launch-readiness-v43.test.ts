@@ -288,8 +288,8 @@ describe('Auditoria Final v4.3 — Prontidão de Lançamento ("Pronto para Vende
     assert.equal(installRes.json.data!.support_whatsapp, null);
     assert.equal(installRes.json.data!.whatsapp_url, null);
     assert.equal(installRes.json.data!.sample_brcode, null);
-    assert.equal(installRes.json.data!.apk_version_name, '4.3.2');
-    assert.ok(installRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.3.2-release.apk'));
+    assert.equal(installRes.json.data!.apk_version_name, '4.4.0');
+    assert.ok(installRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.4.0-release.apk'));
     assert.equal(installRes.rawText.includes('999990000'), false);
 
     // 6. TV Box /api/v1/device/config -> ZERO QR falso, slides WA/PIX ocultos, BANNER com brand_name real
@@ -814,7 +814,7 @@ describe('Auditoria Final v4.3 — Prontidão de Lançamento ("Pronto para Vende
     assert.equal(devCfg.json.data!.launcher_profile.auto_open_tv_on_boot, true);
     assert.equal(devCfg.json.data!.launcher_profile.auto_open_tv_delay_sec, 3);
 
-    // 2. Confirma todas as 7 migrations SQL PG16 presentes e idempotentes
+    // 2. Confirma todas as 8 migrations SQL PG16 presentes e idempotentes
     const migFiles = fs
       .readdirSync(app.config.migrationsDir)
       .filter((f) => f.endsWith('.sql'))
@@ -827,6 +827,7 @@ describe('Auditoria Final v4.3 — Prontidão de Lançamento ("Pronto para Vende
       '005_monetization_ai_v4.sql',
       '006_customer_quick_link_v41.sql',
       '007_device_ip_and_download_tracking_v41.sql',
+      '008_device_visual_override_and_diagnostics.sql',
     ]);
     for (const file of migFiles) {
       const sql = fs.readFileSync(path.join(app.config.migrationsDir, file), 'utf8');
@@ -845,9 +846,10 @@ describe('Auditoria Final v4.3 — Prontidão de Lançamento ("Pronto para Vende
     const nginxConf = fs.readFileSync(nginxPath, 'utf8');
     assert.ok(nginxConf.includes('location = /tv'));
     assert.ok(nginxConf.includes('location = /apk'));
-    assert.ok(
-      nginxConf.includes('https://media.nossacidade.site/releases/newlauncher-tv-v4.3.2-release.apk'),
-      'nginx.hostinger.conf deve apontar /tv e /apk para v4.3.2',
+    assert.match(
+      nginxConf,
+      /https:\/\/media\.nossacidade\.site\/releases\/newlauncher-tv-v4\.\d+\.\d+-release\.apk/,
+      'nginx.hostinger.conf deve apontar /tv e /apk para o release oficial v4.x no R2',
     );
   });
 });

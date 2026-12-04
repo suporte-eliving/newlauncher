@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../auth/AuthContext';
 import { CustomerInstallPage } from '../pages/CustomerInstallPage';
@@ -265,12 +265,14 @@ describe('NewLauncher v4.3.2 — Segurança 127 Apps Oficiais & Posicionamento M
     const portal = await screen.findByTestId('reseller-public-portal');
     expect(portal).toHaveTextContent(/TV Box, Fire TV, Mi Box, Google TV ou Smart TV Android/i);
     expect(portal).toHaveTextContent(/VPN Própria integrada/i);
-    expect(document.title).toContain('Portal Oficial Android TV & TV Box');
+    await waitFor(() => {
+      expect(document.title).toContain('Portal Oficial Android TV & TV Box');
+    });
     expect(EMOJI_REGEX.test(portalRender.container.textContent || '')).toBe(false);
 
-    // 3. index.html v4.3.2 Multi-Marca + VPN Própria + Pagamento Único
+    // 3. index.html v4.4.0 Multi-Marca + VPN Própria + Pagamento Único
     const html = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
-    expect(html).toContain('"softwareVersion": "4.3.2"');
+    expect(html).toContain('"softwareVersion": "4.4.0"');
     expect(html).toContain('Sua Marca na TV Box e Android TV');
     expect(html).toContain('Fire TV Stick, Mi Box, Google TV');
     expect(html).toContain('Intelbras Izy Play');

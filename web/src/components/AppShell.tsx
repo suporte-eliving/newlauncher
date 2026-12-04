@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { LogOut, Menu, ShieldCheck, X } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
@@ -40,6 +40,40 @@ export const AppShell: React.FC<AppShellProps> = ({
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (!sidebarOpen) {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        menuBtnRef.current?.focus();
+      }
+      return;
+    }
+
+    wasOpenRef.current = true;
+    closeBtnRef.current?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setSidebarOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    const prevOverflow = document.body.style.overflow;
+    if (window.innerWidth <= 1024) {
+      document.body.style.overflow = 'hidden';
+    }
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [sidebarOpen]);
 
   const handleLogout = async () => {
     await logout();
@@ -54,7 +88,17 @@ export const AppShell: React.FC<AppShellProps> = ({
         Pular para o conteúdo principal
       </a>
 
+      <button
+        type="button"
+        className={`nl-sidebar-backdrop ${sidebarOpen ? 'open' : ''}`}
+        aria-label="Fechar menu lateral"
+        aria-hidden={!sidebarOpen}
+        tabIndex={sidebarOpen ? 0 : -1}
+        onClick={() => setSidebarOpen(false)}
+      />
+
       <aside
+        id="nl-sidebar-nav"
         className={`nl-sidebar ${sidebarOpen ? 'open' : ''}`}
         aria-label={`Navegação ${panelTitle}`}
       >
@@ -63,10 +107,11 @@ export const AppShell: React.FC<AppShellProps> = ({
             NL
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontWeight: 700, fontSize: 15, lineHeight: 1.2 }}>{panelTitle}</div>
-            <div style={{ fontSize: 11.5, color: 'var(--nl-text-muted)' }}>{panelSubtitle}</div>
+            <div className="nl-sidebar-title">{panelTitle}</div>
+            <div className="nl-sidebar-subtitle">{panelSubtitle}</div>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             className="nl-btn nl-btn-sm nl-btn-secondary nl-mobile-menu-btn"
             aria-label="Fechar menu lateral"
@@ -103,20 +148,9 @@ export const AppShell: React.FC<AppShellProps> = ({
           </ul>
         </nav>
 
-        <div
-          style={{
-            marginTop: 16,
-            paddingTop: 12,
-            borderTop: '1px solid var(--nl-border)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}
-        >
-          <div style={{ fontSize: 12, color: 'var(--nl-text-muted)' }}>
-            <div style={{ color: 'var(--nl-text)', fontWeight: 600, wordBreak: 'break-all' }}>
-              {user?.email}
-            </div>
+        <div className="nl-sidebar-footer">
+          <div className="nl-sidebar-user">
+            <div className="nl-sidebar-user-email">{user?.email}</div>
             <div>
               Perfil:{' '}
               <strong>
@@ -143,12 +177,14 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       <div className="nl-main-area">
         <header className="nl-topbar">
-          <div className="nl-row">
+          <div className="nl-row" style={{ gap: 10 }}>
             <button
+              ref={menuBtnRef}
               type="button"
               className="nl-btn nl-btn-sm nl-btn-secondary nl-mobile-menu-btn"
               aria-label="Abrir menu de navegação"
               aria-expanded={sidebarOpen}
+              aria-controls="nl-sidebar-nav"
               onClick={() => setSidebarOpen((prev) => !prev)}
             >
               <Menu size={18} aria-hidden="true" />
@@ -158,7 +194,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </StatusBadge>
           </div>
 
-          <div className="nl-row" style={{ fontSize: 12.5, color: 'var(--nl-text-muted)' }}>
+          <div className="nl-row nl-topbar-meta">
             {headerActions}
             <span>{topbarRightText}</span>
             {user?.mfa_enabled ? <StatusBadge tone="success">MFA TOTP Ativo</StatusBadge> : null}

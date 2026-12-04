@@ -188,8 +188,8 @@ describe('NewLauncher v4.2 — Controle Remoto Completo (Purge Apps, Install APK
     if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('1) Catálogo oficial de 20 comandos preserva os 16 existentes e os 3 da v4.2 na mesma ordem e inclui ENABLE_TV_VPN', async () => {
-    assert.equal(PREDEFINED_REMOTE_COMMANDS.length, 20);
+  it('1) Catálogo oficial de 21 comandos preserva os 16 existentes, os 3 da v4.2, ENABLE_TV_VPN e COLLECT_DIAGNOSTICS', async () => {
+    assert.equal(PREDEFINED_REMOTE_COMMANDS.length, 21);
     assert.deepEqual(PREDEFINED_REMOTE_COMMANDS.slice(0, 16), [
       'SYNC_CONFIG',
       'APPLY_THEME',
@@ -214,13 +214,14 @@ describe('NewLauncher v4.2 — Controle Remoto Completo (Purge Apps, Install APK
       'DELIVER_APP_CREDENTIALS',
     ]);
     assert.equal(PREDEFINED_REMOTE_COMMANDS[19], 'ENABLE_TV_VPN');
+    assert.equal(PREDEFINED_REMOTE_COMMANDS[20], 'COLLECT_DIAGNOSTICS');
 
     const catalogRes = await reqJson<string[]>(baseUrl, 'GET', '/api/v1/partner/commands/catalog', {
       token: alphaToken,
     });
     assert.equal(catalogRes.status, 200);
-    assert.equal(catalogRes.json.data?.length, 20);
-    assert.equal(catalogRes.json.meta?.total, 20);
+    assert.equal(catalogRes.json.data?.length, 21);
+    assert.equal(catalogRes.json.meta?.total, 21);
     assert.deepEqual(catalogRes.json.data, [...PREDEFINED_REMOTE_COMMANDS]);
   });
 

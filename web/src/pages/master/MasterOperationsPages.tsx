@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Coins, RefreshCw } from 'lucide-react';
-import { apiClient, ApiClientError } from '../../api/client';
+import { apiClient, ApiClientError, normalizeLicense, normalizeProfile } from '../../api/client';
 import { TvLauncherPreview16x9 } from '../../components/TvLauncherPreview16x9';
 import {
   BandwidthSavingsPanel,
@@ -107,8 +107,8 @@ export const MasterLicensesPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.getMasterOptionalList<LicenseItem>('/api/v1/master/licenses', ['licenses', 'items']);
-      setItems(res.items);
+      const res = await apiClient.getMasterOptionalList<unknown>('/api/v1/master/licenses', ['licenses', 'items']);
+      setItems(res.items.map(normalizeLicense));
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao carregar licenças.');
     } finally {
@@ -192,15 +192,16 @@ export const MasterCreditsPage: React.FC = () => {
     try {
       const list = await apiClient.getMasterResellers();
       setResellers(list);
-      if (list.length > 0 && !tenantId) {
-        setTenantId(list[0].tenant_id || list[0].id);
+      if (list.length > 0) {
+        const firstId = list[0].tenant_id || list[0].id;
+        setTenantId((prev) => prev || firstId);
       }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao carregar saldos de revendedores.');
     } finally {
       setLoading(false);
     }
-  }, [tenantId]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -209,13 +210,18 @@ export const MasterCreditsPage: React.FC = () => {
   const handleGrant = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!tenantId) return;
+    const parsedAmount = Math.trunc(Number(amount));
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 1) {
+      setError('Informe uma quantidade inteira de créditos maior ou igual a 1.');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     setFeedback(null);
     try {
       const tx = await apiClient.grantMasterCredits({
         tenant_id: tenantId,
-        amount: Number(amount),
+        amount: parsedAmount,
         idempotency_key: idempotencyKey.trim(),
         notes: notes.trim() || 'Concessão Master',
         justification: notes.trim() || 'Emissão auditada de créditos via Master',
@@ -323,8 +329,8 @@ export const MasterThemesPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.getMasterOptionalList<LauncherProfile>('/api/v1/master/profiles', ['profiles', 'items']);
-      setProfiles(res.items);
+      const res = await apiClient.getMasterOptionalList<unknown>('/api/v1/master/profiles', ['profiles', 'items']);
+      setProfiles(res.items.map(normalizeProfile));
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao listar temas e banners.');
     } finally {
@@ -341,6 +347,11 @@ export const MasterThemesPage: React.FC = () => {
       <PageHeader
         title="Temas & Banners (White Label)"
         subtitle="Inspeção visual 16:9 dos perfis ativos configurados pelos revendedores. Banners são entregues direto fora da VPN."
+        actions={
+          <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
+            <RefreshCw size={15} aria-hidden="true" /> Atualizar
+          </button>
+        }
       />
       {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
       {loading && profiles.length === 0 ? <LoadingBlock /> : null}
@@ -677,6 +688,13 @@ export const MasterFinancePage: React.FC = () => {
           <KpiCard label="Créditos em Carteira" value={totalCreditsOutstanding} hint="Soma dos saldos dos revendedores" />
           <KpiCard label="Revendedores Ativos" value={overview.resellers_active} hint={`de ${overview.resellers_total} totais`} />
         </div>
+      ) : null}
+
+      {!loading && resellers.length === 0 ? (
+        <EmptyState
+          title="Nenhum revendedor cadastrado"
+          description="Os valores financeiros e saldos por revendedor aparecerão aqui assim que houver contas cadastradas."
+        />
       ) : null}
 
       {resellers.length > 0 ? (

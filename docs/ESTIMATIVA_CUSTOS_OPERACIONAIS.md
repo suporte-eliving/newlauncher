@@ -1,17 +1,18 @@
-# Estimativa de Custos Operacionais — NewLauncher v2.0 (Brasil / São Paulo)
+# Estimativa de Custos Operacionais — NewLauncher v4.4.0 (Brasil / São Paulo)
 
-**Versão:** 2.0.0  
+**Versão de referência:** NewLauncher **`v4.4.0`**  
 **AVISO TRANSPARENTE DE NATUREZA DOS DADOS:** Todos os valores monetários, consumos médios por aparelho e taxas de acionamento da VPN neste documento são **ESTIMATIVAS DE PLANEJAMENTO OPERACIONAL**, construídas com base em faixas públicas usuais de provedores de nuvem/VPS e no modelo técnico implementado no código. **Não representam faturas medidas em produção.** Valores reais dependem de câmbio USD/BRL, impostos locais (IOF/ISS/PIS/COFINS), descontos contratuais e da taxa real de degradação de rota dos ISPs dos clientes finais.
 
 ---
 
 ## 1. Premissas Técnicas do Modelo de Custos
 
-A estrutura de custos do **NewLauncher v2.0** divide-se em dois blocos independentes, refletindo a separação física da infraestrutura (`infra/docker-compose.yml` vs `infra/wireguard-vps/`):
+A estrutura de custos do **NewLauncher** divide-se em blocos independentes (`infra/hostinger-coexist/` ou `infra/docker-compose.yml` + `infra/wireguard-vps/` + Cloudflare R2):
 
-### 1.1. Bloco A — Custos Fixos (Control Plane + Banco + Storage/Entrega de Arquivos)
-- Hospeda PostgreSQL 16 (31 tabelas), Backend API (Node 26), Painéis Web, Nginx TLS, Prometheus e armazenamento privado de APKs/banners.
-- Tráfego leve (JSON de heartbeats, configurações e download esporádico de banners/APKs).
+### 1.1. Bloco A — Custos Fixos (Control Plane + Banco + Cloudflare R2 + IA Opcional)
+- Hospeda PostgreSQL 16 (**37 tabelas / 30 `FORCE RLS`**), Backend API (`node:26-alpine`), Painéis Web React 19, Nginx/Traefik TLS e Prometheus.
+- **Mídia, APKs e Backups em Cloudflare R2 (`STORAGE_DRIVER=r2`, `media.nossacidade.site`):** entrega de APKs (`v4.4.0`, `v1.0.1`) e banners White Label (incluindo overrides individuais por TV) com **custo de egress zero (`R$ 0` por GB transferido)** e 100% fora das VPS VPN.
+- **IA GPT-6 Luna (Opcional / Sob Demanda):** consumo por tokens monitorado em `ai_usage_logs` (`ai_estimated_brl_per_1k_tokens`, coberto pelas cotas/assinaturas de IA dos revendedores).
 - **Independe** de quantas sessões de vídeo estão rodando nos aplicativos de TV ou no YouTube/Netflix.
 
 ### 1.2. Bloco B — Custos Variáveis de Rede (Frota Multi-VPS WireGuard em São Paulo)
@@ -64,7 +65,7 @@ Nem todos os provedores internacionais populares possuem datacenter físico em S
 
 ## 4. Comparativo: Smart VPN Seletiva vs. VPN Global Contínua *(ESTIMATIVA)*
 
-Para ilustrar o impacto financeiro da **Regra Absoluta** (Direct-First + bloqueio dos 37 apps protegidos + APKs/banners fora da VPN), comparamos o volume estimado de tráfego VPN nos mesmos 3 cenários:
+Para ilustrar o impacto financeiro da **Regra Absoluta** (Direct-First + bloqueio dos **127 apps + 8 prefixos protegidos** + APKs/banners em Cloudflare R2 fora da VPN), comparamos o volume estimado de tráfego VPN nos mesmos 3 cenários:
 
 | Cenário | Banda Mensal Estimada — **VPN Global** (~297 GB/box) | Banda Mensal Estimada — **NewLauncher Smart VPN** (~16 GB/box) | Economia Estimada de Banda VPN | Custo Infra Estimado — **VPN Global em SP** | Custo Infra Estimado — **NewLauncher Smart VPN** |
 |---|---|---|---|---|---|

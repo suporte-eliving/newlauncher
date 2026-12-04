@@ -62,7 +62,7 @@ const SplitTunnelDiagram: React.FC<SplitTunnelDiagramProps> = ({ reducedMotion }
         fill="#f8fafc"
         fontSize="10.5"
         fontWeight="700"
-        fontFamily="JetBrains Mono, ui-monospace, monospace"
+        fontFamily="Manrope, system-ui, sans-serif"
       >
         TV Box
       </text>
@@ -75,11 +75,11 @@ const SplitTunnelDiagram: React.FC<SplitTunnelDiagramProps> = ({ reducedMotion }
         y="32"
         textAnchor="middle"
         fill="#e0f2fe"
-        fontSize="8.6"
+        fontSize="9"
         fontWeight="700"
-        fontFamily="JetBrains Mono, ui-monospace, monospace"
+        fontFamily="Manrope, system-ui, sans-serif"
       >
-        VPN PRÓPRIA
+        VPN Própria
       </text>
 
       {/* Ramo Superior: App de TV Blindado · 9 ms */}
@@ -106,9 +106,9 @@ const SplitTunnelDiagram: React.FC<SplitTunnelDiagramProps> = ({ reducedMotion }
         x="297"
         y="17.5"
         fill="#e0f2fe"
-        fontSize="9.6"
+        fontSize="9.8"
         fontWeight="600"
-        fontFamily="JetBrains Mono, ui-monospace, monospace"
+        fontFamily="Manrope, system-ui, sans-serif"
       >
         App de TV Blindado · 9 ms
       </text>
@@ -136,9 +136,9 @@ const SplitTunnelDiagram: React.FC<SplitTunnelDiagramProps> = ({ reducedMotion }
         x="297"
         y="47.5"
         fill="#d1fae5"
-        fontSize="9.4"
+        fontSize="9.6"
         fontWeight="600"
-        fontFamily="JetBrains Mono, ui-monospace, monospace"
+        fontFamily="Manrope, system-ui, sans-serif"
       >
         Livre de bloqueio em qualquer operadora
       </text>
@@ -480,7 +480,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
                   {tvPlayerMode === 'live_detecting' ? (
                     <>
                       <div className="nl-site-tv-live-heading">
-                        Bloqueio da operadora detectado — ativando VPN Própria...
+                        Bloqueio da operadora detectado. Ativando VPN Própria...
                       </div>
                       <p className="nl-site-tv-live-desc">
                         Conectando seu app à rota dedicada da VPN Própria em menos de 1 segundo.
@@ -513,12 +513,12 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
               </div>
 
               <div className="nl-site-tv-live-footer">
-                <span className="nl-site-mono" style={{ fontSize: '0.63rem', color: '#cbd5e1' }}>
+                <span className="nl-site-mono" style={{ fontSize: '0.68rem', color: '#cbd5e1' }}>
                   {tvPlayerMode === 'live_vpn'
-                    ? 'ROTA: VPN PRÓPRIA BR · 9 ms'
-                    : 'ROTA: CONEXÃO ESTÁVEL · VPN PRÓPRIA PRONTA'}
+                    ? 'Rota: VPN Própria BR · 9 ms'
+                    : 'Rota: conexão estável · VPN Própria pronta'}
                 </span>
-                <span className="nl-site-mono" style={{ fontSize: '0.63rem', color: '#94a3b8' }}>
+                <span className="nl-site-mono" style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
                   1080p60 · H.265
                 </span>
               </div>
@@ -528,8 +528,8 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
           {activeTab === 'home' && tvPlayerMode === 'menu' ? (
             <motion.div
               key="home"
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.985, y: 4 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={panelTransition}
               className="nl-site-tv-panel-stack"
             >
@@ -863,8 +863,8 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
           {activeTab === 'vpn' ? (
             <motion.div
               key="vpn"
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.985, y: 4 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={panelTransition}
               className="nl-site-tv-panel-stack"
             >
@@ -924,8 +924,8 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
           {activeTab === 'clean' ? (
             <motion.div
               key="clean"
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.985, y: 4 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={panelTransition}
               className="nl-site-tv-panel-stack"
             >
@@ -1035,22 +1035,11 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
           {activeTab === 'lock' ? (
             <motion.div
               key="lock"
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.985, y: 4 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={panelTransition}
               data-testid="sim-tv-lock-screen"
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                gap: 10,
-                height: '100%',
-                background:
-                  'radial-gradient(circle at top right, rgba(248, 113, 113, 0.14), transparent 55%), rgba(7, 10, 16, 0.95)',
-                borderRadius: 12,
-                padding: 12,
-                border: '1px solid rgba(248, 113, 113, 0.36)',
-              }}
+              className="nl-site-tv-lock-screen"
             >
               <div className="nl-site-tv-top">
                 <span className="nl-site-tv-pill nl-site-tv-pill-danger">
@@ -1162,14 +1151,14 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
           </button>
         </div>
 
-        <span className="nl-site-mono" style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
+        <span className="nl-site-mono nl-site-sim-meta">
           OLED 4K v4.3 · Android 5–14
         </span>
       </div>
 
       <div className="nl-site-sim-caption">
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <QrCode size={14} weight="duotone" aria-hidden="true" style={{ color: '#94a3b8', flexShrink: 0 }} />
+        <span className="nl-site-sim-caption-inner">
+          <QrCode size={15} weight="duotone" aria-hidden="true" className="nl-site-sim-caption-icon" />
           Simulador interativo (dados demonstrativos): clique em Assistir TV, Streaming, Limpar TV ou no QR Code para testar ao vivo.
         </span>
       </div>

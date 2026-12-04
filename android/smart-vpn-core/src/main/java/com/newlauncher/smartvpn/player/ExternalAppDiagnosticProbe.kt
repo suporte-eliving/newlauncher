@@ -51,7 +51,8 @@ interface NetworkProbe {
  *   falha específica de rota direta elegível e erro desconhecido.
  */
 class ExternalAppDiagnosticProbe(
-    private val networkProbe: NetworkProbe
+    private val networkProbe: NetworkProbe,
+    private val fallbackControlPlaneUrl: String = DEFAULT_CONTROL_PLANE_HEALTH_URL
 ) {
 
     fun diagnoseDirectRoute(
@@ -72,8 +73,80 @@ class ExternalAppDiagnosticProbe(
             )
         }
 
+        val sanitizedEndpoints = authorizedEndpoints.map { it.trim() }.filter { it.isNotEmpty() }
+
+        // 1b. [v4.4.0] Fallback seguro quando o app autorizado (ex.: UniTV via quick-upload)
+        // não possui diagnostic_endpoints cadastrados: valida conectividade direta via DNS +
+        // servidor de controle sem marcar eternamente DIRECT_DEGRADED (NO_AUTHORIZED_ENDPOINTS).
+        if (sanitizedEndpoints.isEmpty()) {
+            val fallbackTargets = listOf(fallbackControlPlaneUrl.trim()).filter { it.isNotEmpty() }
+            val fallbackHosts = extractHosts(fallbackTargets).ifEmpty { listOf("one.one.one.one") }
+            val fallbackDnsOk = runCatching { networkProbe.checkDns(fallbackHosts) }.getOrDefault(false)
+            if (!fallbackDnsOk) {
+                return DiagnosticResult(
+                    category = DiagnosticCategory.DNS_FAILURE,
+                    internetReachable = true,
+                    dnsOk = false,
+                    tvEndpointsReachableDirect = false,
+                    evidenceCode = "FALLBACK_DNS_RESOLUTION_FAILED",
+                    message = "Falha na resolução DNS durante fallback seguro de conectividade direta.",
+                    timestampEpochMs = nowEpochMs
+                )
+            }
+
+            val fallbackOutcome = if (fallbackTargets.isNotEmpty()) {
+                runCatching {
+                    networkProbe.probeDirectTvEndpoints(fallbackTargets)
+                }.getOrElse {
+                    EndpointProbeOutcome(reachable = false, errorCode = "FALLBACK_PROBE_EXCEPTION")
+                }
+            } else {
+                EndpointProbeOutcome(reachable = true, errorCode = "FALLBACK_INTERNET_DNS_OK")
+            }
+
+            if (fallbackOutcome.dnsFailed) {
+                return DiagnosticResult(
+                    category = DiagnosticCategory.DNS_FAILURE,
+                    internetReachable = true,
+                    dnsOk = false,
+                    tvEndpointsReachableDirect = false,
+                    evidenceCode = fallbackOutcome.errorCode ?: "FALLBACK_PROBE_DNS_FAILED",
+                    message = "Falha de DNS durante sondagem de fallback de conectividade direta.",
+                    timestampEpochMs = nowEpochMs
+                )
+            }
+
+            return if (fallbackOutcome.reachable) {
+                DiagnosticResult(
+                    category = DiagnosticCategory.DIRECT_OK,
+                    internetReachable = true,
+                    dnsOk = true,
+                    tvEndpointsReachableDirect = true,
+                    directLatencyMs = fallbackOutcome.latencyMs,
+                    httpStatusCode = fallbackOutcome.httpStatusCode,
+                    evidenceCode = "DIRECT_FALLBACK_CONTROL_PLANE_OK",
+                    message = "Sem endpoints específicos do app de TV; conectividade direta saudável via fallback do servidor de controle.",
+                    timestampEpochMs = nowEpochMs
+                )
+            } else {
+                // Regra T30: internet geral + DNS OK mas sem endpoints específicos do app TV ->
+                // queda momentânea do servidor de controle JAMAIS marca DIRECT_DEGRADED nem ativa VPN.
+                DiagnosticResult(
+                    category = DiagnosticCategory.DIRECT_OK,
+                    internetReachable = true,
+                    dnsOk = true,
+                    tvEndpointsReachableDirect = true,
+                    directLatencyMs = fallbackOutcome.latencyMs,
+                    httpStatusCode = fallbackOutcome.httpStatusCode,
+                    evidenceCode = "DIRECT_FALLBACK_INTERNET_DNS_OK",
+                    message = "Sem endpoints específicos do app de TV; internet geral e DNS saudáveis na rota direta.",
+                    timestampEpochMs = nowEpochMs
+                )
+            }
+        }
+
         // 2. Resolução DNS funcionando?
-        val hosts = extractHosts(authorizedEndpoints)
+        val hosts = extractHosts(sanitizedEndpoints)
         val dnsOk = runCatching { networkProbe.checkDns(hosts) }.getOrDefault(false)
         if (!dnsOk) {
             val dohOk = runCatching { networkProbe.checkDnsOverHttps(hosts) }.getOrDefault(false)
@@ -101,7 +174,7 @@ class ExternalAppDiagnosticProbe(
 
         // 3. Sondagem leve direta nos endpoints autorizados do serviço de TV
         val outcome = runCatching {
-            networkProbe.probeDirectTvEndpoints(authorizedEndpoints)
+            networkProbe.probeDirectTvEndpoints(sanitizedEndpoints)
         }.getOrElse {
             EndpointProbeOutcome(
                 reachable = false,
@@ -208,6 +281,8 @@ class ExternalAppDiagnosticProbe(
     }
 
     companion object {
+        const val DEFAULT_CONTROL_PLANE_HEALTH_URL: String = "https://nossacidade.site/api/v1/health"
+
         fun extractHosts(endpoints: List<String>): List<String> {
             return endpoints.mapNotNull { raw ->
                 runCatching {
@@ -264,11 +339,23 @@ class SocketHttpNetworkProbe(
     }
 
     override fun probeDirectTvEndpoints(endpoints: List<String>): EndpointProbeOutcome {
-        if (endpoints.isEmpty()) {
-            return EndpointProbeOutcome(reachable = false, errorCode = "NO_AUTHORIZED_ENDPOINTS")
+        val sanitized = endpoints.map { it.trim() }.filter { it.isNotEmpty() }
+        if (sanitized.isEmpty()) {
+            // [v4.4.0] Fallback seguro de conectividade direta no servidor de controle / saúde
+            val fallbackCandidates = LinkedHashSet<String>().apply {
+                add(ExternalAppDiagnosticProbe.DEFAULT_CONTROL_PLANE_HEALTH_URL)
+                fallbackInternetCheckUrls.forEach { if (it.isNotBlank()) add(it.trim()) }
+            }
+            var lastFallback = EndpointProbeOutcome(reachable = false, errorCode = "FALLBACK_ENDPOINTS_FAILED")
+            for (url in fallbackCandidates) {
+                val outcome = probeSingleHttp(url)
+                if (outcome.reachable) return outcome
+                lastFallback = outcome
+            }
+            return lastFallback
         }
         var lastOutcome = EndpointProbeOutcome(reachable = false, errorCode = "ALL_ENDPOINTS_FAILED")
-        for (endpoint in endpoints) {
+        for (endpoint in sanitized) {
             val outcome = probeSingleHttp(endpoint)
             if (outcome.reachable) return outcome
             lastOutcome = outcome

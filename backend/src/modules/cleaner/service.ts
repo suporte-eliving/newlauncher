@@ -34,6 +34,7 @@ export interface CleanReportRecord {
   remaining_risk_packages: string[];
   system_dropper_packages: string[];
   preserved_safe_packages: string[];
+  firmware_compromise_signals: string[];
   recorded_at: string;
 }
 
@@ -58,8 +59,13 @@ export function computeCleanHealthStatus(input: {
   remainingRiskPackages: string[];
   systemDropperPackages: string[];
   systemDroppersDetected: number;
+  firmwareCompromiseSignals?: string[];
 }): Exclude<CleanHealthStatus, 'UNKNOWN'> {
-  if (input.systemDropperPackages.length > 0 || input.systemDroppersDetected > 0) {
+  if (
+    input.systemDropperPackages.length > 0 ||
+    input.systemDroppersDetected > 0 ||
+    (input.firmwareCompromiseSignals && input.firmwareCompromiseSignals.length > 0)
+  ) {
     return 'FIRMWARE_RISK';
   }
   if (input.remainingRiskPackages.length > 0) {
@@ -82,6 +88,7 @@ function parseCleanEventRow(row: {
 
   const remainingRisk = asPkgArray(details.remaining_risk_packages);
   const systemDroppers = asPkgArray(details.system_dropper_packages);
+  const firmwareSignals = asPkgArray(details.firmware_compromise_signals);
   const systemDroppersDetected = asNumber(details.system_droppers_detected, systemDroppers.length);
   const rawHealth = String(details.health_status ?? row.new_state);
   const healthStatus: Exclude<CleanHealthStatus, 'UNKNOWN'> =
@@ -91,6 +98,7 @@ function parseCleanEventRow(row: {
           remainingRiskPackages: remainingRisk,
           systemDropperPackages: systemDroppers,
           systemDroppersDetected,
+          firmwareCompromiseSignals: firmwareSignals,
         });
 
   return {
@@ -115,6 +123,7 @@ function parseCleanEventRow(row: {
     remaining_risk_packages: remainingRisk,
     system_dropper_packages: systemDroppers,
     preserved_safe_packages: asPkgArray(details.preserved_safe_packages),
+    firmware_compromise_signals: firmwareSignals,
     recorded_at: String(details.recorded_at ?? row.occurred_at),
   };
 }

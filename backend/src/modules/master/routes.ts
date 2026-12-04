@@ -19,7 +19,7 @@ import {
 } from '../../shared/slug.js';
 import { requireMaster } from '../auth/guard.js';
 import { getMasterAiMetrics } from '../ai/service.js';
-import { getCleanSummaryMapForDevices } from '../cleaner/service.js';
+import { enrichDeviceRowsBatch } from '../diagnostics/batch-enrichment.js';
 import {
   activateFixedPlanBenefitInTx,
   applyMasterQuotaAction,
@@ -696,6 +696,7 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
         t.name AS reseller_name,
         t.name AS tenant_name,
         c.name AS customer_name,
+        dc.is_device_owner AS device_owner_active,
         (SELECT l.status FROM licenses l WHERE l.device_id = d.id ORDER BY l.created_at DESC LIMIT 1) AS license_status,
         (SELECT l.plan_type FROM licenses l WHERE l.device_id = d.id ORDER BY l.created_at DESC LIMIT 1) AS license_plan,
         (SELECT COUNT(*) FROM alerts a WHERE a.device_id = d.id AND a.status = 'OPEN') AS open_alerts_count,
@@ -703,6 +704,7 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       FROM devices d
       LEFT JOIN tenants t ON t.id = d.tenant_id
       LEFT JOIN customers c ON c.id = d.customer_id
+      LEFT JOIN device_capabilities dc ON dc.device_id = d.id AND dc.tenant_id = d.tenant_id
       ${where}
       ORDER BY d.updated_at DESC
       LIMIT 300`,
@@ -721,30 +723,9 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       });
     }
 
-    const cleanMap = await getCleanSummaryMapForDevices(
-      app.db,
-      rows.map((r) => String(r.id)),
-    );
+    const enriched = await enrichDeviceRowsBatch(app, rows, tenantFilter ?? null);
 
-    sendJson(
-      ctx.res,
-      200,
-      rows.map((r) => {
-        const clean = cleanMap.get(String(r.id));
-        return {
-          ...r,
-          direct_ok: asBool(r.direct_ok),
-          launcher_locked: asBool(r.launcher_locked),
-          open_alerts_count: asNumber(r.open_alerts_count, 0),
-          alerts_count: asNumber(r.alerts_count, 0),
-          locked_at: r.locked_at ? toIsoStringSafe(r.locked_at) : null,
-          clean_health_status: clean?.clean_health_status ?? 'UNKNOWN',
-          last_clean_at: clean?.last_clean_at ?? null,
-          remaining_risk_count: clean?.remaining_risk_count ?? 0,
-        };
-      }),
-      { total: rows.length },
-    );
+    sendJson(ctx.res, 200, enriched, { total: enriched.length });
   });
 
   // [v3.1] DELETE /api/v1/master/devices/:id (remoção segura global sem erro de FK + auditoria)

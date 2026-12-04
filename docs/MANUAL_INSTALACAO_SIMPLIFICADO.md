@@ -1,24 +1,25 @@
-# Manual Simplificado de Instalação — NewLauncher v3.0.1 (Sem PC na TV ou Com PC Windows)
+# Manual Simplificado de Instalação — NewLauncher v4.4.0 (Sem PC na TV ou Com PC Windows)
 
 **Público-Alvo:** Técnicos de campo e revendedores que preparam TV Boxes / Android TV para clientes finais.  
-**Download Direto do APK v3.0.1 em Produção:** `https://newlauncher.d9v63q.easypanel.host/downloads/newlauncher-tv-v3.0.1-release.apk` (`6,94 MB`, `versionCode 30001`).  
-**Instalador Windows (Com PC):** `d:\dev-2027\vpn\newlauncher\installer\run_installer.bat` (recomendado) ou `dist\NewLauncherInstaller.exe` (`11,57 MB`, v3.0.1 — URL padrão já configurada para `https://newlauncher.d9v63q.easypanel.host`, editável).
+**Download Direto do APK TV `v4.4.0` (Cloudflare R2):** **`https://nossacidade.site/tv`** (ou `https://nossacidade.site/apk`, `7,07 MB`, `7.413.854 B`, `versionCode 40400`, SHA-256 `a47e2b7c9ea09e5958d5d4a936fa1dc6da5c490e22ccbb0ba1650dee669c4690`) · Link curto por cliente: `https://nossacidade.site/b/<CODIGO>`.  
+**App Companheiro NewLauncher PIX `v1.0.1` (para o celular do revendedor):** **`https://nossacidade.site/pix`** (APK direto: `https://nossacidade.site/pix-apk`).  
+**Instalador Windows (Com PC):** `d:\dev-2027\vpn\newlauncher\installer\run_installer.bat` (recomendado) ou `dist\NewLauncherInstaller.exe` (`v3.0.1`).
 
 ---
 
-## Opção A — Instalação Rápida **SEM PC** (Direto na Própria TV Box — v3.0.1)
+## Opção A — Instalação Rápida **SEM PC** (Direto na Própria TV Box — `v4.4.0`)
 
 Ideal quando o técnico ou revendedor quer ativar uma TV Box usando apenas o controle remoto, sem ligar notebook nem ADB:
 
-1. **No Painel Partner** (`https://newlauncher.d9v63q.easypanel.host`), abra **Dispositivos** (ou **Clientes**) e clique em **`Vincular Nova TV`** / **`Token`** — anote o **Código de Ativação curto de 8 dígitos** (ex.: **`A7K4-9M2P`**).
-2. **Na TV Box**, baixe e instale o APK oficial **`newlauncher-tv-v3.0.1-release.apk`** pelo link `https://newlauncher.d9v63q.easypanel.host/downloads/newlauncher-tv-v3.0.1-release.apk` (via navegador/Downloader ou pendrive).
+1. **No Painel Partner** (`https://nossacidade.site/login`), abra **Clientes** ou **Dispositivos** e clique em **`Vincular Nova TV`** / **`Link Rápido`** — anote o **Código de Ativação curto (`XXXX-XXXX`)** ou envie o link curto **`https://nossacidade.site/b/<CODIGO>`** ao cliente.
+2. **Na TV Box**, baixe e instale o APK oficial **`newlauncher-tv-v4.4.0-release.apk`** digitando **`https://nossacidade.site/tv`** no Downloader by AFTVnews / navegador (ou via pendrive).
 3. Abra o **NewLauncher TV** e clique no botão discreto **`Vincular TV`** na barra inferior.
-4. Digite o código curto **`A7K4-9M2P`** no controle remoto (o campo Servidor já vem preenchido com `https://newlauncher.d9v63q.easypanel.host`) e aperte **Ativar TV Agora**.
-5. **Pronto!** O app vincula pela internet direta (`NOT_VPN`), baixa automaticamente as chaves seguras (`signing_keys`), aplica seu White Label, carrossel PIX, vencimento e ativa o botão **`Limpar TV`**. O botão `Vincular TV` some automaticamente após a ativação (permanecendo acessível apenas no Diagnóstico Técnico caso precise revincular no futuro).
+4. Digite o código curto no controle remoto (o campo Servidor já vem preenchido com **`https://nossacidade.site`**) e aperte **Ativar TV Agora**.
+5. **Pronto!** O app vincula pela internet direta (`NOT_VPN`), baixa automaticamente as chaves seguras (`signing_keys`), aplica seu White Label, carrossel PIX, vencimento e ativa o **Limpar TV Express (`v4.3.4`)**. O botão `Vincular TV` some automaticamente após a ativação (permanecendo acessível apenas no Diagnóstico Técnico caso precise revincular no futuro).
 
 ---
 
-## Opção B — Instalação Profissional **COM PC Windows** (NewLauncher Installer + Clean v3.0.1)
+## Opção B — Instalação Profissional **COM PC Windows** (NewLauncher Installer + Clean)
 
 ## 1. O Que Você Precisa Antes de Começar
 
@@ -96,19 +97,21 @@ Ao clicar em **Iniciar Instalação** (ou via CLI), o orquestrador executa as **
 14. Teste de inicialização do NewLauncher TV e encerramento seguro do ADB de rede (`verify_boot_and_startup`)
 15. Geração dos relatórios finais **HTML** e **JSON** (`generate_final_report`)
 
-Exemplo via linha de comando (URL padrão já aponta para `https://newlauncher.d9v63q.easypanel.host` e busca automaticamente `releases/newlauncher-tv-v3.0.1-release.apk` com fallback; inclui ativação opcional segura de **Device Owner** ou `--no-device-owner` para pular):
+Exemplo via linha de comando apontando explicitamente para a produção oficial `https://nossacidade.site` e o APK **`v4.4.0`** (inclui ativação opcional segura de **Device Owner** ou `--no-device-owner` para pular):
 ```powershell
 .\run_installer.bat --install 192.168.15.7 `
+  --api-url https://nossacidade.site `
   --clean-mode FAST --approve-clean `
-  --newlauncher-apk .\releases\newlauncher-tv-v3.0.1-release.apk
+  --newlauncher-apk ..\releases\newlauncher-tv-v4.4.0-release.apk
 
 # Para pular a tentativa de Device Owner (ex.: aparelho já com conta Google configurada):
 .\run_installer.bat --install 192.168.15.7 `
+  --api-url https://nossacidade.site `
   --clean-mode FAST --approve-clean --no-device-owner `
-  --newlauncher-apk .\releases\newlauncher-tv-v3.0.1-release.apk
+  --newlauncher-apk ..\releases\newlauncher-tv-v4.4.0-release.apk
 ```
 
-> **Modo Device Owner Opcional Seguro (`try_set_device_owner` — v2.1):** durante a configuração do launcher, o instalador pode tentar registrar `com.newlauncher.tv/.NewLauncherDeviceAdminReceiver` como Device Owner via `dpm set-device-owner`. Se o aparelho já tiver contas configuradas ou o firmware não permitir, a etapa **nunca falha nem bloqueia a instalação** — o app na TV opera automaticamente em modo convencional guiado com total segurança.
+> **Modo Device Owner Opcional Seguro (`try_set_device_owner` — Regra P0 `v4.3.5+` mantida na `v4.4.0`):** durante a configuração do launcher, o instalador pode tentar registrar `com.newlauncher.tv/.NewLauncherDeviceAdminReceiver` como Device Owner via `dpm set-device-owner`. Se o aparelho já tiver contas configuradas ou o firmware não permitir, a etapa **nunca falha nem bloqueia a instalação** — o app na TV opera em modo convencional guiado. Mesmo com Device Owner ativo, o NewLauncher **JAMAIS** aplica `DISALLOW_INSTALL_UNKNOWN_SOURCES` nem `DISALLOW_INSTALL_APPS` (limpa explicitamente bloqueios legados e mantém `install_non_market_apps = 1` em Android `< 8.0`), garantindo que o app de TV (ex.: UniTV) possa sempre atualizar normalmente!
 
 ### Passo 6 — Retomada Automática (Em Caso de Queda de Energia ou Wi-Fi)
 Se o Wi-Fi cair ou a TV Box reiniciar no meio do processo (inclusive após um `FACTORY_RESET`), **não é necessário começar do zero**:
@@ -125,7 +128,7 @@ O instalador pula automaticamente todas as etapas já concluídas com sucesso e 
 
 Ao concluir a etapa 15, o aparelho já está **100% pronto para uso imediato na casa do cliente**:
 - **Zero código na TV:** o vínculo com a conta do revendedor, o tema White Label e a licença foram gravados automaticamente via `enrollment_token` — o cliente jamais precisa digitar códigos longos com controle remoto.
-- **Ligar e assistir (Design Cinematográfico 16:9):** ao ligar a TV Box na tomada, ela abre direto na tela cinematográfica limpa do **NewLauncher TV v2.1.0** com o botão grande **`▶ Assistir TV`** já destacado no foco do controle remoto (basta apertar **OK**).
-- **Botão `Limpar TV` de 1 clique na própria tela:** o cliente (ou o revendedor remotamente pelo painel) pode clicar no cartão **`Limpar TV`**, abrir o radar animado 60 FPS e otimizar o aparelho com **garantia visual e técnica de que TV, YouTube, Netflix e o Sistema nunca serão apagados**.
-- **Apps comuns sempre livres:** YouTube, Netflix, Prime Video, Globoplay e demais aplicativos do cliente aparecem organizados e funcionam **100% na internet direta**, sem lentidão e sem bloqueios de VPN.
+- **Ligar e assistir (Design Cinematográfico 16:9):** ao ligar a TV Box na tomada, ela abre direto na tela cinematográfica limpa do **NewLauncher TV `v4.4.0`** com o botão grande **`▶ Assistir TV`** já destacado no foco do controle remoto (basta apertar **OK**), já mantendo o heartbeat e os comandos remotos ativos em segundo plano mesmo enquanto o cliente assiste TV.
+- **Botão `Limpar TV` Express (`v4.3.4`) em 1 clique:** o cliente (ou o revendedor remotamente) abre o modal **`Limpar e Proteger TV`**, onde os **17 apps essenciais (`CORE_PRESERVED_CLIENT_APPS`: UniTV, YouTube/SmartTube, Netflix e NewLauncher)** + o App de TV configurado + sistema/teclados ficam **100% protegidos e ocultos da lista de remoção**, enquanto todos os apps extras/pesados/vírus já vêm **pré-marcados** para apagar em 1 clique!
+- **Apps comuns sempre livres:** YouTube, Netflix, Prime Video, Globoplay, bancos brasileiros e os demais **127 apps oficiais protegidos** funcionam **100% na internet direta**, sem lentidão e sem bloqueios de VPN.
 - **Mensagens humanas e simples:** em vez de códigos técnicos confusos, a tela exibe apenas o essencial (relógio, status simples de conexão, selo discreto de saúde da limpeza e contato de suporte/QR Code do revendedor caso precise de ajuda).

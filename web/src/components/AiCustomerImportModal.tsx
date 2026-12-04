@@ -609,7 +609,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
               <span>
                 <strong>{aiQuota.badge_text}</strong>
                 {!quotas?.is_trial && !aiBlocked ? (
-                  <span style={{ marginLeft: 8, opacity: 0.85 }}>
+                  <span className="nl-tabular" style={{ marginLeft: 8, opacity: 0.9 }}>
                     ({aiQuota.cycle_used}/{aiQuota.cycle_cap} no ciclo)
                   </span>
                 ) : null}
@@ -686,40 +686,49 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
           <>
             <div role="tablist" aria-label="Modo de entrada da IA" className="nl-row" style={{ gap: 8 }}>
               <button
+                id="ai-tab-photo"
                 type="button"
                 role="tab"
                 aria-selected={mode === 'PHOTO'}
+                aria-controls="ai-panel-photo"
                 className={`nl-btn nl-btn-sm ${mode === 'PHOTO' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
                 onClick={() => setMode('PHOTO')}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    setMode('VOICE');
+                  }
+                }}
               >
                 <Camera size={15} aria-hidden="true" /> Foto / Print (Caderno ou Planilha)
               </button>
               <button
+                id="ai-tab-voice"
                 type="button"
                 role="tab"
                 aria-selected={mode === 'VOICE'}
+                aria-controls="ai-panel-voice"
                 className={`nl-btn nl-btn-sm ${mode === 'VOICE' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
                 onClick={() => setMode('VOICE')}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    setMode('PHOTO');
+                  }
+                }}
               >
                 <Mic size={15} aria-hidden="true" /> Fala / Microfone (ou Áudio)
               </button>
             </div>
 
             {mode === 'PHOTO' ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div
-                  style={{
-                    padding: 18,
-                    borderRadius: 12,
-                    border: '1px dashed var(--nl-border-strong)',
-                    background: 'rgba(255, 255, 255, 0.025)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: 10,
-                    textAlign: 'center',
-                  }}
-                >
+              <div
+                id="ai-panel-photo"
+                role="tabpanel"
+                aria-labelledby="ai-tab-photo"
+                style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+              >
+                <div className="nl-dropzone">
                   <Camera size={26} color="var(--nl-info)" aria-hidden="true" />
                   <div>
                     <strong>Envie uma foto de caderno, print do WhatsApp ou planilha</strong>
@@ -728,29 +737,29 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                     </div>
                   </div>
                   <div className="nl-row" style={{ justifyContent: 'center', gap: 8 }}>
-                    <label className="nl-btn nl-btn-sm nl-btn-primary" style={{ cursor: 'pointer' }}>
+                    <label className="nl-btn nl-btn-sm nl-btn-primary nl-file-btn" style={{ cursor: 'pointer' }}>
                       <Camera size={14} aria-hidden="true" /> Tirar Foto (Câmera)
                       <input
                         aria-label="Tirar foto com a câmera para cadastro por IA"
                         type="file"
                         accept="image/*"
                         capture="environment"
-                        style={{ display: 'none' }}
+                        className="sr-only"
                         onChange={(e) => void handleImageFileChange(e.target.files?.[0] ?? null)}
                       />
                     </label>
-                    <label className="nl-btn nl-btn-sm nl-btn-secondary" style={{ cursor: 'pointer' }}>
+                    <label className="nl-btn nl-btn-sm nl-btn-secondary nl-file-btn" style={{ cursor: 'pointer' }}>
                       <Upload size={14} aria-hidden="true" /> Escolher Print / Imagem
                       <input
                         aria-label="Escolher imagem ou print para cadastro por IA"
                         type="file"
                         accept="image/png,image/jpeg,image/webp,image/*"
-                        style={{ display: 'none' }}
+                        className="sr-only"
                         onChange={(e) => void handleImageFileChange(e.target.files?.[0] ?? null)}
                       />
                     </label>
                   </div>
-                  {compressing ? <span className="nl-helper">Otimizando imagem...</span> : null}
+                  {compressing ? <span className="nl-helper" role="status">Otimizando imagem...</span> : null}
                   {imagePreviewUrl ? (
                     <img
                       src={imagePreviewUrl}
@@ -779,7 +788,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                   />
                 </div>
 
-                <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+                <div className="nl-modal-actions">
                   <button type="button" className="nl-btn nl-btn-secondary" onClick={onClose}>
                     Cancelar
                   </button>
@@ -787,6 +796,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                     type="button"
                     className="nl-btn nl-btn-ai"
                     disabled={analyzing || compressing || !imageBase64 || aiBlocked}
+                    aria-busy={analyzing}
                     onClick={() => void handleAnalyze()}
                   >
                     <Sparkles size={15} aria-hidden="true" />
@@ -795,12 +805,18 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                 </div>
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div
+                id="ai-panel-voice"
+                role="tabpanel"
+                aria-labelledby="ai-tab-voice"
+                style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+              >
                 <div className="nl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className={`nl-btn nl-btn-sm ${listening ? 'nl-btn-danger' : 'nl-btn-ai'}`}
                     disabled={aiBlocked}
+                    aria-pressed={listening}
                     onClick={handleToggleSpeech}
                   >
                     {listening ? <MicOff size={15} aria-hidden="true" /> : <Mic size={15} aria-hidden="true" />}
@@ -812,6 +828,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                       type="button"
                       className={`nl-btn nl-btn-sm ${recordingFallback ? 'nl-btn-danger' : 'nl-btn-secondary'}`}
                       disabled={transcribing || aiBlocked}
+                      aria-pressed={recordingFallback}
                       onClick={() => void handleToggleFallbackRecord()}
                     >
                       <Mic size={14} aria-hidden="true" />
@@ -819,14 +836,14 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                     </button>
                   ) : null}
 
-                  <label className="nl-btn nl-btn-sm nl-btn-secondary" style={{ cursor: 'pointer' }}>
+                  <label className="nl-btn nl-btn-sm nl-btn-secondary nl-file-btn" style={{ cursor: 'pointer' }}>
                     <FileAudio size={14} aria-hidden="true" />
                     {transcribing ? 'Transcrevendo áudio...' : 'Enviar Áudio (.ogg / .m4a / .mp3)'}
                     <input
                       aria-label="Enviar arquivo de áudio para transcrição por IA"
                       type="file"
                       accept="audio/*,.ogg,.m4a,.mp3,.webm,.wav"
-                      style={{ display: 'none' }}
+                      className="sr-only"
                       disabled={transcribing || aiBlocked}
                       onChange={(e) => void handleAudioFileTranscribe(e.target.files?.[0] ?? null)}
                     />
@@ -847,7 +864,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                   />
                 </div>
 
-                <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+                <div className="nl-modal-actions">
                   <button type="button" className="nl-btn nl-btn-secondary" onClick={onClose}>
                     Cancelar
                   </button>
@@ -855,6 +872,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                     type="button"
                     className="nl-btn nl-btn-ai"
                     disabled={analyzing || transcribing || !transcript.trim() || aiBlocked}
+                    aria-busy={analyzing}
                     onClick={() => void handleAnalyze()}
                   >
                     <Sparkles size={15} aria-hidden="true" />
@@ -998,7 +1016,9 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                       <th>Valor (R$)</th>
                       <th>Login / Senha</th>
                       <th>Confiança</th>
-                      <th />
+                      <th>
+                        <span className="sr-only">Ações</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1015,8 +1035,8 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                         <td>
                           <input
                             aria-label={`Nome do cliente ${idx + 1}`}
-                            className="nl-input"
-                            style={{ minHeight: 34, minWidth: 140 }}
+                            className="nl-input nl-input-compact"
+                            style={{ minWidth: 140 }}
                             value={r.name}
                             onChange={(e) => updateRow(r.localId, { name: e.target.value })}
                           />
@@ -1024,8 +1044,8 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                         <td>
                           <input
                             aria-label={`Telefone do cliente ${idx + 1}`}
-                            className="nl-input"
-                            style={{ minHeight: 34, minWidth: 125 }}
+                            className="nl-input nl-input-compact"
+                            style={{ minWidth: 125 }}
                             value={r.phone}
                             onChange={(e) => updateRow(r.localId, { phone: e.target.value })}
                           />
@@ -1036,8 +1056,8 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                             type="number"
                             min={1}
                             max={31}
-                            className="nl-input"
-                            style={{ minHeight: 34, width: 68 }}
+                            className="nl-input nl-input-compact nl-tabular"
+                            style={{ width: 68 }}
                             value={r.dueDay}
                             onChange={(e) => updateRow(r.localId, { dueDay: e.target.value })}
                           />
@@ -1045,8 +1065,8 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                         <td>
                           <input
                             aria-label={`Mensalidade do cliente ${idx + 1}`}
-                            className="nl-input"
-                            style={{ minHeight: 34, width: 84 }}
+                            className="nl-input nl-input-compact nl-tabular"
+                            style={{ width: 84 }}
                             value={r.monthlyPriceBrl}
                             onChange={(e) => updateRow(r.localId, { monthlyPriceBrl: e.target.value })}
                           />
@@ -1055,16 +1075,16 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                           <div style={{ display: 'flex', gap: 4 }}>
                             <input
                               aria-label={`Usuário TV do cliente ${idx + 1}`}
-                              className="nl-input"
-                              style={{ minHeight: 34, width: 92 }}
+                              className="nl-input nl-input-compact"
+                              style={{ width: 92 }}
                               placeholder="Usuário"
                               value={r.tvUsername}
                               onChange={(e) => updateRow(r.localId, { tvUsername: e.target.value })}
                             />
                             <input
                               aria-label={`Senha TV do cliente ${idx + 1}`}
-                              className="nl-input"
-                              style={{ minHeight: 34, width: 86 }}
+                              className="nl-input nl-input-compact"
+                              style={{ width: 86 }}
                               placeholder="Senha"
                               value={r.tvPassword}
                               onChange={(e) => updateRow(r.localId, { tvPassword: e.target.value })}
@@ -1091,7 +1111,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
               </div>
             )}
 
-            <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+            <div className="nl-modal-actions">
               <button type="button" className="nl-btn nl-btn-secondary" onClick={onClose}>
                 Cancelar
               </button>
@@ -1099,6 +1119,7 @@ export const AiCustomerImportModal: React.FC<AiCustomerImportModalProps> = ({
                 type="button"
                 className="nl-btn nl-btn-success"
                 disabled={importing || selectedRows.length === 0}
+                aria-busy={importing}
                 onClick={() => void handleConfirmImport()}
               >
                 <CheckCircle2 size={16} aria-hidden="true" />

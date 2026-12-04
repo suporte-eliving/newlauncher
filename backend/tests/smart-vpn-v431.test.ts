@@ -731,10 +731,11 @@ describe('Smart VPN v4.3.1 — Certificado X.509 real, Auto-Provisionamento, Aut
     assert.equal(cfgHealedStale.json.data!.vpn_policy!.policy_signature, expectedHmac);
   });
 
-  it('5) Comando remoto assinado ENABLE_TV_VPN (20º comando), entrega no heartbeat, bloqueio 422 para protegidos e infra v4.3.1', async () => {
-    // 5a) Catálogo de 20 comandos sincronizado entre TS e contracts/security-policy.json
-    assert.equal(PREDEFINED_REMOTE_COMMANDS.length, 20);
+  it('5) Comando remoto assinado ENABLE_TV_VPN (20º comando) + COLLECT_DIAGNOSTICS (21º), entrega no heartbeat, bloqueio 422 para protegidos e infra', async () => {
+    // 5a) Catálogo de 21 comandos sincronizado entre TS e contracts/security-policy.json
+    assert.equal(PREDEFINED_REMOTE_COMMANDS.length, 21);
     assert.equal(PREDEFINED_REMOTE_COMMANDS[19], 'ENABLE_TV_VPN');
+    assert.equal(PREDEFINED_REMOTE_COMMANDS[20], 'COLLECT_DIAGNOSTICS');
 
     const policyJson = JSON.parse(
       fs.readFileSync(path.join(repoRoot, 'contracts', 'security-policy.json'), 'utf8'),
@@ -932,8 +933,9 @@ describe('Smart VPN v4.3.1 — Certificado X.509 real, Auto-Provisionamento, Aut
       ),
     );
     assert.ok(setupSh.includes('Address = 10.90.1.1/24, fd90:4e4c::1/64, fd90:4e4c:1::1/64'));
-    assert.ok(
-      nginxConf.includes('https://media.nossacidade.site/releases/newlauncher-tv-v4.3.2-release.apk'),
+    assert.match(
+      nginxConf,
+      /https:\/\/media\.nossacidade\.site\/releases\/newlauncher-tv-v4\.\d+\.\d+-release\.apk/,
     );
   });
 });

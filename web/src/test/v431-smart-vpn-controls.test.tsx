@@ -233,10 +233,10 @@ describe('v4.3.1 — Modo Turbo VPN Seletiva (1 Clique) & Catálogo REMOTE_COMMA
     );
     expect(onDeviceUpdated).toHaveBeenCalledTimes(2);
 
-    // Verifica rótulo atualizado do botão NewLauncher TV (v4.3.2)
+    // Verifica rótulo atualizado do botão NewLauncher TV (v4.4.0)
     await user.click(screen.getByTestId('remote-action-install-btn'));
     expect(await screen.findByTestId('remote-update-launcher-btn')).toHaveTextContent(
-      'Atualizar NewLauncher TV (v4.3.2)',
+      'Atualizar NewLauncher TV (v4.4.0)',
     );
     expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
   }, 20_000);

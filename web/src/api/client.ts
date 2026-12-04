@@ -22,8 +22,24 @@ import type {
   CreateResellerPayload,
   CreditTransaction,
   CustomerItem,
+  DeviceAttentionLevel,
   DeviceCleanHistoryResponse,
+  DeviceConnectivityEventRecord,
+  DeviceDiagnosticsAnalysis,
+  DeviceDiagnosticsResponse,
+  DeviceDiagnosticSnapshotRecord,
+  DeviceHeartbeatRecord,
   DeviceItem,
+  DeviceLastHeartbeatSummary,
+  DeviceScope,
+  DeviceVisualOverridePayload,
+  DeviceVisualOverrideResponse,
+  DeviceVisualOverrideState,
+  DiagnosticActionType,
+  DiagnosticIssueItem,
+  DiagnosticIssueSeverity,
+  DiagnosticSnapshotPayload,
+  DiagnosticsDeviceInfo,
   EndpointProbeTestResponse,
   EnrollmentTokenResponse,
   FrontShortcutItem,
@@ -414,16 +430,70 @@ function normalizeCleanHealthStatus(value: unknown): CleanHealthStatus {
   return 'UNKNOWN';
 }
 
+function normalizeAttentionLevel(value: unknown): DeviceAttentionLevel {
+  const upper = String(value ?? 'OK').toUpperCase();
+  if (upper === 'CRITICAL') return 'CRITICAL';
+  if (upper === 'WARNING') return 'WARNING';
+  return 'OK';
+}
+
+function normalizeRemoteCommandRecord(rawInput: unknown): RemoteCommandRecord {
+  const raw = asRecord(rawInput);
+  const parsedResult =
+    raw.result && typeof raw.result === 'object'
+      ? (raw.result as Record<string, unknown>)
+      : parseJsonSafe<Record<string, unknown> | null>(
+          raw.result_json as string | Record<string, unknown> | null | undefined,
+          null,
+        );
+  const parsedPayload =
+    raw.payload && typeof raw.payload === 'object'
+      ? (raw.payload as Record<string, unknown>)
+      : parseJsonSafe<Record<string, unknown>>(
+          raw.payload_json as string | Record<string, unknown> | undefined,
+          {},
+        );
+  return {
+    ...(raw as unknown as RemoteCommandRecord),
+    id: String(raw.id ?? ''),
+    command_type: String(raw.command_type ?? ''),
+    status: String(raw.status ?? 'PENDING'),
+    payload: parsedPayload,
+    result: parsedResult,
+  };
+}
+
+function normalizeCleanReport(rawInput: unknown): CleanReportRecord | null {
+  const raw = asRecord(rawInput);
+  if (Object.keys(raw).length === 0) return null;
+  const base = raw as unknown as CleanReportRecord;
+  return {
+    ...base,
+    removed_packages: Array.isArray(raw.removed_packages) ? (raw.removed_packages as string[]) : [],
+    remaining_risk_packages: Array.isArray(raw.remaining_risk_packages)
+      ? (raw.remaining_risk_packages as string[])
+      : [],
+    system_dropper_packages: Array.isArray(raw.system_dropper_packages)
+      ? (raw.system_dropper_packages as string[])
+      : [],
+    preserved_safe_packages: Array.isArray(raw.preserved_safe_packages)
+      ? (raw.preserved_safe_packages as string[])
+      : [],
+    firmware_compromise_signals: Array.isArray(raw.firmware_compromise_signals)
+      ? (raw.firmware_compromise_signals as string[])
+      : [],
+  };
+}
+
 export function normalizeCleanHistory(
   rawInput: unknown,
   fallbackDeviceId: string,
 ): DeviceCleanHistoryResponse {
   const raw = asRecord(rawInput);
-  const rawHistory = Array.isArray(raw.history) ? (raw.history as CleanReportRecord[]) : [];
-  const latest =
-    raw.latest_report && typeof raw.latest_report === 'object'
-      ? (raw.latest_report as CleanReportRecord)
-      : rawHistory[0] ?? null;
+  const rawHistory = Array.isArray(raw.history)
+    ? raw.history.map((item) => normalizeCleanReport(item)).filter((item): item is CleanReportRecord => Boolean(item))
+    : [];
+  const latest = normalizeCleanReport(raw.latest_report) ?? rawHistory[0] ?? null;
 
   return {
     device_id: String(raw.device_id ?? fallbackDeviceId),
@@ -441,6 +511,7 @@ export function normalizeDevice(rawInput: unknown): DeviceItem {
   const raw = asRecord(rawInput);
   const vp = asRecord(raw.visual_preview);
   const hasVisualPreview = Object.keys(vp).length > 0;
+  const visualOverrideBannerUrl = resolveSignedUrl(raw.visual_override_banner_url);
 
   let launcherProfile: Partial<LauncherProfile> | null = null;
   if (raw.launcher_profile && typeof raw.launcher_profile === 'object') {
@@ -461,6 +532,32 @@ export function normalizeDevice(rawInput: unknown): DeviceItem {
     };
   }
 
+  const rawHb = asRecord(raw.last_heartbeat);
+  const lastHeartbeat: DeviceLastHeartbeatSummary | null =
+    Object.keys(rawHb).length > 0
+      ? {
+          network_type: typeof rawHb.network_type === 'string' ? rawHb.network_type : null,
+          wifi_rssi:
+            rawHb.wifi_rssi !== undefined && rawHb.wifi_rssi !== null
+              ? asNum(rawHb.wifi_rssi, 0)
+              : null,
+          ram_free_mb:
+            rawHb.ram_free_mb !== undefined && rawHb.ram_free_mb !== null
+              ? asNum(rawHb.ram_free_mb, 0)
+              : null,
+          storage_free_mb:
+            rawHb.storage_free_mb !== undefined && rawHb.storage_free_mb !== null
+              ? asNum(rawHb.storage_free_mb, 0)
+              : null,
+          storage_total_mb:
+            rawHb.storage_total_mb !== undefined && rawHb.storage_total_mb !== null
+              ? asNum(rawHb.storage_total_mb, 0)
+              : null,
+          state: typeof rawHb.state === 'string' ? rawHb.state : null,
+          reported_at: typeof rawHb.reported_at === 'string' ? rawHb.reported_at : null,
+        }
+      : null;
+
   return {
     ...(raw as unknown as DeviceItem),
     id: String(raw.id ?? ''),
@@ -479,7 +576,288 @@ export function normalizeDevice(rawInput: unknown): DeviceItem {
     device_owner_active: raw.device_owner_active === true || raw.device_owner_active === 1,
     customer_tv_username:
       typeof raw.customer_tv_username === 'string' ? raw.customer_tv_username : null,
+    tv_app_cert_sha256:
+      typeof raw.tv_app_cert_sha256 === 'string' ? raw.tv_app_cert_sha256 : null,
+    is_default_home:
+      typeof raw.is_default_home === 'boolean'
+        ? raw.is_default_home
+        : raw.is_default_home === 1
+          ? true
+          : raw.is_default_home === 0
+            ? false
+            : null,
+    install_non_market_apps:
+      raw.install_non_market_apps !== undefined && raw.install_non_market_apps !== null
+        ? asNum(raw.install_non_market_apps, -1)
+        : null,
+    last_config_sync_at:
+      typeof raw.last_config_sync_at === 'string' ? raw.last_config_sync_at : null,
+    has_visual_override: raw.has_visual_override === true || raw.has_visual_override === 1,
+    visual_override_updated_at:
+      typeof raw.visual_override_updated_at === 'string' ? raw.visual_override_updated_at : null,
+    visual_override_banner_url: visualOverrideBannerUrl,
+    last_heartbeat: lastHeartbeat,
+    pending_commands_count: asNum(raw.pending_commands_count, 0),
+    failed_commands_count: asNum(raw.failed_commands_count, 0),
+    attention_level: normalizeAttentionLevel(raw.attention_level),
+    attention_reason: typeof raw.attention_reason === 'string' ? raw.attention_reason : null,
     launcher_profile: launcherProfile,
+  };
+}
+
+function normalizeVisualOverrideState(rawInput: unknown): DeviceVisualOverrideState {
+  const raw = asRecord(rawInput);
+  const rawAutoOpen = raw.auto_open_tv_seconds ?? raw.auto_open_tv_delay_sec;
+  const autoOpenSeconds =
+    rawAutoOpen !== undefined && rawAutoOpen !== null && Number.isFinite(Number(rawAutoOpen))
+      ? Math.min(10, Math.max(0, Math.round(Number(rawAutoOpen))))
+      : null;
+
+  return {
+    banner_asset_id:
+      typeof (raw.banner_asset_id ?? raw.banner_image_asset_id) === 'string'
+        ? String(raw.banner_asset_id ?? raw.banner_image_asset_id)
+        : null,
+    background_asset_id:
+      typeof raw.background_asset_id === 'string' ? raw.background_asset_id : null,
+    logo_asset_id: typeof raw.logo_asset_id === 'string' ? raw.logo_asset_id : null,
+    banner_image_url: resolveSignedUrl(raw.banner_image_url),
+    background_url: resolveSignedUrl(raw.background_url),
+    logo_url: resolveSignedUrl(raw.logo_url),
+    banner_title: typeof raw.banner_title === 'string' ? raw.banner_title : null,
+    banner_subtitle: typeof raw.banner_subtitle === 'string' ? raw.banner_subtitle : null,
+    show_hero_text: typeof raw.show_hero_text === 'boolean' ? raw.show_hero_text : null,
+    display_brand: typeof raw.display_brand === 'string' ? raw.display_brand : null,
+    primary_button_label:
+      typeof raw.primary_button_label === 'string' ? raw.primary_button_label : null,
+    accent_color: typeof raw.accent_color === 'string' ? raw.accent_color : null,
+    primary_color: typeof raw.primary_color === 'string' ? raw.primary_color : null,
+    pinned_card_message:
+      typeof raw.pinned_card_message === 'string' ||
+      (raw.pinned_card_message && typeof raw.pinned_card_message === 'object')
+        ? (raw.pinned_card_message as DeviceVisualOverrideState['pinned_card_message'])
+        : null,
+    carousel_slides: normalizeCarouselSlides(raw.carousel_slides) ?? null,
+    auto_open_tv_seconds: autoOpenSeconds,
+    auto_open_tv_on_start:
+      typeof raw.auto_open_tv_on_start === 'boolean' ? raw.auto_open_tv_on_start : null,
+  };
+}
+
+function normalizeDeviceVisualOverrideResponse(rawInput: unknown): DeviceVisualOverrideResponse {
+  const raw = asRecord(rawInput);
+  return {
+    device_id: typeof raw.device_id === 'string' ? raw.device_id : undefined,
+    has_override: raw.has_override === true || raw.has_override === 1,
+    updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : null,
+    override: normalizeVisualOverrideState(raw.override),
+    inherited_profile:
+      raw.inherited_profile && typeof raw.inherited_profile === 'object'
+        ? normalizeProfile(raw.inherited_profile)
+        : null,
+    effective_profile:
+      raw.effective_profile && typeof raw.effective_profile === 'object'
+        ? normalizeProfile(raw.effective_profile)
+        : null,
+    sync_command:
+      raw.sync_command && typeof raw.sync_command === 'object'
+        ? normalizeRemoteCommandRecord(raw.sync_command)
+        : null,
+  };
+}
+
+function normalizeDiagnosticSeverity(value: unknown): DiagnosticIssueSeverity {
+  const upper = String(value ?? 'INFO').toUpperCase();
+  if (upper === 'CRITICAL' || upper === 'WARNING' || upper === 'INFO' || upper === 'OK') {
+    return upper;
+  }
+  return 'INFO';
+}
+
+function normalizeDiagnosticActionType(value: unknown): DiagnosticActionType {
+  const upper = String(value ?? 'NONE').toUpperCase();
+  const valid: DiagnosticActionType[] = [
+    'RUN_DEVICE_CLEAN',
+    'ENABLE_TV_VPN',
+    'UPDATE_LAUNCHER',
+    'INSTALL_TV_APP',
+    'UNLOCK_LAUNCHER',
+    'SYNC_CONFIG',
+    'COLLECT_DIAGNOSTICS',
+    'COPY_WHATSAPP',
+    'NONE',
+  ];
+  return (valid.includes(upper as DiagnosticActionType) ? upper : 'NONE') as DiagnosticActionType;
+}
+
+function normalizeDiagnosticsAnalysis(rawInput: unknown): DeviceDiagnosticsAnalysis {
+  const raw = asRecord(rawInput);
+  const rawIssues = Array.isArray(raw.issues) ? raw.issues : [];
+  const issues: DiagnosticIssueItem[] = rawIssues.map((item) => {
+    const rec = asRecord(item);
+    return {
+      code: String(rec.code ?? 'ISSUE'),
+      severity: normalizeDiagnosticSeverity(rec.severity),
+      title: String(rec.title ?? 'Diagnóstico'),
+      description: String(rec.description ?? ''),
+      recommendation: typeof rec.recommendation === 'string' ? rec.recommendation : null,
+      action_type: normalizeDiagnosticActionType(rec.action_type),
+      action_label: String(rec.action_label ?? ''),
+    };
+  });
+
+  const dropRaw = raw.storage_drop_percent_7d;
+  const dropVal =
+    dropRaw !== undefined && dropRaw !== null && Number.isFinite(Number(dropRaw))
+      ? Number(dropRaw)
+      : null;
+
+  return {
+    health_score: Math.min(100, Math.max(0, Math.round(asNum(raw.health_score, 100)))),
+    overall_status: normalizeAttentionLevel(raw.overall_status),
+    storage_spoofed: raw.storage_spoofed === true,
+    ram_spoofed: raw.ram_spoofed === true,
+    storage_drop_percent_7d: dropVal,
+    whatsapp_summary_text: String(raw.whatsapp_summary_text ?? ''),
+    issues,
+  };
+}
+
+function normalizeDeviceDiagnosticsResponse(rawInput: unknown): DeviceDiagnosticsResponse {
+  const raw = asRecord(rawInput);
+  const rawDevice = asRecord(raw.device);
+  const normalizedDevice = normalizeDevice(rawDevice) as DiagnosticsDeviceInfo;
+  if (rawDevice.capabilities && typeof rawDevice.capabilities === 'object') {
+    normalizedDevice.capabilities = rawDevice.capabilities as Record<string, unknown>;
+  }
+  if (rawDevice.license && typeof rawDevice.license === 'object') {
+    normalizedDevice.license = rawDevice.license as Record<string, unknown>;
+  }
+  if (rawDevice.vpn_policy && typeof rawDevice.vpn_policy === 'object') {
+    normalizedDevice.vpn_policy = rawDevice.vpn_policy as Record<string, unknown>;
+  }
+  if (rawDevice.catalog_tv_app && typeof rawDevice.catalog_tv_app === 'object') {
+    const cat = asRecord(rawDevice.catalog_tv_app);
+    normalizedDevice.catalog_tv_app = {
+      package_name: String(cat.package_name ?? ''),
+      name: String(cat.name ?? ''),
+      latest_version_name:
+        typeof cat.latest_version_name === 'string' ? cat.latest_version_name : null,
+      latest_version_code:
+        cat.latest_version_code !== undefined && cat.latest_version_code !== null
+          ? asNum(cat.latest_version_code, 0)
+          : null,
+      cert_sha256: typeof cat.cert_sha256 === 'string' ? cat.cert_sha256 : null,
+    };
+  }
+
+  let latestSnapshot: DeviceDiagnosticSnapshotRecord | null = null;
+  if (raw.latest_snapshot && typeof raw.latest_snapshot === 'object') {
+    const snap = asRecord(raw.latest_snapshot);
+    const payload = parseJsonSafe<DiagnosticSnapshotPayload>(
+      (snap.payload ?? snap.payload_json) as string | DiagnosticSnapshotPayload | undefined,
+      {},
+    );
+    const summaryRaw = snap.summary ?? snap.summary_json;
+    latestSnapshot = {
+      id: String(snap.id ?? ''),
+      device_id: typeof snap.device_id === 'string' ? snap.device_id : normalizedDevice.id,
+      triggered_by: typeof snap.triggered_by === 'string' ? snap.triggered_by : null,
+      created_at: String(snap.created_at ?? ''),
+      payload,
+      summary: summaryRaw
+        ? parseJsonSafe<Record<string, unknown>>(
+            summaryRaw as string | Record<string, unknown>,
+            {},
+          )
+        : null,
+    };
+  }
+
+  const recentHeartbeats: DeviceHeartbeatRecord[] = Array.isArray(raw.recent_heartbeats)
+    ? raw.recent_heartbeats.map((hb) => {
+        const rec = asRecord(hb);
+        return {
+          id: typeof rec.id === 'string' ? rec.id : undefined,
+          state: typeof rec.state === 'string' ? rec.state : null,
+          is_playing: rec.is_playing === true || rec.is_playing === 1,
+          network_type: typeof rec.network_type === 'string' ? rec.network_type : null,
+          wifi_rssi:
+            rec.wifi_rssi !== undefined && rec.wifi_rssi !== null
+              ? asNum(rec.wifi_rssi, 0)
+              : null,
+          vpn_active: rec.vpn_active === true || rec.vpn_active === 1,
+          ram_free_mb:
+            rec.ram_free_mb !== undefined && rec.ram_free_mb !== null
+              ? asNum(rec.ram_free_mb, 0)
+              : null,
+          storage_free_mb:
+            rec.storage_free_mb !== undefined && rec.storage_free_mb !== null
+              ? asNum(rec.storage_free_mb, 0)
+              : null,
+          storage_total_mb:
+            rec.storage_total_mb !== undefined && rec.storage_total_mb !== null
+              ? asNum(rec.storage_total_mb, 0)
+              : null,
+          rx_bytes: asNum(rec.rx_bytes, 0),
+          tx_bytes: asNum(rec.tx_bytes, 0),
+          direct_ok:
+            typeof rec.direct_ok === 'boolean' ? rec.direct_ok : null,
+          reported_at: String(rec.reported_at ?? ''),
+        };
+      })
+    : [];
+
+  const recentCommands: RemoteCommandRecord[] = Array.isArray(raw.recent_commands)
+    ? raw.recent_commands.map(normalizeRemoteCommandRecord)
+    : [];
+
+  const recentConnectivityEvents: DeviceConnectivityEventRecord[] = Array.isArray(
+    raw.recent_connectivity_events,
+  )
+    ? raw.recent_connectivity_events.map((ev) => {
+        const rec = asRecord(ev);
+        return {
+          id: typeof rec.id === 'string' ? rec.id : undefined,
+          previous_state: typeof rec.previous_state === 'string' ? rec.previous_state : null,
+          new_state: typeof rec.new_state === 'string' ? rec.new_state : null,
+          event_type: typeof rec.event_type === 'string' ? rec.event_type : null,
+          reason_code: typeof rec.reason_code === 'string' ? rec.reason_code : null,
+          direct_ok: typeof rec.direct_ok === 'boolean' ? rec.direct_ok : null,
+          vpn_active: typeof rec.vpn_active === 'boolean' ? rec.vpn_active : null,
+          severity: typeof rec.severity === 'string' ? rec.severity : null,
+          message: typeof rec.message === 'string' ? rec.message : null,
+          details:
+            rec.details && typeof rec.details === 'object'
+              ? (rec.details as Record<string, unknown>)
+              : parseJsonSafe<Record<string, unknown> | null>(
+                  rec.details_json as string | Record<string, unknown> | null | undefined,
+                  null,
+                ),
+          occurred_at: typeof rec.occurred_at === 'string' ? rec.occurred_at : undefined,
+          created_at: typeof rec.created_at === 'string' ? rec.created_at : undefined,
+        };
+      })
+    : [];
+
+  return {
+    device: normalizedDevice,
+    support_fast_poll_active: raw.support_fast_poll_active === true,
+    latest_launcher_version:
+      typeof raw.latest_launcher_version === 'string' ? raw.latest_launcher_version : '4.4.0',
+    latest_launcher_version_code: asNum(raw.latest_launcher_version_code, 40400),
+    latest_snapshot: latestSnapshot,
+    recent_heartbeats: recentHeartbeats,
+    recent_commands: recentCommands,
+    recent_connectivity_events: recentConnectivityEvents,
+    recent_vpn_sessions: Array.isArray(raw.recent_vpn_sessions)
+      ? (raw.recent_vpn_sessions as Array<Record<string, unknown>>)
+      : [],
+    open_alerts: Array.isArray(raw.open_alerts)
+      ? (raw.open_alerts as Array<Record<string, unknown>>)
+      : [],
+    latest_clean_report: normalizeCleanReport(raw.latest_clean_report),
+    analysis: normalizeDiagnosticsAnalysis(raw.analysis),
   };
 }
 
@@ -2028,7 +2406,74 @@ class NewLauncherApiClient {
     const res = await this.request<unknown>(
       `/api/v1/partner/devices/${encodeURIComponent(deviceId)}/commands`,
     );
-    return extractList<RemoteCommandRecord>(res, ['commands', 'items', 'data']);
+    return extractList<unknown>(res, ['commands', 'items', 'data']).map(normalizeRemoteCommandRecord);
+  }
+
+  public sendRemoteCommand(
+    scope: DeviceScope,
+    deviceId: string,
+    commandType: string,
+    payload: Record<string, unknown> = {},
+  ): Promise<RemoteActionResponse & { id: string; nonce: string; status: string; expires_at?: string }> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    return this.request(`/api/v1/${prefix}/devices/${encodeURIComponent(deviceId)}/commands`, {
+      method: 'POST',
+      body: { command_type: commandType, payload },
+    });
+  }
+
+  public async getDeviceVisualOverride(
+    scope: DeviceScope,
+    deviceId: string,
+  ): Promise<DeviceVisualOverrideResponse> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    const raw = await this.request<unknown>(
+      `/api/v1/${prefix}/devices/${encodeURIComponent(deviceId)}/visual-override`,
+    );
+    return normalizeDeviceVisualOverrideResponse(raw);
+  }
+
+  public async updateDeviceVisualOverride(
+    scope: DeviceScope,
+    deviceId: string,
+    payload: DeviceVisualOverridePayload,
+  ): Promise<DeviceVisualOverrideResponse> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    const raw = await this.request<unknown>(
+      `/api/v1/${prefix}/devices/${encodeURIComponent(deviceId)}/visual-override`,
+      {
+        method: 'PATCH',
+        body: payload,
+      },
+    );
+    return normalizeDeviceVisualOverrideResponse(raw);
+  }
+
+  public async resetDeviceVisualOverride(
+    scope: DeviceScope,
+    deviceId: string,
+    justification?: string,
+  ): Promise<DeviceVisualOverrideResponse> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    const raw = await this.request<unknown>(
+      `/api/v1/${prefix}/devices/${encodeURIComponent(deviceId)}/visual-override`,
+      {
+        method: 'DELETE',
+        body: justification ? { justification } : undefined,
+      },
+    );
+    return normalizeDeviceVisualOverrideResponse(raw);
+  }
+
+  public async getDeviceDiagnostics(
+    scope: DeviceScope,
+    deviceId: string,
+  ): Promise<DeviceDiagnosticsResponse> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    const raw = await this.request<unknown>(
+      `/api/v1/${prefix}/devices/${encodeURIComponent(deviceId)}/diagnostics`,
+    );
+    return normalizeDeviceDiagnosticsResponse(raw);
   }
 
   public sendPartnerDeviceCommand(
@@ -2268,6 +2713,41 @@ class NewLauncherApiClient {
     form.append('kind', kind);
     form.append('file', file);
     const raw = await this.request<BrandingAssetResponse>('/api/v1/partner/assets', {
+      method: 'POST',
+      body: form,
+      isFormData: true,
+    });
+    return {
+      ...raw,
+      signed_url: resolveSignedUrl(raw.signed_url ?? raw.url) ?? undefined,
+      url: resolveSignedUrl(raw.url ?? raw.signed_url) ?? undefined,
+    };
+  }
+
+  public async getMasterAssets(tenantId?: string, kind?: string): Promise<BrandingAssetItem[]> {
+    const query: Record<string, string | undefined> = {};
+    if (tenantId) query.tenant_id = tenantId;
+    if (kind) query.kind = kind;
+    const res = await this.request<unknown>('/api/v1/master/assets', {
+      query: Object.keys(query).length > 0 ? query : undefined,
+    });
+    return extractList<BrandingAssetItem>(res, ['assets', 'items', 'data']).map((item) => ({
+      ...item,
+      signed_url: resolveSignedUrl(item.signed_url ?? item.url) ?? undefined,
+      url: resolveSignedUrl(item.url ?? item.signed_url) ?? undefined,
+    }));
+  }
+
+  public async uploadMasterAsset(
+    tenantId: string,
+    kind: 'LOGO' | 'BANNER' | 'BACKGROUND' | 'ICON',
+    file: File,
+  ): Promise<BrandingAssetResponse> {
+    const form = new FormData();
+    form.append('tenant_id', tenantId);
+    form.append('kind', kind);
+    form.append('file', file);
+    const raw = await this.request<BrandingAssetResponse>('/api/v1/master/assets', {
       method: 'POST',
       body: form,
       isFormData: true,
@@ -2560,12 +3040,14 @@ class NewLauncherApiClient {
         body: payload,
       }),
     );
-    return (raw.order ?? raw) as ResellerUpgradeOrder;
+    return normalizeUpgradeOrder(raw.order ?? raw);
   }
 
   public async getPartnerUpgradeOrders(): Promise<ResellerUpgradeOrder[]> {
     const res = await this.request<unknown>('/api/v1/partner/upgrade-orders');
-    return extractList<ResellerUpgradeOrder>(res, ['orders', 'upgrade_orders', 'items']);
+    return extractList<unknown>(res, ['orders', 'upgrade_orders', 'items']).map(
+      normalizeUpgradeOrder,
+    );
   }
 
   public async getPartnerUpgradeOrder(
@@ -2577,7 +3059,7 @@ class NewLauncherApiClient {
       ),
     );
     return {
-      order: (raw.order ?? raw) as ResellerUpgradeOrder,
+      order: normalizeUpgradeOrder(raw.order ?? raw),
       quotas: raw.quotas ? normalizePartnerQuotaSummary(raw.quotas) : undefined,
     };
   }
@@ -2724,9 +3206,17 @@ class NewLauncherApiClient {
           ? raw.whatsapp_url.trim()
           : null,
       download_apk_url: String(
-        raw.download_apk_url ?? '/downloads/newlauncher-tv-v4.3.2-release.apk',
+        raw.download_apk_url ?? '/downloads/newlauncher-tv-v4.4.0-release.apk',
       ),
-      apk_version_name: String(raw.apk_version_name ?? '4.3.2'),
+      direct_apk_url:
+        typeof raw.direct_apk_url === 'string' && raw.direct_apk_url.trim()
+          ? raw.direct_apk_url.trim()
+          : undefined,
+      short_apk_url:
+        typeof raw.short_apk_url === 'string' && raw.short_apk_url.trim()
+          ? raw.short_apk_url.trim()
+          : undefined,
+      apk_version_name: String(raw.apk_version_name ?? '4.4.0'),
       tv_app_name:
         typeof raw.tv_app_name === 'string' && raw.tv_app_name.trim()
           ? raw.tv_app_name.trim()
@@ -2778,7 +3268,7 @@ class NewLauncherApiClient {
       show_hero_text: showHeroText,
       hero_banners: heroBanners,
       carousel_slides: carouselSlides,
-      download_apk_url: String(raw.download_apk_url ?? '/downloads/newlauncher-tv-v4.3.2-release.apk'),
+      download_apk_url: String(raw.download_apk_url ?? '/downloads/newlauncher-tv-v4.4.0-release.apk'),
       logo_url: resolveSignedUrl(raw.logo_url),
       banner_image_url: resolveSignedUrl(raw.banner_image_url),
       background_url: resolveSignedUrl(raw.background_url),

@@ -41,8 +41,8 @@ class EnableTvVpnCommandV431Test {
     }
 
     @Test
-    fun enableTvVpnIs20thCatalogCommandAndValidatesHmacAndAntiReplay() {
-        assertEquals(20, PredefinedRemoteCommand.values().size)
+    fun enableTvVpnIsCatalogCommandAndValidatesHmacAndAntiReplay() {
+        assertEquals(21, PredefinedRemoteCommand.values().size)
         assertEquals(PredefinedRemoteCommand.ENABLE_TV_VPN, PredefinedRemoteCommand.fromWireName("ENABLE_TV_VPN"))
         assertEquals(PredefinedRemoteCommand.ENABLE_TV_VPN, PredefinedRemoteCommand.fromWireName("  enable_tv_vpn "))
 
@@ -134,7 +134,7 @@ class EnableTvVpnCommandV431Test {
         assertEquals("COMMAND_HMAC_SECRET_MISSING", ack.reasonCode)
         assertFalse(executed)
 
-        assertEquals(40305, BuildConfig.VERSION_CODE)
-        assertEquals("4.3.5", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+        assertEquals(40400, BuildConfig.VERSION_CODE)
+        assertEquals("4.4.0", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
     }
 }

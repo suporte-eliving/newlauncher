@@ -213,7 +213,10 @@ class DirectImageLoader(
         val dir = cacheDirSafe()
         val key = MessageDigest.getInstance("SHA-256").digest(source.toByteArray()).joinToString("") { "%02x".format(it) }
         val file = File(dir, "$key.img")
-        if (file.exists() && file.length() > 0L) return file
+        if (file.exists() && file.length() > 0L) {
+            runCatching { file.setLastModified(System.currentTimeMillis()) }
+            return file
+        }
 
         var conn: java.net.HttpURLConnection? = null
         return try {
@@ -233,12 +236,52 @@ class DirectImageLoader(
                         }
                     }
                 }
-                if (tmp.renameTo(file)) file else tmp
+                val saved = if (tmp.renameTo(file)) file else tmp
+                runCatching { saved.setLastModified(System.currentTimeMillis()) }
+                runCatching { pruneDiskCacheLru(dir, MAX_DISK_CACHE_FILES) }
+                saved
             } else null
         } catch (_: Exception) {
             null
         } finally {
             try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    companion object {
+        const val MAX_DISK_CACHE_FILES: Int = 16
+        private const val ORPHAN_TMP_MAX_AGE_MS: Long = 5L * 60L * 1000L
+
+        /**
+         * [v4.4.0] Limpeza LRU em disco do cache `wl_assets/`: mantém apenas os [maxFiles]
+         * arquivos `.img` mais recentes por `lastModified`, evitando lotar TV Boxes de 8 GB
+         * quando revendedores trocam imagens individuais com frequência.
+         */
+        fun pruneDiskCacheLru(dir: File, maxFiles: Int = MAX_DISK_CACHE_FILES): Int {
+            if (!dir.exists() || !dir.isDirectory) return 0
+            val cap = maxFiles.coerceAtLeast(1)
+            val now = System.currentTimeMillis()
+            val allFiles = dir.listFiles() ?: return 0
+            var removed = 0
+
+            // Remove arquivos .tmp órfãos antigos
+            for (f in allFiles) {
+                if (f.isFile && f.name.endsWith(".tmp") && (now - f.lastModified()) > ORPHAN_TMP_MAX_AGE_MS) {
+                    if (runCatching { f.delete() }.getOrDefault(false)) removed++
+                }
+            }
+
+            val cachedImgs = allFiles
+                .filter { it.isFile && it.name.endsWith(".img") }
+                .sortedWith(compareByDescending<File> { it.lastModified() }.thenByDescending { it.name })
+
+            if (cachedImgs.size <= cap) return removed
+            for (i in cap until cachedImgs.size) {
+                if (runCatching { cachedImgs[i].delete() }.getOrDefault(false)) {
+                    removed++
+                }
+            }
+            return removed
         }
     }
 

@@ -46,7 +46,7 @@ import type {
   PixPaymentsResponse,
   UpgradeItemCode,
 } from '../../types/api';
-import { formatDateTime } from '../../utils/format';
+import { copyTextToClipboard, formatDateTime, parseFiniteNumber } from '../../utils/format';
 
 const MACRODROID_JSON_BODY = '{"notification_text": "{not_title} {not_text}"}';
 const PIX_APP_DOWNLOAD_URL = '/api/v1/public/pix-app/download';
@@ -225,7 +225,7 @@ export const PartnerPixPage: React.FC = () => {
   // Guia 100% Grátis (Android MacroDroid / iPhone Atalhos) + Simulador ao Vivo
   const [autoTab, setAutoTab] = useState<'android' | 'iphone'>('android');
   const [simText, setSimText] = useState('Você recebeu um Pix de R$ 35,01 de João Silva');
-  const [simDirty, setSimDirty] = useState(false);
+  const simDirtyRef = useRef(false);
   const [simBusy, setSimBusy] = useState<'dry' | 'real' | null>(null);
   const [simResult, setSimResult] = useState<PixNotificationTestResponse | null>(null);
 
@@ -286,7 +286,7 @@ export const PartnerPixPage: React.FC = () => {
           }
           return chosenId;
         });
-        if (!simDirty) {
+        if (!simDirtyRef.current) {
           const first = custs[0];
           const amt =
             typeof first.effective_pix_amount_brl === 'number'
@@ -300,7 +300,7 @@ export const PartnerPixPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [simDirty]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -308,10 +308,12 @@ export const PartnerPixPage: React.FC = () => {
 
   // Auto-atualização silenciosa a cada 20s para avisar automaticamente quando cair um PIX novo
   useEffect(() => {
+    let mounted = true;
     const timer = window.setInterval(() => {
       apiClient
         .getPartnerPayments()
         .then((nextPay) => {
+          if (!mounted) return;
           const prev = prevCountsRef.current;
           if (
             prev &&
@@ -336,7 +338,10 @@ export const PartnerPixPage: React.FC = () => {
           // polling silencioso nunca interrompe o operador
         });
     }, 20_000);
-    return () => window.clearInterval(timer);
+    return () => {
+      mounted = false;
+      window.clearInterval(timer);
+    };
   }, []);
 
   const handleSaveConfig = async (event: React.FormEvent) => {
@@ -352,7 +357,7 @@ export const PartnerPixPage: React.FC = () => {
         pix_key: pixKey.trim(),
         merchant_name: merchantName.trim(),
         merchant_city: merchantCity.trim() || 'SAO PAULO',
-        default_amount_brl: Number(defaultAmountBrl.replace(',', '.')) || 35,
+        default_amount_brl: parseFiniteNumber(defaultAmountBrl, 35, { min: 0 }),
         show_pix_on_tv: showPixOnTv,
         use_unique_cents: useUniqueCents,
         auto_unlock_on_payment: autoUnlockOnPayment,
@@ -381,7 +386,7 @@ export const PartnerPixPage: React.FC = () => {
     setError(null);
     try {
       await apiClient.createPartnerCustomerPixCharge(chargeCustomerId, {
-        amount_brl: Number(chargeAmount.replace(',', '.')) || 35,
+        amount_brl: parseFiniteNumber(chargeAmount, 35, { min: 0.01 }),
       });
       setFeedback('Cobrança PIX gerada e registrada na lista abaixo!');
       await load();
@@ -476,11 +481,13 @@ export const PartnerPixPage: React.FC = () => {
     }
   };
 
-  const copyToClipboard = (value: string, label: string) => {
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(value);
+  const copyToClipboard = async (value: string, label: string) => {
+    const copied = await copyTextToClipboard(value);
+    if (copied) {
+      setFeedback(`${label} copiado!`);
+    } else {
+      setError(`Não foi possível copiar ${label.toLowerCase()} automaticamente.`);
     }
-    setFeedback(`${label} copiado!`);
   };
 
   const summary = paymentsData?.summary ?? { paid_count: 0, paid_total_brl: 0, pending_count: 0 };
@@ -1081,7 +1088,7 @@ export const PartnerPixPage: React.FC = () => {
               className="nl-input"
               value={simText}
               onChange={(e) => {
-                setSimDirty(true);
+                simDirtyRef.current = true;
                 setSimText(e.target.value);
               }}
             />

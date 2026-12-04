@@ -1,7 +1,8 @@
 import { asBool, asNumber, nowIso, parseJsonSafe } from '../../db/types.js';
+import { recordAuditLog } from '../../shared/audit.js';
 import type { AppContext } from '../../shared/context.js';
 import { randomId } from '../../shared/crypto.js';
-import { BadRequestError } from '../../shared/errors.js';
+import { BadRequestError, NotFoundError } from '../../shared/errors.js';
 import {
   optionalBoolean,
   optionalString,
@@ -9,7 +10,12 @@ import {
   sendJson,
   type MiniRouter,
 } from '../../shared/http.js';
-import { findTenantResourceOr404, requirePartner, requirePartnerOwner } from '../auth/guard.js';
+import {
+  findTenantResourceOr404,
+  requireMaster,
+  requirePartner,
+  requirePartnerOwner,
+} from '../auth/guard.js';
 import {
   consumeQuotaCategoriesInTx,
   detectWhiteLabelChanges,
@@ -70,8 +76,75 @@ const VALID_SCOPES = ['TENANT_DEFAULT', 'GROUP', 'DEVICE'] as const;
 const VALID_ASSET_KINDS = ['LOGO', 'BANNER', 'BACKGROUND', 'ICON'] as const;
 // [A-03] SVG removido por segurança contra Stored XSS
 const ALLOWED_IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/webp'];
+// [v4.4.0] Limite rígido 4 MB compatível com DirectImageLoader do Android TV (SupportUtilities.kt)
+export const MAX_BRANDING_IMAGE_BYTES = 4 * 1024 * 1024;
 const DEFAULT_AUTO_OPEN_TV_ON_START = true;
 const DEFAULT_AUTO_OPEN_TV_DELAY_SEC = 3;
+
+export function detectImageMimeByMagicBytes(buffer: Buffer): 'image/png' | 'image/jpeg' | 'image/webp' | null {
+  if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+export function validateBrandingImageUpload(
+  buffer: Buffer,
+  filename: string,
+  mimeType: string,
+): 'image/png' | 'image/jpeg' | 'image/webp' {
+  const normalizedMime = mimeType.toLowerCase().split(';')[0]!.trim();
+  if (!ALLOWED_IMAGE_MIMES.includes(normalizedMime) || filename.toLowerCase().endsWith('.svg')) {
+    throw new BadRequestError(
+      `Tipo de arquivo '${mimeType}' não permitido por segurança (SVG bloqueado). Permitidos: ${ALLOWED_IMAGE_MIMES.join(', ')}.`,
+      'UNSUPPORTED_IMAGE_MIME',
+    );
+  }
+  if (buffer.length === 0) {
+    throw new BadRequestError('Arquivo de imagem vazio.', 'EMPTY_IMAGE');
+  }
+  if (buffer.length > MAX_BRANDING_IMAGE_BYTES) {
+    throw new BadRequestError(
+      `A imagem enviada tem ${(buffer.length / (1024 * 1024)).toFixed(2)} MB e ultrapassa o limite de 4 MB aceito pelas TV Boxes Android TV.`,
+      'IMAGE_TOO_LARGE',
+    );
+  }
+  const headText = buffer.subarray(0, Math.min(256, buffer.length)).toString('utf8').toLowerCase();
+  if (headText.includes('<svg') || headText.includes('<script')) {
+    throw new BadRequestError(
+      'Conteúdo SVG/HTML não permitido em upload de imagem por segurança.',
+      'UNSUPPORTED_IMAGE_MIME',
+    );
+  }
+  const detectedMime = detectImageMimeByMagicBytes(buffer);
+  if (!detectedMime) {
+    throw new BadRequestError(
+      'Arquivo inválido: os bytes reais da imagem não correspondem a PNG, JPEG ou WebP autêntico.',
+      'INVALID_IMAGE_MAGIC_BYTES',
+    );
+  }
+  return detectedMime;
+}
 
 function normalizeAutoOpenTvDelaySec(raw: unknown, fallback = DEFAULT_AUTO_OPEN_TV_DELAY_SEC): number {
   if (raw === undefined || raw === null || raw === '') return fallback;
@@ -973,9 +1046,10 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
     sendJson(ctx.res, 200, { deleted: true, id: existing.id });
   });
 
-  // POST /api/v1/partner/assets (upload privado de logo/banner/fundo + bloqueio de SVG XSS!)
+  // POST /api/v1/partner/assets (upload privado de logo/banner/fundo + bloqueio SVG XSS + teto 4 MB + magic bytes!)
   router.post('/api/v1/partner/assets', async (ctx) => {
-    const partner = await requirePartnerOwner(app, ctx);
+    const partner = await requirePartner(app, ctx);
+    app.rateLimiter.check(`assets-upload:${partner.tenantId}`, 30, 60_000);
     const kind = (optionalString(ctx.body, 'kind') ?? 'LOGO').toUpperCase();
     if (!VALID_ASSET_KINDS.includes(kind as (typeof VALID_ASSET_KINDS)[number])) {
       throw new BadRequestError(`kind inválido. Use: ${VALID_ASSET_KINDS.join(', ')}.`);
@@ -1000,20 +1074,14 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
       mimeType = optionalString(ctx.body, 'mime_type') ?? 'image/png';
     }
 
-    const normalizedMime = mimeType.toLowerCase().split(';')[0]!.trim();
-    if (!ALLOWED_IMAGE_MIMES.includes(normalizedMime) || filename.toLowerCase().endsWith('.svg')) {
-      throw new BadRequestError(
-        `Tipo de arquivo '${mimeType}' não permitido por segurança (SVG bloqueado). Permitidos: ${ALLOWED_IMAGE_MIMES.join(', ')}.`,
-        'UNSUPPORTED_IMAGE_MIME',
-      );
-    }
+    const detectedMime = validateBrandingImageUpload(buffer, filename, mimeType);
 
     const stored = await app.storage.saveFileAsync(
       'assets',
       partner.tenantId,
       filename,
       buffer,
-      normalizedMime,
+      detectedMime,
     );
     const id = randomId();
     const now = nowIso();
@@ -1027,7 +1095,7 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
         partner.tenantId,
         kind,
         stored.safeFilename,
-        normalizedMime,
+        detectedMime,
         stored.sizeBytes,
         stored.sha256,
         stored.storagePath,
@@ -1038,7 +1106,7 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
     const signed = app.storage.createSignedToken(
       stored.storagePath,
       stored.safeFilename,
-      normalizedMime,
+      detectedMime,
       app.config.fileTokenTtlSeconds,
     );
     sendJson(ctx.res, 201, {
@@ -1046,7 +1114,143 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
       tenant_id: partner.tenantId,
       kind,
       filename: stored.safeFilename,
-      mime_type: normalizedMime,
+      mime_type: detectedMime,
+      size_bytes: stored.sizeBytes,
+      sha256: stored.sha256,
+      signed_url: signed.url,
+      url: signed.url,
+      signed_url_expires_at: signed.expiresAt,
+      created_at: now,
+    });
+  });
+
+  // GET /api/v1/master/assets (?tenant_id=<uuid>&kind=BANNER|LOGO|BACKGROUND|ICON)
+  router.get('/api/v1/master/assets', async (ctx) => {
+    await requireMaster(app, ctx);
+    const tenantId = (ctx.query.get('tenant_id') ?? '').trim();
+    if (!tenantId) {
+      throw new BadRequestError('Informe tenant_id na query para listar assets de um revendedor.', 'VALIDATION_ERROR');
+    }
+    const rawKind = (ctx.query.get('kind') ?? '').trim().toUpperCase();
+    const validKind = VALID_ASSET_KINDS.includes(rawKind as (typeof VALID_ASSET_KINDS)[number])
+      ? rawKind
+      : null;
+
+    const rows = validKind
+      ? await app.db.query<Record<string, unknown>>(
+          'SELECT * FROM branding_assets WHERE tenant_id = ? AND kind = ? ORDER BY created_at DESC',
+          [tenantId, validKind],
+        )
+      : await app.db.query<Record<string, unknown>>(
+          'SELECT * FROM branding_assets WHERE tenant_id = ? ORDER BY created_at DESC',
+          [tenantId],
+        );
+
+    sendJson(
+      ctx.res,
+      200,
+      rows.map((r) => {
+        const signed = app.storage.createSignedToken(
+          String(r.storage_path),
+          String(r.filename),
+          String(r.mime_type),
+          app.config.fileTokenTtlSeconds,
+        );
+        return {
+          ...r,
+          signed_url: signed.url,
+          url: signed.url,
+          signed_url_expires_at: signed.expiresAt,
+        };
+      }),
+      { total: rows.length, tenant_id: tenantId, ...(validKind ? { kind: validKind } : {}) },
+    );
+  });
+
+  // POST /api/v1/master/assets (upload para galeria de um revendedor via Painel Master + 4 MB + magic bytes)
+  router.post('/api/v1/master/assets', async (ctx) => {
+    const master = await requireMaster(app, ctx);
+    const tenantId = requireString(ctx.body, 'tenant_id', 'tenant_id');
+    const tenantExists = await app.db.queryOne<{ id: string }>(
+      'SELECT id FROM tenants WHERE id = ?',
+      [tenantId],
+    );
+    if (!tenantExists) {
+      throw new NotFoundError('Revendedor não encontrado.');
+    }
+
+    const kind = (optionalString(ctx.body, 'kind') ?? 'BANNER').toUpperCase();
+    if (!VALID_ASSET_KINDS.includes(kind as (typeof VALID_ASSET_KINDS)[number])) {
+      throw new BadRequestError(`kind inválido. Use: ${VALID_ASSET_KINDS.join(', ')}.`);
+    }
+
+    let buffer: Buffer;
+    let filename: string;
+    let mimeType: string;
+
+    if (ctx.files.length > 0 && ctx.files[0]!.buffer.length > 0) {
+      buffer = ctx.files[0]!.buffer;
+      filename = ctx.files[0]!.filename;
+      mimeType = ctx.files[0]!.mimeType;
+    } else {
+      const b64 = optionalString(ctx.body, 'file_base64');
+      if (!b64) {
+        throw new BadRequestError('Envie o arquivo de imagem via multipart/form-data ou file_base64.');
+      }
+      const clean = b64.includes(',') ? b64.split(',')[1]! : b64;
+      buffer = Buffer.from(clean, 'base64');
+      filename = optionalString(ctx.body, 'filename') ?? `${kind.toLowerCase()}.png`;
+      mimeType = optionalString(ctx.body, 'mime_type') ?? 'image/png';
+    }
+
+    const detectedMime = validateBrandingImageUpload(buffer, filename, mimeType);
+    const stored = await app.storage.saveFileAsync('assets', tenantId, filename, buffer, detectedMime);
+    const id = randomId();
+    const now = nowIso();
+
+    await app.db.execute(
+      `INSERT INTO branding_assets (
+        id, tenant_id, kind, filename, mime_type, size_bytes, sha256, storage_path, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        tenantId,
+        kind,
+        stored.safeFilename,
+        detectedMime,
+        stored.sizeBytes,
+        stored.sha256,
+        stored.storagePath,
+        now,
+      ],
+    );
+
+    await recordAuditLog(app.db, {
+      actorUserId: master.id,
+      actorRole: master.role,
+      targetTenantId: tenantId,
+      action: 'MASTER_UPLOAD_TENANT_ASSET',
+      entityType: 'branding_asset',
+      entityId: id,
+      justification:
+        optionalString(ctx.body, 'justification') ??
+        String(ctx.headers['x-audit-justification'] ?? 'Upload de imagem via Painel Master para personalização de TV'),
+      ipAddress: ctx.ip,
+      after: { id, kind, filename: stored.safeFilename, size_bytes: stored.sizeBytes },
+    });
+
+    const signed = app.storage.createSignedToken(
+      stored.storagePath,
+      stored.safeFilename,
+      detectedMime,
+      app.config.fileTokenTtlSeconds,
+    );
+    sendJson(ctx.res, 201, {
+      id,
+      tenant_id: tenantId,
+      kind,
+      filename: stored.safeFilename,
+      mime_type: detectedMime,
       size_bytes: stored.sizeBytes,
       sha256: stored.sha256,
       signed_url: signed.url,

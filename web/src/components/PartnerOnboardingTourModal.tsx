@@ -124,7 +124,7 @@ const TourModalContent: React.FC<
         data-testid="partner-onboarding-tour-modal"
         style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
       >
-        {/* Indicadores de passos */}
+        {/* Indicadores de passos com navegação de teclado WAI-ARIA */}
         <div
           role="tablist"
           aria-label="Passos do tutorial"
@@ -141,28 +141,28 @@ const TourModalContent: React.FC<
             return (
               <button
                 key={step.route}
+                id={`tour-step-tab-${idx}`}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-controls="tour-step-panel"
                 aria-label={`Ir para passo ${idx + 1}`}
+                className={`nl-tour-step-tab nl-tabular ${active ? 'active' : ''}`}
                 onClick={() => setStepIndex(idx)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  height: 32,
-                  padding: active ? '0 14px' : '0 10px',
-                  borderRadius: 999,
-                  border: active
-                    ? '1px solid rgba(59, 130, 246, 0.7)'
-                    : '1px solid rgba(255, 255, 255, 0.14)',
-                  background: active ? 'rgba(12, 92, 171, 0.36)' : 'rgba(255, 255, 255, 0.05)',
-                  color: active ? '#ffffff' : '#a1a1aa',
-                  fontSize: 12.5,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  transition:
-                    'background-color 160ms ease, border-color 160ms ease, color 160ms ease, padding 160ms ease',
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    setStepIndex((idx + 1) % TOUR_STEPS.length);
+                  } else if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    setStepIndex((idx - 1 + TOUR_STEPS.length) % TOUR_STEPS.length);
+                  } else if (e.key === 'Home') {
+                    e.preventDefault();
+                    setStepIndex(0);
+                  } else if (e.key === 'End') {
+                    e.preventDefault();
+                    setStepIndex(TOUR_STEPS.length - 1);
+                  }
                 }}
               >
                 <span
@@ -172,6 +172,7 @@ const TourModalContent: React.FC<
                     height: 8,
                     borderRadius: '50%',
                     background: active ? '#34d399' : 'rgba(255, 255, 255, 0.3)',
+                    flexShrink: 0,
                   }}
                 />
                 Passo {idx + 1}
@@ -180,45 +181,49 @@ const TourModalContent: React.FC<
           })}
         </div>
 
-        {/* Ilustração visual grande do passo */}
         <div
-          style={{
-            borderRadius: 14,
-            overflow: 'hidden',
-            border: '1px solid rgba(255, 255, 255, 0.14)',
-            background: '#09090b',
-          }}
+          id="tour-step-panel"
+          role="tabpanel"
+          aria-labelledby={`tour-step-tab-${stepIndex}`}
+          style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
         >
-          <img
-            src={currentStep.imageSrc}
-            alt={currentStep.imageAlt}
+          {/* Ilustração visual grande do passo */}
+          <div
             style={{
-              width: '100%',
-              maxHeight: 280,
-              objectFit: 'cover',
-              display: 'block',
+              borderRadius: 14,
+              overflow: 'hidden',
+              border: '1px solid var(--nl-border)',
+              background: '#09090b',
             }}
-          />
-        </div>
+          >
+            <img
+              src={currentStep.imageSrc}
+              alt={currentStep.imageAlt}
+              style={{
+                width: '100%',
+                maxHeight: 280,
+                objectFit: 'cover',
+                display: 'block',
+              }}
+            />
+          </div>
 
-        {/* Título e explicação em português simples */}
-        <div
-          style={{
-            padding: '14px 16px',
-            borderRadius: 12,
-            background: 'rgba(255, 255, 255, 0.03)',
-            border: '1px solid rgba(255, 255, 255, 0.09)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 6,
-          }}
-        >
-          <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#ffffff' }}>
-            {currentStep.title}
-          </h3>
-          <p style={{ margin: 0, fontSize: 14, lineHeight: 1.55, color: '#d4d4d8' }}>
-            {currentStep.description}
-          </p>
+          {/* Título e explicação em português simples */}
+          <div
+            className="nl-subcard"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: 'var(--nl-text)' }}>
+              {currentStep.title}
+            </h3>
+            <p style={{ margin: 0, fontSize: 14, lineHeight: 1.55, color: '#d4d4d8' }}>
+              {currentStep.description}
+            </p>
+          </div>
         </div>
 
         {/* Botão principal de ação direta */}
@@ -248,25 +253,22 @@ const TourModalContent: React.FC<
             justifyContent: 'space-between',
             gap: 12,
             flexWrap: 'wrap',
-            paddingTop: 6,
-            borderTop: '1px solid rgba(255, 255, 255, 0.09)',
+            paddingTop: 8,
+            borderTop: '1px solid var(--nl-border)',
           }}
         >
           <label
+            className="nl-checkbox-row"
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
               fontSize: 13,
-              color: '#a1a1aa',
-              cursor: 'pointer',
+              color: 'var(--nl-text-muted)',
             }}
           >
             <input
               type="checkbox"
               checked={dontShowAgain}
               onChange={(e) => handleToggleDontShow(e.target.checked)}
-              style={{ width: 16, height: 16, accentColor: '#10b981', cursor: 'pointer' }}
+              style={{ accentColor: '#10b981' }}
             />
             <span>Não abrir automaticamente no próximo acesso</span>
           </label>

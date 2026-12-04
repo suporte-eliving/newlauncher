@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
 import com.newlauncher.tv.core.AvailableUpdate
+import com.newlauncher.tv.core.DiagnosticEventLog
 import com.newlauncher.tv.core.UpdateVerifier
 import java.io.File
 import java.io.FileInputStream
@@ -30,7 +31,8 @@ data class ApkDownloadOutcome(
  */
 class DirectApkDownloader(
     private val context: Context,
-    private val directHttp: DirectNetworkHttpClient
+    private val directHttp: DirectNetworkHttpClient,
+    private val eventLog: DiagnosticEventLog? = null
 ) {
 
     fun downloadAndVerify(
@@ -74,6 +76,7 @@ class DirectApkDownloader(
             val code = conn.responseCode
             val resumeAccepted = code == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L
             if (code != HttpURLConnection.HTTP_OK && !resumeAccepted) {
+                eventLog?.error("DOWNLOAD", "APK_HTTP_$code", "Falha HTTP $code ao baixar ${update.packageName}")
                 return ApkDownloadOutcome(false, message = "Não foi possível baixar o aplicativo agora. Tente novamente em instantes.")
             }
 
@@ -140,8 +143,10 @@ class DirectApkDownloader(
             }
 
             onProgress(100, "Pronto para instalar!")
+            eventLog?.info("DOWNLOAD", "APK_DOWNLOAD_OK", "Baixado ${update.packageName} v${update.versionName}")
             return ApkDownloadOutcome(true, finalFile, verificationMessage)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            eventLog?.error("DOWNLOAD", "APK_DOWNLOAD_EXCEPTION", "Erro ao baixar ${update.packageName}: ${e.javaClass.simpleName}")
             return ApkDownloadOutcome(false, message = "Não foi possível concluir o download. Verifique sua internet e tente novamente.")
         } finally {
             try {

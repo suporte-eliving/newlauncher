@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   Copy,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import { apiClient, ApiClientError } from '../api/client';
 import type { PartnerQuotaSummary, ResellerUpgradeOrder, UpgradeItemCode } from '../types/api';
+import { copyTextToClipboard } from '../utils/format';
 import { emitQuotasUpdated } from './PartnerQuotaBar';
 import { QrCodeSvg } from './QrCodeSvg';
 import { Modal, StatusBadge } from './ui';
@@ -54,6 +56,16 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [paidConfirmed, setPaidConfirmed] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (open) {
@@ -183,15 +195,17 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
     }
   };
 
-  const handleCopyBrcode = () => {
+  const handleCopyBrcode = async () => {
     const code = activeOrder?.brcode_payload;
     if (!code) return;
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(code);
-    }
+    await copyTextToClipboard(code);
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 3000);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 3000);
   };
+
+  const isOrderClosed =
+    activeOrder?.status === 'EXPIRED' || activeOrder?.status === 'CANCELLED';
 
   return (
     <Modal
@@ -241,17 +255,55 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
               </button>
             </div>
           </div>
+        ) : activeOrder && isOrderClosed ? (
+          <div
+            data-testid="upgrade-pix-expired-banner"
+            className="nl-banner nl-banner-warning"
+            role="alert"
+            style={{ flexDirection: 'column', gap: 12 }}
+          >
+            <div className="nl-row" style={{ gap: 8 }}>
+              <AlertTriangle size={20} aria-hidden="true" style={{ flexShrink: 0 }} />
+              <strong>
+                {activeOrder.status === 'CANCELLED'
+                  ? 'Este pedido PIX foi cancelado'
+                  : 'Este QR Code PIX expirou'}
+              </strong>
+            </div>
+            <div>
+              O pedido <span className="nl-mono">{activeOrder.txid}</span> ({activeOrder.item_label}) não está mais ativo para pagamento. Gere um novo QR Code atualizado com um clique.
+            </div>
+            <div className="nl-modal-actions" style={{ width: '100%' }}>
+              <button
+                type="button"
+                className="nl-btn nl-btn-secondary"
+                onClick={() => setActiveOrder(null)}
+              >
+                Trocar pacote
+              </button>
+              <button
+                type="button"
+                className="nl-btn nl-btn-primary"
+                disabled={creating}
+                aria-busy={creating}
+                onClick={() => void handleGeneratePix()}
+              >
+                <QrCode size={16} aria-hidden="true" />
+                {creating ? 'Gerando novo PIX...' : 'Gerar novo QR Code PIX'}
+              </button>
+            </div>
+          </div>
         ) : activeOrder ? (
           <div
             data-testid="upgrade-pix-qrcode-panel"
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))',
               gap: 18,
               alignItems: 'center',
               padding: 16,
               borderRadius: 14,
-              background: 'rgba(255, 255, 255, 0.03)',
+              background: 'var(--nl-surface-nested)',
               border: '1px solid rgba(16, 185, 129, 0.36)',
             }}
           >
@@ -282,11 +334,12 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
                   border: '1px solid rgba(16, 185, 129, 0.4)',
                 }}
               >
-                <div style={{ fontSize: 11.5, color: '#a7f3d0', fontWeight: 600 }}>
-                  PAGUE O VALOR EXATO (CENTAVOS IDENTIFICADORES)
+                <div style={{ fontSize: 12, color: '#a7f3d0', fontWeight: 600 }}>
+                  Pague o valor exato (centavos identificadores)
                 </div>
                 <div
                   data-testid="upgrade-pix-exact-amount"
+                  className="nl-tabular"
                   style={{ fontSize: 24, fontWeight: 700, color: '#ffffff', fontVariantNumeric: 'tabular-nums' }}
                 >
                   {formatBRL(activeOrder.amount_brl)}
@@ -300,9 +353,9 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
                 <button
                   type="button"
                   className="nl-btn nl-btn-primary"
-                  style={{ flex: 1 }}
+                  style={{ flex: '1 1 170px' }}
                   disabled={!activeOrder.brcode_payload}
-                  onClick={handleCopyBrcode}
+                  onClick={() => void handleCopyBrcode()}
                 >
                   <Copy size={15} aria-hidden="true" />
                   {copied ? 'Código PIX copiado!' : 'Copiar código PIX'}
@@ -310,13 +363,19 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
                 <button
                   type="button"
                   className="nl-btn nl-btn-secondary"
+                  style={{ flex: '1 1 140px' }}
                   disabled={checking}
+                  aria-busy={checking}
                   onClick={() => void checkOrderStatus(activeOrder.id, true)}
                 >
                   <RefreshCw size={15} aria-hidden="true" />
                   {checking ? 'Verificando...' : 'Verificar agora'}
                 </button>
               </div>
+
+              <span className="sr-only" aria-live="polite">
+                {copied ? 'Código PIX copiado para a área de transferência.' : ''}
+              </span>
 
               <div className="nl-between">
                 <span className="nl-helper">
@@ -335,7 +394,7 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
         ) : (
           <>
             <div className="nl-package-grid" role="radiogroup" aria-label="Opções de pacote PIX">
-              {packages.map((pkg) => {
+              {packages.map((pkg, idx) => {
                 const isSelected = selectedCode === pkg.code;
                 return (
                   <button
@@ -346,6 +405,15 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
                     data-testid={`upgrade-pkg-${pkg.code}`}
                     className={`nl-package-card ${isSelected ? 'selected' : ''}`}
                     onClick={() => setSelectedCode(pkg.code)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        setSelectedCode(packages[(idx + 1) % packages.length].code);
+                      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setSelectedCode(packages[(idx - 1 + packages.length) % packages.length].code);
+                      }
+                    }}
                   >
                     <div className="nl-between" style={{ width: '100%' }}>
                       <strong style={{ fontSize: 14 }}>{pkg.title}</strong>
@@ -356,6 +424,7 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
                       ) : null}
                     </div>
                     <div
+                      className="nl-tabular"
                       style={{
                         fontSize: 20,
                         fontWeight: 700,
@@ -382,7 +451,7 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
               </span>
             </div>
 
-            <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+            <div className="nl-modal-actions">
               <button type="button" className="nl-btn nl-btn-secondary" onClick={onClose}>
                 Cancelar
               </button>
@@ -390,6 +459,7 @@ export const UpgradePixModal: React.FC<UpgradePixModalProps> = ({
                 type="button"
                 className="nl-btn nl-btn-primary"
                 disabled={creating}
+                aria-busy={creating}
                 onClick={() => void handleGeneratePix()}
               >
                 <QrCode size={16} aria-hidden="true" />

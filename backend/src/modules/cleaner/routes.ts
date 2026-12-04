@@ -86,6 +86,7 @@ export function registerCleanerRoutes(router: MiniRouter, app: AppContext): void
     const remainingRiskPackages = readPackageArray(ctx.body, 'remaining_risk_packages');
     const systemDropperPackages = readPackageArray(ctx.body, 'system_dropper_packages');
     const preservedSafePackages = readPackageArray(ctx.body, 'preserved_safe_packages');
+    const firmwareCompromiseSignals = readPackageArray(ctx.body, 'firmware_compromise_signals');
 
     const totalAppsScanned = Math.floor(readNonNegativeMetric(ctx.body, 'total_apps_scanned', 0));
     const safeAppsPreserved = Math.floor(
@@ -110,6 +111,7 @@ export function registerCleanerRoutes(router: MiniRouter, app: AppContext): void
       remainingRiskPackages,
       systemDropperPackages,
       systemDroppersDetected,
+      firmwareCompromiseSignals,
     });
 
     const reportId = randomId();
@@ -136,13 +138,19 @@ export function registerCleanerRoutes(router: MiniRouter, app: AppContext): void
       remaining_risk_packages: remainingRiskPackages,
       system_dropper_packages: systemDropperPackages,
       preserved_safe_packages: preservedSafePackages,
+      firmware_compromise_signals: firmwareCompromiseSignals,
       recorded_at: now,
     };
 
-    const hasDropper = systemDropperPackages.length > 0 || systemDroppersDetected > 0;
+    const hasDropper =
+      systemDropperPackages.length > 0 ||
+      systemDroppersDetected > 0 ||
+      firmwareCompromiseSignals.length > 0;
     const hasRemainingRisk = remainingRiskPackages.length > 0 || hasDropper;
     const remainingRiskCount =
-      remainingRiskPackages.length + Math.max(systemDropperPackages.length, systemDroppersDetected);
+      remainingRiskPackages.length +
+      Math.max(systemDropperPackages.length, systemDroppersDetected) +
+      firmwareCompromiseSignals.length;
 
     let alertAction: 'CREATED_OR_UPDATED' | 'RESOLVED' | 'NONE' = 'NONE';
     let alertId: string | null = null;
@@ -184,12 +192,15 @@ export function registerCleanerRoutes(router: MiniRouter, app: AppContext): void
       if (hasRemainingRisk) {
         const severity = hasDropper ? 'CRITICAL' : 'WARNING';
         const parts: string[] = [];
-        if (hasDropper) {
+        if (systemDropperPackages.length > 0 || systemDroppersDetected > 0) {
           parts.push(
             systemDropperPackages.length > 0
               ? `Droppers de firmware detectados (somente leitura /system): ${systemDropperPackages.join(', ')}`
               : `${systemDroppersDetected} dropper(s) de firmware detectado(s) em /system (somente leitura)`,
           );
+        }
+        if (firmwareCompromiseSignals.length > 0) {
+          parts.push(`Sinais de firmware comprometido: ${firmwareCompromiseSignals.join(', ')}`);
         }
         if (remainingRiskPackages.length > 0) {
           parts.push(`Apps terceiros de risco pendentes de remoção: ${remainingRiskPackages.join(', ')}`);

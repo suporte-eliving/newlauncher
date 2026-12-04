@@ -10,6 +10,7 @@ import {
   Tv,
 } from 'lucide-react';
 import type { PublicCustomerInstallInfo } from '../types/api';
+import { copyTextToClipboard } from '../utils/format';
 
 const PLACEHOLDER_PHONE_DIGITS = new Set([
   '5511999990000',
@@ -43,23 +44,6 @@ function resolveRealWhatsappUrl(
   return rawUrl;
 }
 
-function copyTextFallback(text: string): boolean {
-  try {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(textarea);
-    return ok;
-  } catch {
-    return false;
-  }
-}
-
 export const CustomerInstallPage: React.FC<{ info: PublicCustomerInstallInfo }> = ({ info }) => {
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -85,20 +69,11 @@ export const CustomerInstallPage: React.FC<{ info: PublicCustomerInstallInfo }> 
   const realWhatsappUrl = resolveRealWhatsappUrl(info.whatsapp_url, info.support_whatsapp);
 
   const handleCopyCode = async () => {
-    let copied = false;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(info.code);
-        copied = true;
-      }
-    } catch {
-      copied = false;
+    const copied = await copyTextToClipboard(info.code);
+    if (copied) {
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 2600);
     }
-    if (!copied) {
-      copied = copyTextFallback(info.code);
-    }
-    setCopiedCode(true);
-    window.setTimeout(() => setCopiedCode(false), 2600);
   };
 
   return (

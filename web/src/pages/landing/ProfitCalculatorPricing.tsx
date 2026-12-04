@@ -53,16 +53,18 @@ export const ProfitCalculatorPricing: React.FC = () => {
           {/* Faixa 1 — Comparacao Direta de Planos (2 colunas generosas) */}
           <div className="nl-conv-plans-grid">
             <article className="nl-conv-plan nl-conv-plan-obsidian" data-testid="plan-card-trial">
-              <div>
-                <div className="nl-conv-plan-head">
-                  <h3 className="nl-conv-plan-name">Teste Grátis (2 horas)</h3>
-                </div>
+              <div className="nl-conv-plan-body">
+                <div className="nl-conv-plan-top">
+                  <div className="nl-conv-plan-head">
+                    <h3 className="nl-conv-plan-name">Teste Grátis (2 horas)</h3>
+                  </div>
 
-                <div className="nl-conv-plan-price-row">
-                  <span className="nl-conv-plan-price">R$ 0</span>
-                  <span className="nl-conv-plan-period">/ 2 horas · até 5 clientes</span>
+                  <div className="nl-conv-plan-price-row">
+                    <span className="nl-conv-plan-price">R$ 0</span>
+                    <span className="nl-conv-plan-period">/ 2 horas · até 5 clientes</span>
+                  </div>
+                  <p className="nl-conv-plan-sub">Sem cartão de crédito • Liberação na hora</p>
                 </div>
-                <p className="nl-conv-plan-sub">Sem cartão de crédito • Liberação na hora</p>
 
                 <ul className="nl-conv-plan-list">
                   <li className="nl-conv-plan-item">
@@ -97,17 +99,19 @@ export const ProfitCalculatorPricing: React.FC = () => {
             </article>
 
             <article className="nl-conv-plan nl-conv-plan-titanium" data-testid="plan-card-fixed">
-              <div>
-                <div className="nl-conv-plan-head">
-                  <h3 className="nl-conv-plan-name">Plano Revendedor</h3>
-                  <span className="nl-conv-plan-tag">Mais escolhido</span>
-                </div>
+              <div className="nl-conv-plan-body">
+                <div className="nl-conv-plan-top">
+                  <div className="nl-conv-plan-head">
+                    <h3 className="nl-conv-plan-name">Plano Revendedor</h3>
+                    <span className="nl-conv-plan-label">Mais escolhido</span>
+                  </div>
 
-                <div className="nl-conv-plan-price-row">
-                  <span className="nl-conv-plan-price">R$ 100</span>
-                  <span className="nl-conv-plan-period">pagamento único · até 100 clientes</span>
+                  <div className="nl-conv-plan-price-row">
+                    <span className="nl-conv-plan-price">R$ 100</span>
+                    <span className="nl-conv-plan-period">pagamento único · até 100 clientes</span>
+                  </div>
+                  <p className="nl-conv-plan-sub">Pague uma única vez • Sem mensalidade • Sem fidelidade</p>
                 </div>
-                <p className="nl-conv-plan-sub">Pague uma única vez • Sem mensalidade • Sem fidelidade</p>
 
                 <ul className="nl-conv-plan-list">
                   <li className="nl-conv-plan-item">
@@ -171,7 +175,7 @@ export const ProfitCalculatorPricing: React.FC = () => {
                   <label htmlFor="calc-clients" className="nl-conv-slider-label">
                     Clientes ativos na sua revenda
                   </label>
-                  <span className="nl-conv-slider-badge nl-conv-slider-badge-accent" data-testid="calc-clients-value">
+                  <span className="nl-conv-slider-value nl-conv-slider-value-accent" data-testid="calc-clients-value">
                     {clients} clientes
                   </span>
                 </div>
@@ -199,7 +203,7 @@ export const ProfitCalculatorPricing: React.FC = () => {
                   <label htmlFor="calc-price" className="nl-conv-slider-label">
                     Mensalidade média por cliente
                   </label>
-                  <span className="nl-conv-slider-badge" data-testid="calc-price-value">
+                  <span className="nl-conv-slider-value" data-testid="calc-price-value">
                     {formatBrl(monthlyPrice)}
                   </span>
                 </div>
@@ -287,15 +291,15 @@ export const ProfitCalculatorPricing: React.FC = () => {
               </div>
 
               <div className="nl-conv-calc-footnote">
-                A partir do 2º mês seu custo de plataforma é <strong>R$ 0,00</strong> — 100% da mensalidade dos clientes fica livre no seu bolso.
+                A partir do 2º mês seu custo de plataforma é <strong>R$ 0,00</strong>: 100% da mensalidade dos clientes fica livre no seu bolso.
               </div>
             </div>
           </div>
 
-          {/* Faixa 3 — Expansao e Itens Sempre Inclusos (hairlines limpas, sem cards aninhados) */}
+          {/* Faixa 3: Expansao e Itens Sempre Inclusos (hairlines limpas, sem cards aninhados) */}
           <div className="nl-conv-addons-band" data-testid="landing-v4-pricing-addons">
             <p className="nl-conv-addons-caption">
-              Expansão transparente quando sua revenda crescer — sem fidelidade:
+              Expansão transparente quando sua revenda crescer, sem fidelidade:
             </p>
 
             <div className="nl-conv-addons-grid">

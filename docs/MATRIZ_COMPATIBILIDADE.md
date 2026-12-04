@@ -1,6 +1,6 @@
-# Matriz de Compatibilidade — NewLauncher v2.0
+# Matriz de Compatibilidade — NewLauncher v4.4.0
 
-**Versão:** 2.0.0  
+**Versão de referência:** NewLauncher TV **`v4.4.0`** (`versionCode = 40400`) · NewLauncher PIX **`v1.0.1`** (`versionCode = 10001`) · Installer **`v3.0.1`**  
 **Política de Transparência:** Esta matriz distingue explicitamente o que está **validado em hardware físico real**, o que está **suportado por configuração/build e testes automatizados**, e **limitações conhecidas de ambiente ou firmware**.
 
 ---
@@ -8,83 +8,110 @@
 ## 1. Compatibilidade Android / Android TV / TV Box (`android/app` + `android/smart-vpn-core`)
 
 Configuração real de compilação (`android/app/build.gradle.kts` e `android/smart-vpn-core/build.gradle.kts`):
+- **Versão atual:** `versionName = "4.4.0"`, `versionCode = 40400`, `DEFAULT_SERVER_URL = "https://nossacidade.site"`, `DEFAULT_TV_PACKAGE = "com.global.unitviptv"`
 - **`minSdk = 21`** (Android 5.0) com `coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")` e `<uses-sdk tools:overrideLibrary="com.wireguard.android.tunnel" />`
-- **`compileSdk = 35`** / **`targetSdk = 35`** (Android 15)
-- **Motor WireGuard nativo:** `com.wireguard.android:tunnel:1.0.20260102` (`GoBackend` + `libwg-go.so`)
+- **`compileSdk = 35`** / **`targetSdk = 35`** (Android 15) · **Gradle `8.9` / AGP `8.7.3` / Kotlin `2.2.20` (requer JDK 17 ou 21 — JDK 25 falha no Gradle 8.9)**
+- **Motor WireGuard nativo:** `com.wireguard.android:tunnel:1.0.20260102` (`GoBackend` + `libwg-go.so`, exige **API 23+** / Android 6.0+ ou Fire OS 6–8 para `__register_atfork`)
+- **Artefato release oficial:** `newlauncher-tv-v4.4.0-release.apk` (`7.413.854 bytes` / `~7,07 MB`, SHA-256 `a47e2b7c9ea09e5958d5d4a936fa1dc6da5c490e22ccbb0ba1650dee669c4690`), distribuído via `https://nossacidade.site/tv` e `/apk` (302 → Cloudflare R2).
 
 | Faixa Android / API | Nível de Suporte | Detalhes Técnicos & Requisitos | Status de Validação |
 |---|---|---|---|
-| **Android 7.1.2 (API 25)** | **Suportado (Alvo Legado Crítico)** | Suporta `VpnService.Builder.addAllowedApplication()`, `install_non_market_apps`, `FileProvider`, `GoBackend` em processo `:vpn` e ADB TCP `5555` | **Validado em hardware físico real MXQ `rk322x_box`** (`v3.0.1` `6,94 MB` `92d50c90...` publicado em produção Hostinger + baseline física `v2.1.0` `2,25 s` cold start, `26,99–28,52 MB` PSS, Clean On-Device, `RUN_DEVICE_CLEAN` e Home padrão oficial) |
-| **Android 8.0 – 10 (API 26–29)** | **Suportado** | `NotificationChannel` obrigatório para Foreground Service (`startForegroundService`), `REQUEST_INSTALL_PACKAGES` via `appops`, `addAllowedApplication()` nativo | Coberto por build SDK 35 + testes unitários JVM (`smart-vpn-core` e `app`) |
-| **Android 11 – 12L (API 30–32)** | **Suportado** | Pareamento oficial `adb pair IP:PORTA CODIGO` + `adb mdns services`, visibilidade de pacotes declarada em `<queries>` no manifesto | Coberto por build SDK 35 + testes unitários do instalador e Android |
+| **Android 7.1.2 (API 25)** | **Suportado (Alvo Legado Crítico)** | Suporta `VpnService.Builder.addAllowedApplication()`, `install_non_market_apps = 1` (mantido liberado pelo Device Owner desde a `v4.3.5`), `FileProvider`, `GoBackend` em processo `:vpn`, Raio-X Remoto zero-root (`v4.4.0`) e ADB TCP `5555` | **Validado em hardware físico real MXQ `rk322x_box`** (baseline física `2,25 s` cold start, `26,99–28,52 MB` PSS, Clean On-Device, `RUN_DEVICE_CLEAN` e Home padrão oficial) + suítes unitárias até `v4.4.0` |
+| **Android 8.0 – 10 (API 26–29)** | **Suportado** | `NotificationChannel` obrigatório para Foreground Service (`startForegroundService`), `REQUEST_INSTALL_PACKAGES` via `appops`, `addAllowedApplication()` nativo, `ServerSyncedClockProvider` para TV Boxes sem CMOS | Coberto por build SDK 35 + testes unitários JVM (`smart-vpn-core` e `app`) |
+| **Android 11 – 12L (API 30–32)** | **Suportado** | Pareamento oficial `adb pair IP:PORTA CODIGO` + `adb mdns services`, visibilidade de pacotes declarada em `<queries>`, telemetria real `rxBytes`/`txBytes` via `GoBackend` (sem depender de `TrafficStats`) | Coberto por build SDK 35 + testes unitários do instalador e Android |
 | **Android 13 (API 33)** | **Suportado** | Permissão `POST_NOTIFICATIONS` declarada em `smart-vpn-core/AndroidManifest.xml` para notificação discreta apenas quando o túnel estiver ativo | Coberto por build SDK 35 + manifesto |
-| **Android 14 – 15 (API 34–35)** | **Suportado** | `FOREGROUND_SERVICE_SPECIAL_USE` e `<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" ... />` declarados no manifesto | Coberto por build `targetSdk = 35` + manifesto |
-| **Android 5.0 – 7.0 (API 21–24)** | **Parcial / Dependente de Firmware** | Compila com `minSdk = 21` + desugaring, porém APIs de rede e `VpnService` variam fortemente em ROMs antigas; se `addAllowedApplication()` falhar, o motor **aborta sem VPN global** e entra em `UNSUPPORTED_DEVICE` | Sem validação em hardware físico Android 5/6 nesta entrega |
+| **Android 14 – 15 (API 34–35)** | **Suportado** | `FOREGROUND_SERVICE_SPECIAL_USE` e `<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" ... />` com promoção Foreground imediata na 1ª linha de `onStartCommand` (`stopWithTask="false"`) | Coberto por build `targetSdk = 35` + testes de resiliência `VpnResilienceV432Test` |
+| **Fire OS 6, 7 e 8 (Fire TV Stick)** | **Suportado (Launcher + Smart VPN)** | Sonda multi-endpoint sem dependência exclusiva do Google (`gstatic` → `1.1.1.1` → `nossacidade.site`), anti-brick `com.amazon.tv.*` / `com.amazon.device.*` / `com.amazon.webview.*`, D-Pad para confirmação `VpnService` | Coberto por políticas multi-marca `v4.3.2`–`v4.4.0` e testes JVM |
+| **Android 5.0 – 5.1 / Fire OS 5 (API 21–22)** | **Launcher + Limpador OK · VPN Incompatível** | Compila com `minSdk = 21` + desugaring, porém `libwg-go.so` (`1.0.20260102`) exige `__register_atfork` (API 23+) e Fire OS 5 tem `VpnService` quebrado; o motor **aborta sem VPN global** e sinaliza `UNSUPPORTED_DEVICE` | Coberto por guarda `supportsPerAppVpn = API 23+` (sem validação em hardware físico Android 5) |
 
 ---
 
-## 2. Arquiteturas de CPU (ABIs)
+## 2. Regra Crítica P0 do Modo Gerenciado / Device Owner (`v4.3.5+` — preservado na `v4.4.0`)
+
+No modo opcional de **Device Owner** (`com.newlauncher.tv/.NewLauncherDeviceAdminReceiver`), o método `applyDeviceOwnerShield()` obedece estritamente à regra P0:
+- **JAMAIS aplica** `DISALLOW_INSTALL_UNKNOWN_SOURCES`, `DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY`, `DISALLOW_INSTALL_APPS`, `DISALLOW_UNINSTALL_APPS` ou `DISALLOW_APPS_CONTROL`.
+- **Limpa explicitamente (`clearUserRestriction`)** qualquer restrição legada deixada por versões `<= v4.3.4` e, em **Android `< 8.0`**, habilita `Settings.Secure.INSTALL_NON_MARKET_APPS = "1"`.
+- **Objetivo:** garantir que o app de TV do cliente (ex.: UniTV) e atualizações oficiais fora da Play Store **nunca** sejam bloqueados pelo Android.
+- **Proteção mantida:** impede desinstalação acidental apenas do próprio `com.newlauncher.tv` (`setUninstallBlocked`), fixa o NewLauncher como Home padrão (`addPersistentPreferredActivity`), neutraliza droppers conhecidos em `/system` no boot (`v4.3.3`) e protege contra novos malwares pelo Escudo em Tempo Real (`ACTION_PACKAGE_ADDED`), **nunca** bloqueando `com.android.settings` ou `com.android.tv.settings`.
+
+---
+
+## 3. Compatibilidade do App Companheiro **NewLauncher PIX** (`android/pix-app`)
+
+| Atributo | Especificação Real (`android/pix-app/build.gradle.kts`) |
+|---|---|
+| **Package / Versão** | `com.newlauncher.pix` · **`v1.0.1`** (`versionCode = 10001`), SHA-256 `73205e907f4da95ebba8b585460071fb201f7f1ba6ad7308ea0035f84ea6a9da` |
+| **SDK Android** | **`minSdk = 23`** (Android 6.0) · **`compileSdk / targetSdk = 35`** (Android 15 com `FOREGROUND_SERVICE_SPECIAL_USE`) |
+| **Download Oficial** | `https://nossacidade.site/pix` (página) · `https://nossacidade.site/pix-apk` (302 → Cloudflare R2 `newlauncher-pix-v1.0.1-release.apk`) |
+| **Cobertura Bancária** | **`44` bancos/carteiras/maquininhas brasileiras + `2` apps de alerta por e-mail (Gmail e Outlook)** = `46` entradas em `BrazilianBanksCatalog.kt`, pareamento por QR Code ou login do painel |
+| **Plataformas Não Suportadas** | iOS/iPhone não executa `.apk` — no iPhone a automação de notificação PIX continua suportada via app nativo **Atalhos** + webhook `/api/v1/webhooks/pix/:tenantSlug` |
+
+---
+
+## 4. Arquiteturas de CPU (ABIs)
 
 | ABI | Arquitetura | Suporte no APK / `libwg-go.so` | Observação |
 |---|---|---|---|
 | **`armeabi-v7a`** | ARM 32-bit | **Suportado** | ABI real da TV Box **MXQ `rk322x_box`** (`ro.product.cpu.abi=armeabi-v7a`, `abilist64` vazio) |
-| **`arm64-v8a`** | ARM 64-bit | **Suportado** | Padrão em Android TV Boxes modernas (Xiaomi Mi Box, Chromecast/Google TV, Fire/Android TV certificados) |
-| **`x86` / `x86_64`** | Intel/Emulador | Suportado via artefato AAR `com.wireguard.android:tunnel` | Uso em emuladores de desenvolvimento |
+| **`arm64-v8a`** | ARM 64-bit | **Suportado** | Padrão em Android TV Boxes modernas (Xiaomi Mi Box, Chromecast/Google TV, Onn, Intelbras, Fire TV Stick recentes) |
+| **`x86` / `x86_64`** | Intel/Emulador | Suportado via AAR `com.wireguard.android:tunnel` | Uso em emuladores de desenvolvimento |
+
+*(Para compatibilidade detalhada das 18+ marcas de TV Boxes e Smart TVs — incluindo aviso transparente de incompatibilidade de Tizen, webOS, Roku OS e tvOS — consulte [PESQUISA-VPN-APPS-OFICIAIS-E-VIRUS-TVBOX-MULTIMARCA.md](PESQUISA-VPN-APPS-OFICIAIS-E-VIRUS-TVBOX-MULTIMARCA.md).)*
 
 ---
 
-## 3. Hardware Real de Referência Auditado — TV Box MXQ (`rk322x_box`)
+## 5. Hardware Real de Referência Auditado — TV Box MXQ (`rk322x_box`)
 
-Dados reais coletados via ADB (`backups/audit_step1.txt` e `newlauncher/logs/_tmp_inspect.json`) na unidade física de bancada (`192.168.15.7:5555`):
+Dados reais coletados via ADB na unidade física de bancada (`192.168.15.7:5555`):
 
-| Atributo | Valor Anunciado pela ROM | Realidade Auditada via ADB | Impacto Técnico no NewLauncher v2.0 |
+| Atributo | Valor Anunciado pela ROM | Realidade Auditada via ADB | Impacto Técnico no NewLauncher |
 |---|---|---|---|
 | **Modelo / Plataforma** | `TVBOX` | `rockchip` / `rk322x_box` / CPU `RK3229` ARMv7 (4 cores) | Exige binário nativo **`armeabi-v7a`** e otimização extrema de RAM |
 | **Versão Android** | **`12.0`** *(spoofado)* | **Android 7.1.2 Nougat (`ro.build.version.sdk=25`)** | `device_inspector.py` detecta `SPOOF_ANDROID_VERSION` (`CRITICAL`) e guia compatibilidade pela API real (`25`) |
-| **Memória RAM** | **`261.343.232 kB` (~255 GB)** *(spoofado no kernel)* | Hardware físico real típico 1–2 GB | `device_inspector.py` detecta **`SPOOF_RAM` (`CRITICAL`)** quando ABI 32-bit reporta `> 8192 MB`; `GoRuntimeTuner.kt` aplica `GOGC=20` e `GOMEMLIMIT=18MiB` no `:vpn` porque o Go dimensiona GC pelo `MemTotal` |
-| **Armazenamento (`/data`)** | — | **`4,8 GB` total** (`4.940 MB`), `3,26–3,28 GB` livre | Exige APK enxuto (`6,83 MB` reais) e limpeza segura de caches/bloatwares |
-| **Tela / Densidade** | — | **`1280×720` @ `160 dpi`** (`1280×672` útil; HD 720p) | Layouts calibrados e validados em 6 capturas PNG reais (incluindo v2 com Hero 2 linhas, contraste WCAG e modal ampliado) |
-| **`VpnDialogs` / Split-Tunnel** | — | `/system/priv-app/VpnDialogs/VpnDialogs.apk` **presente**; `ip rule` por `uidrange` confirmado em kernel | Firmware **compatível** com isolamento seletivo por aplicativo (`addAllowedApplication`) |
-| **Postura de Firmware** | `rk322x_box-userdebug 12.0 NHG47K` | `userdebug`, `test-keys`, `ro.adb.secure=0` (porta `5555` sem RSA), **5 droppers em partição de firmware** (`com.adups.fota`, `com.shzhtxcz.txbox`, `com.shzhtxcz.txcz.test`, `com.uv.droid.uota`, `com.uv.droid.uotaback`) | Todos os **5/5 droppers** detectados ao vivo por `run_installer.bat --inspect 192.168.15.7:5555 --json` (`SUSPICIOUS_FIRMWARE_DROPPER` / `WARN_FIRMWARE_ONLY`, zero toque em `/system`) |
+| **Memória RAM** | **`261.343.232 kB` (~255 GB)** *(spoofado no kernel)* | Hardware físico real típico 1–2 GB | `device_inspector.py` detecta **`SPOOF_RAM` (`CRITICAL`)**; `GoRuntimeTuner.kt` aplica tuning adaptativo (`<= 1,5 GB`: `GOGC=40 / 20MiB`, `>= 2 GB`: `GOGC=80 / 48MiB`, ou `GOGC=20 / 18MiB` em 32-bit spoofed) |
+| **Armazenamento (`/data`)** | — | **`4,8 GB` total** (`4.940 MB`), `3,26–3,28 GB` livre | Exige APK enxuto (`7,07 MB` reais na `v4.4.0`), cache LRU de imagens (16 arquivos) e Limpar TV Express (`v4.3.4`) |
+| **Tela / Densidade** | — | **`1280×720` @ `160 dpi`** (`1280×672` útil; HD 720p) | Layouts calibrados e validados em capturas PNG reais |
+| **`VpnDialogs` / Split-Tunnel** | — | `/system/priv-app/VpnDialogs/VpnDialogs.apk` **presente**; `ip rule` por `uidrange` confirmado em kernel | Firmware **compatível** com isolamento seletivo (`addAllowedApplication`) |
+| **Postura de Firmware** | `rk322x_box-userdebug 12.0 NHG47K` | `userdebug`, `test-keys`, `ro.adb.secure=0`, droppers em `/system` (`com.adups.fota`, `com.shzhtxcz.txbox`, `com.shzhtxcz.txcz.test`, `com.uv.droid.uota`, `com.uv.droid.uotaback`) | Todos detectados e reportados honestamente; auto-neutralizados em Device Owner sem tocar em `/system` |
 
 ---
 
-## 4. Resoluções de TV, Orientação e Entrada
+## 6. Resoluções de TV, Orientação e Entrada
 
 | Característica | Especificação Real no Código | Compatibilidade |
 |---|---|---|
 | **720p HD (`1280×720@160dpi`)** | Layout base em `android/app/src/main/res/values/dimens.xml` | Validado em tela real MXQ 720p |
 | **1080p Full HD (`1920×1080`) e 4K escalonado** | Dimensões escalonadas em `res/values-sw700dp/dimens.xml` + `screenOrientation="landscape"` | Suportado |
-| **Controle Remoto (D-Pad / OK / Voltar)** | `<uses-feature android:name="android.hardware.touchscreen" android:required="false" />`, `<uses-feature android:name="android.software.leanback" android:required="false" />`, foco explícito em todos os cartões/modais | 100% operável sem mouse e sem tela sensível ao toque |
+| **Controle Remoto (D-Pad / OK / Voltar)** | `touchscreen required="false"`, `leanback required="false"`, foco explícito em todos os cartões/modais | 100% operável sem mouse e sem toque |
 
 ---
 
-## 5. Critérios Obrigatórios de Firmware para Smart VPN Seletiva
+## 7. Critérios Obrigatórios de Firmware para Smart VPN Seletiva
 
-Um aparelho Android **só** é considerado compatível com a Smart VPN Seletiva quando atende **todas** as condições abaixo (verificadas em runtime pelo Guardião 8 em `SelectiveVpnGuard.kt`):
-1. Possui suporte funcional a `android.net.VpnService` e `com.android.vpndialogs` íntegro no firmware.
-2. O firmware aceita `VpnService.Builder.addAllowedApplication(packageName)` sem erro para o pacote comercial autorizado.
-3. O pacote autorizado **não** compartilha `sharedUserId` com pacotes não autorizados ou protegidos (o que causaria vazamento de tráfego pelo túnel).
+Um aparelho Android **só** é considerado compatível com a Smart VPN Seletiva quando atende **todas** as condições abaixo (`SelectiveVpnGuard.kt` — **8 Guardiões**):
+1. **API 23+ (Android 6.0+ / Fire OS 6–8)** com `android.net.VpnService` funcional (`VpnService.prepare()` + `resolveActivity`).
+2. Firmware aceita `VpnService.Builder.addAllowedApplication(packageName)` sem erro para o pacote comercial autorizado.
+3. O pacote autorizado **não** está nos **127 apps protegidos / 8 prefixos** e **não** compartilha `sharedUserId` com pacotes não autorizados.
 4. Não há outra VPN do proprietário ativa em conflito (`AndroidThirdPartyVpnDetector`).
 
-> **Comportamento honesto em TV Boxes incompatíveis:** se qualquer requisito acima falhar (por exemplo, TV Box com `VpnDialogs.apk` removido pelo fabricante ou firmware que rejeita `addAllowedApplication`), o NewLauncher TV continua operando normalmente como launcher + internet direta e classifica a VPN como **`UNSUPPORTED_DEVICE`** — **nunca** faz fallback silencioso para VPN global.
+> **Comportamento honesto em TV Boxes incompatíveis:** se qualquer requisito falhar, o NewLauncher TV continua operando como launcher + internet direta e classifica a VPN como **`UNSUPPORTED_DEVICE`** — **nunca** faz fallback silencioso para VPN global.
 
 ---
 
-## 6. Compatibilidade Desktop — NewLauncher Installer (Windows 10 / 11)
+## 8. Compatibilidade Desktop — NewLauncher Installer (`v3.0.1`, Windows 10 / 11)
 
 | Ambiente | Status | Observações Técnicas Reais |
 |---|---|---|
-| **Windows 10 (64-bit) via `run_installer.bat`** | **Suportado** | Executa Python 3.12 (`.venv\Scripts\python.exe`) sem dependências externas em runtime + `adb.exe` (testado com Android Platform-Tools `37.0.1`) |
-| **Windows 11 (64-bit) via `run_installer.bat`** | **Suportado** | Funciona integralmente inclusive em estações com **WDAC (Windows Defender Application Control)** ou **Smart App Control** habilitado, pois utiliza o binário Python oficialmente assinado |
-| **Windows 10/11 via `dist\NewLauncherInstaller.exe`** (`12.131.106 bytes` / `11,57 MB`, v3.0.1, SHA-256 `3877E1A51CC4A7EF283DE364112A1E43250F537519A3BBAE07D607FE8AE80016`) | **Validado `--help EXIT 0` localmente; Distribuição Pública sob WDAC/Smart App Control Requer Authenticode** | **Nota Honesta:** O executável standalone gerado via PyInstaller (`installer/build_exe.ps1`, v3.0.1 com URL padrão `https://newlauncher.d9v63q.easypanel.host` e `28/28` testes PASS) executou `--help` com **`EXIT 0`** na máquina de build, mas **não possui assinatura digital Authenticode comercial** nesta entrega. Em estações Windows 11 com WDAC ou Smart App Control estrito, binários `.exe` não assinados podem ser bloqueados pelo sistema operacional. Para distribuição pública em larga escala via `.exe`, assine `NewLauncherInstaller.exe` com certificado Authenticode (EV/OV) usando `signtool.exe`; enquanto não assinado, utilize oficialmente `run_installer.bat`. |
+| **Windows 10 / 11 (64-bit) via `run_installer.bat`** | **Suportado** | Python `3.12+` sem dependências externas em runtime + `adb.exe`; funciona inclusive sob **WDAC / Smart App Control** |
+| **Windows 10 / 11 via `dist\NewLauncherInstaller.exe`** | **Validado `--help EXIT 0`; distribuição pública sob WDAC exige Authenticode** | Sem assinatura Authenticode EV/OV comercial, máquinas com Smart App Control estrito podem bloquear `.exe`; use `run_installer.bat` como alternativa oficial. Ao instalar a `v4.4.0`, passe `--api-url https://nossacidade.site --newlauncher-apk ..\releases\newlauncher-tv-v4.4.0-release.apk`. |
 
 ---
 
-## 7. Compatibilidade de Servidores e Navegadores Web
+## 9. Compatibilidade de Servidores, Nuvem e Navegadores Web
 
-| Componente | Versões Homologadas / Configuradas |
+| Componente | Versões Homologadas / Configuradas no Código |
 |---|---|
-| **Stack Central (Docker)** | Docker Engine 24+, Docker Compose v2, `postgres:16.6-alpine`, `node:26-alpine` (backend), `node:22-alpine` build + `nginx:1.27.3-alpine` (web/gateway), `prom/prometheus:v2.55.1` |
-| **VPS WireGuard Brasil** | Ubuntu `22.04 LTS` ou `24.04 LTS`, kernel Linux com módulo `wireguard` + `nftables` + `tcp_bbr`, `wireguard-tools`, Node.js `26 LTS` |
-| **Painéis Web (Master & Partner)** | Google Chrome, Microsoft Edge e Mozilla Firefox atuais (desktop/notebook); acesso mobile responsivo suportado para consulta rápida |
+| **Stack Central / Hostinger Coexist (Docker)** | Docker Engine 24+, Docker Compose v2, `postgres:16-alpine` / `16.6-alpine` (`37` tabelas + `30` `FORCE RLS`), `node:26-alpine` (backend, `engines >= 22`), `node:22-alpine` build + `nginx:1.27.3-alpine` (web/gateway), `node:22-alpine` (`wg-agent`), `prom/prometheus:v2.55.1` |
+| **Storage / CDN de Mídia e APKs** | **Cloudflare R2** (`STORAGE_DRIVER=r2`, `https://media.nossacidade.site`, egress zero) com fallback local `/var/lib/newlauncher/storage` |
+| **VPS WireGuard Brasil** | Ubuntu `22.04 LTS` ou `24.04 LTS`, kernel Linux com `wireguard` + `nftables` + `tcp_bbr`, `wireguard-tools`, Node.js `>= 22.18` |
+| **Painéis Web (React 19 + Vite 6)** | Google Chrome, Microsoft Edge e Mozilla Firefox atuais (desktop e mobile responsivo); site comercial (`/`), vitrine (`/:slug`), Master (`/master`, 19 módulos) e Partner (`/partner`, 11 módulos) |

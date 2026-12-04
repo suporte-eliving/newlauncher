@@ -41,6 +41,7 @@ releases/*.exe
 installer/dist/
 installer/build/
 installer/*.spec
+installer/uv.lock
 
 # === Android / Gradle / Kotlin ===
 android/.gradle/

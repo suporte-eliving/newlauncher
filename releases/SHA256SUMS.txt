@@ -15,3 +15,4 @@ f16356b9e5e53f4e838ea01edeabdb3450c59a36eacfad144e60b5724fa08645  newlauncher-pi
 3a7f4b46567fcecf0e76558bc695cf6dd9534b045f14474dc884486f53d479f9  newlauncher-tv-v4.3.3-release.apk
 8b08850251196647b8e7bd4d327f1dd1264ba36ef9d0e0b3a489d77a64d377f1  newlauncher-tv-v4.3.4-release.apk
 f31005051c403e3762fa19f47d31a92d28b1ea2ec5e2b7fe836eaf579bc44ca7  newlauncher-tv-v4.3.5-release.apk
+a47e2b7c9ea09e5958d5d4a936fa1dc6da5c490e22ccbb0ba1650dee669c4690  newlauncher-tv-v4.4.0-release.apk

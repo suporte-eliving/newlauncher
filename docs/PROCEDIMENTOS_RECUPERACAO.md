@@ -1,7 +1,7 @@
-# Procedimentos Operacionais de Recuperação (Runbooks) — NewLauncher v3.0.1
+# Procedimentos Operacionais de Recuperação (Runbooks) — NewLauncher v4.4.0
 
-**Versão:** 3.0.1 (Pronto para Go-Live em Produção)  
-**Objetivo:** Guias práticos e testados para resposta rápida a incidentes no banco de dados PostgreSQL 16 (incluindo backup automático diário na Hostinger), na frota Multi-VPS WireGuard Brasil (incluindo persistência `newlauncher-nft.service`), em TV Boxes MXQ/Android TV, em revogação emergencial de VPN e em rollback de perfis White Label.
+**Versão:** 4.4.0 *(Produção Coexistente Hostinger KVM4 `https://nossacidade.site` + Cloudflare R2)*  
+**Objetivo:** Guias práticos e testados para resposta rápida a incidentes no banco PostgreSQL 16 (**37 tabelas / 30 `FORCE RLS`** + backup automático diário + R2), na frota WireGuard Brasil (`wg1` coexistente e `wg0` dedicado — **jamais rodar `nft flush ruleset`!**), atualização segura de Nginx bind-mount (`--force-recreate web`), TV Boxes Android TV, revogação emergencial de VPN e rollback White Label.
 
 ---
 
@@ -18,25 +18,27 @@
    cd /opt/newlauncher/infra
    docker compose --env-file .env.production stop newlauncher-backend
    ```
-3. **Execute a restauração segura** (o script exige `--confirm-restore`, valida SHA-256 antes de tocar no banco, descriptografa `.age`/`.gpg` se aplicável, verifica o índice via `pg_restore --list`, restaura em `--single-transaction` e valida a integridade das 32 tabelas da v3.0.1 + presença de `tenants`, `users`, `devices`, `licenses`, `protected_applications`, `vpn_servers`, `vpn_peers`, `pix_payments`, `enrollment_tokens` e `audit_logs`):
+3. **Execute a restauração segura** (o script exige `--confirm-restore`, valida SHA-256 antes de tocar no banco, descriptografa `.age`/`.gpg` se aplicável, verifica o índice via `pg_restore --list`, restaura em `--single-transaction` e valida a integridade das **37 tabelas** atuais — passe `--min-tables 37` — + presença das tabelas críticas):
    ```bash
    # Backup sem criptografia:
    ./backup/restore-pg.sh \
      --file /var/backups/newlauncher/postgres/daily/newlauncher_newlauncher_<TIMESTAMP>.dump \
+     --min-tables 37 \
      --confirm-restore
 
    # Se criptografado com age:
    ./backup/restore-pg.sh \
      --file /var/backups/newlauncher/postgres/daily/newlauncher_newlauncher_<TIMESTAMP>.dump.age \
+     --min-tables 37 \
      --age-identity /root/keys/newlauncher-backup.age.key \
      --confirm-restore
    ```
 4. **Religue o backend e valide a saúde da stack:**
    ```bash
    docker compose --env-file .env.production start newlauncher-backend
-   ./backup/healthcheck-stack.sh --https-url https://app.<seu-dominio> --json
+   ./backup/healthcheck-stack.sh --https-url https://nossacidade.site --json
    ```
-5. **Critério de sucesso:** exit code `0` (`HEALTHY`), `GET /api/v1/health` retornando `tables_count: 32` (`ok: true`) e `protected_apps_count >= 37`.
+5. **Critério de sucesso:** exit code `0` (`HEALTHY`), `GET /api/v1/health` retornando **`tables_count: 37`** (`ok: true`) e **`protected_apps_count >= 127`**.
 
 ---
 
@@ -45,7 +47,9 @@
 **Quando usar:** alertas `WireGuardServerDown`, `WireGuardServerOverloaded` ou `WireGuardMonthlyTrafficCritical` (>= 95%), manutenção programada ou queda de provedor em São Paulo.
 
 ### 2.1. Failover Automático (Sem Intervenção Manual)
-- O `wg-agent` reporta saúde a cada `30s` (`NL_SYNC_INTERVAL_SECONDS=30`). Ao atingir `OVERLOADED` ou `OFFLINE`, `listEligibleVpnServers()` em `backend/src/modules/vpn/policy.ts` **exclui imediatamente** a VPS da seleção de novas sessões e redireciona automaticamente para a próxima VPS saudável (`priority` + bônus `BR-SP` + carga + latência).
+- Na produção Hostinger KVM4, o `wg-agent` sincroniza a cada **`2s`** (`NL_SYNC_INTERVAL_SECONDS=2`, com acionamento imediato via `POST /reconcile-now` no `/vpn/session/start`; em VPS dedicadas o padrão do template é configurável a partir de `>= 1s`). Ao atingir `OVERLOADED` ou `OFFLINE`, `listEligibleVpnServers()` em `backend/src/modules/vpn/policy.ts` **exclui imediatamente** a VPS da seleção de novas sessões e redireciona automaticamente para a próxima VPS saudável (`priority` + bônus `BR-SP` + carga + latência).
+
+> **REGRA CRÍTICA NA HOSTINGER KVM4:** **JAMAIS execute `nft flush ruleset`!** Para reaplicar regras de firewall do NewLauncher sem derrubar `easypanel`, `tvguard-server` (`wg0`) ou Docker, recarregue **exclusivamente** a tabela isolada com `sudo nft -f /etc/newlauncher/newlauncher-wg.nft` (que recria apenas `table inet newlauncher_wg`). Da mesma forma, ao alterar `infra/hostinger-coexist/nginx.hostinger.conf`, recrie o container `web` com `docker compose --env-file /etc/newlauncher/newlauncher.env -f /opt/newlauncher/infra/hostinger-coexist/docker-compose.hostinger.yml up -d --force-recreate web`.
 
 ### 2.2. Drenagem Manual de Emergência (Forçar Failover)
 1. Marque a VPS defeituosa como indisponível pelo Painel Master (`/master/vpn-servers`) ou via API:
@@ -143,7 +147,7 @@ curl -X POST "https://app.<seu-dominio>/api/v1/partner/devices/<DEVICE_ID>/comma
    - Desabilita (`enabled = false`) todas as `vpn_app_policies` do dispositivo;
    - Atualiza `devices.vpn_status = 'OFF'`.
 2. Para bloqueio imediato também na tela da TV, envie o comando remoto **`REVOKE_AND_LOCK`** via `POST /api/v1/partner/devices/:id/commands`.
-3. **Propagação nas VPS WireGuard:** no próximo ciclo do `wg-agent` (**<= 30 segundos**), o peer em `revoked_peers` é removido da interface `wg0` (`wg set wg0 peer <pub> remove`) e eliminado atomicamente dos sets `@authorized_peers_v4`/`@authorized_peers_v6` via `nft -f -`, cortando qualquer tráfego de imediato no firewall da VPS.
+3. **Propagação nas VPS WireGuard:** no próximo ciclo do `wg-agent` (**<= `2s` em produção Hostinger** ou ciclo configurado na VPS dedicada), o peer em `revoked_peers` é removido da interface (`wg set wg1|wg0 peer <pub> remove`) e, em VPS dedicada com `NL_SYNC_NFTABLES=true`, eliminado atomicamente dos sets `@authorized_peers_v4`/`@authorized_peers_v6` via `nft -f -`, cortando qualquer tráfego de imediato.
 
 ### Ação 3 — Bloqueio Global Emergencial de Um Pacote em Toda a Plataforma
 Se um aplicativo precisar ser banido imediatamente da VPN em todos os revendedores, o Master cadastra-o via `POST /api/v1/master/protected-apps`. O backend revoga automaticamente todos os `license_entitlements`, `vpn_app_policies`, `vpn_sessions` e `vpn_peers` ativos vinculados àquele pacote.
@@ -166,4 +170,4 @@ Se um aplicativo precisar ser banido imediatamente da VPN em todos os revendedor
    curl -X POST "https://app.<seu-dominio>/api/v1/partner/profiles/<PROFILE_ID_ANTERIOR>/restore" \
      -H "Authorization: Bearer <PARTNER_JWT>"
    ```
-3. **Propagação imediata para as TVs:** dispare o comando remoto **`APPLY_THEME`** (ou **`SYNC_CONFIG`**) para os dispositivos afetados; na próxima checagem, o NewLauncher TV baixa os novos assets diretamente pela internet (fora da VPN) e restaura a aparência anterior sem reiniciar a TV Box.
+3. **Propagação imediata para as TVs:** dispare o comando remoto **`APPLY_THEME`** (ou **`SYNC_CONFIG`**) para os dispositivos afetados; na próxima checagem, o NewLauncher TV baixa os novos assets diretamente pela internet (fora da VPN) e restaura a aparência anterior sem reiniciar a TV Box. Caso o problema esteja restrito a uma única TV Box com personalização individual (`devices.visual_override`), execute `DELETE /api/v1/{partner|master}/devices/<DEVICE_ID>/visual-override` (ou clique em **Restaurar padrão da marca** no modal **Personalizar Tela**) para voltar imediatamente ao perfil herdado da revenda.

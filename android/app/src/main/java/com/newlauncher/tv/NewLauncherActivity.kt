@@ -185,14 +185,19 @@ class NewLauncherActivity : AppCompatActivity() {
         }
     }
 
+    private var hasSentInitialStartHeartbeat: Boolean = false
+
     private val heartbeatTicker = object : Runnable {
         override fun run() {
-            runtime.sendHeartbeatAndProcessCommandsAsync()
+            val forceInitial = !hasSentInitialStartHeartbeat
+            hasSentInitialStartHeartbeat = true
+            runtime.sendHeartbeatAndProcessCommandsAsync(force = forceInitial)
             runtime.telemetryExecutor.execute {
                 runtime.engine.runPeriodicDirectRecoveryCheck(isSafeMomentNow = isCurrentlyVisible)
                 runtime.engine.checkInactivityTimeout()
             }
-            mainHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
+            val nextDelayMs = runtime.getEffectiveHeartbeatIntervalMs().coerceIn(5_000L, HEARTBEAT_INTERVAL_MS)
+            mainHandler.postDelayed(this, nextDelayMs)
         }
     }
 
@@ -450,8 +455,9 @@ class NewLauncherActivity : AppCompatActivity() {
         reloadAppsAndFrontRow()
         currentSnapshot?.let { applyConnectionStatusToUi(it) }
         scheduleNextCarouselTick()
+        hasSentInitialStartHeartbeat = false
         mainHandler.removeCallbacks(heartbeatTicker)
-        mainHandler.postDelayed(heartbeatTicker, 10_000L)
+        mainHandler.postDelayed(heartbeatTicker, FIRST_HEARTBEAT_DELAY_MS)
     }
 
     override fun onResume() {
@@ -822,8 +828,11 @@ class NewLauncherActivity : AppCompatActivity() {
         applyDynamicFocusTheme(profile)
 
         // Imagens White Label sempre carregadas via conexão DIRETA (fora da VPN!)
+        // [v4.4.0] Tag guard em ivBrandLogo, ivHeroBannerImage e ivCustomBackground evita sobrescrita por carga lenta anterior
+        binding.ivBrandLogo.tag = profile.logoUrl
         if (profile.logoUrl.isNotBlank()) {
             imageLoader.load(profile.logoUrl, maxW = 144, maxH = 144) { bmp ->
+                if (binding.ivBrandLogo.tag != profile.logoUrl) return@load
                 if (bmp != null) {
                     binding.ivBrandLogo.setImageBitmap(bmp)
                     binding.ivLockBrandLogo.setImageBitmap(bmp)
@@ -862,8 +871,10 @@ class NewLauncherActivity : AppCompatActivity() {
             binding.viewHeroScrim.alpha = BannerPresentationPolicy.NORMAL_SCRIM_ALPHA
         }
 
+        binding.ivCustomBackground.tag = profile.backgroundUrl
         if (profile.backgroundUrl.isNotBlank()) {
             imageLoader.load(profile.backgroundUrl, maxW = 1280, maxH = 720) { bmp ->
+                if (binding.ivCustomBackground.tag != profile.backgroundUrl) return@load
                 if (bmp != null) {
                     binding.ivCustomBackground.setImageBitmap(bmp)
                     binding.ivCustomBackground.alpha = 0.50f
@@ -2624,6 +2635,7 @@ class NewLauncherActivity : AppCompatActivity() {
         private const val REQ_REALTIME_UNINSTALL = 9043
         private const val REQ_HOME_ROLE = 9044
         private const val REQ_GUIDED_DISABLE_DROPPER = 9045
+        private const val FIRST_HEARTBEAT_DELAY_MS = 1_500L
         private const val HEARTBEAT_INTERVAL_MS = 60_000L
         private const val AUTO_PROMPT_ACTIVATION_DELAY_MS = 450L
         private const val AUTO_PROMPT_DEFAULT_HOME_DELAY_MS = 550L

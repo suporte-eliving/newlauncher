@@ -221,6 +221,7 @@ export const MasterResellersPage: React.FC = () => {
 
   const handleToggleStatus = async (reseller: ResellerItem) => {
     const nextStatus = reseller.status === 'SUSPENDED' ? 'ACTIVE' : 'SUSPENDED';
+    setQuickBusyId(`status-${reseller.id}`);
     setError(null);
     try {
       await apiClient.updateMasterReseller(reseller.id, {
@@ -236,18 +237,25 @@ export const MasterResellersPage: React.FC = () => {
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Falha ao atualizar status.');
+    } finally {
+      setQuickBusyId(null);
     }
   };
 
   const handleGrantCredits = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!grantTarget) return;
+    const parsedAmount = Math.trunc(Number(grantAmount));
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 1) {
+      setError('Informe uma quantidade inteira de créditos maior ou igual a 1.');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
       await apiClient.grantMasterCredits({
         tenant_id: grantTarget.tenant_id || grantTarget.id,
-        amount: Number(grantAmount),
+        amount: parsedAmount,
         idempotency_key: grantKey,
         notes: grantNotes.trim() || 'Distribuição de créditos Master',
         justification: grantNotes.trim() || 'Concessão auditada pelo Super Admin',
@@ -609,6 +617,7 @@ export const MasterResellersPage: React.FC = () => {
                         <button
                           type="button"
                           className={`nl-btn nl-btn-sm ${r.status === 'SUSPENDED' ? 'nl-btn-primary' : 'nl-btn-danger'}`}
+                          disabled={quickBusyId === `status-${r.id}`}
                           onClick={() => void handleToggleStatus(r)}
                         >
                           {r.status === 'SUSPENDED' ? (

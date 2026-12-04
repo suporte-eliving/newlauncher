@@ -168,9 +168,15 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
       });
       const label = advName.trim();
       resetForm();
+      if (scope === 'partner') emitQuotasUpdated();
       onSuccess(`Aplicativo "${label}" cadastrado no catálogo avançado.`);
       onClose();
     } catch (err) {
+      if (scope === 'partner' && onUpgradeRequired && isUpgradeRequiredError(err)) {
+        onClose();
+        onUpgradeRequired(err);
+        return;
+      }
       setError(err instanceof ApiClientError ? err.message : 'Erro ao cadastrar aplicativo.');
     } finally {
       setSaving(false);
@@ -201,6 +207,7 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
 
         <form onSubmit={handleQuickUpload} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div
+            className={`nl-dropzone ${dragOver ? 'drag-over' : ''}`}
             onDragOver={(e) => {
               e.preventDefault();
               setDragOver(true);
@@ -212,38 +219,25 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
               const dropped = e.dataTransfer.files?.[0] ?? null;
               if (dropped) handleSelectFile(dropped);
             }}
-            style={{
-              padding: '20px 16px',
-              borderRadius: 12,
-              border: dragOver
-                ? '2px dashed var(--nl-success)'
-                : '2px dashed var(--nl-border-strong)',
-              background: dragOver ? 'rgba(16, 185, 129, 0.1)' : 'rgba(255, 255, 255, 0.025)',
-              textAlign: 'center',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: 10,
-            }}
           >
             <Upload size={26} color="var(--nl-info)" aria-hidden="true" />
             <div>
               <strong>
                 {apkFile ? `APK selecionado: ${apkFile.name}` : 'Arraste o arquivo .apk aqui ou clique para escolher'}
               </strong>
-              <div className="nl-helper">
+              <div className="nl-helper nl-tabular">
                 {apkFile
                   ? `${(apkFile.size / (1024 * 1024)).toFixed(2)} MB • App de TV e versão identificados automaticamente`
                   : 'Aceita qualquer App de TV (.apk) até 100 MB'}
               </div>
             </div>
-            <label className="nl-btn nl-btn-secondary nl-btn-sm" style={{ cursor: 'pointer' }}>
+            <label className="nl-btn nl-btn-secondary nl-btn-sm nl-file-btn" style={{ cursor: 'pointer' }}>
               <Upload size={14} aria-hidden="true" /> {apkFile ? 'Trocar arquivo .apk' : 'Escolher arquivo .apk'}
               <input
                 aria-label="Selecionar arquivo APK direto"
                 type="file"
                 accept=".apk,application/vnd.android.package-archive"
-                style={{ display: 'none' }}
+                className="sr-only"
                 onChange={(e) => handleSelectFile(e.target.files?.[0] ?? null)}
               />
             </label>
@@ -275,13 +269,14 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
             />
           </div>
 
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+          <label htmlFor="quick-apk-default-tv" className="nl-checkbox-row">
             <input
+              id="quick-apk-default-tv"
               type="checkbox"
               checked={setAsDefaultTv}
               onChange={(e) => setSetAsDefaultTv(e.target.checked)}
             />
-            Definir como App Principal da TV (botão &quot;Assistir TV&quot;)
+            <span>Definir como App Principal da TV (botão &quot;Assistir TV&quot;)</span>
           </label>
 
           <div
@@ -333,20 +328,8 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
                   background: 'rgba(9, 9, 11, 0.45)',
                 }}
               >
-                <summary
-                  style={{
-                    cursor: 'pointer',
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    color: 'var(--nl-text-muted)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    minHeight: 36,
-                    listStyle: 'none',
-                  }}
-                >
-                  <ChevronDown size={14} aria-hidden="true" />
+                <summary className="nl-details-summary" style={{ fontSize: 12.5 }}>
+                  <ChevronDown size={14} className="nl-details-chevron" aria-hidden="true" />
                   Opcional: URL do servidor de TV para detecção automática (não obrigatória)
                 </summary>
                 <div className="nl-field" style={{ marginTop: 10 }}>
@@ -371,11 +354,16 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
             ) : null}
           </div>
 
-          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+          <div className="nl-modal-actions">
             <button type="button" className="nl-btn nl-btn-secondary" onClick={onClose}>
               Cancelar
             </button>
-            <button type="submit" className="nl-btn nl-btn-primary" disabled={saving || !apkFile}>
+            <button
+              type="submit"
+              className="nl-btn nl-btn-primary"
+              disabled={saving || !apkFile}
+              aria-busy={saving}
+            >
               <ShieldCheck size={16} aria-hidden="true" />
               {saving ? 'Enviando e analisando APK...' : 'Enviar APK em 1 Clique'}
             </button>
@@ -389,19 +377,8 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
               paddingTop: 12,
             }}
           >
-            <summary
-              style={{
-                cursor: 'pointer',
-                color: 'var(--nl-text-muted)',
-                fontSize: 13,
-                fontWeight: 600,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                listStyle: 'none',
-              }}
-            >
-              <ChevronDown size={15} aria-hidden="true" /> Avançado: cadastrar App de TV manualmente sem enviar arquivo
+            <summary className="nl-details-summary">
+              <ChevronDown size={15} className="nl-details-chevron" aria-hidden="true" /> Avançado: cadastrar App de TV manualmente sem enviar arquivo
             </summary>
 
             <form
@@ -430,20 +407,29 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
                 </div>
                 <div className="nl-field">
                   <label htmlFor="adv-app-pkg" className="nl-label">Identificador técnico do App de TV</label>
-                  <input id="adv-app-pkg" required className="nl-input nl-mono" placeholder="com.global.unitviptv" value={advPackage} onChange={(e) => setAdvPackage(e.target.value)} />
+                  <input
+                    id="adv-app-pkg"
+                    required
+                    className="nl-input nl-mono"
+                    placeholder="com.global.unitviptv"
+                    value={advPackage}
+                    aria-invalid={Boolean(advVpnValidation && !advVpnValidation.allowed)}
+                    aria-describedby={advVpnValidation && !advVpnValidation.allowed ? 'adv-app-pkg-err' : undefined}
+                    onChange={(e) => setAdvPackage(e.target.value)}
+                  />
                 </div>
               </div>
-              <label htmlFor="adv-app-vpn" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <label htmlFor="adv-app-vpn" className="nl-checkbox-row">
                 <input
                   id="adv-app-vpn"
                   type="checkbox"
                   checked={advVpn}
                   onChange={(e) => setAdvVpn(e.target.checked)}
                 />
-                Liberar VPN Própria (Modo Turbo) — deixa seu App de TV livre de bloqueio de qualquer operadora
+                <span>Liberar VPN Própria (Modo Turbo) — deixa seu App de TV livre de bloqueio de qualquer operadora</span>
               </label>
               {advVpnValidation && !advVpnValidation.allowed ? (
-                <div className="nl-banner nl-banner-danger" role="alert">
+                <div id="adv-app-pkg-err" className="nl-banner nl-banner-danger" role="alert">
                   {advVpnValidation.reason}
                 </div>
               ) : null}
@@ -465,11 +451,12 @@ export const QuickApkUploadModal: React.FC<QuickApkUploadModalProps> = ({
                   </div>
                 </div>
               ) : null}
-              <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+              <div className="nl-modal-actions">
                 <button
                   type="submit"
                   className="nl-btn nl-btn-sm nl-btn-secondary"
                   disabled={saving || Boolean(advVpnValidation && !advVpnValidation.allowed)}
+                  aria-busy={saving}
                 >
                   Cadastrar App de TV
                 </button>

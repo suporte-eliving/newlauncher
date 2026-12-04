@@ -23,6 +23,7 @@ import type {
 } from '../types/api';
 import { CustomerInstallPage } from './CustomerInstallPage';
 import { NotFoundPage } from './landing/NotFoundPage';
+import { copyTextToClipboard } from '../utils/format';
 
 const PLACEHOLDER_PHONE_DIGITS = new Set([
   '5511999990000',
@@ -157,6 +158,7 @@ const RESERVED_CLIENT_SLUGS = new Set([
   'login',
   'logout',
   'register',
+  'cadastro',
   'master',
   'partner',
   'site',
@@ -166,6 +168,9 @@ const RESERVED_CLIENT_SLUGS = new Set([
   'webhooks',
   'health',
   'metrics',
+  'pix',
+  'tv',
+  'b',
 ]);
 
 export const ResellerPublicPage: React.FC = () => {
@@ -261,12 +266,10 @@ export const ResellerPublicPage: React.FC = () => {
     if (!isRealPortalPix(portal?.pix)) return;
     const payload = portal?.pix?.brcode_payload?.trim();
     if (!payload) return;
-    try {
-      await navigator.clipboard.writeText(payload);
+    const ok = await copyTextToClipboard(payload);
+    if (ok) {
       setCopiedPix(true);
       window.setTimeout(() => setCopiedPix(false), 2600);
-    } catch {
-      // ignora em navegadores sem clipboard
     }
   };
 

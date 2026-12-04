@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Copy, Edit3, ExternalLink, Globe, QrCode, X } from 'lucide-react';
 import { apiClient, ApiClientError } from '../api/client';
+import { copyTextToClipboard } from '../utils/format';
 import { QrCodeSvg } from './QrCodeSvg';
 
 interface PartnerSlugCardProps {
@@ -28,11 +29,20 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
   const [copied, setCopied] = useState(false);
   const [showQr, setShowQr] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (initialSlug) {
       setSlug(initialSlug);
-      if (!editing) setDraft(initialSlug);
       return;
     }
     let cancelled = false;
@@ -41,7 +51,7 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
       .then((res) => {
         if (cancelled) return;
         setSlug(res.slug);
-        setDraft(res.slug);
+        setDraft((prev) => (prev ? prev : res.slug));
       })
       .catch(() => {
         // fallback silencioso
@@ -49,7 +59,13 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
     return () => {
       cancelled = true;
     };
-  }, [initialSlug, editing]);
+  }, [initialSlug]);
+
+  useEffect(() => {
+    if (!editing && slug) {
+      setDraft(slug);
+    }
+  }, [slug, editing]);
 
   if (!slug && !editing) return null;
 
@@ -61,15 +77,15 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
       ? window.location.origin
       : 'https://nossacidade.site';
 
+  const displayHost = displayOrigin.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
   const fullUrl = `${displayOrigin.replace(/\/+$/, '')}/${slug}`;
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(fullUrl);
+    const copiedOk = await copyTextToClipboard(fullUrl);
+    if (copiedOk) {
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2400);
-    } catch {
-      // ignora
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 2400);
     }
   };
 
@@ -93,7 +109,7 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
       setEditing(false);
       setFeedback({
         tone: 'ok',
-        text: `Endereço exclusivo atualizado para ${displayOrigin.replace(/\/+$/, '')}/${updated.slug}`,
+        text: 'Endereço exclusivo atualizado com sucesso.',
       });
     } catch (err) {
       setFeedback({
@@ -132,6 +148,8 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
           <button
             type="button"
             className="nl-btn nl-btn-secondary nl-btn-sm"
+            aria-expanded={showQr}
+            aria-controls="partner-slug-qr-panel"
             onClick={() => setShowQr((prev) => !prev)}
           >
             <QrCode size={14} aria-hidden="true" /> {showQr ? 'Ocultar QR' : 'QR Code'}
@@ -174,7 +192,7 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
           wordBreak: 'break-all',
         }}
       >
-        <span style={{ color: '#a1a1aa' }}>{displayOrigin.replace(/\/+$/, '')}/</span>
+        <span style={{ color: 'var(--nl-text-muted)' }}>{displayOrigin.replace(/\/+$/, '')}/</span>
         <strong style={{ color: '#34d399' }}>{slug}</strong>
       </div>
 
@@ -192,9 +210,9 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
           <label htmlFor="partner-custom-slug" className="sr-only">
             Link da sua Loja (Novo slug da página)
           </label>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 220 }}>
-            <span style={{ fontSize: 13, color: '#a1a1aa', whiteSpace: 'nowrap' }}>
-              nossacidade.site/
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 200px', minWidth: 0 }}>
+            <span style={{ fontSize: 13, color: 'var(--nl-text-muted)', whiteSpace: 'nowrap' }}>
+              {displayHost}/
             </span>
             <input
               id="partner-custom-slug"
@@ -204,10 +222,17 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
               onChange={(e) => setDraft(normalizeSlugDraft(e.target.value))}
               placeholder="sua-revenda"
               maxLength={48}
-              style={{ flex: 1 }}
+              aria-invalid={feedback?.tone === 'err'}
+              aria-describedby={feedback ? 'partner-slug-feedback' : undefined}
+              style={{ flex: 1, minWidth: 0 }}
             />
           </div>
-          <button type="submit" className="nl-btn nl-btn-success nl-btn-sm" disabled={saving}>
+          <button
+            type="submit"
+            className="nl-btn nl-btn-success nl-btn-sm"
+            disabled={saving}
+            aria-busy={saving}
+          >
             {saving ? 'Salvando...' : (
               <>
                 Salvar link<span className="sr-only"> (Salvar slug)</span>
@@ -230,7 +255,9 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
 
       {feedback ? (
         <p
+          id="partner-slug-feedback"
           role={feedback.tone === 'err' ? 'alert' : 'status'}
+          aria-live={feedback.tone === 'err' ? 'assertive' : 'polite'}
           style={{
             marginTop: 10,
             marginBottom: 0,
@@ -242,8 +269,13 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
         </p>
       ) : null}
 
+      <span className="sr-only" aria-live="polite">
+        {copied ? 'Link da loja copiado para a área de transferência.' : ''}
+      </span>
+
       {showQr ? (
         <div
+          id="partner-slug-qr-panel"
           style={{
             marginTop: 14,
             display: 'flex',
@@ -253,11 +285,11 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
           }}
         >
           <div style={{ background: '#ffffff', padding: 10, borderRadius: 12, display: 'inline-flex' }}>
-            <QrCodeSvg value={fullUrl} size={120} />
+            <QrCodeSvg value={fullUrl} size={120} label={`QR Code da loja ${brandName || slug}`} />
           </div>
-          <div style={{ fontSize: 13, color: '#a1a1aa', maxWidth: 360 }}>
+          <div style={{ fontSize: 13, color: 'var(--nl-text-muted)', maxWidth: 360 }}>
             Imprima ou envie este QR Code no WhatsApp para seus clientes abrirem direto{' '}
-            <strong style={{ color: '#f4f4f5' }}>{fullUrl}</strong> no celular.
+            <strong style={{ color: 'var(--nl-text)' }}>{fullUrl}</strong> no celular.
           </div>
         </div>
       ) : null}

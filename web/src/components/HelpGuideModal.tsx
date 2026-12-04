@@ -35,6 +35,8 @@ export const HelpGuideButton: React.FC<HelpGuideButtonProps> = ({
       <button
         type="button"
         className="nl-btn nl-btn-secondary nl-btn-sm"
+        aria-haspopup="dialog"
+        aria-expanded={open}
         data-testid={testId}
         onClick={() => setOpen(true)}
       >
@@ -52,13 +54,14 @@ export const HelpGuideButton: React.FC<HelpGuideButtonProps> = ({
               style={{
                 borderRadius: 14,
                 overflow: 'hidden',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
+                border: '1px solid var(--nl-border)',
                 background: 'rgba(9, 9, 11, 0.6)',
               }}
             >
               <img
                 src={imageSrc}
                 alt={imageAlt || title}
+                loading="lazy"
                 style={{
                   width: '100%',
                   maxHeight: 260,
@@ -82,18 +85,17 @@ export const HelpGuideButton: React.FC<HelpGuideButtonProps> = ({
             {steps.map((step, index) => (
               <li
                 key={`${index}-${step.title}`}
+                className="nl-subcard"
                 style={{
                   display: 'flex',
                   alignItems: 'flex-start',
                   gap: 12,
                   padding: '12px 14px',
-                  borderRadius: 12,
-                  background: 'rgba(255, 255, 255, 0.03)',
-                  border: '1px solid rgba(255, 255, 255, 0.09)',
                 }}
               >
                 <span
                   aria-hidden="true"
+                  className="nl-tabular"
                   style={{
                     width: 26,
                     height: 26,
@@ -112,7 +114,7 @@ export const HelpGuideButton: React.FC<HelpGuideButtonProps> = ({
                   {index + 1}
                 </span>
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 700, fontSize: 14, color: '#fafafa' }}>
+                  <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--nl-text)' }}>
                     {step.title}
                   </div>
                   <p
@@ -120,7 +122,7 @@ export const HelpGuideButton: React.FC<HelpGuideButtonProps> = ({
                       margin: '3px 0 0',
                       fontSize: 13.5,
                       lineHeight: 1.5,
-                      color: '#a1a1aa',
+                      color: 'var(--nl-text-muted)',
                     }}
                   >
                     {step.description}
@@ -137,7 +139,7 @@ export const HelpGuideButton: React.FC<HelpGuideButtonProps> = ({
             </div>
           ) : null}
 
-          <div className="nl-row" style={{ justifyContent: 'flex-end', marginTop: 2 }}>
+          <div className="nl-modal-actions" style={{ marginTop: 2 }}>
             <button type="button" className="nl-btn nl-btn-primary" onClick={() => setOpen(false)}>
               Entendi, fechar
             </button>

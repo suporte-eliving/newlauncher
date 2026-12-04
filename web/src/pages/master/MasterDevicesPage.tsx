@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   LayoutGrid,
   List,
+  Palette,
   RefreshCw,
   Send,
   ShieldCheck,
@@ -12,7 +15,9 @@ import {
 } from 'lucide-react';
 import { apiClient, ApiClientError } from '../../api/client';
 import { DeviceCleanHistoryModal } from '../../components/DeviceCleanHistoryModal';
+import { DeviceDiagnosticsModal } from '../../components/DeviceDiagnosticsModal';
 import { DeviceGalleryCard } from '../../components/DeviceGalleryCard';
+import { DeviceVisualOverrideModal } from '../../components/DeviceVisualOverrideModal';
 import {
   EmptyState,
   ErrorBanner,
@@ -39,9 +44,12 @@ export const MasterDevicesPage: React.FC = () => {
   const [vpnFilter, setVpnFilter] = useState('');
   const [modelFilter, setModelFilter] = useState('');
   const [cleanFilter, setCleanFilter] = useState('');
+  const [onlyAttention, setOnlyAttention] = useState(false);
 
   const [cleaningId, setCleaningId] = useState<string | null>(null);
   const [cleanHistoryDevice, setCleanHistoryDevice] = useState<DeviceItem | null>(null);
+  const [overrideDevice, setOverrideDevice] = useState<DeviceItem | null>(null);
+  const [diagnosticsDevice, setDiagnosticsDevice] = useState<DeviceItem | null>(null);
   const [removeTarget, setRemoveTarget] = useState<DeviceItem | null>(null);
   const [removingDevice, setRemovingDevice] = useState(false);
   const [selectedDevice, setSelectedDevice] = useState<DeviceItem | null>(null);
@@ -72,9 +80,19 @@ export const MasterDevicesPage: React.FC = () => {
     [devices],
   );
 
+  const attentionDevices = useMemo(
+    () => devices.filter((d) => d.attention_level && d.attention_level !== 'OK'),
+    [devices],
+  );
+  const hasCriticalAttention = useMemo(
+    () => attentionDevices.some((d) => d.attention_level === 'CRITICAL'),
+    [attentionDevices],
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return devices.filter((d) => {
+      if (onlyAttention && (!d.attention_level || d.attention_level === 'OK')) return false;
       if (statusFilter && d.online_status !== statusFilter) return false;
       if (vpnFilter && d.vpn_status !== vpnFilter) return false;
       if (modelFilter && d.model !== modelFilter) return false;
@@ -85,7 +103,7 @@ export const MasterDevicesPage: React.FC = () => {
       }
       return true;
     });
-  }, [devices, search, statusFilter, vpnFilter, modelFilter, cleanFilter]);
+  }, [devices, onlyAttention, search, statusFilter, vpnFilter, modelFilter, cleanFilter]);
 
   const handleQuickClean = async (device: DeviceItem) => {
     setCleaningId(device.id);
@@ -119,7 +137,12 @@ export const MasterDevicesPage: React.FC = () => {
       const payload =
         commandType === 'SHOW_SUPPORT_MESSAGE'
           ? { message: supportMessage.trim() || 'Suporte técnico NewLauncher disponível.' }
-          : {};
+          : commandType === 'ENABLE_TV_VPN'
+            ? {
+                ...(selectedDevice.tv_app_package ? { package_name: selectedDevice.tv_app_package } : {}),
+                trigger_source: 'MASTER_PANEL_GRID',
+              }
+            : {};
       const res = await apiClient.sendMasterDeviceCommand(selectedDevice.id, {
         command_type: commandType,
         payload,
@@ -182,6 +205,20 @@ export const MasterDevicesPage: React.FC = () => {
       />
 
       <section className="nl-card" aria-label="Filtros de aparelhos">
+        <div className="nl-row" style={{ marginBottom: 12, gap: 8 }}>
+          <button
+            type="button"
+            className={`nl-v44-attention-chip ${hasCriticalAttention ? 'critical' : ''} ${onlyAttention ? 'active' : ''}`}
+            aria-pressed={onlyAttention}
+            data-testid="master-attention-filter-chip"
+            onClick={() => setOnlyAttention((prev) => !prev)}
+          >
+            <AlertTriangle size={15} aria-hidden="true" />
+            <span>
+              Precisam de atenção ({attentionDevices.length})
+            </span>
+          </button>
+        </div>
         <div className="nl-filter-bar">
           <div className="nl-field" style={{ flex: '1 1 220px' }}>
             <label htmlFor="m-dev-search" className="nl-label">Buscar</label>
@@ -268,6 +305,8 @@ export const MasterDevicesPage: React.FC = () => {
               cleaning={cleaningId === device.id}
               onQuickClean={(d) => void handleQuickClean(d)}
               onOpenCleanHistory={(d) => setCleanHistoryDevice(d)}
+              onCustomizeScreen={(d) => setOverrideDevice(d)}
+              onOpenDiagnostics={(d) => setDiagnosticsDevice(d)}
               onManage={(d) => {
                 setSelectedDevice(d);
                 setCmdFeedback(null);
@@ -302,7 +341,22 @@ export const MasterDevicesPage: React.FC = () => {
                   return (
                     <tr key={d.id}>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{d.alias || d.model}</div>
+                        <div className="nl-row" style={{ gap: 6 }}>
+                          <span style={{ fontWeight: 600 }}>{d.alias || d.model}</span>
+                          {d.has_visual_override ? (
+                            <StatusBadge tone="primary">
+                              <Palette size={10} aria-hidden="true" /> Tela Personalizada
+                            </StatusBadge>
+                          ) : null}
+                          {d.attention_level && d.attention_level !== 'OK' ? (
+                            <StatusBadge
+                              tone={d.attention_level === 'CRITICAL' ? 'danger' : 'warning'}
+                              title={d.attention_reason || undefined}
+                            >
+                              <AlertTriangle size={10} aria-hidden="true" /> Atenção
+                            </StatusBadge>
+                          ) : null}
+                        </div>
                         <div className="nl-helper">{d.model} • Android {d.android_version || '—'}</div>
                       </td>
                       <td>
@@ -319,6 +373,20 @@ export const MasterDevicesPage: React.FC = () => {
                       <td>{formatRelativeSeen(d.last_seen_at)}</td>
                       <td>
                         <div className="nl-row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-custom-screen"
+                            onClick={() => setOverrideDevice(d)}
+                          >
+                            <Palette size={13} aria-hidden="true" /> Personalizar Tela
+                          </button>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-diag"
+                            onClick={() => setDiagnosticsDevice(d)}
+                          >
+                            <Activity size={13} aria-hidden="true" /> Raio-X
+                          </button>
                           <button
                             type="button"
                             className="nl-btn nl-btn-sm nl-btn-clean"
@@ -339,6 +407,7 @@ export const MasterDevicesPage: React.FC = () => {
                             className="nl-btn nl-btn-sm nl-btn-secondary"
                             onClick={() => {
                               setSelectedDevice(d);
+                              setSupportMessage('');
                               setCmdFeedback(null);
                               setCmdError(null);
                             }}
@@ -368,10 +437,29 @@ export const MasterDevicesPage: React.FC = () => {
         size="lg"
         title={`20 Comandos Remotos (Master) — ${selectedDevice?.alias || selectedDevice?.model || ''}`}
         subtitle={`Tenant: ${selectedDevice?.tenant_name || selectedDevice?.tenant_id || ''} • Dispositivo: ${selectedDevice?.id || ''}`}
-        onClose={() => setSelectedDevice(null)}
+        onClose={() => {
+          setSelectedDevice(null);
+          setSupportMessage('');
+        }}
       >
         {selectedDevice ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="nl-row" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-custom-screen"
+                onClick={() => setOverrideDevice(selectedDevice)}
+              >
+                <Palette size={14} aria-hidden="true" /> Personalizar Tela
+              </button>
+              <button
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-diag"
+                onClick={() => setDiagnosticsDevice(selectedDevice)}
+              >
+                <Activity size={14} aria-hidden="true" /> Raio-X
+              </button>
+            </div>
             {cmdFeedback ? <div className="nl-banner nl-banner-success" role="status">{cmdFeedback}</div> : null}
             {cmdError ? <div className="nl-banner nl-banner-danger" role="alert">{cmdError}</div> : null}
             <div className="nl-grid-2">
@@ -457,6 +545,20 @@ export const MasterDevicesPage: React.FC = () => {
         onClose={() => setCleanHistoryDevice(null)}
         onTriggerClean={handleQuickClean}
         cleaningNow={Boolean(cleanHistoryDevice && cleaningId === cleanHistoryDevice.id)}
+      />
+
+      <DeviceVisualOverrideModal
+        device={overrideDevice}
+        scope="master"
+        onClose={() => setOverrideDevice(null)}
+        onSaved={() => void load()}
+      />
+
+      <DeviceDiagnosticsModal
+        device={diagnosticsDevice}
+        scope="master"
+        onClose={() => setDiagnosticsDevice(null)}
+        onActionCompleted={() => void load()}
       />
 
       <Modal

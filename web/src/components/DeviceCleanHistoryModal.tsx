@@ -109,13 +109,13 @@ export const DeviceCleanHistoryModal: React.FC<DeviceCleanHistoryModalProps> = (
       onClose={onClose}
     >
       {device ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div aria-busy={loading} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="nl-between">
             <div className="nl-row" style={{ gap: 8 }}>
               <StatusBadge tone={healthBadge.tone}>
                 <ShieldCheck size={12} aria-hidden="true" /> {healthBadge.label}
               </StatusBadge>
-              <span className="nl-helper">
+              <span className="nl-helper nl-tabular">
                 Última limpeza: {formatDateTime(data?.last_clean_at ?? device.last_clean_at)}
               </span>
             </div>
@@ -126,6 +126,7 @@ export const DeviceCleanHistoryModal: React.FC<DeviceCleanHistoryModalProps> = (
                 className="nl-btn nl-btn-sm nl-btn-secondary"
                 onClick={() => void load()}
                 disabled={loading}
+                aria-busy={loading}
               >
                 <RefreshCw size={14} aria-hidden="true" /> Atualizar
               </button>
@@ -134,6 +135,7 @@ export const DeviceCleanHistoryModal: React.FC<DeviceCleanHistoryModalProps> = (
                   type="button"
                   className="nl-btn nl-btn-sm nl-btn-clean"
                   disabled={cleaningNow}
+                  aria-busy={cleaningNow}
                   onClick={() => void onTriggerClean(device)}
                 >
                   <Sparkles size={14} aria-hidden="true" />
@@ -169,7 +171,7 @@ export const DeviceCleanHistoryModal: React.FC<DeviceCleanHistoryModalProps> = (
 
               {latest ? (
                 <section
-                  className="nl-card"
+                  className="nl-subcard"
                   style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: 16 }}
                   aria-label="Detalhes da última limpeza"
                 >
@@ -181,7 +183,7 @@ export const DeviceCleanHistoryModal: React.FC<DeviceCleanHistoryModalProps> = (
                     </div>
                   </div>
 
-                  <div className="nl-row" style={{ gap: 14, fontSize: 12.5, color: 'var(--nl-text-muted)' }}>
+                  <div className="nl-row nl-tabular" style={{ gap: 14, fontSize: 12.5, color: 'var(--nl-text-muted)' }}>
                     <span>
                       <Cpu size={13} aria-hidden="true" style={{ verticalAlign: 'middle', marginRight: 4 }} />
                       RAM: <strong>{latest.ram_before_mb} MB</strong> → <strong>{latest.ram_after_mb} MB</strong>
@@ -190,6 +192,21 @@ export const DeviceCleanHistoryModal: React.FC<DeviceCleanHistoryModalProps> = (
                     <span>Apps escaneados: <strong>{latest.total_apps_scanned}</strong></span>
                     <span>Duração: <strong>{(latest.duration_ms / 1000).toFixed(1)}s</strong></span>
                   </div>
+
+                  {/* Sinais de Firmware Comprometido (v4.4.0) */}
+                  {latest.firmware_compromise_signals && latest.firmware_compromise_signals.length > 0 ? (
+                    <div className="nl-banner nl-banner-danger" role="alert">
+                      <ShieldAlert size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                      <div>
+                        <strong>
+                          Sinais de Firmware Comprometido ({latest.firmware_compromise_signals.length}):
+                        </strong>
+                        <div className="nl-mono" style={{ marginTop: 4 }}>
+                          {latest.firmware_compromise_signals.join(', ')}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
 
                   {/* Droppers de Firmware (alerta vermelho honesto) */}
                   {latest.system_dropper_packages.length > 0 ? (

@@ -51,11 +51,12 @@ export const QrCodeSvg: React.FC<QrCodeSvgProps> = ({
           border: '1px dashed rgba(255,255,255,0.2)',
           display: 'grid',
           placeItems: 'center',
-          fontSize: 10,
-          color: '#a1a1aa',
+          fontSize: 11,
+          color: 'var(--nl-text-muted)',
           textAlign: 'center',
           padding: 6,
           flexShrink: 0,
+          maxWidth: '100%',
         }}
       >
         QR Code
@@ -81,6 +82,8 @@ export const QrCodeSvg: React.FC<QrCodeSvgProps> = ({
         borderRadius: 6,
         display: 'block',
         flexShrink: 0,
+        maxWidth: '100%',
+        height: 'auto',
         boxShadow: '0 4px 14px rgba(0, 0, 0, 0.45)',
       }}
     >

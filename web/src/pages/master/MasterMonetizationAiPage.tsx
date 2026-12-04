@@ -38,7 +38,7 @@ import type {
   PixKeyType,
   ResellerUpgradeOrder,
 } from '../../types/api';
-import { formatDateTime } from '../../utils/format';
+import { copyTextToClipboard, formatDateTime, parseFiniteNumber } from '../../utils/format';
 import { isMasterPixKeyPending } from './MasterLayout';
 
 const PIX_APP_DOWNLOAD_URL = '/api/v1/public/pix-app/download';
@@ -141,6 +141,7 @@ export const MasterMonetizationAiPage: React.FC = () => {
   const [settings, setSettings] = useState<MonetizationSettings | null>(null);
   const [metrics, setMetrics] = useState<MasterAiMetrics | null>(null);
   const [orders, setOrders] = useState<ResellerUpgradeOrder[]>([]);
+  const [pendingOrdersCount, setPendingOrdersCount] = useState<number>(0);
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('PENDING');
 
   const [loading, setLoading] = useState(true);
@@ -219,17 +220,25 @@ export const MasterMonetizationAiPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [cfg, aiMetrics, orderList] = await Promise.all([
+      const [cfg, aiMetrics, orderList, pendingList] = await Promise.all([
         apiClient.getMasterMonetizationSettings(),
         apiClient.getMasterAiMetrics().catch(() => null),
         apiClient
           .getMasterUpgradeOrders(orderStatusFilter === 'ALL' ? undefined : orderStatusFilter)
           .catch(() => []),
+        orderStatusFilter !== 'PENDING' && orderStatusFilter !== 'ALL'
+          ? apiClient.getMasterUpgradeOrders('PENDING').catch(() => null)
+          : Promise.resolve(null),
       ]);
       setSettings(cfg);
       hydrateForm(cfg);
       setMetrics(aiMetrics ?? cfg.metrics ?? null);
       setOrders(orderList);
+      if (orderStatusFilter === 'PENDING' || orderStatusFilter === 'ALL') {
+        setPendingOrdersCount(orderList.filter((o) => o.status === 'PENDING').length);
+      } else if (pendingList) {
+        setPendingOrdersCount(pendingList.filter((o) => o.status === 'PENDING').length);
+      }
     } catch (err) {
       setError(
         err instanceof ApiClientError
@@ -263,27 +272,24 @@ export const MasterMonetizationAiPage: React.FC = () => {
         ai_provider: aiProvider,
         ai_model: aiModel.trim() || getSuggestedModel(aiProvider),
         ai_api_key: newAiApiKey.trim() || undefined,
-        ai_free_period_cap: Math.max(1, Number(aiFreePeriodCap) || 150),
-        ai_monthly_cap: Math.max(1, Number(aiMonthlyCap) || 300),
-        trial_ai_demo_limit: Math.max(0, Number(trialAiDemoLimit) || 3),
-        ai_estimated_brl_per_1k_tokens: Math.max(
-          0,
-          Number(aiCostPer1k.replace(',', '.')) || 0.02,
-        ),
+        ai_free_period_cap: parseFiniteNumber(aiFreePeriodCap, 150, { min: 1, integer: true }),
+        ai_monthly_cap: parseFiniteNumber(aiMonthlyCap, 300, { min: 1, integer: true }),
+        trial_ai_demo_limit: parseFiniteNumber(trialAiDemoLimit, 3, { min: 0, integer: true }),
+        ai_estimated_brl_per_1k_tokens: parseFiniteNumber(aiCostPer1k, 0.02, { min: 0 }),
         master_pix_key_type: masterPixKeyType,
         master_pix_key: masterPixKey.trim(),
         master_pix_merchant_name: masterPixMerchantName.trim(),
         master_pix_merchant_city: masterPixMerchantCity.trim() || 'SAO PAULO',
-        trial_duration_hours: Math.max(1, Number(trialDurationHours) || 2),
-        trial_max_clients: Math.max(1, Number(trialMaxClients) || 5),
-        base_plan_price_brl: Math.max(0, Number(basePlanPriceBrl.replace(',', '.')) || 100),
-        base_plan_max_clients: Math.max(1, Number(basePlanMaxClients) || 100),
-        single_change_price_brl: Math.max(0, Number(singleChangePriceBrl.replace(',', '.')) || 20),
-        pack_3_changes_price_brl: Math.max(0, Number(pack3PriceBrl.replace(',', '.')) || 50),
-        pack_6_changes_price_brl: Math.max(0, Number(pack6PriceBrl.replace(',', '.')) || 90),
-        ai_free_days: Math.max(0, Number(aiFreeDays) || 7),
-        ai_monthly_price_brl: Math.max(0, Number(aiMonthlyPriceBrl.replace(',', '.')) || 50),
-        extra_100_clients_price_brl: Math.max(0, Number(extra100PriceBrl.replace(',', '.')) || 50),
+        trial_duration_hours: parseFiniteNumber(trialDurationHours, 2, { min: 1, integer: true }),
+        trial_max_clients: parseFiniteNumber(trialMaxClients, 5, { min: 1, integer: true }),
+        base_plan_price_brl: parseFiniteNumber(basePlanPriceBrl, 100, { min: 0 }),
+        base_plan_max_clients: parseFiniteNumber(basePlanMaxClients, 100, { min: 1, integer: true }),
+        single_change_price_brl: parseFiniteNumber(singleChangePriceBrl, 20, { min: 0 }),
+        pack_3_changes_price_brl: parseFiniteNumber(pack3PriceBrl, 50, { min: 0 }),
+        pack_6_changes_price_brl: parseFiniteNumber(pack6PriceBrl, 90, { min: 0 }),
+        ai_free_days: parseFiniteNumber(aiFreeDays, 7, { min: 0, integer: true }),
+        ai_monthly_price_brl: parseFiniteNumber(aiMonthlyPriceBrl, 50, { min: 0 }),
+        extra_100_clients_price_brl: parseFiniteNumber(extra100PriceBrl, 50, { min: 0 }),
         charge_first_pix_activation: chargeFirstPix,
         free_tv_messages_enabled: freeTvMessages,
         free_remote_lock_enabled: freeRemoteLock,
@@ -367,12 +373,14 @@ export const MasterMonetizationAiPage: React.FC = () => {
     }
   };
 
-  const copyText = (value: string, label: string) => {
+  const copyText = async (value: string, label: string) => {
     if (!value) return;
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(value);
+    const copied = await copyTextToClipboard(value);
+    if (copied) {
+      setFeedback(`${label} copiado para a área de transferência.`);
+    } else {
+      setError(`Não foi possível copiar ${label.toLowerCase()} automaticamente. Selecione e copie manualmente.`);
     }
-    setFeedback(`${label} copiado para a área de transferência.`);
   };
 
   const webhookLink = buildMasterWebhookLink(settings);
@@ -458,9 +466,9 @@ export const MasterMonetizationAiPage: React.FC = () => {
           />
           <KpiCard
             label="Pedidos PIX Pendentes"
-            value={orders.filter((o) => o.status === 'PENDING').length}
+            value={pendingOrdersCount}
             hint="Aguardando baixa automática ou 1-clique"
-            tone={orders.some((o) => o.status === 'PENDING') ? 'warning' : 'default'}
+            tone={pendingOrdersCount > 0 ? 'warning' : 'default'}
           />
         </div>
       </section>
@@ -1136,6 +1144,7 @@ export const MasterMonetizationAiPage: React.FC = () => {
               <button
                 key={tab.code}
                 type="button"
+                aria-pressed={orderStatusFilter === tab.code}
                 className={`nl-btn nl-btn-sm ${orderStatusFilter === tab.code ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
                 onClick={() => setOrderStatusFilter(tab.code)}
               >

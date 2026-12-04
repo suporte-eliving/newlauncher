@@ -287,7 +287,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       const refCode = res.nonce || res.command_id || res.id;
       const feedback =
         res.message ||
-        `Atualização do NewLauncher TV (v4.3.2) enviada para a TV Box com sucesso!${
+        `Atualização do NewLauncher TV (v4.4.0) enviada para a TV Box com sucesso!${
           refCode ? ` Protocolo: ${refCode}.` : ''
         }`;
       setPanelSuccess(feedback);
@@ -545,6 +545,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
             type="button"
             className="nl-btn nl-btn-vpn"
             disabled={vpnBusy !== null}
+            aria-busy={vpnBusy === 'enable'}
             data-testid="remote-enable-vpn-btn"
             onClick={() => void handleEnableTvVpn()}
           >
@@ -555,6 +556,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
             type="button"
             className="nl-btn nl-btn-secondary"
             disabled={vpnBusy !== null}
+            aria-busy={vpnBusy === 'disable'}
             data-testid="remote-disable-vpn-btn"
             onClick={() => void handleDisableTvVpn()}
           >
@@ -570,6 +572,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
           type="button"
           className={`nl-remote-action-btn nl-remote-btn-danger ${currentAction === 'purge' ? 'active' : ''}`}
           aria-expanded={currentAction === 'purge'}
+          aria-controls={`${idPrefix}-purge-form`}
           data-testid="remote-action-purge-btn"
           onClick={() => setAction(currentAction === 'purge' ? null : 'purge')}
         >
@@ -585,6 +588,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
           type="button"
           className={`nl-remote-action-btn nl-remote-btn-install ${currentAction === 'install' ? 'active' : ''}`}
           aria-expanded={currentAction === 'install'}
+          aria-controls={`${idPrefix}-install-form`}
           data-testid="remote-action-install-btn"
           onClick={() => setAction(currentAction === 'install' ? null : 'install')}
         >
@@ -600,6 +604,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
           type="button"
           className={`nl-remote-action-btn nl-remote-btn-credentials ${currentAction === 'credentials' ? 'active' : ''}`}
           aria-expanded={currentAction === 'credentials'}
+          aria-controls={`${idPrefix}-credentials-form`}
           data-testid="remote-action-credentials-btn"
           onClick={() => setAction(currentAction === 'credentials' ? null : 'credentials')}
         >
@@ -615,6 +620,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       {/* Formulário 1: Excluir Todos os Apps */}
       {currentAction === 'purge' ? (
         <form
+          id={`${idPrefix}-purge-form`}
           onSubmit={handleConfirmPurge}
           className="nl-remote-subpanel"
           data-testid="remote-purge-form"
@@ -641,7 +647,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
 
           <label
             htmlFor={`${idPrefix}-keep-youtube`}
-            style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+            className="nl-checkbox-row"
           >
             <input
               id={`${idPrefix}-keep-youtube`}
@@ -665,7 +671,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
             />
           </div>
 
-          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+          <div className="nl-modal-actions">
             <button
               type="button"
               className="nl-btn nl-btn-secondary"
@@ -677,6 +683,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
               type="submit"
               className="nl-btn nl-btn-danger"
               disabled={purging}
+              aria-busy={purging}
               data-testid="remote-purge-confirm-btn"
             >
               <Trash2 size={15} aria-hidden="true" />
@@ -689,6 +696,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       {/* Formulário 2: Instalar Novo App / APK */}
       {currentAction === 'install' ? (
         <form
+          id={`${idPrefix}-install-form`}
           onSubmit={handleInstallApk}
           className="nl-remote-subpanel"
           data-testid="remote-install-form"
@@ -731,7 +739,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
               onClick={() => void handleUpdateLauncherSelf()}
             >
               <RefreshCw size={15} aria-hidden="true" />
-              {updatingSelf ? 'Enviando atualização...' : 'Atualizar NewLauncher TV (v4.3.2)'}
+              {updatingSelf ? 'Enviando atualização...' : 'Atualizar NewLauncher TV (v4.4.0)'}
             </button>
           </div>
 
@@ -745,6 +753,12 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
                 installMode === 'catalog' ? 'nl-btn-primary' : 'nl-btn-secondary'
               }`}
               onClick={() => setInstallMode('catalog')}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  setInstallMode('url');
+                }
+              }}
             >
               APK já enviado no painel ({apps.length})
             </button>
@@ -756,6 +770,12 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
                 installMode === 'url' ? 'nl-btn-primary' : 'nl-btn-secondary'
               }`}
               onClick={() => setInstallMode('url')}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  setInstallMode('catalog');
+                }
+              }}
             >
               <Link2 size={14} aria-hidden="true" /> Colar link direto do APK
             </button>
@@ -848,14 +868,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
                   background: 'rgba(255, 255, 255, 0.02)',
                 }}
               >
-                <summary
-                  style={{
-                    cursor: 'pointer',
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    color: 'var(--nl-text-muted)',
-                  }}
-                >
+                <summary className="nl-details-summary" style={{ fontSize: 12.5 }}>
                   Avançado (identificador do App de TV — opcional)
                 </summary>
                 <div className="nl-field" style={{ marginTop: 10 }}>
@@ -874,11 +887,8 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
             </div>
           )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <label
-              htmlFor={`${idPrefix}-set-primary`}
-              style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
-            >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <label htmlFor={`${idPrefix}-set-primary`} className="nl-checkbox-row">
               <input
                 id={`${idPrefix}-set-primary`}
                 type="checkbox"
@@ -888,10 +898,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
               <span>Definir como App Principal (botão Assistir TV)</span>
             </label>
 
-            <label
-              htmlFor={`${idPrefix}-auto-open`}
-              style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
-            >
+            <label htmlFor={`${idPrefix}-auto-open`} className="nl-checkbox-row">
               <input
                 id={`${idPrefix}-auto-open`}
                 type="checkbox"
@@ -902,7 +909,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
             </label>
           </div>
 
-          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+          <div className="nl-modal-actions">
             <button
               type="button"
               className="nl-btn nl-btn-secondary"
@@ -918,6 +925,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
                 updatingSelf ||
                 (installMode === 'catalog' ? !selectedAppId : !customApkUrl.trim())
               }
+              aria-busy={installing}
               data-testid="remote-install-submit-btn"
             >
               <Download size={15} aria-hidden="true" />
@@ -930,6 +938,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       {/* Formulário 3: Enviar Usuário e Senha */}
       {currentAction === 'credentials' ? (
         <form
+          id={`${idPrefix}-credentials-form`}
           onSubmit={handleSendCredentials}
           className="nl-remote-subpanel"
           data-testid="remote-credentials-form"
@@ -980,6 +989,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
                   className="nl-btn nl-btn-secondary"
                   style={{ minWidth: 44, padding: '0 12px' }}
                   aria-label={showCredPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                  aria-pressed={showCredPassword}
                   data-testid="remote-cred-toggle-password"
                   onClick={() => setShowCredPassword((v) => !v)}
                 >
@@ -1021,11 +1031,8 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <label
-              htmlFor={`${idPrefix}-cred-save-customer`}
-              style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
-            >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <label htmlFor={`${idPrefix}-cred-save-customer`} className="nl-checkbox-row">
               <input
                 id={`${idPrefix}-cred-save-customer`}
                 type="checkbox"
@@ -1035,10 +1042,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
               <span>Salvar no cadastro do cliente e enviar na tela da TV</span>
             </label>
 
-            <label
-              htmlFor={`${idPrefix}-cred-auto-open`}
-              style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
-            >
+            <label htmlFor={`${idPrefix}-cred-auto-open`} className="nl-checkbox-row">
               <input
                 id={`${idPrefix}-cred-auto-open`}
                 type="checkbox"
@@ -1056,7 +1060,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
             ) : null}
           </div>
 
-          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+          <div className="nl-modal-actions">
             <button
               type="button"
               className="nl-btn nl-btn-secondary"
@@ -1068,6 +1072,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
               type="submit"
               className="nl-btn nl-btn-warning"
               disabled={sendingCreds || !credUsername.trim() || !credPassword.trim()}
+              aria-busy={sendingCreds}
               data-testid="remote-cred-submit-btn"
             >
               <KeyRound size={15} aria-hidden="true" />

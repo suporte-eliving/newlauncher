@@ -88,14 +88,13 @@ export const TrialCountdownBanner: React.FC<TrialCountdownBannerProps> = ({ plan
     <div
       className="nl-banner nl-banner-warning"
       role="status"
-      aria-live="polite"
       data-testid="trial-countdown-banner"
       style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}
     >
       <div className="nl-row" style={{ gap: 10 }}>
         <Sparkles size={17} aria-hidden="true" style={{ flexShrink: 0 }} />
         <span>
-          <strong>Teste Grátis 2h ativo</strong> — você pode cadastrar até <strong>{max} clientes</strong> sem cartão e testar tudo ao vivo!
+          <strong>Teste Grátis 2h ativo</strong> — você pode cadastrar até <strong className="nl-tabular">{max} clientes</strong> sem cartão e testar tudo ao vivo!
         </span>
       </div>
       <div className="nl-row" style={{ gap: 8 }}>
@@ -103,8 +102,10 @@ export const TrialCountdownBanner: React.FC<TrialCountdownBannerProps> = ({ plan
           {used}/{max} clientes usados
         </StatusBadge>
         <span
-          className="nl-badge nl-badge-primary nl-mono"
+          className="nl-badge nl-badge-primary nl-mono nl-tabular"
           data-testid="trial-countdown-clock"
+          aria-live="off"
+          aria-label={`Tempo restante do teste: ${formatCountdownHms(secondsLeft)}`}
           style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}
         >
           <Clock size={12} aria-hidden="true" /> {formatCountdownHms(secondsLeft)}

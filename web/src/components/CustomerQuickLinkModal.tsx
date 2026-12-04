@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, ExternalLink, Laptop, Link2, MessageCircle, ShieldCheck } from 'lucide-react';
+import { copyTextToClipboard } from '../utils/format';
 import { Modal } from './ui';
 
 export interface CustomerQuickLinkModalProps {
@@ -24,28 +25,6 @@ function normalizeWhatsappDigits(phone?: string | null): string {
   return digits;
 }
 
-function copyTextSafe(text: string): void {
-  if (navigator.clipboard?.writeText) {
-    void navigator.clipboard.writeText(text).catch(() => {
-      // ignora em contextos sem permissão de clipboard
-    });
-    return;
-  }
-  try {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    document.execCommand('copy');
-    document.body.removeChild(textarea);
-  } catch {
-    // ignora
-  }
-}
-
 export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
   open,
   onClose,
@@ -59,6 +38,16 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
   onOpenAdvancedToken,
 }) => {
   const [copiedField, setCopiedField] = useState<'url' | 'direct' | 'code' | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const firstName = customerName.trim().split(/\s+/)[0] || 'cliente';
   const cleanPhone = normalizeWhatsappDigits(customerPhone);
@@ -84,9 +73,10 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
     : `https://wa.me/?text=${encodeURIComponent(whatsappMessage)}`;
 
   const handleCopy = (value: string, field: 'url' | 'direct' | 'code') => {
-    copyTextSafe(value);
+    void copyTextToClipboard(value);
     setCopiedField(field);
-    window.setTimeout(() => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
       setCopiedField((prev) => (prev === field ? null : prev));
     }, 2400);
   };
@@ -225,7 +215,6 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
             <button
               type="button"
               className="nl-btn nl-btn-secondary nl-btn-sm"
-              style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
               onClick={() => handleCopy(resolvedDirectApkUrl, 'direct')}
             >
               {copiedField === 'direct' ? (
@@ -302,11 +291,8 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
 
         {/* Código de 6 dígitos em Destaque */}
         <div
+          className="nl-subcard"
           style={{
-            padding: '14px 16px',
-            borderRadius: 12,
-            background: 'rgba(255, 255, 255, 0.03)',
-            border: '1px solid rgba(255, 255, 255, 0.11)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -315,17 +301,17 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
           }}
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: 12.5, color: '#a1a1aa', fontWeight: 600 }}>
+            <span style={{ fontSize: 12.5, color: 'var(--nl-text-muted)', fontWeight: 600 }}>
               Código de Ativação na TV
             </span>
             <span
               data-testid="customer-quick-link-code"
-              className="nl-mono"
+              className="nl-mono nl-tabular"
               style={{
-                fontSize: 28,
+                fontSize: 'clamp(1.5rem, 6.5vw, 1.75rem)',
                 fontWeight: 800,
                 letterSpacing: '0.16em',
-                color: '#fafafa',
+                color: 'var(--nl-text)',
                 userSelect: 'all',
               }}
             >
@@ -350,29 +336,23 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
           </button>
         </div>
 
+        <span className="sr-only" aria-live="polite">
+          {copiedField === 'url'
+            ? 'Link do cliente copiado.'
+            : copiedField === 'direct'
+              ? 'Link direto do Downloader copiado.'
+              : copiedField === 'code'
+                ? 'Código de ativação copiado.'
+                : ''}
+        </span>
+
         {/* CTA Gigante do WhatsApp */}
         <a
           href={whatsappHref}
           target="_blank"
           rel="noopener noreferrer"
           data-testid="customer-quick-link-whatsapp-btn"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 10,
-            width: '100%',
-            minHeight: 54,
-            padding: '12px 20px',
-            borderRadius: 12,
-            background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-            border: '1.5px solid #6ee7b7',
-            color: '#ffffff',
-            fontSize: 15.5,
-            fontWeight: 800,
-            textDecoration: 'none',
-            boxShadow: '0 10px 26px rgba(16, 185, 129, 0.3)',
-          }}
+          className="nl-btn nl-btn-whatsapp"
         >
           <MessageCircle size={19} aria-hidden="true" />
           <span>Enviar no WhatsApp do Cliente</span>
@@ -386,8 +366,8 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
             justifyContent: 'space-between',
             gap: 10,
             flexWrap: 'wrap',
-            paddingTop: 6,
-            borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+            paddingTop: 8,
+            borderTop: '1px solid var(--nl-border)',
           }}
         >
           <div className="nl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -405,20 +385,8 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
             {onOpenAdvancedToken ? (
               <button
                 type="button"
+                className="nl-btn-link"
                 onClick={onOpenAdvancedToken}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  padding: '6px 8px',
-                  color: '#93c5fd',
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  textDecoration: 'underline',
-                }}
               >
                 <Laptop size={13} aria-hidden="true" />
                 Precisa do código técnico para PC?

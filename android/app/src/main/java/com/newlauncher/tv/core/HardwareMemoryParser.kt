@@ -30,6 +30,19 @@ object HardwareMemoryParser {
     const val MAX_PLAUSIBLE_64BIT_RAM_MB = 32768L
     const val FALLBACK_SPOOFED_32BIT_CAP_MB = 4096L
     const val FALLBACK_SPOOFED_64BIT_CAP_MB = 16384L
+    const val MAX_PLAUSIBLE_32BIT_STORAGE_MB = 256_000L
+    const val MAX_PLAUSIBLE_64BIT_STORAGE_MB = 512_000L
+
+    /**
+     * [v4.4.0] Detecta adulteração (spoofing) de armazenamento `/data` em TV Boxes chinesas:
+     * - Em hardware 32-bit (ex.: RK30board / Android 7.1): acima de 256.000 MB (~256 GB) é falso;
+     * - Em qualquer arquitetura (64-bit inclusive): acima de 512.000 MB (~512 GB) em `/data` de TV Box é suspeito.
+     */
+    fun isStorageSpoofed(storageTotalMb: Long, has64BitAbi: Boolean): Boolean {
+        if (storageTotalMb <= 0L) return false
+        val maxPlausibleMb = if (has64BitAbi) MAX_PLAUSIBLE_64BIT_STORAGE_MB else MAX_PLAUSIBLE_32BIT_STORAGE_MB
+        return storageTotalMb > maxPlausibleMb
+    }
 
     private val MEMINFO_LINE_REGEX = Regex("^([A-Za-z0-9_()]+):\\s*(\\d+)\\s*kB", RegexOption.IGNORE_CASE)
 

@@ -51,11 +51,20 @@ export const MasterProtectedAppsPage: React.FC = () => {
 
   const handleAdd = async (event: React.FormEvent) => {
     event.preventDefault();
+    const cleanPkg = pkg.trim();
+    if (!/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(cleanPkg)) {
+      setError('Informe um nome de pacote Android válido (ex.: com.exemplo.app).');
+      return;
+    }
+    if (!displayName.trim() || !reason.trim()) {
+      setError('Informe o nome exibido e o motivo técnico para proteger o pacote.');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
       await apiClient.addMasterProtectedApp({
-        package_name: pkg.trim(),
+        package_name: cleanPkg,
         display_name: displayName.trim(),
         category,
         reason: reason.trim(),
@@ -199,7 +208,7 @@ export const MasterApplicationsPage: React.FC = () => {
     setError(null);
     try {
       const [appsRes, prot] = await Promise.all([
-        apiClient.getMasterApplications().catch(() => []),
+        apiClient.getMasterApplications(),
         apiClient.getMasterProtectedApps(),
       ]);
       setApps(appsRes);
@@ -222,15 +231,29 @@ export const MasterApplicationsPage: React.FC = () => {
   const handleUploadApk = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!uploadTarget || !apkFile) return;
+    const parsedVersionCode = Math.trunc(Number(versionCode));
+    const parsedRollout = Math.trunc(Number(rolloutPercent));
+    if (!Number.isFinite(parsedVersionCode) || parsedVersionCode < 1) {
+      setError('Informe um Version Code inteiro maior ou igual a 1.');
+      return;
+    }
+    if (!versionName.trim()) {
+      setError('Informe o Version Name do APK (ex.: 1.0.0).');
+      return;
+    }
+    if (!Number.isFinite(parsedRollout) || parsedRollout < 1 || parsedRollout > 100) {
+      setError('O percentual de rollout deve estar entre 1% e 100%.');
+      return;
+    }
     setUploading(true);
     setError(null);
     try {
       const version = await apiClient.uploadMasterApplicationVersion(uploadTarget.id, {
         file: apkFile,
-        version_code: Number(versionCode),
+        version_code: parsedVersionCode,
         version_name: versionName.trim(),
         channel,
-        rollout_percent: Number(rolloutPercent),
+        rollout_percent: parsedRollout,
       });
       setFeedback(
         `APK enviado e analisado com sucesso! SHA-256: ${version.file_sha256 || 'calculado pelo servidor'}.`,
@@ -383,7 +406,10 @@ export const MasterApplicationsPage: React.FC = () => {
         open={Boolean(uploadTarget)}
         title={`Enviar APK — ${uploadTarget?.name ?? ''}`}
         subtitle="O servidor extrai SHA-256, certificado, ABIs e executa análise de risco real."
-        onClose={() => setUploadTarget(null)}
+        onClose={() => {
+          setUploadTarget(null);
+          setApkFile(null);
+        }}
       >
         <form onSubmit={handleUploadApk} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="nl-field">

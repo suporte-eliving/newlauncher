@@ -268,6 +268,12 @@ export const PartnerAppsPage: React.FC = () => {
   const handleScheduleUpdate = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!updateDeviceId || !updateAppId || !updateVerId) return;
+    const targetApp = apps.find((a) => a.id === updateAppId);
+    const targetVersion = targetApp?.versions?.find((v) => v.id === updateVerId);
+    const resolvedChannel =
+      targetVersion?.channel === 'TEST' || targetVersion?.channel === 'PRODUCTION'
+        ? targetVersion.channel
+        : 'PRODUCTION';
     setSaving(true);
     setError(null);
     try {
@@ -275,7 +281,7 @@ export const PartnerAppsPage: React.FC = () => {
         device_id: updateDeviceId,
         application_id: updateAppId,
         target_version_id: updateVerId,
-        channel,
+        channel: resolvedChannel,
       });
       setFeedback('Atualização agendada (download direto via URL assinada).');
       await load();
@@ -831,6 +837,7 @@ export const PartnerInstallationsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedCustomer, setSelectedCustomer] = useState('');
+  const [generating, setGenerating] = useState(false);
   const [tokenInfo, setTokenInfo] = useState<EnrollmentTokenResponse | null>(null);
 
   const load = useCallback(async () => {
@@ -843,22 +850,23 @@ export const PartnerInstallationsPage: React.FC = () => {
       ]);
       setJobs(j);
       setCustomers(c);
-      if (c.length > 0 && !selectedCustomer) {
-        setSelectedCustomer(c[0].id);
+      if (c.length > 0) {
+        setSelectedCustomer((prev) => prev || c[0].id);
       }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Não foi possível listar as instalações.');
     } finally {
       setLoading(false);
     }
-  }, [selectedCustomer]);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const generateToken = async () => {
-    if (!selectedCustomer) return;
+    if (!selectedCustomer || generating) return;
+    setGenerating(true);
     setError(null);
     try {
       const res = await apiClient.createEnrollmentToken({
@@ -868,6 +876,8 @@ export const PartnerInstallationsPage: React.FC = () => {
       setTokenInfo(res);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Não foi possível gerar o código de ativação.');
+    } finally {
+      setGenerating(false);
     }
   };
 
@@ -897,8 +907,14 @@ export const PartnerInstallationsPage: React.FC = () => {
               ))}
             </select>
           </div>
-          <button type="button" className="nl-btn nl-btn-primary" disabled={!selectedCustomer} onClick={() => void generateToken()}>
-            <KeyRound size={15} aria-hidden="true" /> Gerar Código de Ativação
+          <button
+            type="button"
+            className="nl-btn nl-btn-primary"
+            disabled={!selectedCustomer || generating}
+            onClick={() => void generateToken()}
+          >
+            <KeyRound size={15} aria-hidden="true" />{' '}
+            {generating ? 'Gerando...' : 'Gerar Código de Ativação'}
           </button>
         </div>
         {tokenInfo ? (
@@ -961,6 +977,7 @@ export const PartnerInstallationsPage: React.FC = () => {
 export const PartnerAlertsPage: React.FC = () => {
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busyAlertId, setBusyAlertId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -980,11 +997,15 @@ export const PartnerAlertsPage: React.FC = () => {
   }, [load]);
 
   const updateStatus = async (id: string, status: AlertItem['status']) => {
+    setBusyAlertId(id);
+    setError(null);
     try {
       await apiClient.updatePartnerAlert(id, status);
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Falha ao atualizar alerta.');
+    } finally {
+      setBusyAlertId(null);
     }
   };
 
@@ -1020,12 +1041,22 @@ export const PartnerAlertsPage: React.FC = () => {
               <p style={{ margin: 0, color: 'var(--nl-text-muted)' }}>{a.message}</p>
               <div className="nl-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
                 {a.status === 'OPEN' ? (
-                  <button type="button" className="nl-btn nl-btn-sm nl-btn-secondary" onClick={() => void updateStatus(a.id, 'ACKNOWLEDGED')}>
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-sm nl-btn-secondary"
+                    disabled={busyAlertId === a.id}
+                    onClick={() => void updateStatus(a.id, 'ACKNOWLEDGED')}
+                  >
                     <Eye size={14} aria-hidden="true" /> Reconhecer
                   </button>
                 ) : null}
                 {a.status !== 'RESOLVED' ? (
-                  <button type="button" className="nl-btn nl-btn-sm nl-btn-success" onClick={() => void updateStatus(a.id, 'RESOLVED')}>
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-sm nl-btn-success"
+                    disabled={busyAlertId === a.id}
+                    onClick={() => void updateStatus(a.id, 'RESOLVED')}
+                  >
                     <CheckCircle2 size={14} aria-hidden="true" /> Resolver
                   </button>
                 ) : null}
@@ -1042,29 +1073,43 @@ export const PartnerSupportPage: React.FC = () => {
   const { user, refreshUser } = useAuth();
   const [mfaSetup, setMfaSetup] = useState<MfaSetupResponse | null>(null);
   const [totpCode, setTotpCode] = useState('');
+  const [startingMfa, setStartingMfa] = useState(false);
+  const [verifyingMfa, setVerifyingMfa] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const startMfa = async () => {
+    setStartingMfa(true);
     setError(null);
+    setFeedback(null);
     try {
       setMfaSetup(await apiClient.setupMfa());
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Erro ao iniciar MFA.');
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao iniciar verificação em 2 etapas.');
+    } finally {
+      setStartingMfa(false);
     }
   };
 
   const verifyMfa = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const cleanCode = totpCode.trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      setError('Digite os 6 dígitos numéricos do seu aplicativo autenticador.');
+      return;
+    }
+    setVerifyingMfa(true);
     try {
-      await apiClient.verifyMfa(totpCode.trim());
-      setFeedback('MFA TOTP ativado com sucesso na sua conta de revendedor!');
+      await apiClient.verifyMfa(cleanCode);
+      setFeedback('Verificação em 2 etapas ativada com sucesso na sua conta de revendedor!');
       setMfaSetup(null);
       setTotpCode('');
       await refreshUser();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Código TOTP inválido.');
+      setError(err instanceof ApiClientError ? err.message : 'Código inválido. Verifique no autenticador.');
+    } finally {
+      setVerifyingMfa(false);
     }
   };
 
@@ -1106,8 +1151,15 @@ export const PartnerSupportPage: React.FC = () => {
           </div>
           <p className="nl-helper">Conta conectada: <strong>{user?.email}</strong></p>
           {!mfaSetup ? (
-            <button type="button" className="nl-btn nl-btn-primary" style={{ marginTop: 12 }} onClick={() => void startMfa()}>
-              <ShieldCheck size={15} aria-hidden="true" /> Ativar Verificação em 2 Etapas
+            <button
+              type="button"
+              className="nl-btn nl-btn-primary"
+              style={{ marginTop: 12 }}
+              disabled={startingMfa}
+              onClick={() => void startMfa()}
+            >
+              <ShieldCheck size={15} aria-hidden="true" />{' '}
+              {startingMfa ? 'Gerando chave...' : 'Ativar Verificação em 2 Etapas'}
             </button>
           ) : (
             <form onSubmit={verifyMfa} style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
@@ -1122,13 +1174,29 @@ export const PartnerSupportPage: React.FC = () => {
               <input
                 aria-label="Código de 6 dígitos do aplicativo autenticador"
                 className="nl-input nl-mono"
+                inputMode="numeric"
                 maxLength={6}
                 placeholder="000000"
                 required
                 value={totpCode}
                 onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
               />
-              <button type="submit" className="nl-btn nl-btn-success">Validar Código</button>
+              <div className="nl-row" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-secondary"
+                  disabled={verifyingMfa}
+                  onClick={() => {
+                    setMfaSetup(null);
+                    setTotpCode('');
+                  }}
+                >
+                  Cancelar
+                </button>
+                <button type="submit" className="nl-btn nl-btn-success" disabled={verifyingMfa}>
+                  {verifyingMfa ? 'Validando...' : 'Validar Código'}
+                </button>
+              </div>
             </form>
           )}
         </section>

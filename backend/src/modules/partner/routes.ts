@@ -22,6 +22,7 @@ import {
 import { findTenantResourceOr404, requirePartner } from '../auth/guard.js';
 import { getCleanSummaryMapForDevices } from '../cleaner/service.js';
 import { issueSignedRemoteCommand } from '../commands/routes.js';
+import { enrichDeviceRowsBatch } from '../diagnostics/batch-enrichment.js';
 import {
   assertAiAccessAllowed,
   getPartnerQuotaSummary,
@@ -45,7 +46,7 @@ import {
 } from '../commercial/service.js';
 import { validateRemoteApkUrl } from '../vpn/isp-intelligence.js';
 
-const DEFAULT_LAUNCHER_APK_PATH = '/downloads/newlauncher-tv-v4.3.2-release.apk';
+const DEFAULT_LAUNCHER_APK_PATH = '/downloads/newlauncher-tv-v4.4.0-release.apk';
 const ANDROID_PACKAGE_NAME_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
 
 function sanitizePackageList(raw: unknown, fieldName: string): string[] {
@@ -1001,62 +1002,9 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       params,
     );
 
-    const defaultProfile = await app.db.queryOne<Record<string, unknown>>(
-      `SELECT display_brand, primary_button_label, theme_json, layout_json, banner_title, banner_subtitle
-       FROM launcher_profiles
-       WHERE tenant_id = ? AND scope = 'TENANT_DEFAULT' AND is_active = ?
-       ORDER BY version DESC LIMIT 1`,
-      [partner.tenantId, true],
-    );
+    const enriched = await enrichDeviceRowsBatch(app, rows, partner.tenantId);
 
-    const cleanMap = await getCleanSummaryMapForDevices(
-      app.db,
-      rows.map((r) => String(r.id)),
-      partner.tenantId,
-    );
-
-    sendJson(
-      ctx.res,
-      200,
-      rows.map((r) => {
-        const clean = cleanMap.get(String(r.id));
-        const preview = {
-          display_brand: defaultProfile?.display_brand ?? 'NewLauncher',
-          primary_button_label: defaultProfile?.primary_button_label ?? 'Assistir TV',
-          banner_title: defaultProfile?.banner_title ?? null,
-          banner_subtitle: defaultProfile?.banner_subtitle ?? null,
-          theme: parseJsonSafe(defaultProfile?.theme_json, {
-            primary: '#0C5CAB',
-            primaryColor: '#0C5CAB',
-            background: '#09090b',
-            backgroundColor: '#09090b',
-          }),
-          theme_json: parseJsonSafe(defaultProfile?.theme_json, {
-            primary: '#0C5CAB',
-            primaryColor: '#0C5CAB',
-            background: '#09090b',
-            backgroundColor: '#09090b',
-          }),
-          layout_json: parseJsonSafe(defaultProfile?.layout_json, {}),
-        };
-        return {
-          ...r,
-          direct_ok: asBool(r.direct_ok),
-          launcher_locked: asBool(r.launcher_locked),
-          device_owner_active: asBool(r.device_owner_active),
-          open_alerts_count: asNumber(r.open_alerts_count, 0),
-          alerts_count: asNumber(r.alerts_count, 0),
-          customer_tv_username: (r.customer_tv_username as string | null) ?? null,
-          locked_at: r.locked_at ? toIsoStringSafe(r.locked_at) : null,
-          clean_health_status: clean?.clean_health_status ?? 'UNKNOWN',
-          last_clean_at: clean?.last_clean_at ?? null,
-          remaining_risk_count: clean?.remaining_risk_count ?? 0,
-          visual_preview: preview,
-          launcher_profile: preview,
-        };
-      }),
-      { total: rows.length },
-    );
+    sendJson(ctx.res, 200, enriched, { total: enriched.length });
   });
 
   router.get('/api/v1/partner/devices/:id', async (ctx) => {

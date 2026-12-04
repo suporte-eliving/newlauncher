@@ -1,20 +1,45 @@
-import React, { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, KeyRound, Lock, Mail, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
 import { ApiClientError } from '../api/client';
 import { getHomePathForRole, useAuth } from '../auth/AuthContext';
 import { StatusBadge } from '../components/ui';
+import { isValidEmail } from '../utils/format';
+
+function resolvePostLoginPath(role: 'super_admin' | 'reseller_owner' | 'reseller_tech', from: unknown): string {
+  const home = getHomePathForRole(role);
+  if (typeof from !== 'string' || !from.startsWith('/')) return home;
+  if (role === 'super_admin' && from.startsWith('/master')) return from;
+  if ((role === 'reseller_owner' || role === 'reseller_tech') && from.startsWith('/partner')) {
+    return from;
+  }
+  return home;
+}
 
 export const LoginPage: React.FC = () => {
-  const { login, registerPartner } = useAuth();
+  const { user, loading: authLoading, login, registerPartner } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
 
-  const initialTab =
-    searchParams.get('tab') === 'register' || searchParams.get('mode') === 'register'
-      ? 'register'
-      : 'login';
+  const fromPath = (location.state as { from?: string } | null)?.from;
+  const tabParam = searchParams.get('tab') || searchParams.get('mode');
+  const initialTab = tabParam === 'register' ? 'register' : 'login';
   const [mode, setMode] = useState<'login' | 'register'>(initialTab);
+
+  useEffect(() => {
+    if (tabParam === 'register') {
+      setMode('register');
+    } else if (tabParam === 'login') {
+      setMode('login');
+    }
+  }, [tabParam]);
+
+  useEffect(() => {
+    if (!authLoading && user) {
+      navigate(resolvePostLoginPath(user.role, fromPath), { replace: true });
+    }
+  }, [authLoading, user, fromPath, navigate]);
 
   // Campos de Login
   const [email, setEmail] = useState('');
@@ -59,6 +84,11 @@ export const LoginPage: React.FC = () => {
       return;
     }
 
+    if (!isValidEmail(email)) {
+      setErrorMessage('Informe um endereço de e-mail válido.');
+      return;
+    }
+
     if (mfaStepRequired && !/^\d{6}$/.test(totpCode.trim())) {
       setErrorMessage('Informe o código MFA TOTP de 6 dígitos do seu aplicativo autenticador.');
       return;
@@ -75,7 +105,7 @@ export const LoginPage: React.FC = () => {
       }
 
       if (response.user) {
-        navigate(getHomePathForRole(response.user.role), { replace: true });
+        navigate(resolvePostLoginPath(response.user.role, fromPath), { replace: true });
       }
     } catch (err) {
       if (err instanceof ApiClientError) {
@@ -102,6 +132,19 @@ export const LoginPage: React.FC = () => {
       return;
     }
 
+    if (!isValidEmail(regEmail)) {
+      setErrorMessage('Informe um endereço de e-mail válido para criar sua conta.');
+      return;
+    }
+
+    const cleanedSlug = regSlug.trim().replace(/-+$/, '');
+    if (regSlugTouched && cleanedSlug.length > 0 && cleanedSlug.length < 3) {
+      setErrorMessage(
+        'O endereço exclusivo precisa ter pelo menos 3 caracteres (ou deixe em branco para gerar automaticamente).',
+      );
+      return;
+    }
+
     if (regPassword.length < 8) {
       setErrorMessage('Crie uma senha com pelo menos 8 caracteres.');
       return;
@@ -109,7 +152,6 @@ export const LoginPage: React.FC = () => {
 
     setSubmitting(true);
     try {
-      const cleanedSlug = regSlug.trim().replace(/-+$/, '');
       const response = await registerPartner({
         name: regName.trim(),
         brand_name: regName.trim(),

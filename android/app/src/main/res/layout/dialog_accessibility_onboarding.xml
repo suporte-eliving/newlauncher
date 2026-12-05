@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="@dimen/dialog_width"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_dialog_panel"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:orientation="vertical"
+    android:padding="@dimen/dialog_padding">
+
+    <TextView
+        android:id="@+id/tvAccBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_live_hd_pill"
+        android:fontFamily="sans-serif-medium"
+        android:letterSpacing="0.07"
+        android:paddingStart="12dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="4dp"
+        android:text="BLINDAGEM INTELIGENTE · 2 CLIQUES"
+        android:textColor="@color/emerald_bright"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/tvAccTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:fontFamily="sans-serif-black"
+        android:text="Ativar Proteção e Suporte Automático"
+        android:textColor="@color/text_primary"
+        android:textSize="@dimen/dialog_title_size"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/tvAccBody"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:lineSpacingExtra="4dp"
+        android:text="Ative a opção &quot;Blindagem e Suporte NewLauncher&quot; em Acessibilidade para:\n• Bloquear apps invasivos e propagandas automaticamente (Quarentena)\n• Limpar cache travado da TV sem apagar seu login\n• Permitir ajuda remota do suporte quando você autorizar"
+        android:textColor="@color/text_secondary"
+        android:textSize="@dimen/dialog_body_size" />
+
+    <TextView
+        android:id="@+id/tvAccApi33Hint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/bg_dialog_card"
+        android:lineSpacingExtra="3dp"
+        android:padding="12dp"
+        android:text="Android 13+: se a opção aparecer bloqueada como configuração restrita, clique em &quot;Abrir Detalhes do App&quot; abaixo, abra o menu ⋮ no topo e toque em &quot;Permitir configurações restritas&quot;."
+        android:textColor="@color/amber_bright"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="22dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:gravity="end"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnAccLater"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/dialog_btn_height"
+            android:layout_marginEnd="12dp"
+            android:background="@drawable/bg_dialog_button_selector"
+            android:focusable="true"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:text="Agora não"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnAccAppDetails"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/dialog_btn_height"
+            android:layout_marginEnd="12dp"
+            android:background="@drawable/bg_dialog_button_selector"
+            android:focusable="true"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:text="Abrir Detalhes do App"
+            android:textAllCaps="false"
+            android:textColor="@color/amber_bright"
+            android:textSize="15sp"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btnAccOpenSettings"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/dialog_btn_height"
+            android:background="@drawable/bg_dialog_button_primary_selector"
+            android:focusable="true"
+            android:paddingStart="26dp"
+            android:paddingEnd="26dp"
+            android:text="Abrir Acessibilidade"
+            android:textAllCaps="false"
+            android:textColor="@color/text_on_emerald"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

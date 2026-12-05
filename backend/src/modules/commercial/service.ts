@@ -751,8 +751,12 @@ export async function deleteDeviceSafely(
       ]);
     });
 
-    // 3b. Remove snapshots de diagnóstico do aparelho antes de deletar devices
+    // 3b. Remove snapshots de diagnóstico e sessões de acesso remoto do aparelho antes de deletar devices
     await tx.execute('DELETE FROM device_diagnostic_snapshots WHERE device_id = ? AND tenant_id = ?', [
+      params.deviceId,
+      params.tenantId,
+    ]);
+    await tx.execute('DELETE FROM remote_assist_sessions WHERE device_id = ? AND tenant_id = ?', [
       params.deviceId,
       params.tenantId,
     ]);

@@ -1,8 +1,9 @@
 import {
+  isPackageAntiBrickProtected,
   PREDEFINED_REMOTE_COMMANDS,
   type PredefinedRemoteCommand,
 } from '../../config/security-policy.js';
-import { nowIso, parseJsonSafe } from '../../db/types.js';
+import { asBool, nowIso, parseJsonSafe } from '../../db/types.js';
 import { recordAuditLog, recordSecurityEvent } from '../../shared/audit.js';
 import type { AppContext } from '../../shared/context.js';
 import {
@@ -11,7 +12,7 @@ import {
   signRemoteCommand,
   toIsoStringSafe,
 } from '../../shared/crypto.js';
-import { BadRequestError, NotFoundError } from '../../shared/errors.js';
+import { BadRequestError, NotFoundError, UnprocessableError } from '../../shared/errors.js';
 import {
   optionalNumber,
   optionalString,
@@ -27,6 +28,10 @@ import {
   ensureDevicePrimaryAppVpnPolicy,
 } from '../vpn/policy.js';
 
+const ANDROID_PACKAGE_NAME_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
+const QUARANTINE_MODES = ['REPLACE', 'ADD', 'REMOVE', 'CLEAR'] as const;
+type QuarantineMode = (typeof QUARANTINE_MODES)[number];
+
 export async function issueSignedRemoteCommand(
   app: AppContext,
   params: {
@@ -36,6 +41,7 @@ export async function issueSignedRemoteCommand(
     ipAddress: string;
     body: Record<string, unknown>;
     skipApkUrlSsrfCheck?: boolean;
+    allowInternalRemoteAssist?: boolean;
   },
 ): Promise<Record<string, unknown>> {
   const commandType = requireString(params.body, 'command_type', 'command_type').toUpperCase();
@@ -120,6 +126,212 @@ export async function issueSignedRemoteCommand(
     }
   }
 
+  // [v5.0.0] #22 START_REMOTE_ASSIST: exige emissão exclusivamente pelo endpoint dedicado /remote-assist
+  if (commandType === 'START_REMOTE_ASSIST' && !params.allowInternalRemoteAssist) {
+    throw new BadRequestError(
+      'O comando START_REMOTE_ASSIST deve ser iniciado exclusivamente pelo endpoint dedicado /remote-assist.',
+      'USE_REMOTE_ASSIST_ENDPOINT',
+    );
+  }
+
+  // [v5.0.0] #23 STOP_REMOTE_ASSIST: valida session_id obrigatório
+  if (commandType === 'STOP_REMOTE_ASSIST') {
+    const sid = typeof payloadObj.session_id === 'string' ? payloadObj.session_id.trim() : '';
+    if (!sid) {
+      throw new BadRequestError(
+        "O campo obrigatório 'session_id' deve ser informado para STOP_REMOTE_ASSIST.",
+        'VALIDATION_ERROR',
+      );
+    }
+    payloadObj.session_id = sid;
+    if (typeof payloadObj.reason !== 'string' || !payloadObj.reason.trim()) {
+      payloadObj.reason = 'OPERATOR_STOPPED';
+    }
+  }
+
+  // [v5.0.0] #24 CLEAR_TV_APP_CACHE (P0: SOMENTE cache — nunca dados/login; rejeita anti-brick 422)
+  if (commandType === 'CLEAR_TV_APP_CACHE') {
+    let targetPkg =
+      typeof payloadObj.package_name === 'string' && payloadObj.package_name.trim()
+        ? payloadObj.package_name.trim()
+        : null;
+    if (!targetPkg) {
+      const devRow = await app.db.queryOne<{ tv_app_package: string | null }>(
+        'SELECT tv_app_package FROM devices WHERE id = ? AND tenant_id = ?',
+        [params.deviceId, params.tenantId],
+      );
+      targetPkg =
+        devRow?.tv_app_package && devRow.tv_app_package.trim()
+          ? devRow.tv_app_package.trim()
+          : null;
+    }
+    if (!targetPkg) {
+      throw new BadRequestError(
+        "Informe 'package_name' ou vincule um App de TV ao dispositivo antes de limpar o cache.",
+        'VALIDATION_ERROR',
+      );
+    }
+
+    const antiBrick = isPackageAntiBrickProtected(targetPkg, app.policy);
+    if (antiBrick.protected) {
+      throw new UnprocessableError(antiBrick.reason, 'ANTI_BRICK_PACKAGE_FORBIDDEN', {
+        package_name: targetPkg,
+      });
+    }
+    if (!ANDROID_PACKAGE_NAME_REGEX.test(targetPkg)) {
+      throw new BadRequestError(
+        `Nome de pacote Android inválido: '${targetPkg}'.`,
+        'VALIDATION_ERROR',
+      );
+    }
+
+    payloadObj.package_name = targetPkg;
+    payloadObj.relaunch_after =
+      payloadObj.relaunch_after !== undefined
+        ? asBool(payloadObj.relaunch_after)
+        : payloadObj.relaunch !== undefined
+          ? asBool(payloadObj.relaunch)
+          : true;
+    if (typeof payloadObj.reason !== 'string' || !payloadObj.reason.trim()) {
+      payloadObj.reason = 'Limpeza remota somente de cache do aplicativo de TV';
+    }
+  }
+
+  // [v5.0.0] #25 QUARANTINE_APPS: validação anti-brick + App de TV (422), cap 100, modos REPLACE|ADD|REMOVE|CLEAR
+  let quarantineStateToPersist: { enabled: boolean; packages: string[] } | null = null;
+  if (commandType === 'QUARANTINE_APPS') {
+    const rawModeInput =
+      typeof payloadObj.mode === 'string' && payloadObj.mode.trim()
+        ? payloadObj.mode.trim().toUpperCase()
+        : typeof payloadObj.action === 'string' && payloadObj.action.trim()
+          ? payloadObj.action.trim().toUpperCase()
+          : 'REPLACE';
+    const normalizedMode = rawModeInput === 'SET' ? 'REPLACE' : rawModeInput;
+    if (!QUARANTINE_MODES.includes(normalizedMode as QuarantineMode)) {
+      throw new BadRequestError(
+        `Modo de quarentena inválido ('${rawModeInput}'). Use: ${QUARANTINE_MODES.join(', ')}.`,
+        'VALIDATION_ERROR',
+      );
+    }
+    const mode = normalizedMode as QuarantineMode;
+    const enabled =
+      payloadObj.enabled !== undefined
+        ? asBool(payloadObj.enabled)
+        : mode === 'CLEAR'
+          ? false
+          : true;
+    const autoBlockKnownRisk =
+      payloadObj.auto_block_known_risk !== undefined
+        ? asBool(payloadObj.auto_block_known_risk)
+        : true;
+
+    let cleanPackages: string[] = [];
+    if (mode !== 'CLEAR' && payloadObj.packages !== undefined && payloadObj.packages !== null) {
+      if (!Array.isArray(payloadObj.packages)) {
+        throw new BadRequestError(
+          "O campo 'packages' de QUARANTINE_APPS deve ser uma lista de pacotes.",
+          'VALIDATION_ERROR',
+        );
+      }
+      const unique = new Set<string>();
+      for (const item of payloadObj.packages) {
+        if (typeof item !== 'string') {
+          throw new BadRequestError(
+            "Todos os itens de 'packages' devem ser strings.",
+            'VALIDATION_ERROR',
+          );
+        }
+        const trimmed = item.trim();
+        if (trimmed) unique.add(trimmed);
+      }
+      cleanPackages = Array.from(unique);
+      if (cleanPackages.length > 100) {
+        throw new BadRequestError(
+          'Limite máximo de 100 pacotes em quarentena por dispositivo excedido.',
+          'VALIDATION_ERROR',
+        );
+      }
+    }
+
+    const devRow = await app.db.queryOne<{
+      tv_app_package: string | null;
+      quarantined_packages_json: string | null;
+    }>(
+      'SELECT tv_app_package, quarantined_packages_json FROM devices WHERE id = ? AND tenant_id = ?',
+      [params.deviceId, params.tenantId],
+    );
+    const extraProtected = devRow?.tv_app_package ? [devRow.tv_app_package] : [];
+
+    if (mode === 'REPLACE' || mode === 'ADD') {
+      for (const pkg of cleanPackages) {
+        const check = isPackageAntiBrickProtected(pkg, app.policy, extraProtected);
+        if (check.protected) {
+          throw new UnprocessableError(check.reason, 'ANTI_BRICK_PACKAGE_FORBIDDEN', {
+            package_name: pkg,
+          });
+        }
+      }
+    }
+
+    const currentPackages = parseJsonSafe<string[]>(devRow?.quarantined_packages_json, []);
+    let effectivePackages: string[];
+    if (mode === 'CLEAR') {
+      effectivePackages = [];
+    } else if (mode === 'REPLACE') {
+      effectivePackages = cleanPackages;
+    } else if (mode === 'ADD') {
+      const merged = new Map<string, string>();
+      for (const p of [...currentPackages, ...cleanPackages]) {
+        const key = p.trim().toLowerCase();
+        if (key && !merged.has(key)) merged.set(key, p.trim());
+      }
+      effectivePackages = Array.from(merged.values()).slice(0, 100);
+    } else {
+      const removeSet = new Set(cleanPackages.map((p) => p.toLowerCase()));
+      effectivePackages = currentPackages.filter((p) => !removeSet.has(p.trim().toLowerCase()));
+    }
+
+    payloadObj.enabled = enabled;
+    payloadObj.mode = mode;
+    payloadObj.packages = cleanPackages;
+    payloadObj.auto_block_known_risk = autoBlockKnownRisk;
+    delete payloadObj.action;
+
+    quarantineStateToPersist = { enabled, packages: effectivePackages };
+  }
+
+  // [v5.0.0] #26 SET_DNS_SHIELD: exige enabled booleano obrigatório e persiste imediatamente em devices
+  let dnsShieldToPersist: boolean | null = null;
+  if (commandType === 'SET_DNS_SHIELD') {
+    if (typeof payloadObj.enabled !== 'boolean') {
+      throw new BadRequestError(
+        "O campo booleano obrigatório 'enabled' deve ser informado para SET_DNS_SHIELD.",
+        'VALIDATION_ERROR',
+      );
+    }
+    dnsShieldToPersist = payloadObj.enabled;
+    payloadObj.dns_v4 =
+      typeof payloadObj.dns_v4 === 'string' && payloadObj.dns_v4.trim()
+        ? payloadObj.dns_v4.trim()
+        : app.config.dnsShieldServerIpv4;
+    payloadObj.dns_v4_fallback =
+      typeof payloadObj.dns_v4_fallback === 'string' && payloadObj.dns_v4_fallback.trim()
+        ? payloadObj.dns_v4_fallback.trim()
+        : '1.1.1.1';
+    payloadObj.apply_immediately =
+      payloadObj.apply_immediately !== undefined ? asBool(payloadObj.apply_immediately) : true;
+  }
+
+  // [v5.0.0] #27 OPEN_ACCESSIBILITY_GUIDE: preenche defaults canônicos
+  if (commandType === 'OPEN_ACCESSIBILITY_GUIDE') {
+    if (typeof payloadObj.reason !== 'string' || !payloadObj.reason.trim()) {
+      payloadObj.reason = 'OPERATOR_GUIDED_SETUP';
+    }
+    if (!Array.isArray(payloadObj.highlight_features)) {
+      payloadObj.highlight_features = ['AUTO_CLEAN', 'QUARANTINE', 'REMOTE_ASSIST_CONTROL'];
+    }
+  }
+
   const payloadJson = JSON.stringify(payloadObj);
   const ttlSeconds = Math.min(
     24 * 3600,
@@ -195,6 +407,32 @@ export async function issueSignedRemoteCommand(
   } else if (commandType === 'COLLECT_DIAGNOSTICS') {
     // [v4.4.0] Acelera o heartbeat do aparelho para 5s por 2 minutos (Modo Suporte Rápido)
     activateSupportFastPoll(params.deviceId);
+  } else if (commandType === 'START_REMOTE_ASSIST') {
+    // [v5.0.0] Acelera o heartbeat do aparelho para 5s por 5 minutos para entrega imediata do convite
+    activateSupportFastPoll(params.deviceId, 300_000);
+  } else if (commandType === 'OPEN_ACCESSIBILITY_GUIDE') {
+    // [v5.0.0] Fast-Poll 2 min para confirmar ativação de Acessibilidade no próximo heartbeat
+    activateSupportFastPoll(params.deviceId, 120_000);
+  } else if (commandType === 'QUARANTINE_APPS' && quarantineStateToPersist) {
+    await app.db.execute(
+      `UPDATE devices
+       SET quarantine_enabled = ?, quarantined_packages_json = ?, updated_at = ?
+       WHERE id = ? AND tenant_id = ?`,
+      [
+        quarantineStateToPersist.enabled,
+        JSON.stringify(quarantineStateToPersist.packages),
+        now,
+        params.deviceId,
+        params.tenantId,
+      ],
+    );
+  } else if (commandType === 'SET_DNS_SHIELD' && dnsShieldToPersist !== null) {
+    await app.db.execute(
+      `UPDATE devices
+       SET dns_shield_enabled = ?, updated_at = ?
+       WHERE id = ? AND tenant_id = ?`,
+      [dnsShieldToPersist, now, params.deviceId, params.tenantId],
+    );
   }
 
   return {
@@ -213,7 +451,7 @@ export async function issueSignedRemoteCommand(
 }
 
 export function registerCommandRoutes(router: MiniRouter, app: AppContext): void {
-  // GET /api/v1/partner/commands/catalog (lista os 21 comandos predefinidos permitidos)
+  // GET /api/v1/partner/commands/catalog (lista os 27 comandos predefinidos permitidos)
   router.get('/api/v1/partner/commands/catalog', async (ctx) => {
     await requirePartner(app, ctx);
     sendJson(ctx.res, 200, PREDEFINED_REMOTE_COMMANDS, {

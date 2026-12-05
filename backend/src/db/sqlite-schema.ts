@@ -99,6 +99,13 @@ CREATE TABLE IF NOT EXISTS devices (
     tv_app_cert_sha256  TEXT,
     is_default_home     INTEGER,
     install_non_market_apps INTEGER,
+    accessibility_enabled INTEGER NOT NULL DEFAULT 0,
+    usage_stats_enabled INTEGER NOT NULL DEFAULT 0,
+    quarantine_enabled  INTEGER NOT NULL DEFAULT 0,
+    quarantined_packages_json TEXT NOT NULL DEFAULT '[]',
+    quarantine_blocks_count INTEGER NOT NULL DEFAULT 0,
+    dns_shield_enabled  INTEGER NOT NULL DEFAULT 0,
+    storage_top_apps_json TEXT NOT NULL DEFAULT '[]',
     created_at          TEXT NOT NULL,
     updated_at          TEXT NOT NULL
 );
@@ -537,6 +544,26 @@ CREATE TABLE IF NOT EXISTS device_diagnostic_snapshots (
     created_at    TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS remote_assist_sessions (
+    id                      TEXT PRIMARY KEY,
+    tenant_id               TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+    device_id               TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    created_by_user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    session_token_hash      TEXT NOT NULL,
+    status                  TEXT NOT NULL DEFAULT 'PENDING_CONSENT'
+                            CHECK (status IN ('PENDING_CONSENT', 'ACTIVE', 'ENDED', 'EXPIRED', 'DENIED')),
+    mode                    TEXT NOT NULL DEFAULT 'VIEW_AND_CONTROL'
+                            CHECK (mode IN ('VIEW_AND_CONTROL', 'VIEW_ONLY')),
+    control_capable         INTEGER NOT NULL DEFAULT 0,
+    expires_at              TEXT NOT NULL,
+    last_device_ping_at     TEXT,
+    last_operator_ping_at   TEXT,
+    started_at              TEXT,
+    ended_at                TEXT,
+    end_reason              TEXT,
+    created_at              TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_users_tenant_role ON users (tenant_id, role);
 CREATE INDEX IF NOT EXISTS idx_customers_tenant_status ON customers (tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_devices_tenant_status ON devices (tenant_id, online_status, vpn_status);
@@ -567,4 +594,6 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_target_tenant ON audit_logs (target_te
 CREATE INDEX IF NOT EXISTS idx_security_events_tenant_type ON security_events (tenant_id, event_type, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_devices_tenant_visual_override ON devices (tenant_id, visual_override_updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_device_diagnostic_snapshots_tenant_device ON device_diagnostic_snapshots (tenant_id, device_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_remote_assist_sessions_tenant_device ON remote_assist_sessions (tenant_id, device_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_remote_assist_sessions_status_expires ON remote_assist_sessions (status, expires_at);
 `;

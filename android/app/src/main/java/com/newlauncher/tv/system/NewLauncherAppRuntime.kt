@@ -1,18 +1,22 @@
 package com.newlauncher.tv.system
 
+import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.newlauncher.smartvpn.SmartVpnCore
@@ -34,9 +38,14 @@ import com.newlauncher.smartvpn.policy.ProtectedAppsPolicy
 import com.newlauncher.tv.BuildConfig
 import com.newlauncher.tv.NewLauncherActivity
 import com.newlauncher.tv.NewLauncherDeviceAdminReceiver
+import com.newlauncher.tv.accessibility.AccessibilityAutomationController
+import com.newlauncher.tv.accessibility.AutomationTaskType
+import com.newlauncher.tv.accessibility.NewLauncherAccessibilityService
+import com.newlauncher.tv.assist.RemoteAssistManager
 import com.newlauncher.tv.cleaner.CleanSummaryCache
 import com.newlauncher.tv.cleaner.DetectedThreat
 import com.newlauncher.tv.cleaner.DeviceCleanerEngine
+import com.newlauncher.tv.cleaner.DeviceCleanerPolicy
 import com.newlauncher.tv.core.AvailableUpdate
 import com.newlauncher.tv.core.CommercialV3Bundle
 import com.newlauncher.tv.core.CommercialV3Parser
@@ -55,6 +64,12 @@ import com.newlauncher.tv.core.VpnConsentDecision
 import com.newlauncher.tv.core.VpnConsentUiPolicy
 import com.newlauncher.tv.core.WhiteLabelConfigParser
 import com.newlauncher.tv.core.WhiteLabelProfile
+import com.newlauncher.tv.provisioning.ProvisioningExtrasParser
+import com.newlauncher.tv.provisioning.QrProvisioningData
+import com.newlauncher.tv.shield.QuarantineGuardPolicy
+import com.newlauncher.tv.shield.SelfHealActionType
+import com.newlauncher.tv.shield.TvAppSelfHealWatchdog
+import com.newlauncher.tv.storage.AppStorageAndUsageCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -97,6 +112,25 @@ class NewLauncherAppRuntime private constructor(context: Context) {
     val apiClient = BackendApiClient(appContext, directHttp, store, appsRepo, syncedClock, eventLog)
     val apkDownloader = DirectApkDownloader(appContext, directHttp, eventLog)
     val packageController = SilentPackageController(appContext, apkDownloader)
+
+    // [v5.0.0] Pilares de Blindagem, Armazenamento Top 15, Auto-Cura Cache-Only e Acesso Remoto Visual
+    val accessibilityController = AccessibilityAutomationController(clockNowMs = { syncedClock.nowEpochMs() })
+    val quarantinePolicy = QuarantineGuardPolicy()
+    val storageCollector = AppStorageAndUsageCollector(appContext)
+    val selfHealWatchdog = TvAppSelfHealWatchdog()
+    val remoteAssistManager = RemoteAssistManager(appContext, apiClient, syncedClock, eventLog)
+
+    @Volatile
+    private var remoteAssistPolicyEnabled: Boolean = true
+
+    @Volatile
+    private var tvAppSelfHealCacheOnlyEnabled: Boolean = true
+
+    @Volatile
+    private var pendingRelaunchAfterCacheClearPkg: String? = null
+
+    @Volatile
+    private var cachedInstalledImePackages: Set<String> = emptySet()
 
     private val vpnCtrlThreadSeq = AtomicInteger(1)
     private val telemetryThreadSeq = AtomicInteger(1)
@@ -145,7 +179,10 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         appsRepo = appsRepo,
         cleanerEngine = cleanerEngine,
         syncedClock = syncedClock,
-        eventLog = eventLog
+        eventLog = eventLog,
+        storageCollector = storageCollector,
+        ispBlockProbeProvider = { tvPkg -> engine.runIspBlockProbeForPackage(tvPkg) },
+        selfHealEventsProvider = { store.getTvAppSelfHealEventsCount() }
     )
 
     private val activeRemoteCommandId = ThreadLocal<String?>()
@@ -224,6 +261,9 @@ class NewLauncherAppRuntime private constructor(context: Context) {
             showOverlay: Boolean
         ) {}
         fun onRealtimeThreatDetected(threat: DetectedThreat, removedSilently: Boolean) {}
+        fun onOpenAccessibilityGuideRequested(highlightFeatures: List<String>) {}
+        fun onPendingAssistedCleanAvailable(packages: List<String>) {}
+        fun onSuggestManualClearTvCache(packageName: String, relaunchAfter: Boolean) {}
     }
 
     private val sessionCoordinator = object : VpnSessionCoordinator {
@@ -298,6 +338,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
     private val processNetworkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             vpnControlExecutor.execute {
+                drainPendingQrProvisioningIfNeeded()
                 val prevSnap = engine.snapshotFlow.value
                 engine.onNetworkRestored()
                 val afterSnap = engine.snapshotFlow.value
@@ -436,12 +477,208 @@ class NewLauncherAppRuntime private constructor(context: Context) {
 
     private fun runStartupTurboMaintenanceAsync() {
         telemetryExecutor.execute {
+            refreshInstalledImePackagesCache()
+            drainPendingQrProvisioningIfNeeded()
             if (NewLauncherDeviceAdminReceiver.isDeviceOwner(appContext)) {
                 runCatching { cleanerEngine.applyDeviceOwnerShield() }
                 runCatching { cleanerEngine.neutralizeKnownSystemDroppersSilently() }
             }
             if (cleanerEngine.getCurrentPolicy().autoBoostRamOnBoot) {
                 runCatching { cleanerEngine.quickBoostRamForTv(activeTvPackage = null) }
+            }
+        }
+    }
+
+    // =========================================================================
+    // [v5.0.0] Helpers de Blindagem, Acessibilidade, Self-Heal e QR OOBE
+    // =========================================================================
+
+    fun getProtectedTvPackagesSnapshot(): Set<String> = collectAuthorizedAndChosenPackages()
+
+    fun getInstalledImePackagesSnapshot(): Set<String> {
+        val current = cachedInstalledImePackages
+        if (current.isNotEmpty()) return current
+        return refreshInstalledImePackagesCache()
+    }
+
+    private fun refreshInstalledImePackagesCache(): Set<String> {
+        val out = HashSet<String>()
+        runCatching {
+            val pm = appContext.packageManager
+            val imeIntent = Intent("android.view.InputMethod")
+            val services = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentServices(imeIntent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentServices(imeIntent, 0)
+            }
+            for (ri in services) {
+                ri.serviceInfo?.packageName?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+            }
+            val activeIme = Settings.Secure.getString(
+                appContext.contentResolver,
+                Settings.Secure.DEFAULT_INPUT_METHOD
+            )?.substringBefore('/')?.trim()
+            if (!activeIme.isNullOrEmpty()) out.add(activeIme)
+        }
+        cachedInstalledImePackages = out
+        return out
+    }
+
+    fun onAccessibilityServiceConnected() {
+        store.setPendingOpenAccessibilityGuide(false)
+        eventLog.info("ACCESSIBILITY", "SERVICE_CONNECTED", "Blindagem e Suporte NewLauncher ativado")
+        remoteAssistManager.onAccessibilityConnected()
+        sendHeartbeatAndProcessCommandsAsync(force = true)
+    }
+
+    fun onAutomatedClearCacheFinished() {
+        val pkg = pendingRelaunchAfterCacheClearPkg
+        pendingRelaunchAfterCacheClearPkg = null
+        accessibilityController.completeActiveTask()
+        if (!pkg.isNullOrBlank()) {
+            Handler(Looper.getMainLooper()).postDelayed({
+                uiCommandCallbacks?.onOpenTvRequested(pkg) ?: appsRepo.launchPackage(pkg)
+            }, 600L)
+        }
+    }
+
+    fun onTvAppCrashDialogDetectedByAccessibility(tvPkg: String) {
+        if (!tvAppSelfHealCacheOnlyEnabled) return
+        val decision = selfHealWatchdog.onCrashDialogDetected(tvPkg, syncedClock.nowEpochMs())
+        if (decision.action == SelfHealActionType.CLEAR_APP_CACHE_ONLY) {
+            executeSelfHealClearCacheOnly(decision.packageName, decision.reason)
+        }
+    }
+
+    fun onReturnedFromTvApp(userInitiatedBack: Boolean, vpnConsentInFlight: Boolean) {
+        if (!tvAppSelfHealCacheOnlyEnabled) return
+        val decision = selfHealWatchdog.onReturnedToLauncher(
+            nowMs = syncedClock.nowEpochMs(),
+            userInitiatedBack = userInitiatedBack,
+            vpnConsentInFlight = vpnConsentInFlight
+        )
+        if (decision.action == SelfHealActionType.CLEAR_APP_CACHE_ONLY) {
+            executeSelfHealClearCacheOnly(decision.packageName, decision.reason)
+        }
+    }
+
+    private fun executeSelfHealClearCacheOnly(packageName: String, reason: String) {
+        val count = store.incrementTvAppSelfHealEventsCount()
+        eventLog.warn(
+            "SHIELD",
+            "TV_APP_CRASH_LOOP_DETECTED",
+            "pkg=$packageName reason=$reason self_heal_count=$count (SOMENTE CACHE)"
+        )
+        triggerClearTvAppCacheOnly(
+            packageName = packageName,
+            relaunchAfter = true,
+            reason = reason
+        )
+    }
+
+    /**
+     * P0 INVIOLÁVEL: limpa EXCLUSIVAMENTE cache/processo travado do App de TV —
+     * JAMAIS chama `dpm.clearApplicationUserData` nem apaga dados/login do cliente!
+     */
+    fun triggerClearTvAppCacheOnly(
+        packageName: String,
+        relaunchAfter: Boolean = true,
+        reason: String = "MANUAL_OR_REMOTE"
+    ): Pair<Boolean, String> {
+        val pkg = packageName.trim()
+        if (pkg.isEmpty()) return false to "Pacote do aplicativo de TV ausente."
+        val lower = pkg.lowercase(Locale.ROOT)
+        if (lower == "android" ||
+            lower == "com.android.systemui" ||
+            lower == "com.android.settings" ||
+            lower == "com.android.tv.settings" ||
+            lower == appContext.packageName.lowercase(Locale.ROOT)
+        ) {
+            return false to "Pacote protegido '$pkg' não pode receber limpeza de cache."
+        }
+        if (!appsRepo.isPackageInstalled(pkg)) {
+            return false to "Aplicativo '$pkg' não está instalado nesta TV."
+        }
+
+        // 1. Encerra processo travado + libera RAM ociosa sem apagar nenhum dado/login
+        runCatching {
+            val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            am?.killBackgroundProcesses(pkg)
+        }
+        runCatching { cleanerEngine.quickBoostRamForTv(activeTvPackage = null) }
+        eventLog.info("SHIELD", "CLEAR_TV_CACHE_START", "pkg=$pkg relaunch=$relaunchAfter reason=$reason")
+
+        val accEnabled = NewLauncherAccessibilityService.isAccessibilityServiceEnabled(appContext)
+        return if (accEnabled) {
+            pendingRelaunchAfterCacheClearPkg = if (relaunchAfter) pkg else null
+            accessibilityController.enqueueTask(
+                type = AutomationTaskType.CLEAR_APP_CACHE_ONLY,
+                targetPackage = pkg,
+                timeoutMs = 30_000L
+            )
+            val opened = NewLauncherAccessibilityService.openAppDetailsSettings(appContext, pkg)
+            if (opened) {
+                true to "Limpeza automática SOMENTE de cache iniciada para $pkg (dados e login preservados)."
+            } else {
+                pendingRelaunchAfterCacheClearPkg = null
+                accessibilityController.completeActiveTask()
+                false to "Não foi possível abrir os detalhes do aplicativo $pkg para limpar cache."
+            }
+        } else {
+            uiCommandCallbacks?.onSuggestManualClearTvCache(pkg, relaunchAfter)
+            true to "Processo travado de $pkg encerrado e RAM liberada. Como a Acessibilidade está inativa, aviso 1-clique para Limpar Cache foi enviado à TV (login 100% preservado)."
+        }
+    }
+
+    /**
+     * [v5.0.0] Provisionamento QR Code de Bancada (Pilar 6):
+     * - Respeita estritamente APP-03 (ignora se `store.isEnrolled()` já for `true`);
+     * - Persiste pendência em `KEY_PENDING_QR_PROVISIONING_JSON` para retry automático quando rede subir pós-OOBE.
+     */
+    fun handleQrProvisioningData(data: QrProvisioningData) {
+        if (store.isEnrolled()) {
+            Log.w(TAG, "Provisionamento QR ignorado (APP-03): dispositivo já provisionado.")
+            store.clearPendingQrProvisioningJson()
+            return
+        }
+        if (data.serverUrl.isNotBlank()) {
+            store.setServerUrl(data.serverUrl)
+        }
+        if (data.tenantSlug.isNotBlank()) {
+            store.setTenantSlug(data.tenantSlug)
+        }
+        if (!data.policyHmacSecret.isNullOrBlank() || !data.commandHmacSecret.isNullOrBlank()) {
+            store.saveHmacSecrets(data.policyHmacSecret, data.commandHmacSecret)
+        }
+        if (data.dnsShieldEnabled != null) {
+            store.setDnsShieldEnabled(data.dnsShieldEnabled)
+        }
+        if (!data.hasActivationCode()) {
+            return
+        }
+        store.savePendingQrProvisioningJson(data.toJsonString())
+        drainPendingQrProvisioningIfNeeded()
+    }
+
+    fun drainPendingQrProvisioningIfNeeded() {
+        if (store.isEnrolled()) {
+            store.clearPendingQrProvisioningJson()
+            return
+        }
+        val raw = store.loadPendingQrProvisioningJson() ?: return
+        val parsed = ProvisioningExtrasParser.fromJsonString(raw, BuildConfig.DEFAULT_SERVER_URL) ?: run {
+            store.clearPendingQrProvisioningJson()
+            return
+        }
+        if (!parsed.hasActivationCode()) {
+            store.clearPendingQrProvisioningJson()
+            return
+        }
+        performAutoEnrollment(parsed.serverUrl, parsed.activationCode) { outcome ->
+            if (outcome.success) {
+                store.clearPendingQrProvisioningJson()
+                eventLog.info("PROVISIONING", "QR_AUTO_ENROLL_OK", "deviceId=${outcome.deviceId}")
             }
         }
     }
@@ -490,6 +727,7 @@ class NewLauncherAppRuntime private constructor(context: Context) {
      */
     fun onTvAppLaunched(packageName: String, skipEngineDirectOpen: Boolean = false) {
         isScreenOn = true
+        selfHealWatchdog.onTvAppLaunched(packageName, syncedClock.nowEpochMs())
         eventLog.info("TV_APP", "TV_APP_LAUNCHED", "Abrindo $packageName")
         startSmartRouteWatchdog()
         cancelPendingHysteresisConfirm()
@@ -756,11 +994,33 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         telemetryExecutor.execute {
             val snapshot = engine.snapshotFlow.value
             val primaryDownloadPkg = _commercialV3Flow.value.primaryTvAppDownload?.packageName.orEmpty()
+            val nowMs = syncedClock.nowEpochMs()
+            val accEnabled = runCatching {
+                NewLauncherAccessibilityService.isAccessibilityServiceEnabled(appContext)
+            }.getOrDefault(false)
+            val usageEnabled = runCatching { storageCollector.hasUsageStatsPermission() }.getOrDefault(false)
+            val storageBatch = runCatching {
+                storageCollector.getCachedOrCollectForHeartbeat(
+                    tvAppPackage = _profileFlow.value.tvAppPackage,
+                    cleanerPolicy = cleanerEngine.getCurrentPolicy(),
+                    nowMs = nowMs
+                )
+            }.getOrNull()
+            val storageJson = storageBatch?.let { AppStorageAndUsageCollector.toJsonArray(it) }
+
             val outcome = apiClient.sendHeartbeat(
                 snapshot = snapshot,
                 tvAppPackage = _profileFlow.value.tvAppPackage,
                 fallbackPrimaryDownloadPackage = primaryDownloadPkg,
-                isScreenOn = isScreenOn
+                isScreenOn = isScreenOn,
+                accessibilityEnabled = accEnabled,
+                usageStatsEnabled = usageEnabled,
+                quarantineEnabled = store.isQuarantineEnabled(),
+                quarantineBlocksCount = store.getQuarantineBlocksCount(),
+                dnsShieldEnabled = store.isDnsShieldEnabled(),
+                dnsShieldActive = store.isDnsShieldActive() && snapshot.vpnActive,
+                tvAppCrashRestarts24h = selfHealWatchdog.crashRestartsLast24h(nowMs),
+                storageTopApps = storageJson
             )
             if (!outcome.ok) {
                 engine.setControlPlaneOffline(true)
@@ -808,6 +1068,26 @@ class NewLauncherAppRuntime private constructor(context: Context) {
         engine.updateLicense(bundle.license)
         engine.updateAvailableServers(bundle.vpnServers)
         bundle.cleanerPolicy?.let { cleanerEngine.updatePolicy(it) }
+        bundle.shieldV5?.let { shield ->
+            remoteAssistPolicyEnabled = shield.remoteAssistEnabled
+            tvAppSelfHealCacheOnlyEnabled = shield.tvAppSelfHealCacheOnly
+            store.setDnsShieldEnabled(shield.dnsShieldEnabled)
+            val sanitizedQ = QuarantineGuardPolicy.applyQuarantineCommand(
+                currentPackages = emptyList(),
+                currentEnabled = shield.quarantineEnabled,
+                currentAutoKnownRisk = shield.autoBlockKnownRisk,
+                rawMode = "REPLACE",
+                rawActionFallback = null,
+                requestedEnabled = shield.quarantineEnabled,
+                requestedAutoKnownRisk = shield.autoBlockKnownRisk,
+                incomingPackages = shield.quarantinedPackages,
+                authorizedTvPackages = collectAuthorizedAndChosenPackages(),
+                cleanerPolicy = cleanerEngine.getCurrentPolicy()
+            )
+            store.setQuarantineEnabled(sanitizedQ.enabled)
+            store.setQuarantineAutoKnownRisk(sanitizedQ.autoBlockKnownRisk)
+            store.setQuarantinedPackages(sanitizedQ.resultingPackages)
+        }
 
         val incomingMsg = bundle.commercialV3.directMessage
         if (CommercialV3Parser.shouldShowDirectMessage(incomingMsg, store.getLastSeenDirectMessageId()) && incomingMsg != null) {
@@ -1110,6 +1390,27 @@ class NewLauncherAppRuntime private constructor(context: Context) {
                     "REMOTE_CLEAN_DONE",
                     "mode=${report.mode} threats=${report.threatsDetected} removed=${report.threatsRemoved}"
                 )
+                val accEnabled = NewLauncherAccessibilityService.isAccessibilityServiceEnabled(appContext)
+                if (!report.isDeviceOwner && report.remainingRiskPackages.isNotEmpty()) {
+                    if (accEnabled) {
+                        val firstPkg = report.remainingRiskPackages.first()
+                        accessibilityController.enqueueTask(
+                            type = AutomationTaskType.UNINSTALL_PACKAGE,
+                            targetPackage = firstPkg,
+                            timeoutMs = 30_000L
+                        )
+                        runCatching {
+                            val delIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$firstPkg")).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            appContext.startActivity(delIntent)
+                        }
+                    } else {
+                        // Plano B assistido: grava pendência e abre modal 1-clique na TV
+                        store.savePendingAssistedCleanPackages(report.remainingRiskPackages)
+                        uiCommandCallbacks?.onPendingAssistedCleanAvailable(report.remainingRiskPackages)
+                    }
+                }
                 true to "Limpeza concluída (${report.mode}): ${report.threatsDetected} detectada(s), ${report.threatsRemoved} removida(s), ${report.remainingRiskPackages.size} pendente(s), ${report.systemDroppersDetected} dropper(s)."
             }
             PredefinedRemoteCommand.LOCK_LAUNCHER -> {
@@ -1164,6 +1465,19 @@ class NewLauncherAppRuntime private constructor(context: Context) {
                     keepYoutube = keepYoutube,
                     extraKeepPackages = extraKeep
                 )
+                if (!result.isDeviceOwner && (result.promptedPackages.isNotEmpty() || result.failedPackages.isNotEmpty())) {
+                    val remaining = (result.promptedPackages + result.failedPackages).distinct()
+                    if (!NewLauncherAccessibilityService.isAccessibilityServiceEnabled(appContext)) {
+                        store.savePendingAssistedCleanPackages(remaining)
+                        uiCommandCallbacks?.onPendingAssistedCleanAvailable(remaining)
+                    } else if (result.promptedPackages.isNotEmpty()) {
+                        accessibilityController.enqueueTask(
+                            type = AutomationTaskType.UNINSTALL_PACKAGE,
+                            targetPackage = result.promptedPackages.first(),
+                            timeoutMs = 30_000L
+                        )
+                    }
+                }
                 uiCommandCallbacks?.onAppsChanged()
                 result.ok to result.message
             }
@@ -1297,6 +1611,128 @@ class NewLauncherAppRuntime private constructor(context: Context) {
                 } else {
                     eventLog.error("COMMAND", "COLLECT_DIAGNOSTICS_FAILED", detail)
                     false to "Falha ao enviar Raio-X ao servidor ($detail)."
+                }
+            }
+            PredefinedRemoteCommand.START_REMOTE_ASSIST -> {
+                val screenOnNow = DeviceDiagnosticsCollector.readIsScreenOn(appContext, isScreenOn)
+                remoteAssistManager.startSessionFromCommand(
+                    payload = payload,
+                    isScreenOn = screenOnNow,
+                    remoteAssistEnabled = remoteAssistPolicyEnabled
+                )
+            }
+            PredefinedRemoteCommand.STOP_REMOTE_ASSIST -> {
+                val sid = payload.optString("session_id", "").trim().ifEmpty { null }
+                val reason = payload.optString("reason", "").trim().ifEmpty { null }
+                remoteAssistManager.stopSessionFromCommand(sid, reason)
+            }
+            PredefinedRemoteCommand.CLEAR_TV_APP_CACHE -> {
+                val requestedPkg = payload.optString("package_name", "").trim()
+                val targetPkg = resolveManualVpnTargetPackage(requestedPkg)
+                val relaunchAfter = if (payload.has("relaunch_after")) {
+                    payload.optBoolean("relaunch_after", true)
+                } else {
+                    payload.optBoolean("relaunch", true)
+                }
+                val reason = payload.optString("reason", "").trim().ifEmpty { "REMOTE_COMMAND" }
+                triggerClearTvAppCacheOnly(
+                    packageName = targetPkg,
+                    relaunchAfter = relaunchAfter,
+                    reason = reason
+                )
+            }
+            PredefinedRemoteCommand.QUARANTINE_APPS -> {
+                val rawMode = if (payload.has("mode") && !payload.isNull("mode")) {
+                    payload.optString("mode", "").trim()
+                } else null
+                val rawAction = if (payload.has("action") && !payload.isNull("action")) {
+                    payload.optString("action", "").trim()
+                } else null
+                val requestedEnabled = if (payload.has("enabled") && !payload.isNull("enabled")) {
+                    payload.optBoolean("enabled")
+                } else null
+                val requestedAutoRisk = if (payload.has("auto_block_known_risk") && !payload.isNull("auto_block_known_risk")) {
+                    payload.optBoolean("auto_block_known_risk")
+                } else null
+                val incomingPkgs = buildList {
+                    val arr = payload.optJSONArray("packages")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val p = arr.optString(i, "").trim()
+                            if (p.isNotEmpty()) add(p)
+                        }
+                    }
+                }
+                val result = QuarantineGuardPolicy.applyQuarantineCommand(
+                    currentPackages = store.getQuarantinedPackages(),
+                    currentEnabled = store.isQuarantineEnabled(),
+                    currentAutoKnownRisk = store.isQuarantineAutoKnownRisk(),
+                    rawMode = rawMode,
+                    rawActionFallback = rawAction,
+                    requestedEnabled = requestedEnabled,
+                    requestedAutoKnownRisk = requestedAutoRisk,
+                    incomingPackages = incomingPkgs,
+                    authorizedTvPackages = collectAuthorizedAndChosenPackages(),
+                    cleanerPolicy = cleanerEngine.getCurrentPolicy()
+                )
+                store.setQuarantineEnabled(result.enabled)
+                store.setQuarantineAutoKnownRisk(result.autoBlockKnownRisk)
+                store.setQuarantinedPackages(result.resultingPackages)
+                eventLog.info(
+                    "SHIELD",
+                    "QUARANTINE_UPDATED",
+                    "mode=${result.modeNormalized} enabled=${result.enabled} count=${result.resultingPackages.size} rejected=${result.rejectedProtectedPackages.size}"
+                )
+                sendHeartbeatAndProcessCommandsAsync(force = true)
+                val rejectedInfo = if (result.rejectedProtectedPackages.isNotEmpty()) {
+                    " (${result.rejectedProtectedPackages.size} protegido(s) preservado(s))"
+                } else ""
+                true to "Quarentena atualizada (${result.modeNormalized}): ativa=${result.enabled}, ${result.resultingPackages.size} pacote(s)$rejectedInfo."
+            }
+            PredefinedRemoteCommand.SET_DNS_SHIELD -> {
+                val enabled = payload.optBoolean("enabled", false)
+                val applyImmediately = payload.optBoolean("apply_immediately", true)
+                store.setDnsShieldEnabled(enabled)
+                eventLog.info("SHIELD", "DNS_SHIELD_UPDATED", "enabled=$enabled apply_immediately=$applyImmediately")
+
+                val currentSnap = engine.snapshotFlow.value
+                val activePkg = currentSnap.activeTvPackage
+                if (applyImmediately && currentSnap.vpnActive && !activePkg.isNullOrBlank()) {
+                    vpnControlExecutor.execute {
+                        engine.disconnectVpn(VpnEndReason.MANUAL_STOP)
+                        engine.activateSelectiveVpnManually(activePkg, "DNS_SHIELD_REAPPLY")
+                        sendHeartbeatAndProcessCommandsAsync(force = true)
+                    }
+                } else {
+                    sendHeartbeatAndProcessCommandsAsync(force = true)
+                }
+                true to if (enabled) {
+                    "Escudo DNS Anti-Malware ativado para a VPN seletiva."
+                } else {
+                    "Escudo DNS Anti-Malware desativado."
+                }
+            }
+            PredefinedRemoteCommand.OPEN_ACCESSIBILITY_GUIDE -> {
+                val highlights = buildList {
+                    val arr = payload.optJSONArray("highlight_features")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val f = arr.optString(i, "").trim()
+                            if (f.isNotEmpty()) add(f)
+                        }
+                    }
+                }
+                if (NewLauncherAccessibilityService.isAccessibilityServiceEnabled(appContext)) {
+                    store.setPendingOpenAccessibilityGuide(false)
+                    sendHeartbeatAndProcessCommandsAsync(force = true)
+                    true to "Acessibilidade do NewLauncher já está ativada nesta TV."
+                } else if (NewLauncherActivity.isCurrentlyVisible && uiCommandCallbacks != null) {
+                    store.setPendingOpenAccessibilityGuide(false)
+                    uiCommandCallbacks?.onOpenAccessibilityGuideRequested(highlights)
+                    true to "Guia de Acessibilidade exibido na tela da TV."
+                } else {
+                    store.setPendingOpenAccessibilityGuide(true)
+                    true to "TV fora da tela inicial; guia de Acessibilidade agendado para o próximo retorno ao NewLauncher."
                 }
             }
         }

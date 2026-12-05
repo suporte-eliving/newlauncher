@@ -55,6 +55,9 @@ export interface AppConfig {
   r2RedirectDownloads: boolean;
   launcherApkDownloadUrl: string | null;
   pixAppApkDownloadUrl: string;
+  dnsShieldEnabled: boolean;
+  dnsShieldServerIpv4: string;
+  launcherSigningCertSha256: string;
   publicApiBaseUrl: string;
   corsOrigins: string[];
   trustProxyHops: number;
@@ -151,6 +154,11 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const pixAppApkDownloadUrl =
     env.PIX_APP_APK_DOWNLOAD_URL?.trim() ||
     'https://media.nossacidade.site/releases/newlauncher-pix-v1.0.1-release.apk';
+  const dnsShieldEnabled = env.DNS_SHIELD_ENABLED?.trim().toLowerCase() === 'true';
+  const dnsShieldServerIpv4 = env.DNS_SHIELD_SERVER_IPV4?.trim() || '10.90.1.1';
+  const launcherSigningCertSha256 =
+    env.LAUNCHER_SIGNING_CERT_SHA256?.trim().replace(/[:\-\s]/g, '').toLowerCase() ||
+    'f8941a075c8279676f52c33ec7200806207d7588bcf1d2e29cf9b91a71d63a87';
 
   const jwtSecret = env.JWT_SECRET ?? env.JWT_ACCESS_SECRET ?? DEV_DEFAULT_SECRETS.jwtSecret;
   const jwtRefreshSecret = env.JWT_REFRESH_SECRET ?? jwtSecret;
@@ -201,6 +209,9 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     r2RedirectDownloads,
     launcherApkDownloadUrl,
     pixAppApkDownloadUrl,
+    dnsShieldEnabled,
+    dnsShieldServerIpv4,
+    launcherSigningCertSha256,
     publicApiBaseUrl,
     corsOrigins,
     trustProxyHops: Math.max(0, Number(env.TRUST_PROXY_HOPS ?? 0)),

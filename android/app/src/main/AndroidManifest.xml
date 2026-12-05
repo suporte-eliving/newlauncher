@@ -12,6 +12,10 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <uses-feature
         android:name="android.software.leanback"
@@ -111,7 +115,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Suporte oficial opcional a Modo Gerenciado / Device Owner via dpm set-device-owner com.newlauncher.tv/.NewLauncherDeviceAdminReceiver -->
+        <!-- Suporte oficial opcional a Modo Gerenciado / Device Owner via dpm ou QR Code Android Enterprise -->
         <receiver
             android:name=".NewLauncherDeviceAdminReceiver"
             android:exported="true"
@@ -122,8 +126,54 @@
                 android:resource="@xml/device_admin_receiver" />
             <intent-filter>
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+                <action android:name="android.app.action.PROFILE_PROVISIONING_COMPLETE" />
             </intent-filter>
         </receiver>
+
+        <!-- Provisionamento QR Code de Bancada Android Enterprise (API 29–35) -->
+        <activity
+            android:name=".provisioning.ProvisioningModeActivity"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            android:theme="@style/Theme.NewLauncherDialog">
+            <intent-filter>
+                <action android:name="android.app.action.GET_PROVISIONING_MODE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.app.action.ADMIN_POLICY_COMPLIANCE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Serviço de Acessibilidade Seguro (Blindagem, Quarentena, Auto-Limpeza e Controle Remoto Consentido) -->
+        <service
+            android:name=".accessibility.NewLauncherAccessibilityService"
+            android:exported="false"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Serviço Foreground MediaProjection para Acesso Remoto Visual 100% Consentido (API 21–35) -->
+        <service
+            android:name=".assist.RemoteAssistCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection"
+            android:stopWithTask="false" />
+
+        <!-- Tela de Consentimento Explícito do Acesso Remoto Visual -->
+        <activity
+            android:name=".assist.RemoteAssistConsentActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.NewLauncherDialog" />
 
         <!-- FileProvider para instalação oficial de atualizações (API 24+) -->
         <provider

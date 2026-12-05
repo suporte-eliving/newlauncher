@@ -36,6 +36,9 @@ import com.newlauncher.smartvpn.model.SmartConnectionState
 import com.newlauncher.smartvpn.model.VpnEndReason
 import com.newlauncher.smartvpn.policy.ProtectedAppsPolicy
 import com.newlauncher.smartvpn.tunnel.NewLauncherVpnService
+import com.newlauncher.tv.accessibility.AccessibilityOnboardingDialog
+import com.newlauncher.tv.accessibility.AutomationTaskType
+import com.newlauncher.tv.accessibility.NewLauncherAccessibilityService
 import com.newlauncher.tv.cleaner.CleanSummaryCache
 import com.newlauncher.tv.cleaner.CleanerHealthStatus
 import com.newlauncher.tv.cleaner.DetectedThreat
@@ -67,6 +70,7 @@ import com.newlauncher.tv.core.VpnConsentUiPolicy
 import com.newlauncher.tv.core.WhiteLabelConfigParser
 import com.newlauncher.tv.core.WhiteLabelProfile
 import com.newlauncher.tv.databinding.ActivityNewLauncherBinding
+import com.newlauncher.tv.databinding.DialogRemoteAssistedCleanBinding
 import com.newlauncher.tv.databinding.DialogSetDefaultHomeBinding
 import com.newlauncher.tv.system.AppIconCache
 import com.newlauncher.tv.system.DirectImageLoader
@@ -143,6 +147,8 @@ class NewLauncherActivity : AppCompatActivity() {
     private var pendingManualVpnAutoOpenTv: Boolean = true
     private var suppressNextResumeVpnTeardown: Boolean = false
     private var vpnConsentDialogInFlight: Boolean = false
+    private val assistedCleanQueue = ArrayDeque<String>()
+    private var assistedCleanInitialPackages: List<String> = emptyList()
 
     private val vpnConsentLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -436,6 +442,30 @@ class NewLauncherActivity : AppCompatActivity() {
                     }
                 }
             }
+
+            override fun onOpenAccessibilityGuideRequested(highlightFeatures: List<String>) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && !currentCommercialV3.launcherLock.locked) {
+                        showAccessibilityOnboardingDialog(highlightFeatures)
+                    }
+                }
+            }
+
+            override fun onPendingAssistedCleanAvailable(packages: List<String>) {
+                runOnUiThread {
+                    if (isCurrentlyVisible && !isFinishing && !isDestroyed && !currentCommercialV3.launcherLock.locked) {
+                        showPendingAssistedCleanDialog(packages)
+                    }
+                }
+            }
+
+            override fun onSuggestManualClearTvCache(packageName: String, relaunchAfter: Boolean) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && !currentCommercialV3.launcherLock.locked) {
+                        showManualClearTvCacheDialog(packageName)
+                    }
+                }
+            }
         }
         runtime.onVpnConsentRequiredForBoost = { targetPkg ->
             runOnUiThread {
@@ -467,6 +497,10 @@ class NewLauncherActivity : AppCompatActivity() {
             launchedExternalTvAppThisSession = false
             userReturnedFromTvAppThisSession = true
             cancelAutoOpenTvCountdown()
+            runtime.onReturnedFromTvApp(
+                userInitiatedBack = false,
+                vpnConsentInFlight = vpnConsentDialogInFlight
+            )
         }
         val skipVpnTeardown = suppressNextResumeVpnTeardown
         suppressNextResumeVpnTeardown = false
@@ -487,6 +521,21 @@ class NewLauncherActivity : AppCompatActivity() {
             if (!pendingRemoteConsentPkg.isNullOrBlank()) {
                 requestManualOrRemoteVpnConsent(pendingRemoteConsentPkg, autoOpenTv = true)
                 return
+            }
+            if (runtime.store.isPendingOpenAccessibilityGuide()) {
+                runtime.store.setPendingOpenAccessibilityGuide(false)
+                if (!NewLauncherAccessibilityService.isAccessibilityServiceEnabled(this)) {
+                    showAccessibilityOnboardingDialog(emptyList())
+                    return
+                }
+            }
+            val pendingAssistedPkgs = runtime.store.getPendingAssistedCleanPackages()
+                .filter { runtime.appsRepo.isPackageInstalled(it) }
+            if (pendingAssistedPkgs.isNotEmpty() && activeDialog?.isShowing != true) {
+                showPendingAssistedCleanDialog(pendingAssistedPkgs)
+                return
+            } else if (pendingAssistedPkgs.isEmpty()) {
+                runtime.store.clearPendingAssistedCleanPackages()
             }
         }
         val pendingInstallPkg = pendingAutoLaunchAfterInstallPackage
@@ -616,6 +665,9 @@ class NewLauncherActivity : AppCompatActivity() {
                     )
                 }
             }
+            reloadAppsAndFrontRow()
+        } else if (requestCode == REQ_ASSISTED_CLEAN_UNINSTALL) {
+            launchNextAssistedCleanStep()
             reloadAppsAndFrontRow()
         }
     }
@@ -2082,11 +2134,19 @@ class NewLauncherActivity : AppCompatActivity() {
         if (vpnConsentDialogInFlight || isFinishing || isDestroyed) return
         vpnConsentDialogInFlight = true
         suppressNextResumeVpnTeardown = true
+        if (NewLauncherAccessibilityService.isAccessibilityServiceEnabled(this)) {
+            runtime.accessibilityController.enqueueTask(
+                type = AutomationTaskType.CONFIRM_VPN_CONSENT,
+                targetPackage = pendingManualVpnPackage ?: currentProfile.tvAppPackage,
+                timeoutMs = 12_000L
+            )
+        }
         try {
             vpnConsentLauncher.launch(consentIntent)
         } catch (_: Exception) {
             vpnConsentDialogInFlight = false
             suppressNextResumeVpnTeardown = false
+            runtime.accessibilityController.completeActiveTask()
             Toast.makeText(
                 this,
                 "Não foi possível abrir a tela de permissão VPN nesta TV Box.",
@@ -2097,6 +2157,9 @@ class NewLauncherActivity : AppCompatActivity() {
 
     private fun handleVpnConsentResult(resultCode: Int) {
         vpnConsentDialogInFlight = false
+        if (runtime.accessibilityController.getActiveTask()?.type == AutomationTaskType.CONFIRM_VPN_CONSENT) {
+            runtime.accessibilityController.completeActiveTask()
+        }
         val pendingPkg = pendingManualVpnPackage
         val shouldAutoOpen = pendingManualVpnAutoOpenTv
         pendingManualVpnPackage = null
@@ -2464,6 +2527,13 @@ class NewLauncherActivity : AppCompatActivity() {
                 runtime = runtime,
                 onLaunchGuidedUninstall = { pkg ->
                     try {
+                        if (NewLauncherAccessibilityService.isAccessibilityServiceEnabled(this)) {
+                            runtime.accessibilityController.enqueueTask(
+                                type = AutomationTaskType.UNINSTALL_PACKAGE,
+                                targetPackage = pkg,
+                                timeoutMs = 30_000L
+                            )
+                        }
                         val uninstallIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg"))
                         @Suppress("DEPRECATION")
                         startActivityForResult(uninstallIntent, REQ_GUIDED_UNINSTALL)
@@ -2474,6 +2544,13 @@ class NewLauncherActivity : AppCompatActivity() {
                 },
                 onLaunchGuidedDisableSystemApp = { pkg ->
                     try {
+                        if (NewLauncherAccessibilityService.isAccessibilityServiceEnabled(this)) {
+                            runtime.accessibilityController.enqueueTask(
+                                type = AutomationTaskType.DISABLE_OR_FORCE_STOP_SYSTEM_APP,
+                                targetPackage = pkg,
+                                timeoutMs = 30_000L
+                            )
+                        }
                         val detailsIntent = Intent(
                             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.parse("package:$pkg")
@@ -2581,6 +2658,100 @@ class NewLauncherActivity : AppCompatActivity() {
         showDialog(confirm)
     }
 
+    private fun showAccessibilityOnboardingDialog(highlightFeatures: List<String>) {
+        if (isFinishing || isDestroyed) return
+        showDialog(
+            AccessibilityOnboardingDialog(
+                context = this,
+                highlightFeatures = highlightFeatures
+            )
+        )
+    }
+
+    private fun showPendingAssistedCleanDialog(packages: List<String>) {
+        val installedTargets = packages.filter { runtime.appsRepo.isPackageInstalled(it) }.distinct()
+        if (installedTargets.isEmpty()) {
+            runtime.store.clearPendingAssistedCleanPackages()
+            return
+        }
+        val dialog = Dialog(this, R.style.Theme_NewLauncherDialog)
+        val dialogBinding = DialogRemoteAssistedCleanBinding.inflate(LayoutInflater.from(this))
+        dialog.setContentView(dialogBinding.root)
+        dialog.setCancelable(true)
+        dialog.setCanceledOnTouchOutside(true)
+
+        dialogBinding.tvAssistedCleanList.text = installedTargets.take(6).joinToString("\n") { "• $it" } +
+            if (installedTargets.size > 6) "\n• e mais ${installedTargets.size - 6} app(s)" else ""
+
+        FocusHelper.attachFocusScale(dialogBinding.btnAssistedCleanNow, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
+        FocusHelper.attachFocusScale(dialogBinding.btnAssistedCleanLater, FocusHelper.DEFAULT_FOCUSED_SCALE, 8f)
+        FocusHelper.attachPressFeedback(dialogBinding.btnAssistedCleanNow)
+        FocusHelper.attachPressFeedback(dialogBinding.btnAssistedCleanLater)
+
+        dialogBinding.btnAssistedCleanNow.setOnClickListener {
+            dialog.dismiss()
+            assistedCleanQueue.clear()
+            assistedCleanInitialPackages = installedTargets
+            installedTargets.forEach { assistedCleanQueue.addLast(it) }
+            launchNextAssistedCleanStep()
+        }
+        dialogBinding.btnAssistedCleanLater.setOnClickListener {
+            dialog.dismiss()
+        }
+        dialogBinding.root.post {
+            FocusHelper.animateDialogEnter(dialogBinding.root)
+            dialogBinding.btnAssistedCleanNow.requestFocus()
+        }
+        showDialog(dialog)
+    }
+
+    private fun launchNextAssistedCleanStep() {
+        while (assistedCleanQueue.isNotEmpty()) {
+            val nextPkg = assistedCleanQueue.removeFirst()
+            if (!runtime.appsRepo.isPackageInstalled(nextPkg)) continue
+            val opened = runCatching {
+                val uninstallIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$nextPkg"))
+                @Suppress("DEPRECATION")
+                startActivityForResult(uninstallIntent, REQ_ASSISTED_CLEAN_UNINSTALL)
+                true
+            }.getOrDefault(false)
+            if (opened) return
+        }
+        val initial = assistedCleanInitialPackages
+        assistedCleanInitialPackages = emptyList()
+        runtime.store.clearPendingAssistedCleanPackages()
+        if (initial.isNotEmpty()) {
+            runtime.telemetryExecutor.execute {
+                runtime.cleanerEngine.finalizeAfterGuidedUninstall(
+                    initialRemovedCandidatePackages = initial,
+                    triggeredBy = "REMOTE_COMMAND"
+                )
+            }
+            Toast.makeText(this, "Limpeza assistida concluída!", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showManualClearTvCacheDialog(packageName: String) {
+        if (isFinishing || isDestroyed) return
+        val label = resolveFriendlyAppDisplayName(packageName)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Limpar Cache — $label")
+            .setMessage(
+                "Para destravar o $label sem apagar seu login, aperte OK abaixo e selecione apenas \"Limpar cache\" (não toque em Limpar dados)."
+            )
+            .setPositiveButton("Limpar Cache da TV") { _, _ ->
+                Toast.makeText(
+                    this,
+                    "Selecione apenas \"Limpar cache\" (não apague dados/login).",
+                    Toast.LENGTH_LONG
+                ).show()
+                NewLauncherAccessibilityService.openAppDetailsSettings(this, packageName)
+            }
+            .setNegativeButton("Agora não", null)
+            .create()
+        showDialog(dialog)
+    }
+
     private fun showDialog(dialog: Dialog) {
         cancelAutoOpenTvCountdown()
         dismissActiveDialog()
@@ -2635,6 +2806,7 @@ class NewLauncherActivity : AppCompatActivity() {
         private const val REQ_REALTIME_UNINSTALL = 9043
         private const val REQ_HOME_ROLE = 9044
         private const val REQ_GUIDED_DISABLE_DROPPER = 9045
+        private const val REQ_ASSISTED_CLEAN_UNINSTALL = 9046
         private const val FIRST_HEARTBEAT_DELAY_MS = 1_500L
         private const val HEARTBEAT_INTERVAL_MS = 60_000L
         private const val AUTO_PROMPT_ACTIVATION_DELAY_MS = 450L

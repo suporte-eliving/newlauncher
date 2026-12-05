@@ -312,6 +312,191 @@ class DeviceCredentialsStore(context: Context) : NonceReplayStore {
         }
     }
 
+    // =========================================================================
+    // [v5.0.0] Blindagem: Quarentena, DNS Shield, Plano B Assistido, QR OOBE
+    // =========================================================================
+
+    fun isQuarantineEnabled(): Boolean {
+        return prefs()?.getBoolean(KEY_QUARANTINE_ENABLED, false)
+            ?: deviceProtectedPrefs()?.getBoolean(KEY_QUARANTINE_ENABLED, false)
+            ?: false
+    }
+
+    fun setQuarantineEnabled(enabled: Boolean) {
+        prefs()?.edit()?.putBoolean(KEY_QUARANTINE_ENABLED, enabled)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.putBoolean(KEY_QUARANTINE_ENABLED, enabled)?.apply()
+        }
+    }
+
+    fun getQuarantinedPackages(): List<String> {
+        val raw = prefs()?.getString(KEY_QUARANTINED_PACKAGES_JSON, null)
+            ?: deviceProtectedPrefs()?.getString(KEY_QUARANTINED_PACKAGES_JSON, null)
+            ?: return emptyList()
+        return parseStringListJson(raw)
+    }
+
+    fun setQuarantinedPackages(packages: Collection<String>) {
+        val arr = JSONArray()
+        packages.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(100).forEach { arr.put(it) }
+        val raw = arr.toString()
+        prefs()?.edit()?.putString(KEY_QUARANTINED_PACKAGES_JSON, raw)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.putString(KEY_QUARANTINED_PACKAGES_JSON, raw)?.apply()
+        }
+    }
+
+    fun isQuarantineAutoKnownRisk(): Boolean {
+        return prefs()?.getBoolean(KEY_QUARANTINE_AUTO_KNOWN_RISK, true)
+            ?: deviceProtectedPrefs()?.getBoolean(KEY_QUARANTINE_AUTO_KNOWN_RISK, true)
+            ?: true
+    }
+
+    fun setQuarantineAutoKnownRisk(enabled: Boolean) {
+        prefs()?.edit()?.putBoolean(KEY_QUARANTINE_AUTO_KNOWN_RISK, enabled)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.putBoolean(KEY_QUARANTINE_AUTO_KNOWN_RISK, enabled)?.apply()
+        }
+    }
+
+    fun getQuarantineBlocksCount(): Int {
+        return (prefs()?.getInt(KEY_QUARANTINE_BLOCKS_COUNT, 0)
+            ?: deviceProtectedPrefs()?.getInt(KEY_QUARANTINE_BLOCKS_COUNT, 0)
+            ?: 0).coerceAtLeast(0)
+    }
+
+    @Synchronized
+    fun incrementQuarantineBlocksCount(): Int {
+        val next = getQuarantineBlocksCount() + 1
+        prefs()?.edit()?.putInt(KEY_QUARANTINE_BLOCKS_COUNT, next)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.putInt(KEY_QUARANTINE_BLOCKS_COUNT, next)?.apply()
+        }
+        return next
+    }
+
+    fun isDnsShieldEnabled(): Boolean {
+        return prefs()?.getBoolean(KEY_DNS_SHIELD_ENABLED, false)
+            ?: deviceProtectedPrefs()?.getBoolean(KEY_DNS_SHIELD_ENABLED, false)
+            ?: false
+    }
+
+    fun setDnsShieldEnabled(enabled: Boolean) {
+        prefs()?.edit()?.putBoolean(KEY_DNS_SHIELD_ENABLED, enabled)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.putBoolean(KEY_DNS_SHIELD_ENABLED, enabled)?.apply()
+        }
+    }
+
+    fun isDnsShieldActive(): Boolean {
+        return prefs()?.getBoolean(KEY_DNS_SHIELD_ACTIVE, false) ?: false
+    }
+
+    fun setDnsShieldActive(active: Boolean) {
+        prefs()?.edit()?.putBoolean(KEY_DNS_SHIELD_ACTIVE, active)?.apply()
+    }
+
+    fun savePendingAssistedCleanPackages(packages: Collection<String>) {
+        val cleaned = packages.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleaned.isEmpty()) {
+            clearPendingAssistedCleanPackages()
+            return
+        }
+        val arr = JSONArray()
+        cleaned.forEach { arr.put(it) }
+        val raw = arr.toString()
+        prefs()?.edit()?.putString(KEY_PENDING_ASSISTED_CLEAN_JSON, raw)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.putString(KEY_PENDING_ASSISTED_CLEAN_JSON, raw)?.apply()
+        }
+    }
+
+    fun getPendingAssistedCleanPackages(): List<String> {
+        val raw = prefs()?.getString(KEY_PENDING_ASSISTED_CLEAN_JSON, null)
+            ?: deviceProtectedPrefs()?.getString(KEY_PENDING_ASSISTED_CLEAN_JSON, null)
+            ?: return emptyList()
+        return parseStringListJson(raw)
+    }
+
+    fun clearPendingAssistedCleanPackages() {
+        prefs()?.edit()?.remove(KEY_PENDING_ASSISTED_CLEAN_JSON)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.remove(KEY_PENDING_ASSISTED_CLEAN_JSON)?.apply()
+        }
+    }
+
+    fun savePendingQrProvisioningJson(json: String?) {
+        val cleaned = json?.trim().orEmpty()
+        if (cleaned.isEmpty()) {
+            clearPendingQrProvisioningJson()
+            return
+        }
+        prefs()?.edit()?.putString(KEY_PENDING_QR_PROVISIONING_JSON, cleaned)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.putString(KEY_PENDING_QR_PROVISIONING_JSON, cleaned)?.apply()
+        }
+    }
+
+    fun loadPendingQrProvisioningJson(): String? {
+        return prefs()?.getString(KEY_PENDING_QR_PROVISIONING_JSON, null)
+            ?: deviceProtectedPrefs()?.getString(KEY_PENDING_QR_PROVISIONING_JSON, null)
+    }
+
+    fun clearPendingQrProvisioningJson() {
+        prefs()?.edit()?.remove(KEY_PENDING_QR_PROVISIONING_JSON)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.remove(KEY_PENDING_QR_PROVISIONING_JSON)?.apply()
+        }
+    }
+
+    fun getTenantSlug(): String {
+        return prefs()?.getString(KEY_TENANT_SLUG, null)
+            ?: deviceProtectedPrefs()?.getString(KEY_TENANT_SLUG, null)
+            ?: ""
+    }
+
+    fun setTenantSlug(slug: String?) {
+        val cleaned = slug?.trim().orEmpty()
+        if (cleaned.isEmpty()) return
+        prefs()?.edit()?.putString(KEY_TENANT_SLUG, cleaned)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.putString(KEY_TENANT_SLUG, cleaned)?.apply()
+        }
+    }
+
+    fun isPendingOpenAccessibilityGuide(): Boolean {
+        return prefs()?.getBoolean(KEY_PENDING_ACCESSIBILITY_GUIDE, false) ?: false
+    }
+
+    fun setPendingOpenAccessibilityGuide(pending: Boolean) {
+        prefs()?.edit()?.putBoolean(KEY_PENDING_ACCESSIBILITY_GUIDE, pending)?.apply()
+    }
+
+    fun getTvAppSelfHealEventsCount(): Int {
+        return (prefs()?.getInt(KEY_TV_APP_SELF_HEAL_EVENTS_COUNT, 0) ?: 0).coerceAtLeast(0)
+    }
+
+    @Synchronized
+    fun incrementTvAppSelfHealEventsCount(): Int {
+        val next = getTvAppSelfHealEventsCount() + 1
+        prefs()?.edit()?.putInt(KEY_TV_APP_SELF_HEAL_EVENTS_COUNT, next)?.apply()
+        return next
+    }
+
+    private fun parseStringListJson(raw: String): List<String> {
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i, "").trim()
+                    if (v.isNotEmpty()) add(v)
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     @Synchronized
     override fun hasConsumed(nonce: String): Boolean {
         return loadNonces().contains(nonce)
@@ -366,5 +551,16 @@ class DeviceCredentialsStore(context: Context) : NonceReplayStore {
         private const val KEY_LAST_SEEN_MSG_ID = "last_seen_direct_msg_id"
         private const val KEY_DELIVERED_APP_CREDENTIALS_JSON = "delivered_app_credentials_json"
         private const val KEY_LAST_SERVER_EPOCH_MS = "last_server_epoch_ms"
+        private const val KEY_QUARANTINE_ENABLED = "quarantine_enabled"
+        private const val KEY_QUARANTINED_PACKAGES_JSON = "quarantined_packages_json"
+        private const val KEY_QUARANTINE_AUTO_KNOWN_RISK = "quarantine_auto_known_risk"
+        private const val KEY_QUARANTINE_BLOCKS_COUNT = "quarantine_blocks_count"
+        private const val KEY_DNS_SHIELD_ENABLED = "dns_shield_enabled"
+        private const val KEY_DNS_SHIELD_ACTIVE = "dns_shield_active"
+        private const val KEY_PENDING_ASSISTED_CLEAN_JSON = "pending_assisted_clean_json"
+        private const val KEY_PENDING_QR_PROVISIONING_JSON = "pending_qr_provisioning_json"
+        private const val KEY_TENANT_SLUG = "tenant_slug"
+        private const val KEY_PENDING_ACCESSIBILITY_GUIDE = "pending_accessibility_guide"
+        private const val KEY_TV_APP_SELF_HEAL_EVENTS_COUNT = "tv_app_self_heal_events_count"
     }
 }

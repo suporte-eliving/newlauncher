@@ -565,7 +565,7 @@ describe('Hardening Multi-Marca v4.3.2/v4.3.3 — Política 127/90/97+31, Pool I
     );
     assert.equal(tokRes.status, 201);
     assert.ok(
-      tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.4.0-release.apk'),
+      tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v5.0.0-release.apk'),
     );
 
     const beforeEnrollMs = Date.now();
@@ -921,7 +921,7 @@ describe('Hardening Multi-Marca v4.3.2/v4.3.3 — Política 127/90/97+31, Pool I
       assert.ok(composeYml.includes('NL_WG_PEER_MAX_MBPS: "25"'));
       assert.match(
         nginxConf,
-        /https:\/\/media\.nossacidade\.site\/releases\/newlauncher-tv-v4\.\d+\.\d+-release\.apk/,
+        /https:\/\/media\.nossacidade\.site\/releases\/newlauncher-tv-v[45]\.\d+\.\d+-release\.apk/,
       );
     } finally {
       if (prevReconcileUrl === undefined) delete process.env.WG_AGENT_RECONCILE_URL;

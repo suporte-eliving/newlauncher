@@ -2,8 +2,8 @@ import { asBool, asNumber, parseJsonSafe } from '../../db/types.js';
 import { normalizeAndroidCertSha256, toEpochMsSafe } from '../../shared/crypto.js';
 import type { CleanReportRecord } from '../cleaner/service.js';
 
-export const LATEST_LAUNCHER_VERSION = '4.4.0';
-export const LATEST_LAUNCHER_VERSION_CODE = 40400;
+export const LATEST_LAUNCHER_VERSION = '5.0.0';
+export const LATEST_LAUNCHER_VERSION_CODE = 50000;
 
 export type DiagnosticSeverity = 'CRITICAL' | 'WARNING' | 'INFO' | 'OK';
 export type DiagnosticOverallStatus = 'OK' | 'WARNING' | 'CRITICAL';
@@ -15,8 +15,41 @@ export type DiagnosticActionType =
   | 'UNLOCK_LAUNCHER'
   | 'SYNC_CONFIG'
   | 'COLLECT_DIAGNOSTICS'
+  | 'OPEN_ACCESSIBILITY_GUIDE'
+  | 'CLEAR_TV_APP_CACHE'
+  | 'START_REMOTE_ASSIST'
+  | 'ENABLE_DNS_SHIELD'
+  | 'QUARANTINE_PARASITES'
   | 'COPY_WHATSAPP'
   | 'NONE';
+
+export interface DeviceStorageTopApp {
+  package_name: string;
+  label: string;
+  total_mb: number;
+  app_mb: number | null;
+  data_mb: number | null;
+  cache_mb: number | null;
+  is_system?: boolean;
+  is_tv_app?: boolean;
+  is_risk?: boolean;
+  estimated?: boolean;
+  last_used_at?: string | null;
+}
+
+export interface IspBlockProbeResult {
+  checked_at: string | null;
+  system_dns_ok: boolean | null;
+  doh_dns_ok: boolean | null;
+  dns_hijack_suspected: boolean;
+  direct_tv_ok: boolean | null;
+  control_plane_ok: boolean | null;
+  blocked_endpoints: string[];
+  evidence_code: string | null;
+  dns_system_ips: string[];
+  dns_doh_ips: string[];
+  details: string | null;
+}
 
 export interface DiagnosticIssue {
   code: string;
@@ -94,6 +127,15 @@ export interface NormalizedDiagnosticsSnapshotPayload {
   system_droppers: string[];
   firmware_compromise_signals: string[];
   recent_events: DiagnosticRecentEvent[];
+  accessibility_enabled?: boolean | null;
+  usage_stats_enabled?: boolean | null;
+  quarantine_enabled?: boolean | null;
+  quarantined_packages?: string[];
+  quarantine_blocks_count?: number | null;
+  dns_shield_enabled?: boolean | null;
+  tv_app_self_heal_events?: number | null;
+  storage_top_apps?: DeviceStorageTopApp[];
+  isp_block_probe?: IspBlockProbeResult | null;
 }
 
 export interface DeviceDiagnosticsAnalysis {
@@ -130,6 +172,13 @@ export interface DiagnosticsAnalyzerInput {
     launcher_locked?: boolean | null;
     last_seen_at?: string | Date | null;
     last_config_sync_at?: string | Date | null;
+    accessibility_enabled?: boolean | null;
+    usage_stats_enabled?: boolean | null;
+    quarantine_enabled?: boolean | null;
+    quarantined_packages?: string[] | null;
+    quarantine_blocks_count?: number | null;
+    dns_shield_enabled?: boolean | null;
+    storage_top_apps?: DeviceStorageTopApp[] | null;
   };
   capabilities?: {
     is_device_owner?: boolean | null;
@@ -292,9 +341,86 @@ export function computeStorageDropPercent7d(
   return Math.round(dropPct * 10) / 10;
 }
 
+const ESSENTIAL_STORAGE_PACKAGES = new Set<string>([
+  'com.newlauncher.tv',
+  'com.newlauncher.tv.debug',
+  'com.tvguard.launcher',
+  'com.tvguard.vpn',
+  'com.global.unitviptv',
+  'com.google.android.youtube.tv',
+  'com.google.android.youtube',
+  'com.google.android.youtube.tvkids',
+  'com.google.android.apps.youtube.kids',
+  'com.liskovsoft.smarttubetv',
+  'com.liskovsoft.smarttubetv.beta',
+  'org.smarttube.stable',
+  'org.smarttube.beta',
+  'com.netflix.ninja',
+  'com.netflix.mediaclient',
+  'com.amazon.amazonvideo.livingroom',
+  'com.disney.disneyplus',
+  'com.globo.globotv',
+  'com.wbd.stream',
+]);
+
+/**
+ * Sanitiza e ordena lista `storage_top_apps` (cap 15 por `total_mb DESC`),
+ * preservando `estimated` e `last_used_at` (v5.0.0).
+ */
+export function normalizeStorageTopApps(raw: unknown): DeviceStorageTopApp[] {
+  if (!Array.isArray(raw)) return [];
+  const toNonNegMb = (val: unknown): number | null => {
+    if (val === undefined || val === null || val === '') return null;
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.round(n * 100) / 100;
+  };
+  const byPkg = new Map<string, DeviceStorageTopApp>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const pkg = typeof obj.package_name === 'string' ? obj.package_name.trim() : '';
+    if (!pkg) continue;
+    const appMb = toNonNegMb(obj.app_mb);
+    const dataMb = toNonNegMb(obj.data_mb);
+    const cacheMb = toNonNegMb(obj.cache_mb);
+    const rawTotal = toNonNegMb(obj.total_mb);
+    const totalMb =
+      rawTotal !== null
+        ? rawTotal
+        : Math.round(((appMb ?? 0) + (dataMb ?? 0) + (cacheMb ?? 0)) * 100) / 100;
+    const label =
+      typeof obj.label === 'string' && obj.label.trim()
+        ? obj.label.trim().slice(0, 120)
+        : pkg.slice(0, 120);
+    const lastUsedAt =
+      typeof obj.last_used_at === 'string' && obj.last_used_at.trim()
+        ? obj.last_used_at.trim().slice(0, 64)
+        : null;
+
+    byPkg.set(pkg.toLowerCase(), {
+      package_name: pkg.slice(0, 160),
+      label,
+      total_mb: totalMb,
+      app_mb: appMb,
+      data_mb: dataMb,
+      cache_mb: cacheMb,
+      is_system: obj.is_system !== undefined ? asBool(obj.is_system) : undefined,
+      is_tv_app: obj.is_tv_app !== undefined ? asBool(obj.is_tv_app) : undefined,
+      is_risk: obj.is_risk !== undefined ? asBool(obj.is_risk) : undefined,
+      estimated: obj.estimated !== undefined ? asBool(obj.estimated) : undefined,
+      last_used_at: lastUsedAt,
+    });
+  }
+
+  return Array.from(byPkg.values())
+    .sort((a, b) => b.total_mb - a.total_mb)
+    .slice(0, 15);
+}
+
 /**
  * Normaliza o payload de `POST /api/v1/device/diagnostics-report` aceitando tanto o formato
- * plano canônico (contrato v4.4.0 Android) quanto eventual agrupamento aninhado.
+ * plano canônico (contrato v4.4.0/v5.0.0 Android) quanto eventual agrupamento aninhado.
  */
 export function normalizeDiagnosticsReportPayload(
   rawBody: Record<string, unknown>,
@@ -390,6 +516,61 @@ export function normalizeDiagnosticsReportPayload(
     ? rawCert.replace(/[:\-\s]/g, '').toLowerCase()
     : null;
 
+  const shield =
+    rawBody.shield && typeof rawBody.shield === 'object' && !Array.isArray(rawBody.shield)
+      ? (rawBody.shield as Record<string, unknown>)
+      : {};
+
+  const rawSelfHeal = pick(rawBody.tv_app_self_heal_events, tv.self_heal_events, shield.tv_app_self_heal_events);
+  const tvAppSelfHealEvents = Array.isArray(rawSelfHeal)
+    ? rawSelfHeal.length
+    : (() => {
+        const n = intOrNull(rawSelfHeal);
+        return n !== null && n >= 0 ? n : null;
+      })();
+
+  const storageTopApps = normalizeStorageTopApps(
+    pick(rawBody.storage_top_apps, hw.storage_top_apps, sys.storage_top_apps),
+  );
+
+  const rawProbe = pick(rawBody.isp_block_probe, net.isp_block_probe);
+  let ispBlockProbe: IspBlockProbeResult | null = null;
+  if (rawProbe && typeof rawProbe === 'object' && !Array.isArray(rawProbe)) {
+    const p = rawProbe as Record<string, unknown>;
+    ispBlockProbe = {
+      checked_at: strOrNull(p.checked_at) ?? nowIsoStr,
+      system_dns_ok: boolOrNull(p.system_dns_ok),
+      doh_dns_ok: boolOrNull(p.doh_dns_ok),
+      dns_hijack_suspected: boolOrNull(p.dns_hijack_suspected) ?? false,
+      direct_tv_ok: boolOrNull(p.direct_tv_ok),
+      control_plane_ok: boolOrNull(p.control_plane_ok),
+      blocked_endpoints: strArray(p.blocked_endpoints, 20),
+      evidence_code: strOrNull(p.evidence_code)?.slice(0, 80) ?? null,
+      dns_system_ips: strArray(p.dns_system_ips, 16),
+      dns_doh_ips: strArray(p.dns_doh_ips, 16),
+      details: strOrNull(p.details)?.slice(0, 400) ?? null,
+    };
+  } else if (
+    rawBody.isp_block_suspected !== undefined ||
+    rawBody.isp_block_evidence_code !== undefined ||
+    rawBody.dns_system_ips !== undefined ||
+    rawBody.dns_doh_ips !== undefined
+  ) {
+    ispBlockProbe = {
+      checked_at: nowIsoStr,
+      system_dns_ok: boolOrNull(pick(rawBody.dns_ok, net.dns_ok)),
+      doh_dns_ok: Array.isArray(rawBody.dns_doh_ips) && rawBody.dns_doh_ips.length > 0 ? true : null,
+      dns_hijack_suspected: boolOrNull(rawBody.isp_block_suspected) ?? false,
+      direct_tv_ok: boolOrNull(pick(rawBody.tv_endpoint_ok, net.tv_endpoint_ok)),
+      control_plane_ok: boolOrNull(pick(rawBody.internet_ok, net.internet_ok)),
+      blocked_endpoints: [],
+      evidence_code: strOrNull(rawBody.isp_block_evidence_code)?.slice(0, 80) ?? null,
+      dns_system_ips: strArray(rawBody.dns_system_ips, 16),
+      dns_doh_ips: strArray(rawBody.dns_doh_ips, 16),
+      details: null,
+    };
+  }
+
   return {
     triggered_by: (strOrNull(rawBody.triggered_by) ?? 'REMOTE_COMMAND').toUpperCase().slice(0, 40),
     collected_at: strOrNull(rawBody.collected_at) ?? nowIsoStr,
@@ -448,6 +629,36 @@ export function normalizeDiagnosticsReportPayload(
       30,
     ),
     recent_events: recentEvents,
+    accessibility_enabled: boolOrNull(
+      pick(rawBody.accessibility_enabled, sys.accessibility_enabled, shield.accessibility_enabled),
+    ),
+    usage_stats_enabled: boolOrNull(
+      pick(rawBody.usage_stats_enabled, sys.usage_stats_enabled, shield.usage_stats_enabled),
+    ),
+    quarantine_enabled: boolOrNull(
+      pick(rawBody.quarantine_enabled, sec.quarantine_enabled, shield.quarantine_enabled),
+    ),
+    quarantined_packages: strArray(
+      pick(rawBody.quarantined_packages, sec.quarantined_packages, shield.quarantined_packages),
+      100,
+    ),
+    quarantine_blocks_count: (() => {
+      const n = intOrNull(
+        pick(rawBody.quarantine_blocks_count, sec.quarantine_blocks_count, shield.quarantine_blocks_count),
+      );
+      return n !== null && n >= 0 ? n : null;
+    })(),
+    dns_shield_enabled: boolOrNull(
+      pick(
+        rawBody.dns_shield_enabled,
+        rawBody.dns_shield_active,
+        net.dns_shield_enabled,
+        shield.dns_shield_enabled,
+      ),
+    ),
+    tv_app_self_heal_events: tvAppSelfHealEvents,
+    storage_top_apps: storageTopApps,
+    isp_block_probe: ispBlockProbe,
   };
 }
 
@@ -665,7 +876,13 @@ export function analyzeDeviceDiagnostics(input: DiagnosticsAnalyzerInput): Devic
     );
   }
 
-  // 6. Smart VPN / NO_AUTHORIZED_ENDPOINTS / Bloqueio de operadora (Cenário Fátima!)
+  // 6. Smart VPN / NO_AUTHORIZED_ENDPOINTS / Bloqueio de operadora (v5.0.0 DNS vs DoH + v4.4.0)
+  const ispProbe = snap?.isp_block_probe ?? null;
+  const ispDnsBlockConfirmed = Boolean(
+    ispProbe &&
+      (ispProbe.dns_hijack_suspected === true ||
+        (ispProbe.control_plane_ok === true && ispProbe.direct_tv_ok === false)),
+  );
   const noAuthEndpointsCount = connEvents.filter(
     (e) => (e.reason_code ?? '').toUpperCase() === 'NO_AUTHORIZED_ENDPOINTS',
   ).length;
@@ -684,14 +901,32 @@ export function analyzeDeviceDiagnostics(input: DiagnosticsAnalyzerInput): Devic
     (latestHb?.state ?? '').toUpperCase() === 'DIRECT_DEGRADED' ||
     (latestHb?.state ?? '').toUpperCase() === 'ROUTE_FAILURE_SUSPECTED';
 
-  if (noAuthEndpointsCount > 0) {
+  if (ispDnsBlockConfirmed) {
+    const probeDetail = ispProbe?.evidence_code
+      ? ` Evidência: ${ispProbe.evidence_code}.`
+      : ispProbe?.details
+        ? ` ${ispProbe.details}`
+        : '';
+    addIssue(
+      {
+        code: 'ISP_DNS_BLOCK_DETECTED',
+        severity: 'CRITICAL',
+        title: 'Bloqueio de operadora / DNS adulterado detectado na rede da TV',
+        description: `A sonda DNS vs DoH confirmou bloqueio ou redirecionamento da operadora contra o servidor do App de TV.${probeDetail}`,
+        recommendation: 'Ative o Modo Turbo (Smart VPN dedicada) agora para contornar o bloqueio da operadora.',
+        action_type: 'ENABLE_TV_VPN',
+        action_label: 'Ativar Modo Turbo (VPN)',
+      },
+      25,
+    );
+  } else if (noAuthEndpointsCount > 0) {
     addIssue(
       {
         code: 'NO_AUTHORIZED_ENDPOINTS',
         severity: 'CRITICAL',
         title: 'Smart VPN sem endereço de teste (NO_AUTHORIZED_ENDPOINTS)',
         description: `Foram registradas ${noAuthEndpointsCount} falha(s) recentes porque a política do App de TV estava sem endpoint de diagnóstico, impedindo o failover automático do Modo Turbo.`,
-        recommendation: 'Clique em Sincronizar Config para enviar a nova política corrigida v4.4.0 ou ative o Modo Turbo manualmente.',
+        recommendation: 'Clique em Sincronizar Config para enviar a nova política corrigida v5.0.0 ou ative o Modo Turbo manualmente.',
         action_type: 'SYNC_CONFIG',
         action_label: 'Sincronizar política agora',
       },
@@ -814,15 +1049,15 @@ export function analyzeDeviceDiagnostics(input: DiagnosticsAnalyzerInput): Devic
     }
   }
 
-  // 10. NewLauncher desatualizado (< 4.4.0)
+  // 10. NewLauncher desatualizado (< 5.0.0)
   if (launcherVersion && compareSemver(launcherVersion, LATEST_LAUNCHER_VERSION) < 0) {
     addIssue(
       {
         code: 'OUTDATED_LAUNCHER',
         severity: 'WARNING',
         title: `NewLauncher desatualizado (v${launcherVersion} → v${LATEST_LAUNCHER_VERSION})`,
-        description: 'Versões antigas não possuem o Raio-X 1-clique, Fast-Poll de 5s e correções de heartbeat durante reprodução.',
-        recommendation: 'Clique abaixo para atualizar o NewLauncher TV remotamente para a versão 4.4.0.',
+        description: 'Versões antigas não possuem Acesso Remoto Visual, Escudo DNS, Quarentena Ativa e Auto-Cura de Cache do App de TV.',
+        recommendation: `Clique abaixo para atualizar o NewLauncher TV remotamente para a versão ${LATEST_LAUNCHER_VERSION}.`,
         action_type: 'UPDATE_LAUNCHER',
         action_label: `Atualizar p/ v${LATEST_LAUNCHER_VERSION}`,
       },
@@ -964,6 +1199,136 @@ export function analyzeDeviceDiagnostics(input: DiagnosticsAnalyzerInput): Devic
         5,
       );
     }
+  }
+
+  // 15. [v5.0.0] Cache alto ou auto-cura repetida do App de TV (>= 200 MB cache OU >= 2 eventos self-heal)
+  const storageTopApps =
+    snap?.storage_top_apps && snap.storage_top_apps.length > 0
+      ? snap.storage_top_apps
+      : dev.storage_top_apps ?? [];
+  const normalizedTvPkg = (snap?.tv_app_package ?? dev.tv_app_package ?? '').trim().toLowerCase();
+  const tvAppStorageEntry = storageTopApps.find(
+    (appItem) =>
+      appItem.is_tv_app === true ||
+      (normalizedTvPkg !== '' && appItem.package_name.trim().toLowerCase() === normalizedTvPkg),
+  );
+  const tvAppCacheMb = tvAppStorageEntry?.cache_mb ?? null;
+  const tvAppSelfHealEvents = snap?.tv_app_self_heal_events ?? null;
+  if (
+    (tvAppCacheMb !== null && tvAppCacheMb >= 200) ||
+    (tvAppSelfHealEvents !== null && tvAppSelfHealEvents >= 2)
+  ) {
+    const reasons: string[] = [];
+    if (tvAppCacheMb !== null && tvAppCacheMb >= 200) {
+      reasons.push(`cache de ${Math.round(tvAppCacheMb)} MB`);
+    }
+    if (tvAppSelfHealEvents !== null && tvAppSelfHealEvents >= 2) {
+      reasons.push(`${tvAppSelfHealEvents} reinício(s) automático(s) por travamento`);
+    }
+    addIssue(
+      {
+        code: 'TV_APP_HIGH_CACHE_OR_CRASH',
+        severity: 'WARNING',
+        title: `App de TV com excesso de cache ou travamentos (${reasons.join(' · ')})`,
+        description:
+          'O acúmulo de cache ou fechamentos repetidos deixam o App de TV lento. A limpeza limpa apenas o cache, preservando 100% do login e senha do cliente.',
+        recommendation: 'Execute a limpeza segura somente de cache do App de TV agora.',
+        action_type: 'CLEAR_TV_APP_CACHE',
+        action_label: 'Limpar só Cache da TV',
+      },
+      12,
+    );
+  }
+
+  // 16. [v5.0.0] App terceiro não essencial consumindo >= 300 MB em storage_top_apps
+  const topStorageHog = storageTopApps.find((appItem) => {
+    if (appItem.is_system === true || appItem.is_tv_app === true) return false;
+    const pkgLow = appItem.package_name.trim().toLowerCase();
+    if (pkgLow === normalizedTvPkg || ESSENTIAL_STORAGE_PACKAGES.has(pkgLow)) return false;
+    return appItem.total_mb >= 300;
+  });
+  if (topStorageHog) {
+    addIssue(
+      {
+        code: 'TOP_STORAGE_HOG_DETECTED',
+        severity: 'WARNING',
+        title: `Aplicativo pesado ocupando ${Math.round(topStorageHog.total_mb)} MB (${topStorageHog.label})`,
+        description: `O pacote '${topStorageHog.package_name}' não é essencial para a TV e está consumindo ${Math.round(topStorageHog.total_mb)} MB do espaço interno.`,
+        recommendation: 'Execute a Limpeza Remota para liberar espaço e evitar travamentos.',
+        action_type: 'RUN_DEVICE_CLEAN',
+        action_label: 'Limpar TV agora',
+      },
+      10,
+    );
+  }
+
+  // 17. [v5.0.0] Acessibilidade não ativada em aparelho sem Device Owner
+  const accessibilityEnabled =
+    snap?.accessibility_enabled !== undefined && snap?.accessibility_enabled !== null
+      ? snap.accessibility_enabled
+      : dev.accessibility_enabled !== undefined && dev.accessibility_enabled !== null
+        ? asBool(dev.accessibility_enabled)
+        : null;
+  if (!isDeviceOwner && accessibilityEnabled === false) {
+    addIssue(
+      {
+        code: 'ACCESSIBILITY_NOT_ENABLED',
+        severity: 'INFO',
+        title: 'Serviço de Acessibilidade não ativado nesta TV Box',
+        description:
+          'Sem Device Owner e sem Acessibilidade, o controle remoto interativo e a limpeza/quarentena automática ficam limitados ao modo assistido.',
+        recommendation: 'Envie o guia visual na tela da TV para ativar a Acessibilidade em 2 cliques.',
+        action_type: 'OPEN_ACCESSIBILITY_GUIDE',
+        action_label: 'Guiar Acessibilidade na TV',
+      },
+      5,
+    );
+  }
+
+  // 18. [v5.0.0] Escudo DNS desligado com parasitas ou droppers ativos
+  const dnsShieldEnabled =
+    snap?.dns_shield_enabled !== undefined && snap?.dns_shield_enabled !== null
+      ? snap.dns_shield_enabled
+      : dev.dns_shield_enabled !== undefined && dev.dns_shield_enabled !== null
+        ? asBool(dev.dns_shield_enabled)
+        : false;
+  if (!dnsShieldEnabled && (parasites.size > 0 || droppers.size > 0)) {
+    addIssue(
+      {
+        code: 'DNS_SHIELD_OFF_WITH_RISKS',
+        severity: 'WARNING',
+        title: 'Escudo DNS desativado em TV Box com parasitas/droppers',
+        description:
+          'Ativar o Escudo DNS bloqueia domínios de droppers FOTA, adware e proxywares (BadBox/Vo1d) diretamente no túnel protegido.',
+        recommendation: 'Ative o Escudo DNS com 1 clique para blindar a rede desta TV Box.',
+        action_type: 'ENABLE_DNS_SHIELD',
+        action_label: 'Ativar Escudo DNS',
+      },
+      10,
+    );
+  }
+
+  // 19. [v5.0.0] Quarentena bloqueando ameaças ativamente
+  const quarantineBlocksCount =
+    snap?.quarantine_blocks_count !== undefined && snap?.quarantine_blocks_count !== null
+      ? snap.quarantine_blocks_count
+      : dev.quarantine_blocks_count !== undefined && dev.quarantine_blocks_count !== null
+        ? asNumber(dev.quarantine_blocks_count, 0)
+        : 0;
+  if (quarantineBlocksCount > 0) {
+    addIssue(
+      {
+        code: 'QUARANTINE_BLOCKED_THREATS',
+        severity: 'INFO',
+        title: `Quarentena Ativa bloqueou ${quarantineBlocksCount} tentativa(s) de app indesejado`,
+        description:
+          'O escudo em tempo real impediu a abertura de aplicativos em quarentena ou malwares conhecidos nesta TV Box.',
+        recommendation: 'Você pode rodar a Limpeza Remota para desinstalar definitivamente esses apps.',
+        action_type: 'RUN_DEVICE_CLEAN',
+        action_label: 'Limpar TV agora',
+      },
+      0,
+    );
   }
 
   // Ordena por severidade (CRITICAL -> WARNING -> INFO -> OK)

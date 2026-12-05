@@ -234,7 +234,7 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
       const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
       const downloadApkUrl =
         app.config.launcherApkDownloadUrl ??
-        `${basePublicUrl}/downloads/newlauncher-tv-v4.4.0-release.apk`;
+        `${basePublicUrl}/downloads/newlauncher-tv-v5.0.0-release.apk`;
 
       const resolvedBannerTitle =
         launcherProfile?.banner_title === null || launcherProfile?.banner_title === undefined
@@ -537,9 +537,9 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
       const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
       const downloadApkUrl =
         app.config.launcherApkDownloadUrl ??
-        `${basePublicUrl}/downloads/newlauncher-tv-v4.4.0-release.apk`;
+        `${basePublicUrl}/downloads/newlauncher-tv-v5.0.0-release.apk`;
       const versionMatch = downloadApkUrl.match(/v(\d+\.\d+(?:\.\d+)?)/i);
-      const apkVersionName = versionMatch?.[1] ?? '4.4.0';
+      const apkVersionName = versionMatch?.[1] ?? '5.0.0';
 
       return {
         code: matchedCode,
@@ -581,7 +581,7 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
     const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
     return (
       app.config.launcherApkDownloadUrl ??
-      `${basePublicUrl}/downloads/newlauncher-tv-v4.4.0-release.apk`
+      `${basePublicUrl}/downloads/newlauncher-tv-v5.0.0-release.apk`
     );
   };
 

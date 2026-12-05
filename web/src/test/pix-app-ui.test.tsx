@@ -368,11 +368,11 @@ describe('App Próprio NewLauncher PIX — Painel Master, Painel Partner e Pági
     const { container } = render(<MasterDevicesPage />);
 
     expect(await screen.findByRole('heading', { name: 'TV Sala Master' })).toBeInTheDocument();
-    expect(screen.getByText(/20 comandos remotos em todos os revendedores/i)).toBeInTheDocument();
+    expect(screen.getByText(/27 comandos remotos em todos os revendedores/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Comandos & Detalhes/i }));
 
-    expect(await screen.findByText(/20 Comandos Remotos \(Master\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/27 Comandos Remotos \(Master\)/i)).toBeInTheDocument();
     for (const commandType of [
       'UNINSTALL_ALL_THIRD_PARTY_APPS',
       'INSTALL_APK_REMOTE',

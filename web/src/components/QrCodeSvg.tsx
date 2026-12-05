@@ -6,37 +6,47 @@ interface QrCodeSvgProps {
   size?: number;
   label?: string;
   testId?: string;
+  errorCorrectionLevel?: 'L' | 'M' | 'Q' | 'H';
 }
 
 /**
- * Gera QR Code vetorial ISO/IEC 18004 100% client-side (zero envio de chave PIX a terceiros),
- * escaneável pela câmera de qualquer banco brasileiro ou celular (WhatsApp / PIX EMV BR Code).
+ * Gera QR Code vetorial ISO/IEC 18004 100% client-side (zero envio de chave PIX ou senha Wi-Fi a terceiros),
+ * escaneável pela câmera de qualquer banco brasileiro, celular ou leitor Android Enterprise.
  */
 export const QrCodeSvg: React.FC<QrCodeSvgProps> = ({
   value,
   size = 128,
   label = 'QR Code',
   testId = 'nl-qrcode-svg',
+  errorCorrectionLevel = 'M',
 }) => {
+  const margin = 2;
+
   const matrix = useMemo(() => {
     const clean = value.trim();
     if (!clean) return null;
     try {
-      const qr = QRCode.create(clean, { errorCorrectionLevel: 'M' });
+      const qr = QRCode.create(clean, { errorCorrectionLevel });
       const count = qr.modules.size;
-      const cells: Array<{ x: number; y: number }> = [];
+      const segments: string[] = [];
       for (let y = 0; y < count; y += 1) {
-        for (let x = 0; x < count; x += 1) {
-          if (qr.modules.get(x, y)) {
-            cells.push({ x, y });
+        let runStart = -1;
+        for (let x = 0; x <= count; x += 1) {
+          const on = x < count && Boolean(qr.modules.get(x, y));
+          if (on && runStart === -1) {
+            runStart = x;
+          } else if (!on && runStart !== -1) {
+            const runLen = x - runStart;
+            segments.push(`M${runStart + margin} ${y + margin}h${runLen}v1h-${runLen}z`);
+            runStart = -1;
           }
         }
       }
-      return { count, cells };
+      return { count, pathData: segments.join('') };
     } catch {
       return null;
     }
-  }, [value]);
+  }, [value, errorCorrectionLevel]);
 
   if (!matrix) {
     return (
@@ -64,7 +74,6 @@ export const QrCodeSvg: React.FC<QrCodeSvgProps> = ({
     );
   }
 
-  const margin = 2;
   const viewBoxSize = matrix.count + margin * 2;
 
   return (
@@ -76,6 +85,7 @@ export const QrCodeSvg: React.FC<QrCodeSvgProps> = ({
       aria-label={label}
       data-testid={testId}
       data-qr-value={value}
+      data-qr-ec={errorCorrectionLevel}
       shapeRendering="crispEdges"
       style={{
         background: '#ffffff',
@@ -88,16 +98,7 @@ export const QrCodeSvg: React.FC<QrCodeSvgProps> = ({
       }}
     >
       <rect width={viewBoxSize} height={viewBoxSize} fill="#ffffff" />
-      {matrix.cells.map((cell) => (
-        <rect
-          key={`${cell.x}-${cell.y}`}
-          x={cell.x + margin}
-          y={cell.y + margin}
-          width={1}
-          height={1}
-          fill="#09090b"
-        />
-      ))}
+      <path d={matrix.pathData} fill="#09090b" />
     </svg>
   );
 };

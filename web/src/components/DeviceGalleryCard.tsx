@@ -2,10 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Ban,
   Clock,
   Download,
+  Globe,
   HardDrive,
   KeyRound,
+  Monitor,
   Palette,
   Shield,
   ShieldCheck,
@@ -40,6 +43,7 @@ interface DeviceGalleryCardProps {
   onOpenCleanHistory?: (device: DeviceItem) => void;
   onCustomizeScreen?: (device: DeviceItem) => void;
   onOpenDiagnostics?: (device: DeviceItem) => void;
+  onOpenRemoteAssist?: (device: DeviceItem) => void;
   onRemove?: (device: DeviceItem) => void;
 }
 
@@ -57,6 +61,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
   onOpenCleanHistory,
   onCustomizeScreen,
   onOpenDiagnostics,
+  onOpenRemoteAssist,
   onRemove,
 }) => {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(device.customer_id || '');
@@ -182,6 +187,31 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
         <StatusBadge tone={vpnBadge.tone}>
           <Shield size={11} aria-hidden="true" /> {vpnBadge.label}
         </StatusBadge>
+        {device.dns_shield_enabled ? (
+          <StatusBadge tone="success" title="Escudo DNS Anti-Vírus (10.90.1.1) ativo na VPN">
+            <Globe size={11} aria-hidden="true" /> Escudo DNS
+          </StatusBadge>
+        ) : null}
+        {device.accessibility_enabled ? (
+          <StatusBadge tone="primary" title="Assistente de Acessibilidade ativo para controle remoto e auto-limpeza">
+            <ShieldCheck size={11} aria-hidden="true" /> Acessibilidade OK
+          </StatusBadge>
+        ) : null}
+        {device.quarantine_enabled ? (
+          <StatusBadge
+            tone="warning"
+            title={
+              device.quarantine_blocks_count
+                ? `Quarentena Ativa (${device.quarantine_blocks_count} bloqueio(s) em tempo real)`
+                : 'Quarentena Ativa de apps parasitas ligada'
+            }
+          >
+            <Ban size={11} aria-hidden="true" /> Quarentena
+            {device.quarantine_blocks_count && device.quarantine_blocks_count > 0
+              ? ` (${device.quarantine_blocks_count})`
+              : ''}
+          </StatusBadge>
+        ) : null}
         <StatusBadge tone={device.license_status === 'ACTIVE' ? 'success' : 'warning'}>
           Licença: {device.license_status || 'Não vinculada'}
         </StatusBadge>
@@ -322,8 +352,24 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
         </div>
       ) : null}
 
-      {(onCustomizeScreen || onOpenDiagnostics) ? (
-        <div className="nl-v44-card-quick-row">
+      {(onOpenRemoteAssist || onCustomizeScreen || onOpenDiagnostics) ? (
+        <div
+          className={
+            onOpenRemoteAssist && onCustomizeScreen && onOpenDiagnostics
+              ? 'nl-v5-card-quick-row-3'
+              : 'nl-v44-card-quick-row'
+          }
+        >
+          {onOpenRemoteAssist ? (
+            <button
+              type="button"
+              className="nl-btn nl-btn-remote-assist nl-btn-sm"
+              data-testid={`device-card-remote-assist-btn-${device.id}`}
+              onClick={() => onOpenRemoteAssist(device)}
+            >
+              <Monitor size={14} aria-hidden="true" /> Ver Tela
+            </button>
+          ) : null}
           {onCustomizeScreen ? (
             <button
               type="button"
@@ -380,7 +426,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
             onClick={() => onManage(device)}
           >
             <Terminal size={14} aria-hidden="true" />{' '}
-            {showRemoteBlock ? '20 Comandos & Detalhes' : '16 Comandos & Detalhes'}
+            27 Comandos &amp; Detalhes
           </button>
         ) : null}
 

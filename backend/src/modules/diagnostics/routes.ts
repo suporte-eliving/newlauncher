@@ -20,6 +20,7 @@ import {
   LATEST_LAUNCHER_VERSION_CODE,
   normalizeDiagnosticsReportPayload,
   parseVpnPolicyMetaForDiagnostics,
+  type DeviceStorageTopApp,
   type NormalizedDiagnosticsSnapshotPayload,
 } from './analyzer.js';
 import { activateSupportFastPoll, isSupportFastPollActive } from './fast-poll.js';
@@ -245,6 +246,9 @@ async function buildDeviceDiagnosticsResponse(
     ? parseJsonSafe<NormalizedDiagnosticsSnapshotPayload | null>(latestSnapshotRow.payload_json, null)
     : null;
 
+  const parsedQuarantinedPackages = parseJsonSafe<string[]>(device.quarantined_packages_json, []);
+  const parsedStorageTopApps = parseJsonSafe<DeviceStorageTopApp[]>(device.storage_top_apps_json, []);
+
   const analysis = analyzeDeviceDiagnostics({
     device: {
       id: deviceId,
@@ -281,6 +285,19 @@ async function buildDeviceDiagnosticsResponse(
       launcher_locked: asBool(device.launcher_locked),
       last_seen_at: (device.last_seen_at as string | Date | null) ?? null,
       last_config_sync_at: (device.last_config_sync_at as string | Date | null) ?? null,
+      accessibility_enabled:
+        device.accessibility_enabled !== null && device.accessibility_enabled !== undefined
+          ? asBool(device.accessibility_enabled)
+          : null,
+      usage_stats_enabled:
+        device.usage_stats_enabled !== null && device.usage_stats_enabled !== undefined
+          ? asBool(device.usage_stats_enabled)
+          : null,
+      quarantine_enabled: asBool(device.quarantine_enabled),
+      quarantined_packages: parsedQuarantinedPackages,
+      quarantine_blocks_count: asNumber(device.quarantine_blocks_count, 0),
+      dns_shield_enabled: asBool(device.dns_shield_enabled),
+      storage_top_apps: parsedStorageTopApps,
     },
     capabilities: capabilities
       ? {
@@ -341,6 +358,13 @@ async function buildDeviceDiagnosticsResponse(
         ? toIsoStringSafe(device.last_config_sync_at)
         : null,
       locked_at: device.locked_at ? toIsoStringSafe(device.locked_at) : null,
+      accessibility_enabled: asBool(device.accessibility_enabled),
+      usage_stats_enabled: asBool(device.usage_stats_enabled),
+      quarantine_enabled: asBool(device.quarantine_enabled),
+      quarantined_packages: parsedQuarantinedPackages,
+      quarantine_blocks_count: asNumber(device.quarantine_blocks_count, 0),
+      dns_shield_enabled: asBool(device.dns_shield_enabled),
+      storage_top_apps: parsedStorageTopApps,
       customer_name: linkedCustomer?.name ?? null,
       customer_tv_username: linkedCustomer?.tv_username ?? null,
       capabilities: capabilities
@@ -429,7 +453,24 @@ export function registerDiagnosticsRoutes(router: MiniRouter, app: AppContext): 
     const now = nowIso();
     const payload = normalizeDiagnosticsReportPayload(ctx.body, now);
 
-    // 1. Atualiza campos de saúde em `devices`
+    const hasExplicitQuarantinedPackages =
+      Object.prototype.hasOwnProperty.call(ctx.body, 'quarantined_packages') ||
+      (ctx.body.shield &&
+        typeof ctx.body.shield === 'object' &&
+        !Array.isArray(ctx.body.shield) &&
+        Object.prototype.hasOwnProperty.call(ctx.body.shield, 'quarantined_packages'));
+    const hasExplicitStorageTopApps =
+      Object.prototype.hasOwnProperty.call(ctx.body, 'storage_top_apps') ||
+      (ctx.body.hardware &&
+        typeof ctx.body.hardware === 'object' &&
+        !Array.isArray(ctx.body.hardware) &&
+        Object.prototype.hasOwnProperty.call(ctx.body.hardware, 'storage_top_apps')) ||
+      (ctx.body.system &&
+        typeof ctx.body.system === 'object' &&
+        !Array.isArray(ctx.body.system) &&
+        Object.prototype.hasOwnProperty.call(ctx.body.system, 'storage_top_apps'));
+
+    // 1. Atualiza campos de saúde e blindagem v5.0.0 em `devices`
     await app.db.execute(
       `UPDATE devices
        SET tv_app_cert_sha256 = COALESCE(?, tv_app_cert_sha256),
@@ -445,6 +486,13 @@ export function registerDiagnosticsRoutes(router: MiniRouter, app: AppContext): 
            android_version = COALESCE(?, android_version),
            api_level = COALESCE(?, api_level),
            public_ip = COALESCE(?, public_ip),
+           accessibility_enabled = COALESCE(?, accessibility_enabled),
+           usage_stats_enabled = COALESCE(?, usage_stats_enabled),
+           quarantine_enabled = COALESCE(?, quarantine_enabled),
+           quarantined_packages_json = COALESCE(?, quarantined_packages_json),
+           quarantine_blocks_count = COALESCE(?, quarantine_blocks_count),
+           dns_shield_enabled = COALESCE(?, dns_shield_enabled),
+           storage_top_apps_json = COALESCE(?, storage_top_apps_json),
            last_seen_at = ?,
            updated_at = ?
        WHERE id = ? AND tenant_id = ?`,
@@ -462,6 +510,13 @@ export function registerDiagnosticsRoutes(router: MiniRouter, app: AppContext): 
         payload.android_version,
         payload.api_level,
         ctx.ip || null,
+        payload.accessibility_enabled ?? null,
+        payload.usage_stats_enabled ?? null,
+        payload.quarantine_enabled ?? null,
+        hasExplicitQuarantinedPackages ? JSON.stringify(payload.quarantined_packages ?? []) : null,
+        payload.quarantine_blocks_count ?? null,
+        payload.dns_shield_enabled ?? null,
+        hasExplicitStorageTopApps ? JSON.stringify(payload.storage_top_apps ?? []) : null,
         now,
         now,
         dev.deviceId,
@@ -541,6 +596,20 @@ export function registerDiagnosticsRoutes(router: MiniRouter, app: AppContext): 
             direct_ok: asBool(deviceRow.direct_ok),
             launcher_locked: asBool(deviceRow.launcher_locked),
             last_seen_at: now,
+            accessibility_enabled:
+              payload.accessibility_enabled ?? asBool(deviceRow.accessibility_enabled),
+            usage_stats_enabled:
+              payload.usage_stats_enabled ?? asBool(deviceRow.usage_stats_enabled),
+            quarantine_enabled: payload.quarantine_enabled ?? asBool(deviceRow.quarantine_enabled),
+            quarantined_packages: hasExplicitQuarantinedPackages
+              ? payload.quarantined_packages ?? []
+              : parseJsonSafe<string[]>(deviceRow.quarantined_packages_json, []),
+            quarantine_blocks_count:
+              payload.quarantine_blocks_count ?? asNumber(deviceRow.quarantine_blocks_count, 0),
+            dns_shield_enabled: payload.dns_shield_enabled ?? asBool(deviceRow.dns_shield_enabled),
+            storage_top_apps: hasExplicitStorageTopApps
+              ? payload.storage_top_apps ?? []
+              : parseJsonSafe<DeviceStorageTopApp[]>(deviceRow.storage_top_apps_json, []),
           },
           latestSnapshot: payload,
           recentHeartbeats: (fullDiag?.recent_heartbeats as Array<Record<string, unknown>> | undefined) ?? [],

@@ -619,7 +619,7 @@ describe('NewLauncher v4.4.0 — Personalização Individual & Raio-X Remoto Int
     expect(previewEl).toHaveAttribute('data-hero-src', FATIMA_DEVICE.visual_override_banner_url);
 
     // Abre Modal Gerenciar e valida exibição de cmd.result.message + rótulo amigável de COLLECT_DIAGNOSTICS
-    await user.click(screen.getByRole('button', { name: /20 Comandos & Detalhes/i }));
+    await user.click(screen.getByRole('button', { name: /27 Comandos & Detalhes/i }));
     expect(await screen.findByTestId('recent-cmd-result-cmd-fail-1')).toHaveTextContent(
       /Falha de assinatura SHA-256 ao ativar VPN no app UniTV 4\.22\.0/i,
     );

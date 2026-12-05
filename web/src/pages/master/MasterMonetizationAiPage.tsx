@@ -1030,7 +1030,7 @@ export const MasterMonetizationAiPage: React.FC = () => {
           <div className="nl-between">
             <h2 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
               <Coins size={17} aria-hidden="true" style={{ color: '#fbbf24' }} />
-              Preços Dinâmicos & Flags Comerciais v4.3
+              Preços Dinâmicos & Flags Comerciais v5.0.0
             </h2>
             <StatusBadge tone="primary">Editável em tempo real</StatusBadge>
           </div>

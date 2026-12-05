@@ -710,6 +710,200 @@ export function registerApplicationRoutes(router: MiniRouter, app: AppContext): 
     sendJson(ctx.res, 200, enriched, { total: enriched.length });
   });
 
+  // [v5.0.0] POST /api/v1/master/applications/test-endpoint (espelho Master SSRF-safe)
+  router.post('/api/v1/master/applications/test-endpoint', async (ctx) => {
+    const master = await requireMaster(app, ctx);
+    app.rateLimiter.check(`master_test_endpoint:${master.id}`, 60, 60_000);
+    const endpoint = requireString(ctx.body, 'endpoint', 'endpoint');
+    const result = await testSingleDiagnosticEndpoint(endpoint);
+    sendJson(ctx.res, 200, result);
+  });
+
+  // [v5.0.0] PATCH /api/v1/master/applications/:id (espelho Master com sync de diagnostic_endpoints + auditoria)
+  router.patch('/api/v1/master/applications/:id', async (ctx) => {
+    const master = await requireMaster(app, ctx);
+    const appId = ctx.params.id!;
+    const existingApp = await app.db.queryOne<{
+      id: string;
+      tenant_id: string | null;
+      name: string;
+      package_name: string;
+      category: string;
+      is_commercial: unknown;
+      requires_extra_license: unknown;
+      default_vpn_eligible: unknown;
+      technical_profile_json: string;
+      status: string;
+    }>('SELECT * FROM applications WHERE id = ?', [appId]);
+    if (!existingApp) {
+      throw new NotFoundError('Aplicativo não encontrado.');
+    }
+
+    const nextName = optionalString(ctx.body, 'name') ?? existingApp.name;
+    const reqDefaultVpn = optionalBoolean(ctx.body, 'default_vpn_eligible');
+    const nextDefaultVpn =
+      reqDefaultVpn !== null ? reqDefaultVpn : asBool(existingApp.default_vpn_eligible);
+    const reqIsCommercial = optionalBoolean(ctx.body, 'is_commercial');
+    const nextIsCommercial =
+      reqIsCommercial !== null ? reqIsCommercial : asBool(existingApp.is_commercial);
+    const reqExtraLic = optionalBoolean(ctx.body, 'requires_extra_license');
+    const nextExtraLic =
+      reqExtraLic !== null ? reqExtraLic : asBool(existingApp.requires_extra_license);
+    const reqStatus = optionalString(ctx.body, 'status');
+    const nextStatus = reqStatus ? reqStatus.toUpperCase() : existingApp.status;
+
+    if (!['ACTIVE', 'DISABLED', 'ARCHIVED'].includes(nextStatus)) {
+      throw new BadRequestError('status deve ser ACTIVE, DISABLED ou ARCHIVED.');
+    }
+
+    if (nextDefaultVpn) {
+      await enforceVpnPackageAllowed(app, app.db, {
+        packageName: existingApp.package_name,
+        tenantId: existingApp.tenant_id,
+        actorUserId: master.id,
+        ipAddress: ctx.ip,
+        contextAction: 'MASTER_UPDATE_APPLICATION_VPN_ELIGIBLE',
+      });
+    }
+
+    const existingTechProfile = parseJsonSafe<Record<string, unknown>>(
+      existingApp.technical_profile_json,
+      {},
+    );
+    const incomingTechProfile =
+      ctx.body.technical_profile &&
+      typeof ctx.body.technical_profile === 'object' &&
+      !Array.isArray(ctx.body.technical_profile)
+        ? (ctx.body.technical_profile as Record<string, unknown>)
+        : {};
+
+    const hasDiagnosticEndpointsInput =
+      Object.prototype.hasOwnProperty.call(ctx.body, 'diagnostic_endpoints') ||
+      Object.prototype.hasOwnProperty.call(incomingTechProfile, 'diagnostic_endpoints');
+
+    const diagnosticEndpoints = hasDiagnosticEndpointsInput
+      ? parseDiagnosticEndpointsInput(
+          Object.prototype.hasOwnProperty.call(ctx.body, 'diagnostic_endpoints')
+            ? ctx.body.diagnostic_endpoints
+            : incomingTechProfile.diagnostic_endpoints,
+        )
+      : extractDiagnosticEndpointsFromTechnicalProfile(existingApp.technical_profile_json);
+
+    const mergedTechProfile = {
+      ...existingTechProfile,
+      ...incomingTechProfile,
+      diagnostic_endpoints: diagnosticEndpoints,
+    };
+
+    const now = nowIso();
+    const { updatedApp, syncedPoliciesCount } = await app.db.transaction(async (tx) => {
+      await tx.execute(
+        `UPDATE applications
+         SET name = ?, is_commercial = ?, requires_extra_license = ?, default_vpn_eligible = ?,
+             technical_profile_json = ?, status = ?, updated_at = ?
+         WHERE id = ?`,
+        [
+          nextName,
+          nextIsCommercial,
+          nextExtraLic,
+          nextDefaultVpn,
+          JSON.stringify(mergedTechProfile),
+          nextStatus,
+          now,
+          existingApp.id,
+        ],
+      );
+
+      const latestVer = await tx.queryOne<{ cert_sha256: string | null }>(
+        `SELECT cert_sha256
+         FROM application_versions
+         WHERE application_id = ? AND status = 'ACTIVE'
+         ORDER BY version_code DESC, created_at DESC
+         LIMIT 1`,
+        [existingApp.id],
+      );
+
+      let syncedCount = 0;
+      if (existingApp.tenant_id) {
+        const syncRes = await syncApplicationVpnPolicies(app, tx, {
+          tenantId: existingApp.tenant_id,
+          applicationId: existingApp.id,
+          packageName: existingApp.package_name,
+          diagnosticEndpoints,
+          actorUserId: master.id,
+          ipAddress: ctx.ip,
+          latestCertSha256: latestVer?.cert_sha256 ?? null,
+          defaultVpnEligible: nextDefaultVpn,
+          provisionMissingDevices: nextDefaultVpn && nextStatus === 'ACTIVE',
+        });
+        syncedCount = syncRes.syncedCount;
+      } else {
+        const affectedTenants = await tx.query<{ tenant_id: string }>(
+          `SELECT DISTINCT tenant_id FROM vpn_app_policies WHERE application_id = ?`,
+          [existingApp.id],
+        );
+        for (const t of affectedTenants) {
+          const syncRes = await syncApplicationVpnPolicies(app, tx, {
+            tenantId: t.tenant_id,
+            applicationId: existingApp.id,
+            packageName: existingApp.package_name,
+            diagnosticEndpoints,
+            actorUserId: master.id,
+            ipAddress: ctx.ip,
+            latestCertSha256: latestVer?.cert_sha256 ?? null,
+            defaultVpnEligible: nextDefaultVpn,
+            provisionMissingDevices: false,
+          });
+          syncedCount += syncRes.syncedCount;
+        }
+      }
+
+      const refreshed = await tx.queryOne<Record<string, unknown>>(
+        'SELECT * FROM applications WHERE id = ?',
+        [existingApp.id],
+      );
+
+      return { updatedApp: refreshed, syncedPoliciesCount: syncedCount };
+    });
+
+    await recordAuditLog(app.db, {
+      actorUserId: master.id,
+      actorRole: master.role,
+      targetTenantId: existingApp.tenant_id,
+      action: 'MASTER_UPDATE_APPLICATION',
+      entityType: 'application',
+      entityId: existingApp.id,
+      justification:
+        optionalString(ctx.body, 'justification') ??
+        String(
+          ctx.headers['x-audit-justification'] ??
+            `Atualização de aplicativo ${existingApp.package_name} no Painel Master`,
+        ),
+      ipAddress: ctx.ip,
+      before: {
+        name: existingApp.name,
+        default_vpn_eligible: asBool(existingApp.default_vpn_eligible),
+        status: existingApp.status,
+      },
+      after: {
+        name: nextName,
+        default_vpn_eligible: nextDefaultVpn,
+        status: nextStatus,
+        diagnostic_endpoints: diagnosticEndpoints,
+        synced_policies_count: syncedPoliciesCount,
+      },
+    });
+
+    sendJson(ctx.res, 200, {
+      ...(updatedApp ?? {}),
+      is_commercial: asBool(updatedApp?.is_commercial ?? nextIsCommercial),
+      requires_extra_license: asBool(updatedApp?.requires_extra_license ?? nextExtraLic),
+      default_vpn_eligible: asBool(updatedApp?.default_vpn_eligible ?? nextDefaultVpn),
+      diagnostic_endpoints: diagnosticEndpoints,
+      synced_policies_count: syncedPoliciesCount,
+    });
+  });
+
   // POST /api/v1/master/applications (catálogo global master)
   router.post('/api/v1/master/applications', async (ctx) => {
     const master = await requireMaster(app, ctx);

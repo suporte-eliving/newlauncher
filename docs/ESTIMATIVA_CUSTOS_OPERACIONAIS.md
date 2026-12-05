@@ -1,6 +1,6 @@
-# Estimativa de Custos Operacionais — NewLauncher v4.4.0 (Brasil / São Paulo)
+# Estimativa de Custos Operacionais — NewLauncher v5.0.0 (Brasil / São Paulo)
 
-**Versão de referência:** NewLauncher **`v4.4.0`**  
+**Versão de referência:** NewLauncher **`v5.0.0`**  
 **AVISO TRANSPARENTE DE NATUREZA DOS DADOS:** Todos os valores monetários, consumos médios por aparelho e taxas de acionamento da VPN neste documento são **ESTIMATIVAS DE PLANEJAMENTO OPERACIONAL**, construídas com base em faixas públicas usuais de provedores de nuvem/VPS e no modelo técnico implementado no código. **Não representam faturas medidas em produção.** Valores reais dependem de câmbio USD/BRL, impostos locais (IOF/ISS/PIS/COFINS), descontos contratuais e da taxa real de degradação de rota dos ISPs dos clientes finais.
 
 ---
@@ -10,8 +10,8 @@
 A estrutura de custos do **NewLauncher** divide-se em blocos independentes (`infra/hostinger-coexist/` ou `infra/docker-compose.yml` + `infra/wireguard-vps/` + Cloudflare R2):
 
 ### 1.1. Bloco A — Custos Fixos (Control Plane + Banco + Cloudflare R2 + IA Opcional)
-- Hospeda PostgreSQL 16 (**37 tabelas / 30 `FORCE RLS`**), Backend API (`node:26-alpine`), Painéis Web React 19, Nginx/Traefik TLS e Prometheus.
-- **Mídia, APKs e Backups em Cloudflare R2 (`STORAGE_DRIVER=r2`, `media.nossacidade.site`):** entrega de APKs (`v4.4.0`, `v1.0.1`) e banners White Label (incluindo overrides individuais por TV) com **custo de egress zero (`R$ 0` por GB transferido)** e 100% fora das VPS VPN.
+- Hospeda PostgreSQL 16 (**38 tabelas / 31 `FORCE RLS`**), Backend API (`node:26-alpine`), Painéis Web React 19, Escudo DNS Anti-Malware (`newlauncher-dns-shield`, `alpine:3.21` + `dnsmasq` com consumo mínimo de RAM), Nginx/Traefik TLS e Prometheus.
+- **Mídia, APKs e Backups em Cloudflare R2 (`STORAGE_DRIVER=r2`, `media.nossacidade.site`):** entrega de APKs (`v5.0.0`, `v1.0.1`) e banners White Label (incluindo overrides individuais por TV) com **custo de egress zero (`R$ 0` por GB transferido)** e 100% fora das VPS VPN. O Acesso Remoto Visual (`v5.0.0`) opera 100% em RAM (`RemoteAssistHub`), com **custo zero de disco/R2**.
 - **IA GPT-6 Luna (Opcional / Sob Demanda):** consumo por tokens monitorado em `ai_usage_logs` (`ai_estimated_brl_per_1k_tokens`, coberto pelas cotas/assinaturas de IA dos revendedores).
 - **Independe** de quantas sessões de vídeo estão rodando nos aplicativos de TV ou no YouTube/Netflix.
 

@@ -1,15 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Ban,
   CheckCircle2,
   Download,
+  Eraser,
   Eye,
   EyeOff,
+  Globe,
   KeyRound,
   Link2,
+  Monitor,
   RefreshCw,
   ShieldCheck,
   ShieldOff,
+  Sparkles,
   Trash2,
   UserCheck,
   Wifi,
@@ -21,6 +26,7 @@ import type {
   ApplicationItem,
   CustomerItem,
   DeviceItem,
+  DeviceScope,
   RemoteActionResponse,
 } from '../types/api';
 import { StatusBadge } from './ui';
@@ -31,10 +37,12 @@ export interface DeviceRemoteControlPanelProps {
   device: DeviceItem;
   customers: CustomerItem[];
   apps: ApplicationItem[];
+  scope?: DeviceScope;
   initialAction?: RemoteControlAction | null;
   activeAction?: RemoteControlAction | null;
   onActiveActionChange?: (action: RemoteControlAction | null) => void;
   showLinkCustomer?: boolean;
+  onOpenRemoteAssist?: (device: DeviceItem) => void;
   onDeviceUpdated?: (updatedDevice?: DeviceItem) => void | Promise<void>;
   onCommandSent?: (info: {
     commandType: string;
@@ -47,10 +55,12 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
   device,
   customers,
   apps,
+  scope = 'partner',
   initialAction = null,
   activeAction: controlledAction,
   onActiveActionChange,
   showLinkCustomer = true,
+  onOpenRemoteAssist,
   onDeviceUpdated,
   onCommandSent,
 }) => {
@@ -82,6 +92,8 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
 
   // Modo Turbo VPN (Somente App de TV — 1 clique)
   const [vpnBusy, setVpnBusy] = useState<'enable' | 'disable' | null>(null);
+  // Blindagem v5.0.0 (Escudo DNS, Quarentena, Cache só do App TV, Acessibilidade)
+  const [shieldBusy, setShieldBusy] = useState<string | null>(null);
 
   // 1. Excluir Todos os Apps
   const [keepYoutube, setKeepYoutube] = useState(true);
@@ -275,6 +287,139 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
     }
   };
 
+  const handleToggleDnsShield = async () => {
+    const nextEnabled = !Boolean(device.dns_shield_enabled);
+    setShieldBusy('dns');
+    setPanelError(null);
+    setPanelSuccess(null);
+    try {
+      const res = await apiClient.updateDeviceShield(scope, device.id, {
+        dns_shield_enabled: nextEnabled,
+        sync_now: true,
+      });
+      const feedback =
+        res.message ||
+        (nextEnabled
+          ? 'Escudo DNS Anti-Vírus (10.90.1.1) ativado para esta TV Box!'
+          : 'Escudo DNS Anti-Vírus desativado para esta TV Box.');
+      setPanelSuccess(feedback);
+      await onCommandSent?.({
+        commandType: 'SET_DNS_SHIELD',
+        feedback,
+      });
+      await onDeviceUpdated?.(res.device ?? { ...device, dns_shield_enabled: nextEnabled });
+    } catch (err) {
+      setPanelError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Erro ao atualizar o Escudo DNS Anti-Vírus.',
+      );
+    } finally {
+      setShieldBusy(null);
+    }
+  };
+
+  const handleToggleQuarantine = async () => {
+    const nextEnabled = !Boolean(device.quarantine_enabled);
+    setShieldBusy('quarantine');
+    setPanelError(null);
+    setPanelSuccess(null);
+    try {
+      const res = await apiClient.updateDeviceShield(scope, device.id, {
+        quarantine_enabled: nextEnabled,
+        quarantined_packages: device.quarantined_packages ?? [],
+        sync_now: true,
+      });
+      const feedback =
+        res.message ||
+        (nextEnabled
+          ? 'Quarentena Ativa habilitada na TV Box! Apps parasitas ficam bloqueados em tempo real.'
+          : 'Quarentena Ativa pausada nesta TV Box.');
+      setPanelSuccess(feedback);
+      await onCommandSent?.({
+        commandType: 'QUARANTINE_APPS',
+        feedback,
+      });
+      await onDeviceUpdated?.(res.device ?? { ...device, quarantine_enabled: nextEnabled });
+    } catch (err) {
+      setPanelError(
+        err instanceof ApiClientError ? err.message : 'Erro ao atualizar a Quarentena Ativa.',
+      );
+    } finally {
+      setShieldBusy(null);
+    }
+  };
+
+  const handleClearTvAppCache = async () => {
+    setShieldBusy('cache');
+    setPanelError(null);
+    setPanelSuccess(null);
+    try {
+      const res = await apiClient.sendRemoteCommand(scope, device.id, 'CLEAR_TV_APP_CACHE', {
+        package_name: device.tv_app_package || undefined,
+        reason: 'REMOTE_PANEL_CACHE_ONLY',
+        relaunch_after: true,
+      });
+      const refCode = res.nonce || res.command_id || res.id;
+      const feedback =
+        res.message ||
+        `Limpeza exclusiva de cache do App de TV enviada (mantém login e senha)!${
+          refCode ? ` Protocolo: ${refCode}.` : ''
+        }`;
+      setPanelSuccess(feedback);
+      await onCommandSent?.({
+        commandType: 'CLEAR_TV_APP_CACHE',
+        feedback,
+        response: res,
+      });
+    } catch (err) {
+      setPanelError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Erro ao enviar limpeza exclusiva de cache do App de TV.',
+      );
+    } finally {
+      setShieldBusy(null);
+    }
+  };
+
+  const handleOpenAccessibilityGuide = async () => {
+    setShieldBusy('a11y');
+    setPanelError(null);
+    setPanelSuccess(null);
+    try {
+      const res = await apiClient.sendRemoteCommand(
+        scope,
+        device.id,
+        'OPEN_ACCESSIBILITY_GUIDE',
+        {
+          reason: 'OPERATOR_GUIDED_SETUP',
+          highlight_features: ['AUTO_CLEAN', 'QUARANTINE', 'REMOTE_ASSIST_CONTROL'],
+        },
+      );
+      const refCode = res.nonce || res.command_id || res.id;
+      const feedback =
+        res.message ||
+        `Guia do Assistente de Acessibilidade enviado para a TV Box!${
+          refCode ? ` Protocolo: ${refCode}.` : ''
+        }`;
+      setPanelSuccess(feedback);
+      await onCommandSent?.({
+        commandType: 'OPEN_ACCESSIBILITY_GUIDE',
+        feedback,
+        response: res,
+      });
+    } catch (err) {
+      setPanelError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Erro ao abrir o guia de acessibilidade na TV Box.',
+      );
+    } finally {
+      setShieldBusy(null);
+    }
+  };
+
   const handleUpdateLauncherSelf = async () => {
     setUpdatingSelf(true);
     setPanelError(null);
@@ -287,7 +432,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       const refCode = res.nonce || res.command_id || res.id;
       const feedback =
         res.message ||
-        `Atualização do NewLauncher TV (v4.4.0) enviada para a TV Box com sucesso!${
+        `Atualização do NewLauncher TV (v5.0.0) enviada para a TV Box com sucesso!${
           refCode ? ` Protocolo: ${refCode}.` : ''
         }`;
       setPanelSuccess(feedback);
@@ -566,6 +711,91 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
         </div>
       </div>
 
+      {/* Bloco Compacto v5.0.0: Blindagem & Acesso Remoto */}
+      <div className="nl-v5-shield-box" data-testid="remote-v500-shield-box">
+        <div className="nl-between" style={{ gap: 8 }}>
+          <div className="nl-row" style={{ gap: 8 }}>
+            <ShieldCheck size={16} aria-hidden="true" style={{ color: '#7dd3fc', flexShrink: 0 }} />
+            <strong style={{ fontSize: 14, color: '#e0f2fe' }}>
+              Blindagem v5.0.0 &amp; Acesso Remoto
+            </strong>
+          </div>
+          <div className="nl-row" style={{ gap: 6 }}>
+            <StatusBadge tone={device.dns_shield_enabled ? 'success' : 'neutral'}>
+              Escudo DNS: {device.dns_shield_enabled ? 'Ativo' : 'Off'}
+            </StatusBadge>
+            <StatusBadge tone={device.quarantine_enabled ? 'warning' : 'neutral'}>
+              Quarentena: {device.quarantine_enabled ? 'Ativa' : 'Off'}
+            </StatusBadge>
+          </div>
+        </div>
+
+        <div className="nl-v5-shield-actions">
+          {onOpenRemoteAssist ? (
+            <button
+              type="button"
+              className="nl-btn nl-btn-sm nl-btn-remote-assist"
+              data-testid="remote-panel-open-assist-btn"
+              onClick={() => onOpenRemoteAssist(device)}
+            >
+              <Monitor size={14} aria-hidden="true" /> Abrir Acesso Remoto Visual
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            className={`nl-btn nl-btn-sm ${device.dns_shield_enabled ? 'nl-btn-success' : 'nl-btn-secondary'}`}
+            disabled={shieldBusy !== null}
+            data-testid="remote-panel-dns-shield-btn"
+            onClick={() => void handleToggleDnsShield()}
+          >
+            <Globe size={14} aria-hidden="true" />
+            {shieldBusy === 'dns'
+              ? 'Sincronizando...'
+              : device.dns_shield_enabled
+                ? 'Escudo DNS (10.90.1.1) Ativo'
+                : 'Ativar Escudo DNS'}
+          </button>
+
+          <button
+            type="button"
+            className={`nl-btn nl-btn-sm ${device.quarantine_enabled ? 'nl-btn-warning' : 'nl-btn-secondary'}`}
+            disabled={shieldBusy !== null}
+            data-testid="remote-panel-quarantine-btn"
+            onClick={() => void handleToggleQuarantine()}
+          >
+            <Ban size={14} aria-hidden="true" />
+            {shieldBusy === 'quarantine'
+              ? 'Atualizando...'
+              : device.quarantine_enabled
+                ? 'Quarentena Ativa'
+                : 'Ligar Quarentena'}
+          </button>
+
+          <button
+            type="button"
+            className="nl-btn nl-btn-sm nl-btn-clean"
+            disabled={shieldBusy !== null}
+            data-testid="remote-panel-clear-tv-cache-btn"
+            onClick={() => void handleClearTvAppCache()}
+          >
+            <Eraser size={14} aria-hidden="true" />
+            {shieldBusy === 'cache' ? 'Limpando Cache...' : 'Limpar só Cache do App de TV'}
+          </button>
+
+          <button
+            type="button"
+            className="nl-btn nl-btn-sm nl-btn-secondary"
+            disabled={shieldBusy !== null}
+            data-testid="remote-panel-guide-a11y-btn"
+            onClick={() => void handleOpenAccessibilityGuide()}
+          >
+            <Sparkles size={14} aria-hidden="true" />
+            {shieldBusy === 'a11y' ? 'Abrindo guia...' : 'Guiar Acessibilidade na TV'}
+          </button>
+        </div>
+      </div>
+
       {/* 3 Botões Grandes, Claros e Responsivos */}
       <div className="nl-remote-actions-grid">
         <button
@@ -739,7 +969,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
               onClick={() => void handleUpdateLauncherSelf()}
             >
               <RefreshCw size={15} aria-hidden="true" />
-              {updatingSelf ? 'Enviando atualização...' : 'Atualizar NewLauncher TV (v4.4.0)'}
+              {updatingSelf ? 'Enviando atualização...' : 'Atualizar NewLauncher TV (v5.0.0)'}
             </button>
           </div>
 

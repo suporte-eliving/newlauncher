@@ -13,6 +13,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Environment
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
@@ -394,7 +395,7 @@ class DeviceCleanerEngine(
             triggeredBy = triggeredBy,
             policy = policy
         )
-        val freedCacheMb = clearOwnTemporaryCachesMb()
+        val freedCacheMb = clearOwnTemporaryCachesMb() + clearExpiredDownloadedApksMb()
 
         val removedPackages = ArrayList<String>()
         val hiddenDroppers = ArrayList<String>()
@@ -1026,7 +1027,30 @@ class DeviceCleanerEngine(
             val isTemp = lower.endsWith(".apk") || lower.endsWith(".part") || lower.endsWith(".tmp")
             isTemp && file.lastModified() in 1L..cutoffMs
         }
-        return bytesFreed.toDouble() / (1024.0 * 1024.0)
+        val expiredApkMb = runCatching { clearExpiredDownloadedApksMb() }.getOrDefault(0.0)
+        return (bytesFreed.toDouble() / (1024.0 * 1024.0)) + expiredApkMb
+    }
+
+    /**
+     * [v5.0.0] Remove APKs/parciais vencidos (> 24h nos diretórios do app e > 7 dias em Downloads público
+     * quando acessível sem pedir permissão). NUNCA apaga documentos, fotos, vídeos ou outros arquivos do usuário!
+     */
+    fun clearExpiredDownloadedApksMb(nowEpochMs: Long = System.currentTimeMillis()): Double {
+        val internalDirs = listOfNotNull(
+            File(appContext.cacheDir, "updates"),
+            appContext.externalCacheDir,
+            runCatching { appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) }.getOrNull()
+        )
+        val publicDownloads = runCatching {
+            @Suppress("DEPRECATION")
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        }.getOrNull()
+        val freedBytes = cleanExpiredApksInDirs(
+            internalDirs = internalDirs,
+            publicDownloadsDir = publicDownloads,
+            nowEpochMs = nowEpochMs
+        )
+        return freedBytes.toDouble() / (1024.0 * 1024.0)
     }
 
     private fun deleteChildrenReturningBytes(dir: File): Long {
@@ -1241,5 +1265,54 @@ class DeviceCleanerEngine(
         private const val TAG = "DeviceCleanerEngine"
         private const val UNINSTALL_CONFIRM_TIMEOUT_MS = 4_000L
         private const val EXPIRED_CACHE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+        private const val PUBLIC_DOWNLOADS_APK_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
+
+        /**
+         * Helper 100% puro JVM (testável com TemporaryFolder): remove apenas `*.apk`/`*.part`/`*.tmp`
+         * expirados (>24h) nos diretórios internos do app e apenas `*.apk` expirados (>7 dias) em
+         * Downloads público, preservando integralmente qualquer mídia ou documento não-APK.
+         */
+        fun cleanExpiredApksInDirs(
+            internalDirs: List<File>,
+            publicDownloadsDir: File? = null,
+            nowEpochMs: Long = System.currentTimeMillis(),
+            internalMaxAgeMs: Long = EXPIRED_CACHE_MAX_AGE_MS,
+            publicApkMaxAgeMs: Long = PUBLIC_DOWNLOADS_APK_MAX_AGE_MS
+        ): Long {
+            var freedBytes = 0L
+            val internalCutoff = nowEpochMs - internalMaxAgeMs
+            for (dir in internalDirs) {
+                if (!dir.exists() || !dir.isDirectory) continue
+                val files = runCatching { dir.listFiles() }.getOrNull() ?: continue
+                for (f in files) {
+                    if (!f.isFile) continue
+                    val lower = f.name.lowercase(Locale.ROOT)
+                    val isApkOrTemp = lower.endsWith(".apk") || lower.endsWith(".part") || lower.endsWith(".tmp")
+                    if (isApkOrTemp && f.lastModified() in 1L..internalCutoff) {
+                        val len = f.length().coerceAtLeast(0L)
+                        if (runCatching { f.delete() }.getOrDefault(false)) {
+                            freedBytes += len
+                        }
+                    }
+                }
+            }
+
+            if (publicDownloadsDir != null && publicDownloadsDir.exists() && publicDownloadsDir.isDirectory) {
+                val publicCutoff = nowEpochMs - publicApkMaxAgeMs
+                val files = runCatching { publicDownloadsDir.listFiles() }.getOrNull().orEmpty()
+                for (f in files) {
+                    if (!f.isFile) continue
+                    val lower = f.name.lowercase(Locale.ROOT)
+                    // NUNCA toca em mídia/documentos no Downloads público — EXCLUSIVAMENTE *.apk antigos (>7 dias)
+                    if (lower.endsWith(".apk") && f.lastModified() in 1L..publicCutoff) {
+                        val len = f.length().coerceAtLeast(0L)
+                        if (runCatching { f.delete() }.getOrDefault(false)) {
+                            freedBytes += len
+                        }
+                    }
+                }
+            }
+            return freedBytes
+        }
     }
 }

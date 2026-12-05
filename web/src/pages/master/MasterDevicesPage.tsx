@@ -4,7 +4,9 @@ import {
   AlertTriangle,
   LayoutGrid,
   List,
+  Monitor,
   Palette,
+  QrCode,
   RefreshCw,
   Send,
   ShieldCheck,
@@ -18,6 +20,8 @@ import { DeviceCleanHistoryModal } from '../../components/DeviceCleanHistoryModa
 import { DeviceDiagnosticsModal } from '../../components/DeviceDiagnosticsModal';
 import { DeviceGalleryCard } from '../../components/DeviceGalleryCard';
 import { DeviceVisualOverrideModal } from '../../components/DeviceVisualOverrideModal';
+import { QrProvisioningModal } from '../../components/QrProvisioningModal';
+import { RemoteAssistModal } from '../../components/RemoteAssistModal';
 import {
   EmptyState,
   ErrorBanner,
@@ -29,7 +33,7 @@ import {
   getOnlineStatusBadge,
   getVpnStatusBadge,
 } from '../../components/ui';
-import { REMOTE_COMMANDS_20, type DeviceItem } from '../../types/api';
+import { REMOTE_COMMANDS_27, type DeviceItem } from '../../types/api';
 import { formatRelativeSeen } from '../../utils/format';
 
 export const MasterDevicesPage: React.FC = () => {
@@ -50,6 +54,8 @@ export const MasterDevicesPage: React.FC = () => {
   const [cleanHistoryDevice, setCleanHistoryDevice] = useState<DeviceItem | null>(null);
   const [overrideDevice, setOverrideDevice] = useState<DeviceItem | null>(null);
   const [diagnosticsDevice, setDiagnosticsDevice] = useState<DeviceItem | null>(null);
+  const [remoteAssistDevice, setRemoteAssistDevice] = useState<DeviceItem | null>(null);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<DeviceItem | null>(null);
   const [removingDevice, setRemovingDevice] = useState(false);
   const [selectedDevice, setSelectedDevice] = useState<DeviceItem | null>(null);
@@ -130,11 +136,17 @@ export const MasterDevicesPage: React.FC = () => {
 
   const handleSendCommand = async (commandType: string) => {
     if (!selectedDevice) return;
+    if (commandType === 'START_REMOTE_ASSIST') {
+      const target = selectedDevice;
+      setSelectedDevice(null);
+      setRemoteAssistDevice(target);
+      return;
+    }
     setCmdBusy(commandType);
     setCmdError(null);
     setCmdFeedback(null);
     try {
-      const payload =
+      const payload: Record<string, unknown> =
         commandType === 'SHOW_SUPPORT_MESSAGE'
           ? { message: supportMessage.trim() || 'Suporte técnico NewLauncher disponível.' }
           : commandType === 'ENABLE_TV_VPN'
@@ -142,11 +154,58 @@ export const MasterDevicesPage: React.FC = () => {
                 ...(selectedDevice.tv_app_package ? { package_name: selectedDevice.tv_app_package } : {}),
                 trigger_source: 'MASTER_PANEL_GRID',
               }
-            : {};
+            : commandType === 'STOP_REMOTE_ASSIST'
+              ? {
+                  session_id: `force-stop-${selectedDevice.id}`,
+                  reason: 'OPERATOR_STOPPED',
+                }
+              : commandType === 'CLEAR_TV_APP_CACHE'
+              ? {
+                  ...(selectedDevice.tv_app_package ? { package_name: selectedDevice.tv_app_package } : {}),
+                  reason: 'MASTER_PANEL_GRID',
+                  relaunch_after: true,
+                }
+              : commandType === 'QUARANTINE_APPS'
+                ? {
+                    enabled: !selectedDevice.quarantine_enabled,
+                    packages: selectedDevice.quarantined_packages ?? [],
+                    mode: 'REPLACE',
+                    auto_block_known_risk: true,
+                  }
+                : commandType === 'SET_DNS_SHIELD'
+                  ? {
+                      enabled: !selectedDevice.dns_shield_enabled,
+                      dns_v4: '10.90.1.1',
+                      dns_v4_fallback: '1.1.1.1',
+                      apply_immediately: true,
+                    }
+                  : commandType === 'OPEN_ACCESSIBILITY_GUIDE'
+                    ? {
+                        reason: 'OPERATOR_GUIDED_SETUP',
+                        highlight_features: ['AUTO_CLEAN', 'QUARANTINE', 'REMOTE_ASSIST_CONTROL'],
+                      }
+                    : {};
       const res = await apiClient.sendMasterDeviceCommand(selectedDevice.id, {
         command_type: commandType,
         payload,
       });
+      if (commandType === 'SET_DNS_SHIELD' && typeof payload.enabled === 'boolean') {
+        const nextDns = payload.enabled;
+        setSelectedDevice((prev) => (prev ? { ...prev, dns_shield_enabled: nextDns } : prev));
+        setDevices((prev) =>
+          prev.map((d) => (d.id === selectedDevice.id ? { ...d, dns_shield_enabled: nextDns } : d)),
+        );
+      } else if (commandType === 'QUARANTINE_APPS' && typeof payload.enabled === 'boolean') {
+        const nextQuarantine = payload.enabled;
+        setSelectedDevice((prev) =>
+          prev ? { ...prev, quarantine_enabled: nextQuarantine } : prev,
+        );
+        setDevices((prev) =>
+          prev.map((d) =>
+            d.id === selectedDevice.id ? { ...d, quarantine_enabled: nextQuarantine } : d,
+          ),
+        );
+      }
       setCmdFeedback(
         `Comando "${commandType}" assinado e enfileirado (Nonce: ${res.nonce || res.id}).`,
       );
@@ -180,9 +239,17 @@ export const MasterDevicesPage: React.FC = () => {
     <>
       <PageHeader
         title="Aparelhos Globais — Galeria Visual 16:9"
-        subtitle="Visualização cinematográfica unificada, saúde de limpeza on-device e 20 comandos remotos em todos os revendedores."
+        subtitle="Visualização cinematográfica unificada, acesso remoto visual, blindagem v5.0.0 e 27 comandos remotos em todos os revendedores."
         actions={
           <>
+            <button
+              type="button"
+              className="nl-btn nl-btn-sm nl-btn-remote-assist"
+              data-testid="master-open-qr-provisioning-btn"
+              onClick={() => setQrModalOpen(true)}
+            >
+              <QrCode size={15} aria-hidden="true" /> QR Bancada
+            </button>
             <button
               type="button"
               className={`nl-btn nl-btn-sm ${viewMode === 'gallery' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
@@ -307,6 +374,7 @@ export const MasterDevicesPage: React.FC = () => {
               onOpenCleanHistory={(d) => setCleanHistoryDevice(d)}
               onCustomizeScreen={(d) => setOverrideDevice(d)}
               onOpenDiagnostics={(d) => setDiagnosticsDevice(d)}
+              onOpenRemoteAssist={(d) => setRemoteAssistDevice(d)}
               onManage={(d) => {
                 setSelectedDevice(d);
                 setCmdFeedback(null);
@@ -375,6 +443,13 @@ export const MasterDevicesPage: React.FC = () => {
                         <div className="nl-row" style={{ gap: 6 }}>
                           <button
                             type="button"
+                            className="nl-btn nl-btn-sm nl-btn-remote-assist"
+                            onClick={() => setRemoteAssistDevice(d)}
+                          >
+                            <Monitor size={13} aria-hidden="true" /> Ver Tela
+                          </button>
+                          <button
+                            type="button"
                             className="nl-btn nl-btn-sm nl-btn-custom-screen"
                             onClick={() => setOverrideDevice(d)}
                           >
@@ -435,7 +510,7 @@ export const MasterDevicesPage: React.FC = () => {
       <Modal
         open={Boolean(selectedDevice)}
         size="lg"
-        title={`20 Comandos Remotos (Master) — ${selectedDevice?.alias || selectedDevice?.model || ''}`}
+        title={`27 Comandos Remotos (Master) — ${selectedDevice?.alias || selectedDevice?.model || ''}`}
         subtitle={`Tenant: ${selectedDevice?.tenant_name || selectedDevice?.tenant_id || ''} • Dispositivo: ${selectedDevice?.id || ''}`}
         onClose={() => {
           setSelectedDevice(null);
@@ -445,6 +520,17 @@ export const MasterDevicesPage: React.FC = () => {
         {selectedDevice ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="nl-row" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-remote-assist"
+                onClick={() => {
+                  const target = selectedDevice;
+                  setSelectedDevice(null);
+                  setRemoteAssistDevice(target);
+                }}
+              >
+                <Monitor size={14} aria-hidden="true" /> Ver Tela / Controle Remoto
+              </button>
               <button
                 type="button"
                 className="nl-btn nl-btn-sm nl-btn-custom-screen"
@@ -463,7 +549,7 @@ export const MasterDevicesPage: React.FC = () => {
             {cmdFeedback ? <div className="nl-banner nl-banner-success" role="status">{cmdFeedback}</div> : null}
             {cmdError ? <div className="nl-banner nl-banner-danger" role="alert">{cmdError}</div> : null}
             <div className="nl-grid-2">
-              {REMOTE_COMMANDS_20.map((cmd) => (
+              {REMOTE_COMMANDS_27.map((cmd) => (
                 <div
                   key={cmd.type}
                   style={{
@@ -559,6 +645,20 @@ export const MasterDevicesPage: React.FC = () => {
         scope="master"
         onClose={() => setDiagnosticsDevice(null)}
         onActionCompleted={() => void load()}
+        onOpenRemoteAssist={(dev) => setRemoteAssistDevice(dev)}
+      />
+
+      <RemoteAssistModal
+        device={remoteAssistDevice}
+        scope="master"
+        onClose={() => setRemoteAssistDevice(null)}
+        onActionCompleted={() => void load()}
+      />
+
+      <QrProvisioningModal
+        open={qrModalOpen}
+        scope="master"
+        onClose={() => setQrModalOpen(false)}
       />
 
       <Modal

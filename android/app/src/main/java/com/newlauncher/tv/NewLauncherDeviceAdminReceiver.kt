@@ -7,9 +7,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.PersistableBundle
 import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
+import com.newlauncher.tv.provisioning.ProvisioningExtrasParser
+import com.newlauncher.tv.system.NewLauncherAppRuntime
 
 /**
  * Suporte oficial opcional a Modo Gerenciado / Device Owner quando provisionado
@@ -34,8 +37,61 @@ class NewLauncherDeviceAdminReceiver : DeviceAdminReceiver() {
         Log.i(TAG, "Modo Gerenciado NewLauncher desabilitado pelo proprietário.")
     }
 
+    /**
+     * [v5.0.0] Callback oficial do Provisionamento QR Code Android Enterprise (API 24–28 e compat API 29+):
+     * - Aplica imediatamente `applyDeviceOwnerShield(context)` (preservando fontes desconhecidas e updates de TV!);
+     * - Extrai `EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE`, persiste/dispara auto-enroll respeitando APP-03;
+     * - Abre `NewLauncherActivity` diretamente.
+     */
+    override fun onProfileProvisioningComplete(context: Context, intent: Intent) {
+        super.onProfileProvisioningComplete(context, intent)
+        val appCtx = context.applicationContext
+        Log.i(TAG, "PROFILE_PROVISIONING_COMPLETE recebido — aplicando escudo seguro e provisionamento.")
+        applyDeviceOwnerShield(appCtx)
+
+        val extrasBundle: PersistableBundle? = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(
+                    DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE,
+                    PersistableBundle::class.java
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE)
+            }
+        }.getOrNull()
+
+        val parsed = ProvisioningExtrasParser.fromPersistableBundle(extrasBundle, BuildConfig.DEFAULT_SERVER_URL)
+        if (parsed != null) {
+            runCatching {
+                NewLauncherAppRuntime.getInstance(appCtx).handleQrProvisioningData(parsed)
+            }
+        }
+
+        runCatching {
+            val launchHome = Intent(appCtx, NewLauncherActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            appCtx.startActivity(launchHome)
+        }
+    }
+
     companion object {
         private const val TAG = "NewLauncherAdmin"
+
+        /**
+         * Catraca P0 auditável: restrições que `applyDeviceOwnerShield` SEMPRE limpa (`clearUserRestriction`)
+         * e JAMAIS adiciona — garantindo que atualizações do app de TV (ex.: UniTV) nunca sejam bloqueadas!
+         */
+        val ALWAYS_CLEARED_USER_RESTRICTIONS_BASE: List<String> = listOf(
+            UserManager.DISALLOW_INSTALL_APPS,
+            UserManager.DISALLOW_UNINSTALL_APPS,
+            UserManager.DISALLOW_APPS_CONTROL,
+            UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES
+        )
+
+        const val ALWAYS_CLEARED_USER_RESTRICTION_API_29: String =
+            "no_install_unknown_sources_globally"
 
         fun getComponentName(context: Context): ComponentName {
             return ComponentName(context.applicationContext, NewLauncherDeviceAdminReceiver::class.java)
@@ -67,7 +123,7 @@ class NewLauncherDeviceAdminReceiver : DeviceAdminReceiver() {
                     ?: return false
                 if (!dpm.isDeviceOwnerApp(appCtx.packageName)) return false
                 val admin = getComponentName(appCtx)
-                // REGRA ABSOLUTA (v4.3.5): NUNCA bloquear atualizações do app de TV (UniTV, etc.) nem fontes desconhecidas!
+                // REGRA ABSOLUTA (v4.3.5 / v5.0.0): NUNCA bloquear atualizações do app de TV (UniTV, etc.) nem fontes desconhecidas!
                 // Remove também qualquer restrição legada deixada por versões anteriores (<= v4.3.4).
                 runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_APPS) }
                 runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_UNINSTALL_APPS) }

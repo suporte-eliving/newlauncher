@@ -1183,7 +1183,11 @@ object DeviceCleanerPolicy {
         firmwareCompromiseSignals: List<String> = emptyList()
     ): JSONObject {
         val safeMode = when (mode) {
-            "DEVICE_OWNER_SILENT", "GUIDED_USER_UNINSTALL", "CACHE_AND_PROCESS_ONLY" -> mode
+            "DEVICE_OWNER_SILENT",
+            "ACCESSIBILITY_AUTOMATED",
+            "GUIDED_USER_UNINSTALL",
+            "REMOTE_ASSISTED_PENDING",
+            "CACHE_AND_PROCESS_ONLY" -> mode
             else -> "CACHE_AND_PROCESS_ONLY"
         }
         val safeTrigger = when (triggeredBy) {

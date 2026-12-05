@@ -13,8 +13,10 @@ import {
   Lock,
   Megaphone,
   MessageSquare,
+  Monitor,
   Palette,
   Plus,
+  QrCode,
   RefreshCw,
   Shield,
   SlidersHorizontal,
@@ -37,6 +39,8 @@ import { DeviceVisualOverrideModal } from '../../components/DeviceVisualOverride
 import { EnrollmentActivationModal } from '../../components/EnrollmentActivationModal';
 import { HelpGuideButton } from '../../components/HelpGuideModal';
 import { emitQuotasUpdated, QUOTAS_UPDATED_EVENT } from '../../components/PartnerQuotaBar';
+import { QrProvisioningModal } from '../../components/QrProvisioningModal';
+import { RemoteAssistModal } from '../../components/RemoteAssistModal';
 import { UpgradePixModal } from '../../components/UpgradePixModal';
 import {
   EmptyState,
@@ -270,6 +274,14 @@ export const PartnerCustomersPage: React.FC = () => {
   const [remoteCommands, setRemoteCommands] = useState<RemoteCommandRecord[]>([]);
   const [overrideDevice, setOverrideDevice] = useState<DeviceItem | null>(null);
   const [diagnosticsDevice, setDiagnosticsDevice] = useState<DeviceItem | null>(null);
+  const [remoteAssistTarget, setRemoteAssistTarget] = useState<{
+    customer: CustomerItem | null;
+    device: DeviceItem;
+  } | null>(null);
+  const [qrModalState, setQrModalState] = useState<{
+    open: boolean;
+    customerId: string;
+  }>({ open: false, customerId: '' });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -739,6 +751,14 @@ export const PartnerCustomersPage: React.FC = () => {
             >
               <Megaphone size={15} aria-hidden="true" /> Enviar Mensagem para Todas as TVs
             </button>
+            <button
+              type="button"
+              className="nl-btn nl-btn-remote-assist"
+              data-testid="customers-open-qr-provisioning-btn"
+              onClick={() => setQrModalState({ open: true, customerId: '' })}
+            >
+              <QrCode size={15} aria-hidden="true" /> QR Bancada
+            </button>
             <a
               href="https://nossacidade.site/tv"
               download
@@ -1036,6 +1056,22 @@ export const PartnerCustomersPage: React.FC = () => {
                           {primaryDevice ? (
                             <button
                               type="button"
+                              className="nl-btn nl-btn-sm nl-btn-remote-assist"
+                              data-testid={`customer-remote-assist-btn-${c.id}`}
+                              onClick={() =>
+                                setRemoteAssistTarget({
+                                  customer: c,
+                                  device: buildDeviceFromCustomerSummary(c, primaryDevice),
+                                })
+                              }
+                            >
+                              <Monitor size={13} aria-hidden="true" /> Ver Tela
+                            </button>
+                          ) : null}
+
+                          {primaryDevice ? (
+                            <button
+                              type="button"
                               className="nl-btn nl-btn-sm nl-btn-custom-screen"
                               data-testid={`customer-screen-override-btn-${c.id}`}
                               onClick={() =>
@@ -1133,6 +1169,15 @@ export const PartnerCustomersPage: React.FC = () => {
                             onClick={() => openEditCustomer(c)}
                           >
                             <Edit3 size={13} aria-hidden="true" /> Editar
+                          </button>
+
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-secondary"
+                            data-testid={`customer-qr-provisioning-btn-${c.id}`}
+                            onClick={() => setQrModalState({ open: true, customerId: c.id })}
+                          >
+                            <QrCode size={13} aria-hidden="true" /> QR Bancada
                           </button>
 
                           <button
@@ -1519,7 +1564,13 @@ export const PartnerCustomersPage: React.FC = () => {
               device={remoteTarget.device}
               customers={customers}
               apps={remoteApps}
+              scope="partner"
               showLinkCustomer
+              onOpenRemoteAssist={(dev) => {
+                const cust = remoteTarget.customer;
+                setRemoteTarget(null);
+                setRemoteAssistTarget({ customer: cust, device: dev });
+              }}
               onDeviceUpdated={async (updated) => {
                 if (updated && updated.id) {
                   setRemoteTarget((prev) =>
@@ -1630,6 +1681,26 @@ export const PartnerCustomersPage: React.FC = () => {
         scope="partner"
         onClose={() => setDiagnosticsDevice(null)}
         onActionCompleted={() => void load()}
+        onOpenRemoteAssist={(dev) => {
+          const matchedCust = customers.find((c) => c.id === dev.customer_id) ?? null;
+          setRemoteAssistTarget({ customer: matchedCust, device: dev });
+        }}
+      />
+
+      <RemoteAssistModal
+        device={remoteAssistTarget?.device ?? null}
+        customer={remoteAssistTarget?.customer ?? null}
+        scope="partner"
+        onClose={() => setRemoteAssistTarget(null)}
+        onActionCompleted={() => void load()}
+      />
+
+      <QrProvisioningModal
+        open={qrModalState.open}
+        scope="partner"
+        customers={customers}
+        initialCustomerId={qrModalState.customerId}
+        onClose={() => setQrModalState({ open: false, customerId: '' })}
       />
 
       <UpgradePixModal

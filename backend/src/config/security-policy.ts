@@ -84,6 +84,12 @@ export const PREDEFINED_REMOTE_COMMANDS = [
   'DELIVER_APP_CREDENTIALS',
   'ENABLE_TV_VPN',
   'COLLECT_DIAGNOSTICS',
+  'START_REMOTE_ASSIST',
+  'STOP_REMOTE_ASSIST',
+  'CLEAR_TV_APP_CACHE',
+  'QUARANTINE_APPS',
+  'SET_DNS_SHIELD',
+  'OPEN_ACCESSIBILITY_GUIDE',
 ] as const;
 
 export type PredefinedRemoteCommand = (typeof PREDEFINED_REMOTE_COMMANDS)[number];
@@ -856,4 +862,74 @@ export function isPackageBlockedByPolicy(
     }
   }
   return { blocked: false, reason: '' };
+}
+
+const EXTRA_SYSTEM_PROTECTED_PACKAGES = new Set<string>([
+  'android',
+  'com.android.systemui',
+  'com.android.settings',
+  'com.android.tv.settings',
+  'com.newlauncher.tv',
+  'com.newlauncher.tv.debug',
+  'com.tvguard.launcher',
+  'com.tvguard.launcher.debug',
+  'com.tvguard.vpn',
+]);
+
+/**
+ * Verifica se um pacote é protegido pela lista imutável anti-brick (97 pacotes + 31 prefixos +
+ * núcleos de sistema/NewLauncher/Settings) e, opcionalmente, pelo App de TV principal do aparelho.
+ * Usado por `#24 CLEAR_TV_APP_CACHE`, `#25 QUARANTINE_APPS` e `PATCH /devices/:id/shield`.
+ */
+export function isPackageAntiBrickProtected(
+  packageName: string,
+  policy: SecurityPolicyDocument,
+  extraProtectedPackages: Iterable<string> = [],
+): { protected: boolean; reason: string } {
+  const normalized = packageName.trim().toLowerCase();
+  if (!normalized) {
+    return { protected: true, reason: 'Nome de pacote vazio é proibido.' };
+  }
+
+  if (EXTRA_SYSTEM_PROTECTED_PACKAGES.has(normalized)) {
+    return {
+      protected: true,
+      reason: `O pacote '${packageName}' é protegido pelo núcleo da plataforma/sistema e não pode sofrer quarentena ou bloqueio.`,
+    };
+  }
+
+  for (const extra of extraProtectedPackages) {
+    if (typeof extra === 'string' && extra.trim().toLowerCase() === normalized) {
+      return {
+        protected: true,
+        reason: `O pacote '${packageName}' é o aplicativo de TV protegido deste dispositivo e não pode ser bloqueado.`,
+      };
+    }
+  }
+
+  const antiBrickList =
+    policy.firmware_protected_anti_brick_packages?.length > 0
+      ? policy.firmware_protected_anti_brick_packages
+      : FIRMWARE_PROTECTED_ANTI_BRICK_PACKAGES;
+  if (antiBrickList.some((p) => p.toLowerCase() === normalized)) {
+    return {
+      protected: true,
+      reason: `O pacote '${packageName}' consta na lista imutável anti-brick de firmware e não pode ser bloqueado.`,
+    };
+  }
+
+  const antiBrickPrefixes =
+    policy.firmware_protected_anti_brick_prefixes?.length > 0
+      ? policy.firmware_protected_anti_brick_prefixes
+      : FIRMWARE_PROTECTED_ANTI_BRICK_PREFIXES;
+  for (const prefix of antiBrickPrefixes) {
+    if (normalized.startsWith(prefix.toLowerCase())) {
+      return {
+        protected: true,
+        reason: `O pacote '${packageName}' utiliza o prefixo protegido anti-brick '${prefix}' e não pode ser bloqueado.`,
+      };
+    }
+  }
+
+  return { protected: false, reason: '' };
 }

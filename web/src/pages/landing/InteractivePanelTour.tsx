@@ -198,7 +198,7 @@ export const InteractivePanelTour: React.FC = memo(() => {
             <div className="nl-cmd-chrome-left">
               <Television size={16} weight="duotone" aria-hidden="true" className="nl-cmd-brand-icon" />
               <span className="nl-cmd-window-title">
-                NewLauncher Partner v4.3 • Sua Conta Isolada
+                NewLauncher Partner v5.0.0 • Sua Conta Isolada
               </span>
             </div>
 

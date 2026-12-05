@@ -1,6 +1,6 @@
 # NewLauncher — Infraestrutura, Produção Coexistente Hostinger KVM4, R2 e Multi-VPS WireGuard
 
-> **Baseline atual:** NewLauncher TV `v4.4.0` · NewLauncher PIX `v1.0.1` · PostgreSQL 16 (`37` tabelas / `30` `FORCE RLS`) · Domínio oficial `https://nossacidade.site` · Mídia/APKs em Cloudflare R2 (`https://media.nossacidade.site`).
+> **Baseline atual:** NewLauncher TV `v5.0.0` · NewLauncher PIX `v1.0.1` · PostgreSQL 16 (`38` tabelas / `31` `FORCE RLS`) · `5` containers Hostinger Coexist (incl. `newlauncher-dns-shield`) · Domínio oficial `https://nossacidade.site` · Mídia/APKs em Cloudflare R2 (`https://media.nossacidade.site`).
 
 ---
 
@@ -8,18 +8,19 @@
 
 A produção ativa roda na VPS Hostinger KVM4 em modo **100% isolado e coexistente** com os serviços pré-existentes (`easypanel`, `easypanel-traefik`, `ids-app`, `helena-automation`, `eliving-homolog`, `tvguard-server` e interface `wg0:51820/UDP`):
 
-- **Arquivo Compose:** `infra/hostinger-coexist/docker-compose.hostinger.yml` (`name: newlauncher`)
+- **Arquivo Compose:** `infra/hostinger-coexist/docker-compose.hostinger.yml` (`name: newlauncher`, **`5` containers**)
   - `postgres` (`postgres:16-alpine`, `newlauncher-postgres`): rede `nl_internal` (`internal: true`), sem porta pública, volume `/var/lib/newlauncher/postgres`.
-  - `backend` (`../../backend/Dockerfile`, `node:26-alpine`, `newlauncher-backend`): lê `/etc/newlauncher/newlauncher.env`, `NODE_ENV=production`, `TRUST_PROXY_HOPS=1`, **`SEED_ENABLED=false`**, **`SEED_DEMO_RESELLERS=false`**, storage **Cloudflare R2** (`STORAGE_DRIVER=r2`, egress R$ 0) com fallback local `/var/lib/newlauncher/storage`, publicado apenas em `127.0.0.1:3333` e `172.18.0.1:3333`.
-  - `web` (`../../web/Dockerfile`, `newlauncher-web`): Nginx estático servindo SPA React 19 + redirects 302 para Cloudflare R2 (`/tv` e `/apk` → `newlauncher-tv-v4.4.0-release.apk`, `/pix-apk` → `newlauncher-pix-v1.0.1-release.apk`) + proxy `/b/:codigo` → `/api/v1/public/dl/:codigo`. Publicado apenas em `127.0.0.1:3334` e `172.18.0.1:3334`.
+  - `backend` (`../../backend/Dockerfile`, `node:26-alpine`, `newlauncher-backend`): lê `/etc/newlauncher/newlauncher.env`, `NODE_ENV=production`, `TRUST_PROXY_HOPS=1`, **`SEED_ENABLED=false`**, **`SEED_DEMO_RESELLERS=false`**, `DNS_SHIELD_ENABLED=true`, `DNS_SHIELD_SERVER_IPV4=10.90.1.1`, storage **Cloudflare R2** (`STORAGE_DRIVER=r2`, egress R$ 0) com fallback local `/var/lib/newlauncher/storage`, publicado apenas em `127.0.0.1:3333` e `172.18.0.1:3333`.
+  - `web` (`../../web/Dockerfile`, `newlauncher-web`): Nginx estático servindo SPA React 19 + redirects 302 para Cloudflare R2 (`/tv` e `/apk` → `newlauncher-tv-v5.0.0-release.apk`, `/pix-apk` → `newlauncher-pix-v1.0.1-release.apk`) + proxy `/b/:codigo` → `/api/v1/public/dl/:codigo`. Publicado apenas em `127.0.0.1:3334` e `172.18.0.1:3334`.
   - `wg-agent` (`hostinger-coexist/Dockerfile.wg-agent`, `node:22-alpine`, `newlauncher-wg-agent`): `network_mode: host`, `cap_add: [NET_ADMIN]`, gerencia exclusivamente `wg1` (`10.90.1.0/24`, `fd90:4e4c:1::/64`, porta `51821/UDP`), ciclo **`NL_SYNC_INTERVAL_SECONDS=2`**, shaping **`NL_WG_PEER_MAX_MBPS=25`**, `NL_SYNC_NFTABLES=false`, capacidade nominal `150` devices / `500 Mbps` / `4000 GB` (`85%`), métricas em `127.0.0.1:9108`.
+  - `dns-shield` (`hostinger-coexist/dns-shield/Dockerfile`, `alpine:3.21` + `dnsmasq` + `bind-tools`, `newlauncher-dns-shield` — **`v5.0.0`**): `network_mode: host`, `read_only: true`, `tmpfs: [/tmp]`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, usuário não-root `dnsmasq`, escuta em `10.90.1.1:5353` e `127.0.0.1:5353` (`bind-dynamic`, upstreams `1.1.1.1`/`8.8.8.8`/`9.9.9.9`) bloqueando **45 domínios / 90 regras** (`0.0.0.0` + `::`) em `blocklist-tvbox.conf` (7 droppers FOTA chineses, 21 proxywares/botnets BadBox & Vo1d e 17 SDKs de adware/telemetria invasiva de TV Box, com zero falso positivo). Healthcheck valida resolução de `nossacidade.site` e sinkhole `adups.com -> 0.0.0.0`.
 - **Traefik Hot-Reload Dedicado (`hostinger-coexist/traefik-newlauncher.yaml`):**
   - Instalado em `/etc/easypanel/traefik/config/newlauncher.yaml` (**nunca** edita `main.yaml` nem `tvguard-vpn.yaml`).
   - Roteia `https://nossacidade.site` (redirecionando `www.nossacidade.site` → apex) e preserva `https://newlauncher.d9v63q.easypanel.host` em coexistência, bloqueando `/metrics` e `/api/v1/infra/metrics` externamente.
 
 ### Regras Críticas Anti-Quebra em Produção Coexistente
 
-1. **PROIBIDO executar `nft flush ruleset`!** O firewall do NewLauncher (`hostinger-coexist/newlauncher-wg.nft`) opera **exclusivamente** dentro de `table inet newlauncher_wg` (protege portas `3333/3334/9108` na WAN, libera `51821/UDP`, isola `wg1 <-> wg1` e `wg1 <-> wg0`, aplica TCP MSS clamping e NAT IPv4/IPv6). Deixa `table inet tvguard` (`wg0`), Docker e EasyPanel intactos. Persistido no boot via `newlauncher-nft.service`.
+1. **PROIBIDO executar `nft flush ruleset`!** O firewall do NewLauncher (`hostinger-coexist/newlauncher-wg.nft`) opera **exclusivamente** dentro de `table inet newlauncher_wg` (protege portas `3333/3334/9108` na WAN, libera `51821/UDP`, isola `wg1 <-> wg1` e `wg1 <-> wg0`, aplica TCP MSS clamping, NAT IPv4/IPv6 e — desde a `v5.0.0` — `chain prerouting` `dstnat` redirecionando exclusivamente `iifname "wg1" ip saddr 10.90.1.0/24 ip daddr 10.90.1.1` porta `53` UDP/TCP para `:5353`, dropando `:5353` fora de `lo`/`wg1` sem tocar na porta `:53` do host). Deixa `table inet tvguard` (`wg0`), Docker e EasyPanel intactos. Persistido no boot via `newlauncher-nft.service`.
 2. **Bind-mount do `nginx.hostinger.conf` exige `--force-recreate web`:** em `docker-compose.hostinger.yml`, `./nginx.hostinger.conf` é montado como arquivo único em `/etc/nginx/nginx.conf:ro`. Sempre que alterar o arquivo (ex.: ao atualizar `/tv`, `/apk` ou `/pix-apk`), aplique com:
    ```bash
    docker compose --env-file /etc/newlauncher/newlauncher.env \
@@ -38,7 +39,7 @@ Para implantações dedicadas separando fisicamente **Control Plane + Storage/CD
   - `postgres` (`postgres:16.6-alpine`): rede `newlauncher-internal` (`internal: true`), sem porta publicada no host.
   - `newlauncher-backend` (`node:26-alpine`): container `read_only`, `cap_drop: ALL`, `no-new-privileges`, `SEED_ENABLED=false`, `SEED_DEMO_RESELLERS=false`, `TRUST_PROXY_HOPS=1`, Cloudflare R2 (`STORAGE_DRIVER=r2`) ou volume gravável `private_storage:/var/lib/newlauncher/storage`.
   - `newlauncher-web`: Painéis Master & Partner e site comercial (`nginx:1.27.3-alpine`, porta interna `80`).
-  - `nginx` (`nginx/newlauncher.conf`): TLS 1.2/1.3, HSTS preload, CSP, rate limiting granular (`rl_auth`, `rl_master`, `rl_api`, `rl_device`, `rl_wg_agent`, `rl_files`), upload `100m`, bloqueio exato `=` em `/api/v1/infra/metrics` (`404`), allowlists de go-live (`$master_admin_allowed`, `$wg_vps_allowed`) e bloqueio de downloads via VPN (`geo $is_vpn_egress_ip` → `403`).
+  - `nginx` (`nginx/newlauncher.conf`): TLS 1.2/1.3, HSTS preload, CSP, rate limiting granular (`rl_auth`, `rl_master`, `rl_api`, `rl_device`, `rl_wg_agent`, `rl_files` e `rl_remote_assist` `1800r/m` com `proxy_buffering off` + `client_max_body_size 1m` para `/remote-assist/`), upload `100m`, bloqueio exato `=` em `/api/v1/infra/metrics` (`404`), allowlists de go-live (`$master_admin_allowed`, `$wg_vps_allowed`) e bloqueio de downloads via VPN (`geo $is_vpn_egress_ip` → `403`).
   - `minio` (profile opcional `--profile s3-storage`) e `prometheus` + `postgres-exporter` (`127.0.0.1:9090` com Bearer token em `./monitoring/scrape_token`).
 
 - **Frota Multi-VPS WireGuard Brasil — São Paulo (`wireguard-vps/`):**
@@ -80,11 +81,11 @@ Para implantações dedicadas separando fisicamente **Control Plane + Storage/CD
   ```bash
   ./backup/backup-pg.sh --backup-dir /var/backups/newlauncher/postgres
   ```
-- **Restauração segura (exige `--confirm-restore`, valida SHA-256 e confere contagem de tabelas — no schema atual `>= 37`, default mínimo do script `--min-tables 31`):**
+- **Restauração segura (exige `--confirm-restore`, valida SHA-256 e confere contagem de tabelas — no schema atual `>= 38`, default mínimo do script `--min-tables 31`):**
   ```bash
   ./backup/restore-pg.sh \
     --file /var/backups/newlauncher/postgres/daily/newlauncher_newlauncher_<TIMESTAMP>.dump \
-    --min-tables 37 \
+    --min-tables 38 \
     --confirm-restore
   ```
 - **Verificação completa de saúde da stack (`--json` suportado):**

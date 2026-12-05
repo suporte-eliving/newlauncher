@@ -19,6 +19,11 @@ import { registerMasterRoutes } from './modules/master/routes.js';
 import { registerMetricRoutes } from './modules/metrics/routes.js';
 import { registerPartnerRoutes } from './modules/partner/routes.js';
 import { registerPublicPortalRoutes } from './modules/public-portal/routes.js';
+import { RemoteAssistHub } from './modules/remote-assist/hub.js';
+import {
+  registerRemoteAssistRoutes,
+  sweepExpiredRemoteAssistSessions,
+} from './modules/remote-assist/routes.js';
 import { registerVpnRoutes } from './modules/vpn/routes.js';
 import { registerDeviceVisualOverrideRoutes } from './modules/whitelabel/override.js';
 import { registerWhiteLabelRoutes } from './modules/whitelabel/routes.js';
@@ -84,8 +89,18 @@ export async function createNewLauncherApp(
   );
   const rateLimiter = new RateLimiter();
   const httpMetrics = new Map<string, number>();
+  const remoteAssistHub = new RemoteAssistHub();
 
-  const appCtx: AppContext = { db, config, policy, storage, rateLimiter, httpMetrics, aiFetch };
+  const appCtx: AppContext = {
+    db,
+    config,
+    policy,
+    storage,
+    rateLimiter,
+    httpMetrics,
+    remoteAssistHub,
+    aiFetch,
+  };
   const router = new MiniRouter();
 
   registerFileAndHealthRoutes(router, appCtx);
@@ -99,6 +114,7 @@ export async function createNewLauncherApp(
   registerCommandRoutes(router, appCtx);
   registerCleanerRoutes(router, appCtx);
   registerDiagnosticsRoutes(router, appCtx);
+  registerRemoteAssistRoutes(router, appCtx);
   registerCommercialRoutes(router, appCtx);
   registerAiRoutes(router, appCtx);
   registerAlertRoutes(router, appCtx);
@@ -106,6 +122,10 @@ export async function createNewLauncherApp(
   registerMasterRoutes(router, appCtx);
   registerPartnerRoutes(router, appCtx);
   registerPublicPortalRoutes(router, appCtx);
+
+  remoteAssistHub.startSweeper(async () => {
+    await sweepExpiredRemoteAssistSessions(appCtx);
+  });
 
   const server = http.createServer(async (req, res) => {
     setSecurityHeaders(req, res, config.corsOrigins);
@@ -128,10 +148,13 @@ export async function createNewLauncherApp(
       let clientIp = 'unknown';
       try {
         clientIp = extractClientIp(req, config.trustProxyHops);
-        rateLimiter.check(`ip:${clientIp}`, 600, 60_000);
-
         const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
         metricRoute = url.pathname;
+        if (url.pathname.includes('/remote-assist')) {
+          rateLimiter.check(`ip-ra:${clientIp}`, 1800, 60_000);
+        } else {
+          rateLimiter.check(`ip:${clientIp}`, 600, 60_000);
+        }
         const matched = router.match(method, url.pathname);
         if (!matched) {
           throw new NotFoundError(`Rota ${method} ${url.pathname} não encontrada.`);
@@ -191,6 +214,7 @@ export async function createNewLauncherApp(
   };
 
   const close = async (): Promise<void> => {
+    remoteAssistHub.stop();
     await new Promise<void>((resolve) => {
       if (!server.listening) {
         resolve();

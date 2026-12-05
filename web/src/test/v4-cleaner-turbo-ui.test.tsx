@@ -136,7 +136,9 @@ describe('v4.1 — Limpar TV Turbo (Zero-Root & Anti-Vírus) no Editor White Lab
 
     const { container } = render(<PartnerWhiteLabelPage />);
 
-    expect(await screen.findByLabelText(/Nome exibido na TV/i)).toHaveValue('Minha TV Turbo');
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Nome exibido na TV/i)).toHaveValue('Minha TV Turbo');
+    });
     expect(
       screen.getByRole('heading', {
         name: /Limpar TV Turbo & Velocidade da TV Box \(Sem Root \/ Sem ADB\)/i,

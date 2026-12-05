@@ -106,6 +106,12 @@ export const PartnerAppsPage: React.FC = () => {
   const [smartVpnError, setSmartVpnError] = useState<string | null>(null);
   const [smartVpnProbeResult, setSmartVpnProbeResult] =
     useState<EndpointProbeTestResponse | null>(null);
+  const [inlineProbeState, setInlineProbeState] = useState<{
+    endpoint: string;
+    loading: boolean;
+    result: EndpointProbeTestResponse | null;
+    error: string | null;
+  } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -153,6 +159,24 @@ export const PartnerAppsPage: React.FC = () => {
   const smartVpnPackageBlocked = Boolean(smartVpnValidation && !smartVpnValidation.allowed);
   const { endpoints: parsedSmartVpnEndpoints, overflow: smartVpnEndpointsOverflow } =
     parseSmartVpnEndpoints(smartVpnEndpointsText);
+
+  const handleQuickInlineTestEndpoint = async (endpoint: string) => {
+    setInlineProbeState({ endpoint, loading: true, result: null, error: null });
+    try {
+      const result = await apiClient.testPartnerApplicationEndpoint(endpoint);
+      setInlineProbeState({ endpoint, loading: false, result, error: null });
+    } catch (err) {
+      setInlineProbeState({
+        endpoint,
+        loading: false,
+        result: null,
+        error:
+          err instanceof ApiClientError
+            ? err.message
+            : 'Erro ao testar a URL do servidor de TV.',
+      });
+    }
+  };
 
   const handleTestSmartVpnEndpoint = async () => {
     const targetEndpoint = parsedSmartVpnEndpoints[0];
@@ -338,6 +362,33 @@ export const PartnerAppsPage: React.FC = () => {
       />
 
       <ProtectedAppsRuleBanner />
+      {inlineProbeState && !inlineProbeState.loading && (inlineProbeState.result || inlineProbeState.error) ? (
+        <div
+          className={`nl-banner ${inlineProbeState.result?.reachable ? 'nl-banner-success' : 'nl-banner-danger'}`}
+          role={inlineProbeState.result?.reachable ? 'status' : 'alert'}
+          aria-live="polite"
+          data-testid="partner-inline-endpoint-probe"
+        >
+          {inlineProbeState.result?.reachable ? (
+            <CheckCircle2 size={17} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+          ) : (
+            <AlertTriangle size={17} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+          )}
+          <div>
+            <strong>
+              Teste 1-clique ({inlineProbeState.endpoint}):{' '}
+              {inlineProbeState.result
+                ? inlineProbeState.result.reachable
+                  ? `Acessível (${inlineProbeState.result.latency_ms ?? '—'} ms)`
+                  : 'Inacessível pela VPS'
+                : 'Erro no teste'}
+            </strong>
+            <div className="nl-helper" style={{ color: 'inherit', opacity: 0.9 }}>
+              {inlineProbeState.result?.message || inlineProbeState.error}
+            </div>
+          </div>
+        </div>
+      ) : null}
       {feedback ? <div className="nl-banner nl-banner-success" role="status">{feedback}</div> : null}
       {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
       {loading && apps.length === 0 ? <LoadingBlock /> : null}
@@ -402,17 +453,34 @@ export const PartnerAppsPage: React.FC = () => {
                           </StatusBadge>
                           {endpoints.length > 0 ? (
                             <div
-                              style={{ display: 'flex', flexDirection: 'column', gap: 2, maxWidth: 260 }}
+                              style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 320 }}
                               title={endpoints.join(', ')}
                             >
                               {endpoints.slice(0, 2).map((endpoint) => (
-                                <span
-                                  key={endpoint}
-                                  className="nl-mono nl-helper"
-                                  style={{ color: 'var(--nl-text)' }}
-                                >
-                                  {endpoint}
-                                </span>
+                                <div key={endpoint} className="nl-row" style={{ gap: 6 }}>
+                                  <span
+                                    className="nl-mono nl-helper"
+                                    style={{ color: 'var(--nl-text)' }}
+                                  >
+                                    {endpoint}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="nl-btn nl-btn-sm nl-btn-secondary"
+                                    style={{ minHeight: 28, padding: '0 8px', fontSize: 11.5 }}
+                                    disabled={
+                                      inlineProbeState?.loading &&
+                                      inlineProbeState.endpoint === endpoint
+                                    }
+                                    onClick={() => void handleQuickInlineTestEndpoint(endpoint)}
+                                  >
+                                    <Activity size={11} aria-hidden="true" />
+                                    {inlineProbeState?.loading &&
+                                    inlineProbeState.endpoint === endpoint
+                                      ? 'Testando...'
+                                      : 'Testar'}
+                                  </button>
+                                </div>
                               ))}
                               {endpoints.length > 2 ? (
                                 <span className="nl-helper">+{endpoints.length - 2} endereço(s)</span>
@@ -695,11 +763,11 @@ export const PartnerAppsPage: React.FC = () => {
             ) : null}
           </div>
 
-          <div className="nl-field">
+          <div className="nl-v5-diag-panel" data-testid="smart-vpn-urls-card">
             <div className="nl-between" style={{ gap: 8 }}>
-              <label htmlFor="smart-vpn-endpoints-input" className="nl-label">
-                URLs ou domínios do servidor de TV para monitoramento (opcional — até {MAX_DIAGNOSTIC_ENDPOINTS})
-              </label>
+              <strong style={{ fontSize: 13.5 }}>
+                URLs de Verificação da Smart VPN Automática
+              </strong>
               <span
                 className="nl-helper"
                 style={{
@@ -710,6 +778,9 @@ export const PartnerAppsPage: React.FC = () => {
                 {parsedSmartVpnEndpoints.length + smartVpnEndpointsOverflow}/{MAX_DIAGNOSTIC_ENDPOINTS} endereços
               </span>
             </div>
+            <label htmlFor="smart-vpn-endpoints-input" className="nl-label">
+              URLs ou domínios do servidor de TV para monitoramento (opcional — até {MAX_DIAGNOSTIC_ENDPOINTS})
+            </label>
             <textarea
               id="smart-vpn-endpoints-input"
               className="nl-textarea nl-mono"
@@ -724,8 +795,8 @@ export const PartnerAppsPage: React.FC = () => {
               aria-invalid={smartVpnEndpointsOverflow > 0}
             />
             <div className="nl-helper">
-              Não é obrigatório preencher: o Modo Turbo já funciona em 1 clique sem URL. Se quiser
-              detecção automática de bloqueio, informe 1 endereço por linha ou separados por vírgula.
+              A TV Box testa esses endereços para detectar bloqueio da operadora e ativar a Smart VPN
+              sozinha. Se preferir, o Modo Turbo em 1 clique também funciona sem preencher nenhuma URL.
             </div>
             {smartVpnEndpointsOverflow > 0 ? (
               <div className="nl-error-text" role="alert">

@@ -323,7 +323,13 @@
     "INSTALL_APK_REMOTE",
     "DELIVER_APP_CREDENTIALS",
     "ENABLE_TV_VPN",
-    "COLLECT_DIAGNOSTICS"
+    "COLLECT_DIAGNOSTICS",
+    "START_REMOTE_ASSIST",
+    "STOP_REMOTE_ASSIST",
+    "CLEAR_TV_APP_CACHE",
+    "QUARANTINE_APPS",
+    "SET_DNS_SHIELD",
+    "OPEN_ACCESSIBILITY_GUIDE"
   ],
   "on_device_cleaner_policy": {
     "policy_version": "4.1.0",

@@ -102,7 +102,7 @@ class DiagnosticsAndReliabilityV440Test {
 
     @Test
     fun collectDiagnosticsIs21stRemoteCommandWithHmacAndAntiReplay() {
-        assertEquals(21, PredefinedRemoteCommand.values().size)
+        assertEquals(27, PredefinedRemoteCommand.values().size)
         assertEquals(
             PredefinedRemoteCommand.COLLECT_DIAGNOSTICS,
             PredefinedRemoteCommand.fromWireName("COLLECT_DIAGNOSTICS")
@@ -271,9 +271,9 @@ class DiagnosticsAndReliabilityV440Test {
         syncedClock.syncWithServerTime(serverNow)
         assertEquals(-600L, DeviceDiagnosticsCollector.computeClockSkewSeconds(syncedClock, serverNow - 600_000L))
 
-        // Versão v4.4.0 + P0 intacto (127 apps protegidos + 8 prefixos)
-        assertEquals(40400, BuildConfig.VERSION_CODE)
-        assertEquals("4.4.0", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+        // Versão v5.0.0 + P0 intacto (127 apps protegidos + 8 prefixos)
+        assertEquals(50000, BuildConfig.VERSION_CODE)
+        assertEquals("5.0.0", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
         assertEquals(127, ProtectedAppsPolicy.NEVER_ROUTE_THROUGH_VPN_PACKAGES.size)
         assertEquals(8, ProtectedAppsPolicy.NEVER_ROUTE_PREFIXES.size)
     }

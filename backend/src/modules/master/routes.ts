@@ -20,6 +20,7 @@ import {
 import { requireMaster } from '../auth/guard.js';
 import { getMasterAiMetrics } from '../ai/service.js';
 import { enrichDeviceRowsBatch } from '../diagnostics/batch-enrichment.js';
+import { applyDeviceShieldUpdate } from '../partner/routes.js';
 import {
   activateFixedPlanBenefitInTx,
   applyMasterQuotaAction,
@@ -756,6 +757,37 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
     });
 
     sendJson(ctx.res, 200, deleted);
+  });
+
+  // [v5.0.0] PATCH /api/v1/master/devices/:id/shield (Escudo DNS + Quarentena Ativa + auditoria obrigatória)
+  router.patch('/api/v1/master/devices/:id/shield', async (ctx) => {
+    const master = await requireMaster(app, ctx);
+    const id = ctx.params.id!;
+    const existing = await app.db.queryOne<Record<string, unknown>>(
+      'SELECT * FROM devices WHERE id = ?',
+      [id],
+    );
+    if (!existing) {
+      throw new NotFoundError('Dispositivo não encontrado.');
+    }
+
+    const result = await applyDeviceShieldUpdate(app, {
+      device: existing,
+      tenantId: String(existing.tenant_id),
+      actorUserId: master.id,
+      actorRole: master.role,
+      ipAddress: ctx.ip,
+      body: ctx.body,
+      auditAction: 'MASTER_UPDATE_DEVICE_SHIELD',
+      justification:
+        optionalString(ctx.body, 'justification') ??
+        String(
+          ctx.headers['x-audit-justification'] ??
+            'Atualização administrativa da blindagem v5.0.0 (Escudo DNS / Quarentena) no Painel Master',
+        ),
+    });
+
+    sendJson(ctx.res, 200, result);
   });
 
   // GET /api/v1/master/customers

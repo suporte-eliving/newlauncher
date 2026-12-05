@@ -1,7 +1,7 @@
 import { buildDeviceCleanerPolicyPayload } from '../../config/security-policy.js';
 import { runWithRlsContext } from '../../db/adapter.js';
 import { asBool, asNumber, nowIso, parseJsonSafe } from '../../db/types.js';
-import { recordSecurityEvent, upsertGroupedAlert } from '../../shared/audit.js';
+import { recordAuditLog, recordSecurityEvent, upsertGroupedAlert } from '../../shared/audit.js';
 import type { AppContext } from '../../shared/context.js';
 import {
   deriveDeviceCommandHmacSecret,
@@ -37,11 +37,17 @@ import {
 } from '../../shared/http.js';
 import { pickRealWhatsapp } from '../../shared/pix-brcode.js';
 import { logStructured } from '../../shared/logger.js';
-import { authenticateDevice, findTenantResourceOr404, requirePartner } from '../auth/guard.js';
+import {
+  authenticateDevice,
+  findTenantResourceOr404,
+  requireMaster,
+  requirePartner,
+} from '../auth/guard.js';
 import { ensureCustomerQuickInstallCode } from '../partner/routes.js';
 import {
   computeStorageDropPercent7d,
   detectHardwareSpoofing,
+  normalizeStorageTopApps,
 } from '../diagnostics/analyzer.js';
 import {
   getRecommendedHeartbeatIntervalSeconds,
@@ -400,7 +406,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     );
     const downloadApkUrl =
       app.config.launcherApkDownloadUrl ??
-      `${basePublicUrl}/downloads/newlauncher-tv-v4.4.0-release.apk`;
+      `${basePublicUrl}/downloads/newlauncher-tv-v5.0.0-release.apk`;
 
     sendJson(ctx.res, 201, {
       id,
@@ -1062,8 +1068,12 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       locked_at: string | Date | null;
       direct_message_json: string | null;
       visual_override: unknown;
+      quarantine_enabled: unknown;
+      quarantined_packages_json: string | null;
+      dns_shield_enabled: unknown;
     }>(
-      `SELECT tv_app_package, customer_id, launcher_locked, lock_message, locked_at, direct_message_json, visual_override
+      `SELECT tv_app_package, customer_id, launcher_locked, lock_message, locked_at, direct_message_json, visual_override,
+              quarantine_enabled, quarantined_packages_json, dns_shield_enabled
        FROM devices WHERE id = ? AND tenant_id = ?`,
       [dev.deviceId, dev.tenantId],
     );
@@ -1435,6 +1445,15 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       protected_packages: protectedPackages.map((p) => p.package_name),
       never_route_prefixes: app.policy.never_route_prefixes,
       cleaner_policy: cleanerPolicy,
+      shield_v5: {
+        quarantine_enabled: asBool(deviceRow?.quarantine_enabled),
+        quarantined_packages: parseJsonSafe<string[]>(deviceRow?.quarantined_packages_json, []),
+        dns_shield_enabled: asBool(deviceRow?.dns_shield_enabled),
+        dns_shield_ipv4: app.config.dnsShieldServerIpv4,
+        dns_shield_server_ready: app.config.dnsShieldEnabled,
+        tv_app_self_heal_cache_only: true,
+        remote_assist_enabled: true,
+      },
       customer_billing: customerBilling,
       pix_payment: pixPayment,
       show_hero_text: profileShowHeroText,
@@ -1486,6 +1505,20 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     const isDefaultHome = optionalBoolean(ctx.body, 'is_default_home');
     const installNonMarketApps = optionalInt(ctx.body, 'install_non_market_apps', { min: -1, max: 1 });
     const reportedStorageSpoofed = optionalBoolean(ctx.body, 'storage_spoofed');
+    const accessibilityEnabled = optionalBoolean(ctx.body, 'accessibility_enabled');
+    const usageStatsEnabled = optionalBoolean(ctx.body, 'usage_stats_enabled');
+    const quarantineEnabled = optionalBoolean(ctx.body, 'quarantine_enabled');
+    const quarantineBlocksCount = optionalInt(ctx.body, 'quarantine_blocks_count', { min: 0 });
+    const dnsShieldEnabled =
+      optionalBoolean(ctx.body, 'dns_shield_enabled') ??
+      optionalBoolean(ctx.body, 'dns_shield_active');
+    const tvAppCrashRestarts24h = optionalInt(ctx.body, 'tv_app_crash_restarts_24h', { min: 0 });
+    const hasStorageTopApps =
+      Object.prototype.hasOwnProperty.call(ctx.body, 'storage_top_apps') &&
+      Array.isArray(ctx.body.storage_top_apps);
+    const storageTopAppsJson = hasStorageTopApps
+      ? JSON.stringify(normalizeStorageTopApps(ctx.body.storage_top_apps))
+      : null;
 
     const rawCapabilities =
       ctx.body.capabilities &&
@@ -1555,6 +1588,12 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
            is_default_home = COALESCE(?, is_default_home),
            install_non_market_apps = COALESCE(?, install_non_market_apps),
            launcher_version = COALESCE(?, launcher_version),
+           accessibility_enabled = COALESCE(?, accessibility_enabled),
+           usage_stats_enabled = COALESCE(?, usage_stats_enabled),
+           quarantine_enabled = COALESCE(?, quarantine_enabled),
+           quarantine_blocks_count = COALESCE(?, quarantine_blocks_count),
+           dns_shield_enabled = COALESCE(?, dns_shield_enabled),
+           storage_top_apps_json = COALESCE(?, storage_top_apps_json),
            last_seen_at = ?, updated_at = ?
        WHERE id = ? AND tenant_id = ?`,
       [
@@ -1572,6 +1611,12 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         isDefaultHome,
         installNonMarketApps,
         launcherVersion,
+        accessibilityEnabled,
+        usageStatsEnabled,
+        quarantineEnabled,
+        quarantineBlocksCount,
+        dnsShieldEnabled,
+        storageTopAppsJson,
         now,
         now,
         dev.deviceId,
@@ -1842,6 +1887,20 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
            WHERE tenant_id = ? AND device_id = ? AND category = 'DEVICE_TV_APP_MISSING' AND status != 'RESOLVED'`,
           [now, dev.tenantId, dev.deviceId],
         );
+      }
+
+      // [v5.0.0] Alerta proativo para crash loop recorrente do App de TV
+      if (tvAppCrashRestarts24h !== null && tvAppCrashRestarts24h >= 3) {
+        await upsertGroupedAlert(app.db, {
+          tenantId: dev.tenantId,
+          deviceId: dev.deviceId,
+          severity: 'WARNING',
+          category: 'DEVICE_TV_APP_CRASH_LOOP',
+          fingerprint: `tv_app_crash_loop:${dev.deviceId}`,
+          title: `App de TV reiniciou ${tvAppCrashRestarts24h}x por travamento nas últimas 24h`,
+          message: 'Considere executar "Limpar só Cache" do App de TV no Raio-X (sem apagar login/senha).',
+          webhookUrl: app.config.alertWebhookUrl,
+        });
       }
     } catch {
       // Alertas proativos nunca devem derrubar o ACK do heartbeat
@@ -2178,6 +2237,13 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       }
     }
 
+    const deviceShieldRow = await app.db.queryOne<{ dns_shield_enabled: unknown }>(
+      'SELECT dns_shield_enabled FROM devices WHERE id = ? AND tenant_id = ?',
+      [dev.deviceId, dev.tenantId],
+    );
+    const dnsShieldActive =
+      asBool(deviceShieldRow?.dns_shield_enabled) && app.config.dnsShieldEnabled;
+
     sendJson(ctx.res, 201, {
       session_id: sessionData.sessionId,
       authorized_package: policy.package_name,
@@ -2195,9 +2261,10 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         id: sessionData.peer.id,
         address_v4: sessionData.peer.assigned_ip_v4,
         address_v6: sessionData.peer.assigned_ip_v6,
-        dns_v4: '1.1.1.1',
-        dns_v4_secondary: '9.9.9.9',
-        dns_v6: '2606:4700:4700::1111',
+        dns_v4: dnsShieldActive ? app.config.dnsShieldServerIpv4 : '1.1.1.1',
+        dns_v4_secondary: dnsShieldActive ? null : '9.9.9.9',
+        dns_v6: dnsShieldActive ? null : '2606:4700:4700::1111',
+        dns_shield_active: dnsShieldActive,
         persistent_keepalive: 15,
         mtu: 1280,
       },
@@ -2515,5 +2582,175 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       status: ackStatus,
       executed_at: now,
     });
+  });
+
+  // ===========================================================================
+  // [v5.0.0] PROVISIONAMENTO QR CODE ANDROID ENTERPRISE (Partner & Master)
+  // REGRA P0: NUNCA aceitar/logar credenciais Wi-Fi no servidor (mescla 100% client-side)!
+  // ===========================================================================
+  const FORBIDDEN_WIFI_QUERY_KEYS = [
+    'wifi_password',
+    'wifi_ssid',
+    'wifi_security_type',
+    'provisioning_wifi_password',
+    'provisioning_wifi_ssid',
+    'android.app.extra.provisioning_wifi_password',
+    'android.app.extra.provisioning_wifi_ssid',
+  ];
+
+  const assertNoWifiCredentialsInQuery = (query: URLSearchParams): void => {
+    for (const key of query.keys()) {
+      if (FORBIDDEN_WIFI_QUERY_KEYS.includes(key.trim().toLowerCase())) {
+        throw new BadRequestError(
+          'Credenciais de Wi-Fi nunca devem ser enviadas ao servidor. Elas devem ser inseridas localmente no navegador.',
+          'WIFI_CREDENTIALS_FORBIDDEN_ON_SERVER',
+        );
+      }
+    }
+  };
+
+  const buildProvisioningQrResponse = (opts: {
+    tenantSlug: string | null;
+    activationCode: string | null;
+  }) => {
+    const componentName = 'com.newlauncher.tv/.NewLauncherDeviceAdminReceiver';
+    const apkDownloadUrl =
+      app.config.launcherApkDownloadUrl ??
+      'https://media.nossacidade.site/releases/newlauncher-tv-v5.0.0-release.apk';
+    const certSha256Hex = app.config.launcherSigningCertSha256
+      .trim()
+      .replace(/[:\-\s]/g, '')
+      .toLowerCase();
+    const signatureChecksumB64Url = Buffer.from(certSha256Hex, 'hex').toString('base64url');
+    const serverUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+
+    const adminExtras: Record<string, string> = {
+      server_url: serverUrl,
+    };
+    if (opts.tenantSlug) {
+      adminExtras.tenant_slug = opts.tenantSlug;
+    }
+    if (opts.activationCode) {
+      adminExtras.activation_code = opts.activationCode;
+    }
+
+    return {
+      apk_version: '5.0.0',
+      apk_download_url: apkDownloadUrl,
+      component_name: componentName,
+      cert_sha256_hex: certSha256Hex,
+      signature_checksum_b64url: signatureChecksumB64Url,
+      qr_payload: {
+        'android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME': componentName,
+        'android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION': apkDownloadUrl,
+        'android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM': signatureChecksumB64Url,
+        'android.app.extra.PROVISIONING_SKIP_ENCRYPTION': true,
+        'android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED': true,
+        'android.app.extra.PROVISIONING_LOCALE': 'pt_BR',
+        'android.app.extra.PROVISIONING_TIME_ZONE': 'America/Sao_Paulo',
+        'android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE': adminExtras,
+      },
+    };
+  };
+
+  router.get('/api/v1/partner/provisioning-qr', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    assertNoWifiCredentialsInQuery(ctx.query);
+
+    const tenantRow = await app.db.queryOne<{ slug: string }>(
+      'SELECT slug FROM tenants WHERE id = ?',
+      [partner.tenantId],
+    );
+
+    const customerId = ctx.query.get('customer_id')?.trim() || null;
+    let activationCode: string | null = null;
+    if (customerId) {
+      const customerRow = await findTenantResourceOr404<Record<string, unknown>>(
+        app.db,
+        'customers',
+        customerId,
+        partner,
+        ctx.ip,
+        'Cliente não encontrado.',
+      );
+      activationCode = await ensureCustomerQuickInstallCode(
+        app.db,
+        partner.tenantId,
+        customerId,
+        customerRow.quick_install_code,
+      );
+    }
+
+    sendJson(
+      ctx.res,
+      200,
+      buildProvisioningQrResponse({
+        tenantSlug: tenantRow?.slug ?? null,
+        activationCode,
+      }),
+    );
+  });
+
+  router.get('/api/v1/master/provisioning-qr', async (ctx) => {
+    const master = await requireMaster(app, ctx);
+    assertNoWifiCredentialsInQuery(ctx.query);
+
+    let tenantId = ctx.query.get('tenant_id')?.trim() || null;
+    const customerId = ctx.query.get('customer_id')?.trim() || null;
+    let activationCode: string | null = null;
+
+    if (customerId) {
+      const customerRow = await app.db.queryOne<{
+        id: string;
+        tenant_id: string;
+        quick_install_code: string | null;
+      }>('SELECT id, tenant_id, quick_install_code FROM customers WHERE id = ?', [customerId]);
+      if (!customerRow || (tenantId && customerRow.tenant_id !== tenantId)) {
+        throw new NotFoundError('Cliente não encontrado.');
+      }
+      tenantId = customerRow.tenant_id;
+      activationCode = await ensureCustomerQuickInstallCode(
+        app.db,
+        customerRow.tenant_id,
+        customerRow.id,
+        customerRow.quick_install_code,
+      );
+    }
+
+    let tenantSlug: string | null = null;
+    if (tenantId) {
+      const tenantRow = await app.db.queryOne<{ slug: string }>(
+        'SELECT slug FROM tenants WHERE id = ?',
+        [tenantId],
+      );
+      if (!tenantRow) {
+        throw new NotFoundError('Revendedor não encontrado.');
+      }
+      tenantSlug = tenantRow.slug;
+    }
+
+    await recordAuditLog(app.db, {
+      actorUserId: master.id,
+      actorRole: master.role,
+      targetTenantId: tenantId,
+      action: 'MASTER_GENERATE_PROVISIONING_QR',
+      entityType: 'provisioning_qr',
+      entityId: customerId ?? tenantId ?? 'global',
+      justification: String(
+        ctx.headers['x-audit-justification'] ??
+          'Geração de QR Code de provisionamento Android Enterprise v5.0.0',
+      ),
+      ipAddress: ctx.ip,
+      after: { tenant_slug: tenantSlug, has_activation_code: Boolean(activationCode) },
+    });
+
+    sendJson(
+      ctx.res,
+      200,
+      buildProvisioningQrResponse({
+        tenantSlug,
+        activationCode,
+      }),
+    );
   });
 }

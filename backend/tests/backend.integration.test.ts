@@ -265,9 +265,9 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     }
   });
 
-  it('1) Cria exatamente as 37 tabelas canônicas (32 + 4 tabelas v4.0 + 1 tabela v4.4.0), valida migrations PG16 (com FORCE RLS) e popula protected_applications', async () => {
+  it('1) Cria exatamente as 38 tabelas canônicas (32 + 4 tabelas v4.0 + 1 tabela v4.4.0 + 1 tabela v5.0.0), valida migrations PG16 (com FORCE RLS) e popula protected_applications', async () => {
     const tables = await app.db.listTables();
-    assert.equal(tables.length, 37, `Esperava 37 tabelas, encontrou ${tables.length}: ${tables.join(', ')}`);
+    assert.equal(tables.length, 38, `Esperava 38 tabelas, encontrou ${tables.length}: ${tables.join(', ')}`);
 
     const expectedTables = [
       'ai_usage_logs',
@@ -294,6 +294,7 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
       'pix_payments',
       'platform_monetization_settings',
       'protected_applications',
+      'remote_assist_sessions',
       'remote_commands',
       'reseller_profiles',
       'reseller_quota_ledger',
@@ -315,6 +316,7 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     const m3 = fs.readFileSync(path.join(app.config.migrationsDir, '003_seed_protected_apps.sql'), 'utf8');
     const m4 = fs.readFileSync(path.join(app.config.migrationsDir, '004_commercial_v3.sql'), 'utf8');
     const m5 = fs.readFileSync(path.join(app.config.migrationsDir, '005_monetization_ai_v4.sql'), 'utf8');
+    const m9 = fs.readFileSync(path.join(app.config.migrationsDir, '009_v500_shield_and_remote_assist.sql'), 'utf8');
     assert.equal((m1.match(/CREATE TABLE IF NOT EXISTS /g) ?? []).length, 31);
     assert.ok(m2.includes('ENABLE ROW LEVEL SECURITY'));
     assert.ok(m2.includes('FORCE ROW LEVEL SECURITY'), '[B-09] Migration 002 deve ativar FORCE ROW LEVEL SECURITY');
@@ -325,17 +327,20 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     assert.ok(m5.includes('ALTER TABLE reseller_upgrade_orders FORCE ROW LEVEL SECURITY'));
     assert.ok(m5.includes('ALTER TABLE reseller_quota_ledger FORCE ROW LEVEL SECURITY'));
     assert.ok(m5.includes('ALTER TABLE ai_usage_logs FORCE ROW LEVEL SECURITY'));
+    assert.ok(m9.includes('CREATE TABLE IF NOT EXISTS remote_assist_sessions'));
+    assert.ok(m9.includes('ALTER TABLE remote_assist_sessions FORCE ROW LEVEL SECURITY'));
 
     const dockerfile = fs.readFileSync(path.resolve(app.config.migrationsDir, '..', 'Dockerfile'), 'utf8');
     assert.ok(dockerfile.includes('FROM node:26-alpine'), '[B-13] Dockerfile multi-stage Node 26 deve existir');
 
-    const health = await reqJson<{ tables_count: number; protected_apps_count: number }>(
+    const health = await reqJson<{ tables_count: number; protected_apps_count: number; version: string }>(
       baseUrl,
       'GET',
       '/api/v1/health',
     );
     assert.equal(health.status, 200);
-    assert.equal(health.json.data?.tables_count, 37);
+    assert.equal(health.json.data?.version, '5.0.0');
+    assert.equal(health.json.data?.tables_count, 38);
     assert.ok((health.json.data?.protected_apps_count ?? 0) >= 37);
   });
 
@@ -1118,8 +1123,8 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     assert.ok(promText.includes('newlauncher_security_events_total{event_type="PROTECTED_APP_VPN_BLOCKED"}'));
   });
 
-  it('9) Comandos remotos seguros (21 comandos, HMAC, anti-replay, expiração) + White Label (*_json, URLs assinadas, bloqueio SVG [A-03])', async () => {
-    assert.equal(PREDEFINED_REMOTE_COMMANDS.length, 21);
+  it('9) Comandos remotos seguros (27 comandos, HMAC, anti-replay, expiração) + White Label (*_json, URLs assinadas, bloqueio SVG [A-03])', async () => {
+    assert.equal(PREDEFINED_REMOTE_COMMANDS.length, 27);
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('RUN_DEVICE_CLEAN'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('LOCK_LAUNCHER'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('UNLOCK_LAUNCHER'));
@@ -1128,6 +1133,12 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('DELIVER_APP_CREDENTIALS'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('ENABLE_TV_VPN'));
     assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('COLLECT_DIAGNOSTICS'));
+    assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('START_REMOTE_ASSIST'));
+    assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('STOP_REMOTE_ASSIST'));
+    assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('CLEAR_TV_APP_CACHE'));
+    assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('QUARANTINE_APPS'));
+    assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('SET_DNS_SHIELD'));
+    assert.ok(PREDEFINED_REMOTE_COMMANDS.includes('OPEN_ACCESSIBILITY_GUIDE'));
 
     const cmdRes = await reqJson<{ id: string; nonce: string; signature: string; expires_at: string }>(
       baseUrl,
@@ -2323,8 +2334,8 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
       'short_code deve seguir formato numérico rápido de 6 dígitos sem letras (ex.: 482915)',
     );
     assert.ok(
-      tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v4.4.0-release.apk'),
-      'download_apk_url deve apontar para o APK v4.4.0',
+      tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v5.0.0-release.apk'),
+      'download_apk_url deve apontar para o APK v5.0.0',
     );
 
     // 14b) POST /api/v1/device/enroll aceita short_code numérico com espaços via activation_code e retorna signing_keys isoladas!

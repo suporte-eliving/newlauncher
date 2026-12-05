@@ -32,6 +32,7 @@ import type {
   DeviceItem,
   DeviceLastHeartbeatSummary,
   DeviceScope,
+  DeviceStorageTopApp,
   DeviceVisualOverridePayload,
   DeviceVisualOverrideResponse,
   DeviceVisualOverrideState,
@@ -46,6 +47,7 @@ import type {
   HeroBannerItem,
   InstallDeviceApkRemotePayload,
   InstallationJobItem,
+  IspBlockProbeResult,
   LauncherLayoutConfig,
   LauncherProfile,
   LauncherThemeConfig,
@@ -72,6 +74,7 @@ import type {
   PixPaymentsResponse,
   PlanSummary,
   ProtectedApplicationItem,
+  ProvisioningQrResponse,
   PublicCustomerInstallInfo,
   PublicResellerPortal,
   PurgeDeviceAppsPayload,
@@ -79,12 +82,20 @@ import type {
   RegisterPartnerPayload,
   RegisterPartnerResponseData,
   RemoteActionResponse,
+  RemoteAssistFrameResult,
+  RemoteAssistInputPayload,
+  RemoteAssistInputResponse,
+  RemoteAssistMode,
+  RemoteAssistSession,
+  RemoteAssistSessionStatus,
   RemoteCommandRecord,
   ResellerItem,
   ResellerUpgradeOrder,
   SecurityEventItem,
   SendDeviceCredentialsPayload,
   SlugAvailabilityResponse,
+  UpdateDeviceShieldPayload,
+  UpdateDeviceShieldResponse,
   UpdateJobItem,
   UpdateMonetizationSettingsPayload,
   UpdateResellerPayload,
@@ -507,6 +518,103 @@ export function normalizeCleanHistory(
   };
 }
 
+function normalizeStorageTopApps(input: unknown): DeviceStorageTopApp[] {
+  const parsed = Array.isArray(input)
+    ? input
+    : parseJsonSafe<unknown[]>(input as string | unknown[] | undefined, []);
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter((item) => item && typeof item === 'object')
+    .map((item) => {
+      const rec = item as Record<string, unknown>;
+      const pkg = String(rec.package_name ?? '').trim();
+      return {
+        package_name: pkg,
+        label: String(rec.label ?? pkg),
+        total_mb: asNum(rec.total_mb, 0),
+        app_mb: asNum(rec.app_mb, 0),
+        data_mb: asNum(rec.data_mb, 0),
+        cache_mb: asNum(rec.cache_mb, 0),
+        is_system: rec.is_system === true || rec.is_system === 1,
+        is_tv_app: rec.is_tv_app === true || rec.is_tv_app === 1,
+        is_risk: rec.is_risk === true || rec.is_risk === 1,
+      };
+    })
+    .filter((item) => Boolean(item.package_name))
+    .slice(0, 15);
+}
+
+function normalizeStringArray(input: unknown): string[] {
+  const parsed = Array.isArray(input)
+    ? input
+    : parseJsonSafe<unknown[]>(input as string | unknown[] | undefined, []);
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .map((item) => String(item ?? '').trim())
+    .filter((item) => item.length > 0);
+}
+
+function normalizeIspBlockProbe(input: unknown): IspBlockProbeResult | null {
+  const rec = asRecord(
+    typeof input === 'string' ? parseJsonSafe<Record<string, unknown>>(input, {}) : input,
+  );
+  if (Object.keys(rec).length === 0) return null;
+  const optBool = (v: unknown): boolean | null =>
+    typeof v === 'boolean' ? v : v === 1 ? true : v === 0 ? false : null;
+  return {
+    checked_at: typeof rec.checked_at === 'string' ? rec.checked_at : null,
+    system_dns_ok: optBool(rec.system_dns_ok),
+    doh_dns_ok: optBool(rec.doh_dns_ok),
+    dns_hijack_suspected: optBool(rec.dns_hijack_suspected),
+    direct_tv_ok: optBool(rec.direct_tv_ok),
+    control_plane_ok: optBool(rec.control_plane_ok),
+    blocked_endpoints: normalizeStringArray(rec.blocked_endpoints),
+    details: typeof rec.details === 'string' ? rec.details : null,
+  };
+}
+
+function normalizeRemoteAssistSession(rawInput: unknown): RemoteAssistSession {
+  const raw = asRecord(rawInput);
+  const rawStatus = String(raw.status ?? 'PENDING_CONSENT').toUpperCase();
+  const status: RemoteAssistSessionStatus =
+    rawStatus === 'ACTIVE' ||
+    rawStatus === 'ENDED' ||
+    rawStatus === 'EXPIRED' ||
+    rawStatus === 'DENIED'
+      ? rawStatus
+      : 'PENDING_CONSENT';
+  const rawMode = String(raw.mode ?? 'VIEW_AND_CONTROL').toUpperCase();
+  const mode: RemoteAssistMode = rawMode === 'VIEW_ONLY' ? 'VIEW_ONLY' : 'VIEW_AND_CONTROL';
+  const sessionId = String(raw.session_id ?? raw.id ?? '');
+  return {
+    id: String(raw.id ?? sessionId),
+    session_id: sessionId,
+    device_id: String(raw.device_id ?? ''),
+    status,
+    mode,
+    control_capable: raw.control_capable === true || raw.control_capable === 1,
+    has_frame: raw.has_frame === true || raw.has_frame === 1,
+    frame_seq: asNum(raw.frame_seq, 0),
+    frame_width:
+      raw.frame_width !== undefined && raw.frame_width !== null ? asNum(raw.frame_width, 0) : null,
+    frame_height:
+      raw.frame_height !== undefined && raw.frame_height !== null
+        ? asNum(raw.frame_height, 0)
+        : null,
+    frame_updated_at: typeof raw.frame_updated_at === 'string' ? raw.frame_updated_at : null,
+    started_at: typeof raw.started_at === 'string' ? raw.started_at : null,
+    ended_at: typeof raw.ended_at === 'string' ? raw.ended_at : null,
+    end_reason: typeof raw.end_reason === 'string' ? raw.end_reason : null,
+    expires_at: String(raw.expires_at ?? ''),
+    last_device_ping_at:
+      typeof raw.last_device_ping_at === 'string' ? raw.last_device_ping_at : null,
+    last_operator_ping_at:
+      typeof raw.last_operator_ping_at === 'string' ? raw.last_operator_ping_at : null,
+    created_at: typeof raw.created_at === 'string' ? raw.created_at : undefined,
+    command_id: typeof raw.command_id === 'string' ? raw.command_id : null,
+  };
+}
+
 export function normalizeDevice(rawInput: unknown): DeviceItem {
   const raw = asRecord(rawInput);
   const vp = asRecord(raw.visual_preview);
@@ -602,6 +710,17 @@ export function normalizeDevice(rawInput: unknown): DeviceItem {
     attention_level: normalizeAttentionLevel(raw.attention_level),
     attention_reason: typeof raw.attention_reason === 'string' ? raw.attention_reason : null,
     launcher_profile: launcherProfile,
+    accessibility_enabled: raw.accessibility_enabled === true || raw.accessibility_enabled === 1,
+    usage_stats_enabled: raw.usage_stats_enabled === true || raw.usage_stats_enabled === 1,
+    quarantine_enabled: raw.quarantine_enabled === true || raw.quarantine_enabled === 1,
+    quarantined_packages: normalizeStringArray(
+      raw.quarantined_packages ?? raw.quarantined_packages_json,
+    ),
+    quarantine_blocks_count: asNum(raw.quarantine_blocks_count, 0),
+    dns_shield_enabled: raw.dns_shield_enabled === true || raw.dns_shield_enabled === 1,
+    storage_top_apps: normalizeStorageTopApps(raw.storage_top_apps ?? raw.storage_top_apps_json),
+    isp_block_probe: normalizeIspBlockProbe(raw.isp_block_probe),
+    tv_app_self_heal_events: asNum(raw.tv_app_self_heal_events, 0),
   };
 }
 
@@ -685,6 +804,11 @@ function normalizeDiagnosticActionType(value: unknown): DiagnosticActionType {
     'SYNC_CONFIG',
     'COLLECT_DIAGNOSTICS',
     'COPY_WHATSAPP',
+    'OPEN_ACCESSIBILITY_GUIDE',
+    'CLEAR_TV_APP_CACHE',
+    'START_REMOTE_ASSIST',
+    'ENABLE_DNS_SHIELD',
+    'QUARANTINE_PARASITES',
     'NONE',
   ];
   return (valid.includes(upper as DiagnosticActionType) ? upper : 'NONE') as DiagnosticActionType;
@@ -754,10 +878,19 @@ function normalizeDeviceDiagnosticsResponse(rawInput: unknown): DeviceDiagnostic
   let latestSnapshot: DeviceDiagnosticSnapshotRecord | null = null;
   if (raw.latest_snapshot && typeof raw.latest_snapshot === 'object') {
     const snap = asRecord(raw.latest_snapshot);
-    const payload = parseJsonSafe<DiagnosticSnapshotPayload>(
+    const rawPayload = parseJsonSafe<DiagnosticSnapshotPayload>(
       (snap.payload ?? snap.payload_json) as string | DiagnosticSnapshotPayload | undefined,
       {},
     );
+    const payload: DiagnosticSnapshotPayload = {
+      ...rawPayload,
+      storage_top_apps: normalizeStorageTopApps(rawPayload.storage_top_apps),
+      quarantined_packages:
+        rawPayload.quarantined_packages !== undefined
+          ? normalizeStringArray(rawPayload.quarantined_packages)
+          : undefined,
+      isp_block_probe: normalizeIspBlockProbe(rawPayload.isp_block_probe),
+    };
     const summaryRaw = snap.summary ?? snap.summary_json;
     latestSnapshot = {
       id: String(snap.id ?? ''),
@@ -844,8 +977,8 @@ function normalizeDeviceDiagnosticsResponse(rawInput: unknown): DeviceDiagnostic
     device: normalizedDevice,
     support_fast_poll_active: raw.support_fast_poll_active === true,
     latest_launcher_version:
-      typeof raw.latest_launcher_version === 'string' ? raw.latest_launcher_version : '4.4.0',
-    latest_launcher_version_code: asNum(raw.latest_launcher_version_code, 40400),
+      typeof raw.latest_launcher_version === 'string' ? raw.latest_launcher_version : '5.0.0',
+    latest_launcher_version_code: asNum(raw.latest_launcher_version_code, 50000),
     latest_snapshot: latestSnapshot,
     recent_heartbeats: recentHeartbeats,
     recent_commands: recentCommands,
@@ -1817,6 +1950,63 @@ class NewLauncherApiClient {
     return extractList<unknown>(res, ['applications', 'items']).map(normalizeApplication);
   }
 
+  public async updateMasterApplication(
+    appId: string,
+    payload: {
+      name?: string;
+      default_vpn_eligible?: boolean;
+      diagnostic_endpoints?: string[];
+    },
+  ): Promise<ApplicationItem & { synced_policies_count?: number }> {
+    const res = await this.request<Record<string, unknown>>(
+      `/api/v1/master/applications/${encodeURIComponent(appId)}`,
+      {
+        method: 'PATCH',
+        body: payload,
+      },
+    );
+    const raw = asRecord(res);
+    const appSource =
+      raw.application && typeof raw.application === 'object' ? raw.application : raw;
+    const normalized = normalizeApplication(appSource);
+    const syncedCount =
+      raw.synced_policies_count !== undefined ? asNum(raw.synced_policies_count, 0) : undefined;
+    return syncedCount !== undefined
+      ? { ...normalized, synced_policies_count: syncedCount }
+      : normalized;
+  }
+
+  public async testMasterApplicationEndpoint(
+    endpoint: string,
+  ): Promise<EndpointProbeTestResponse> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/master/applications/test-endpoint', {
+        method: 'POST',
+        body: { endpoint },
+      }),
+    );
+    return {
+      endpoint: String(raw.endpoint ?? endpoint),
+      normalized_url: String(raw.normalized_url ?? raw.endpoint ?? endpoint),
+      reachable: raw.reachable === true,
+      http_status_code:
+        typeof raw.http_status_code === 'number' && Number.isFinite(raw.http_status_code)
+          ? raw.http_status_code
+          : null,
+      latency_ms:
+        typeof raw.latency_ms === 'number' && Number.isFinite(raw.latency_ms)
+          ? raw.latency_ms
+          : null,
+      error_code: typeof raw.error_code === 'string' ? raw.error_code : null,
+      message: String(
+        raw.message ??
+          (raw.reachable === true
+            ? 'Servidor respondeu normalmente pela VPS.'
+            : 'Não foi possível alcançar o servidor informado.'),
+      ),
+    };
+  }
+
   public async uploadMasterApplicationVersion(
     applicationId: string,
     payload: {
@@ -2474,6 +2664,220 @@ class NewLauncherApiClient {
       `/api/v1/${prefix}/devices/${encodeURIComponent(deviceId)}/diagnostics`,
     );
     return normalizeDeviceDiagnosticsResponse(raw);
+  }
+
+  // ===================== NEWLAUNCHER v5.0.0 — REMOTE ASSIST, QR BANCADA & ESCUDO =====================
+  public async startRemoteAssist(
+    scope: DeviceScope,
+    deviceId: string,
+    payload: { mode?: RemoteAssistMode; ttl_seconds?: number } = {},
+  ): Promise<RemoteAssistSession> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    const raw = await this.request<unknown>(
+      `/api/v1/${prefix}/devices/${encodeURIComponent(deviceId)}/remote-assist`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    );
+    return normalizeRemoteAssistSession(raw);
+  }
+
+  public async getRemoteAssistStatus(
+    scope: DeviceScope,
+    deviceId: string,
+    sessionId: string,
+  ): Promise<RemoteAssistSession> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    const raw = await this.request<unknown>(
+      `/api/v1/${prefix}/devices/${encodeURIComponent(deviceId)}/remote-assist/${encodeURIComponent(sessionId)}`,
+    );
+    return normalizeRemoteAssistSession(raw);
+  }
+
+  public async fetchRemoteAssistFrame(
+    scope: DeviceScope,
+    deviceId: string,
+    sessionId: string,
+    options: {
+      etag?: string | null;
+      afterSeq?: number;
+      signal?: AbortSignal;
+      retryOn401?: boolean;
+    } = {},
+  ): Promise<RemoteAssistFrameResult> {
+    const { etag, afterSeq, signal, retryOn401 = true } = options;
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    const url = this.buildUrl(
+      `/api/v1/${prefix}/devices/${encodeURIComponent(deviceId)}/remote-assist/${encodeURIComponent(sessionId)}/frame`,
+      typeof afterSeq === 'number' && afterSeq > 0 ? { after_seq: afterSeq } : undefined,
+    );
+
+    const headers: Record<string, string> = {};
+    const token = this.getAccessToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    if (etag) {
+      headers['If-None-Match'] = etag;
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'GET',
+        headers,
+        signal,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      throw new ApiClientError(
+        'Não foi possível receber a imagem da tela da TV agora.',
+        0,
+        'NETWORK_UNREACHABLE',
+      );
+    }
+
+    if (response.status === 401 && retryOn401 && this.getRefreshToken()) {
+      const refreshed = await this.tryRefreshToken();
+      if (refreshed) {
+        return this.fetchRemoteAssistFrame(scope, deviceId, sessionId, {
+          ...options,
+          retryOn401: false,
+        });
+      }
+    }
+
+    const sessionStatus = response.headers.get('X-Session-Status');
+
+    if (response.status === 304) {
+      return {
+        status: 'NOT_MODIFIED',
+        etag: response.headers.get('ETag') ?? etag ?? null,
+        sessionStatus,
+      };
+    }
+
+    if (response.status === 204) {
+      return {
+        status: 'NO_FRAME',
+        sessionStatus,
+      };
+    }
+
+    if (response.status === 410 || response.status === 404) {
+      return {
+        status: 'ENDED',
+        sessionStatus: sessionStatus ?? 'ENDED',
+      };
+    }
+
+    if (!response.ok) {
+      let message = 'Falha ao carregar o quadro da tela da TV.';
+      let code = `HTTP_${response.status}`;
+      try {
+        const parsed = (await response.json()) as ApiErrorEnvelope;
+        if (parsed?.error?.message) message = parsed.error.message;
+        if (parsed?.error?.code) code = parsed.error.code;
+      } catch {
+        // ignora erro de parse em resposta não JSON
+      }
+      throw new ApiClientError(message, response.status, code);
+    }
+
+    const blob = await response.blob();
+    const seqHeader = response.headers.get('X-Frame-Seq');
+    const widthHeader = response.headers.get('X-Frame-Width');
+    const heightHeader = response.headers.get('X-Frame-Height');
+    return {
+      status: 'FRAME',
+      blob,
+      etag: response.headers.get('ETag'),
+      frameSeq: seqHeader !== null ? asNum(seqHeader, 0) : undefined,
+      width: widthHeader !== null ? asNum(widthHeader, 0) : null,
+      height: heightHeader !== null ? asNum(heightHeader, 0) : null,
+      updatedAt: response.headers.get('X-Frame-Updated-At'),
+      sessionStatus,
+    };
+  }
+
+  public sendRemoteAssistInput(
+    scope: DeviceScope,
+    deviceId: string,
+    sessionId: string,
+    payload: RemoteAssistInputPayload,
+  ): Promise<RemoteAssistInputResponse> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    return this.request<RemoteAssistInputResponse>(
+      `/api/v1/${prefix}/devices/${encodeURIComponent(deviceId)}/remote-assist/${encodeURIComponent(sessionId)}/input`,
+      {
+        method: 'POST',
+        body: payload,
+      },
+    );
+  }
+
+  public stopRemoteAssist(
+    scope: DeviceScope,
+    deviceId: string,
+    sessionId: string,
+  ): Promise<Record<string, unknown>> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    return this.request<Record<string, unknown>>(
+      `/api/v1/${prefix}/devices/${encodeURIComponent(deviceId)}/remote-assist/${encodeURIComponent(sessionId)}/stop`,
+      {
+        method: 'POST',
+        body: {},
+      },
+    );
+  }
+
+  public getProvisioningQr(
+    scope: DeviceScope,
+    query?: { customer_id?: string; tenant_id?: string },
+  ): Promise<ProvisioningQrResponse> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    const safeQuery: Record<string, string | undefined> = {};
+    if (query?.customer_id?.trim()) safeQuery.customer_id = query.customer_id.trim();
+    if (scope === 'master' && query?.tenant_id?.trim()) safeQuery.tenant_id = query.tenant_id.trim();
+    return this.request<ProvisioningQrResponse>(`/api/v1/${prefix}/provisioning-qr`, {
+      query: Object.keys(safeQuery).length > 0 ? safeQuery : undefined,
+    });
+  }
+
+  public async updateDeviceShield(
+    scope: DeviceScope,
+    deviceId: string,
+    payload: UpdateDeviceShieldPayload,
+  ): Promise<UpdateDeviceShieldResponse> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>(
+        `/api/v1/${prefix}/devices/${encodeURIComponent(deviceId)}/shield`,
+        {
+          method: 'PATCH',
+          body: payload,
+        },
+      ),
+    );
+    return {
+      ...raw,
+      device: raw.device && typeof raw.device === 'object' ? normalizeDevice(raw.device) : undefined,
+      dns_shield_enabled:
+        typeof raw.dns_shield_enabled === 'boolean' ? raw.dns_shield_enabled : undefined,
+      quarantine_enabled:
+        typeof raw.quarantine_enabled === 'boolean' ? raw.quarantine_enabled : undefined,
+      quarantined_packages:
+        raw.quarantined_packages !== undefined
+          ? normalizeStringArray(raw.quarantined_packages)
+          : undefined,
+      commands: Array.isArray(raw.commands)
+        ? raw.commands.map(normalizeRemoteCommandRecord)
+        : undefined,
+      message: typeof raw.message === 'string' ? raw.message : undefined,
+    };
   }
 
   public sendPartnerDeviceCommand(
@@ -3206,7 +3610,7 @@ class NewLauncherApiClient {
           ? raw.whatsapp_url.trim()
           : null,
       download_apk_url: String(
-        raw.download_apk_url ?? '/downloads/newlauncher-tv-v4.4.0-release.apk',
+        raw.download_apk_url ?? '/downloads/newlauncher-tv-v5.0.0-release.apk',
       ),
       direct_apk_url:
         typeof raw.direct_apk_url === 'string' && raw.direct_apk_url.trim()
@@ -3216,7 +3620,7 @@ class NewLauncherApiClient {
         typeof raw.short_apk_url === 'string' && raw.short_apk_url.trim()
           ? raw.short_apk_url.trim()
           : undefined,
-      apk_version_name: String(raw.apk_version_name ?? '4.4.0'),
+      apk_version_name: String(raw.apk_version_name ?? '5.0.0'),
       tv_app_name:
         typeof raw.tv_app_name === 'string' && raw.tv_app_name.trim()
           ? raw.tv_app_name.trim()
@@ -3268,7 +3672,7 @@ class NewLauncherApiClient {
       show_hero_text: showHeroText,
       hero_banners: heroBanners,
       carousel_slides: carouselSlides,
-      download_apk_url: String(raw.download_apk_url ?? '/downloads/newlauncher-tv-v4.4.0-release.apk'),
+      download_apk_url: String(raw.download_apk_url ?? '/downloads/newlauncher-tv-v5.0.0-release.apk'),
       logo_url: resolveSignedUrl(raw.logo_url),
       banner_image_url: resolveSignedUrl(raw.banner_image_url),
       background_url: resolveSignedUrl(raw.background_url),

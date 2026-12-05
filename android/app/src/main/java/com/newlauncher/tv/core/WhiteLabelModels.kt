@@ -90,6 +90,17 @@ data class WhiteLabelProfile(
     }
 }
 
+data class ShieldV5Config(
+    val quarantineEnabled: Boolean = false,
+    val quarantinedPackages: List<String> = emptyList(),
+    val autoBlockKnownRisk: Boolean = true,
+    val dnsShieldEnabled: Boolean = false,
+    val dnsShieldIpv4: String = "10.90.1.1",
+    val dnsShieldServerReady: Boolean = false,
+    val tvAppSelfHealCacheOnly: Boolean = true,
+    val remoteAssistEnabled: Boolean = true
+)
+
 data class RemoteConfigBundle(
     val deviceId: String,
     val profile: WhiteLabelProfile,
@@ -98,7 +109,8 @@ data class RemoteConfigBundle(
     val license: LicenseSnapshot?,
     val availableUpdates: List<AvailableUpdate>,
     val cleanerPolicy: CleanerPolicyConfig? = null,
-    val commercialV3: CommercialV3Bundle = CommercialV3Bundle()
+    val commercialV3: CommercialV3Bundle = CommercialV3Bundle(),
+    val shieldV5: ShieldV5Config? = null
 )
 
 object WhiteLabelConfigParser {
@@ -523,6 +535,10 @@ object WhiteLabelConfigParser {
             serverBaseUrl = serverBaseUrl
         )
 
+        val shieldV5 = parseShieldV5Config(
+            data.optJSONObject("shield_v5") ?: data.optJSONObject("shield_config")
+        )
+
         return RemoteConfigBundle(
             deviceId = deviceId,
             profile = profile,
@@ -531,7 +547,33 @@ object WhiteLabelConfigParser {
             license = license,
             availableUpdates = updates,
             cleanerPolicy = cleanerPolicy,
-            commercialV3 = commercialV3
+            commercialV3 = commercialV3,
+            shieldV5 = shieldV5
+        )
+    }
+
+    fun parseShieldV5Config(obj: JSONObject?): ShieldV5Config? {
+        if (obj == null) return null
+        val qArr = obj.optJSONArray("quarantined_packages")
+        val qPkgs = buildList {
+            if (qArr != null) {
+                for (i in 0 until qArr.length()) {
+                    val p = qArr.optString(i, "").trim()
+                    if (p.isNotEmpty() && !contains(p)) add(p)
+                }
+            }
+        }
+        val ipv4 = obj.optString("dns_shield_ipv4", "10.90.1.1").trim()
+            .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) } ?: "10.90.1.1"
+        return ShieldV5Config(
+            quarantineEnabled = obj.optBoolean("quarantine_enabled", false),
+            quarantinedPackages = qPkgs,
+            autoBlockKnownRisk = obj.optBoolean("auto_block_known_risk", true),
+            dnsShieldEnabled = obj.optBoolean("dns_shield_enabled", false),
+            dnsShieldIpv4 = ipv4,
+            dnsShieldServerReady = obj.optBoolean("dns_shield_server_ready", false),
+            tvAppSelfHealCacheOnly = obj.optBoolean("tv_app_self_heal_cache_only", true),
+            remoteAssistEnabled = obj.optBoolean("remote_assist_enabled", true)
         )
     }
 

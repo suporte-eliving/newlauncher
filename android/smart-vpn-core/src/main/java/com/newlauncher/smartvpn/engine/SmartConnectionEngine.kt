@@ -15,6 +15,7 @@ import com.newlauncher.smartvpn.model.VpnEndReason
 import com.newlauncher.smartvpn.model.VpnServerProfile
 import com.newlauncher.smartvpn.model.VpnSessionTelemetry
 import com.newlauncher.smartvpn.player.ExternalAppDiagnosticProbe
+import com.newlauncher.smartvpn.player.IspBlockProbeSnapshot
 import com.newlauncher.smartvpn.player.PlayerEventType
 import com.newlauncher.smartvpn.player.PlayerSignal
 import com.newlauncher.smartvpn.player.PlayerSignalAuthenticator
@@ -130,6 +131,22 @@ class SmartConnectionEngine(
 
     @Synchronized
     fun hasAvailableVpnServers(): Boolean = availableServers.any { it.isEligible() }
+
+    /**
+     * [v5.0.0] Executa a sonda estruturada de bloqueio de operadora (DNS vs DoH + rota direta)
+     * para os endpoints configurados do aplicativo de TV autorizado (ou fallback do servidor de controle).
+     */
+    @Synchronized
+    fun runIspBlockProbeForPackage(packageName: String?): IspBlockProbeSnapshot {
+        val norm = packageName?.let { ProtectedAppsPolicy.normalizePackageName(it) }.orEmpty()
+        val app = if (norm.isNotEmpty()) findAuthorizedApp(norm) else null
+        val endpoints = when {
+            app != null -> resolveEndpointsForApp(app)
+            else -> currentPolicy?.allowedApps?.firstOrNull { it.vpnAuthorized }?.let { resolveEndpointsForApp(it) }
+                ?: currentPolicy?.allowedEndpoints.orEmpty()
+        }
+        return diagnosticProbe.runIspBlockProbe(endpoints, clock.nowEpochMs())
+    }
 
     // =========================================================================
     // Atualização de contexto (Política, Licença, Capacidades, Servidores, Painel)

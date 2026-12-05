@@ -201,7 +201,11 @@ export function setSecurityHeaders(
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'Authorization, Content-Type, X-Idempotency-Key, X-VPN-Server-Key, X-Audit-Justification, X-Pix-Webhook-Token',
+    'Authorization, Content-Type, X-Idempotency-Key, X-VPN-Server-Key, X-Audit-Justification, X-Pix-Webhook-Token, X-Assist-Token, X-Frame-Width, X-Frame-Height, X-Frame-Seq, If-None-Match',
+  );
+  res.setHeader(
+    'Access-Control-Expose-Headers',
+    'ETag, X-Frame-Seq, X-Frame-Width, X-Frame-Height, X-Frame-Updated-At, X-Session-Status',
   );
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -386,7 +390,14 @@ export async function parseBodyAndFiles(
   }
 
   const contentType = String(req.headers['content-type'] ?? '');
-  if (contentType.includes('application/json')) {
+  const contentTypeLow = contentType.toLowerCase();
+  if (
+    contentTypeLow.startsWith('image/') ||
+    contentTypeLow.includes('application/octet-stream')
+  ) {
+    return { body: {}, rawBody, files: [] };
+  }
+  if (contentTypeLow.includes('application/json')) {
     try {
       const parsed = JSON.parse(rawBody.toString('utf8')) as unknown;
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {

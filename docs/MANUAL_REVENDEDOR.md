@@ -1,8 +1,8 @@
-# Manual do Revendedor — Painel NewLauncher Partner v4.4.0
+# Manual do Revendedor — Painel NewLauncher Partner v5.0.0
 
 **Público-Alvo:** Donos de revenda (`reseller_owner`) e técnicos de campo (`reseller_tech`).  
 **Endereço Oficial (Produção):** **`https://nossacidade.site/login`** *(coexistência legada: `https://newlauncher.d9v63q.easypanel.host/login`)* → redirecionamento automático para `/partner` (**11 módulos**).  
-**Link Ultra-Curto do APK TV `v4.4.0` (Cloudflare R2):** **`https://nossacidade.site/tv`** (ou `/apk`, `7,07 MB`) · Link curto por cliente: `https://nossacidade.site/b/<CODIGO>`.  
+**Link Ultra-Curto do APK TV `v5.0.0` (Cloudflare R2):** **`https://nossacidade.site/tv`** (ou `/apk`, `7,15 MB`) · Link curto por cliente: `https://nossacidade.site/b/<CODIGO>`.  
 **App Oficial NewLauncher PIX `v1.0.1` (Celular do Revendedor):** **`https://nossacidade.site/pix`** (APK direto: `https://nossacidade.site/pix-apk`).  
 **Sua Vitrine Pública White-Label:** **`https://nossacidade.site/<seu-slug>`**.
 
@@ -42,7 +42,7 @@ Recomendamos ativar o MFA logo no primeiro acesso:
 ### 2.1. Cadastro Completo de Clientes, IA GPT-6 Luna (Foto e Voz) e Link Curto (`/partner/customers`)
 O cadastro de clientes suporta criação individual, em lote (`POST /api/v1/partner/customers/bulk`) e **Cadastro Inteligente por IA (`GPT-6 Luna`)**:
 - **Cadastro por Foto (caderno/WhatsApp/planilha) ou Voz (`POST /api/v1/partner/ai/parse-customers` e `/transcribe`):** fotografe uma lista de clientes (até 10 MB JPEG/PNG/WEBP) ou dite pelo microfone — a IA extrai nome, WhatsApp, dia de vencimento, mensalidade e credenciais do app de TV para revisão e importação em lote. Inclui **7 dias grátis** ao ativar o plano base (até 150 cadastros) e renovação opcional por 30 dias (até 300 cadastros).
-- **Link Rápido de Instalação do Cliente (`nossacidade.site/b/<CODIGO>`):** cada cliente recebe um `quick_install_code` único que registra o IP de download e entrega diretamente o APK `v4.4.0` via Cloudflare R2.
+- **Link Rápido de Instalação do Cliente (`nossacidade.site/b/<CODIGO>`):** cada cliente recebe um `quick_install_code` único que registra o IP de download e entrega diretamente o APK `v5.0.0` via Cloudflare R2.
 - **Vencimento Recorrente na TV:** defina o dia de vencimento (`billing_due_day`, ex.: dia 10), valor mensal (`monthly_price_brl`, padrão `R$ 35,00`) e ative **`Exibir vencimento na TV` (`show_due_date_on_tv`)** — a TV Box exibe uma pílula discreta no topo (verde em dia, âmbar vencendo em breve, vermelho vencido).
 - **Dados Protegidos com Criptografia (AES-256-GCM):** armazene com segurança usuário/senha do app de TV e documento/observação confidencial do cliente (`tv_password_enc`, `protected_doc_enc`). Esses campos são criptografados em repouso no PostgreSQL 16, nunca aparecem em logs e não podem ser lidos por nenhum outro revendedor.
 - **Trava Automática / Manual e Exclusão Segura:** você pode ativar bloqueio opcional por inadimplência (`auto_lock_on_overdue`), enviar mensagem em massa (`broadcast` exibindo a contagem real de TVs alcançadas) ou excluir um cliente (`DELETE /partner/customers/:id?lock_devices=true`), opcionalmente travando as TVs vinculadas.
@@ -99,17 +99,20 @@ Personalize 100% a aparência da tela inicial da TV do cliente com prévia inter
 
 ## 4. Galeria Visual de Aparelhos, Atualizações e Comandos Remotos
 
-### 4.1. Galeria Visual de Aparelhos, Vincular Nova TV (Sem PC / Com PC) e Saúde de Limpeza (`/partner/devices`)
-Na tela de dispositivos (e também em **Clientes** e **Instalações**), clique em **`Vincular Nova TV`** para abrir o **Modal de Ativação (`EnrollmentActivationModal`)** com duas opções prontas:
-- **Opção 1 — Sem PC (direto na TV Box, em 1 minuto):** exibe em destaque gigante e copiável o **Código Curto (`XXXX-XXXX`)** junto com o link ultra-curto **`https://nossacidade.site/tv`** (ou link do cliente `/b/<CODIGO>`, entregando `newlauncher-tv-v4.4.0-release.apk` via Cloudflare R2). Basta instalar o APK na TV Box, abrir **`Vincular TV`** na barra inferior, digitar o código curto e confirmar — as chaves criptográficas (`signing_keys`), tema White Label, PIX e licença são aplicados automaticamente!
-- **Opção 2 — Com PC Windows (Técnico de Campo):** exibe o `enrollment_token` completo copiável para uso no **`NewLauncher Installer` (`run_installer.bat`)**, que também faz limpeza profunda e diagnóstico anti-spoof.
+### 4.1. Galeria Visual de Aparelhos, Vincular Nova TV (Sem PC / QR Code / Com PC) e Saúde de Limpeza (`/partner/devices`)
+Na tela de dispositivos (e também em **Clientes** e **Instalações**), clique em **`Vincular Nova TV`** para abrir o **Modal de Ativação (`EnrollmentActivationModal`)** com opções prontas:
+- **Opção 1 — Sem PC (direto na TV Box, em 1 minuto):** exibe em destaque gigante e copiável o **Código Curto (`XXXX-XXXX`)** junto com o link ultra-curto **`https://nossacidade.site/tv`** (ou link do cliente `/b/<CODIGO>`, entregando `newlauncher-tv-v5.0.0-release.apk` via Cloudflare R2). Basta instalar o APK na TV Box, abrir **`Vincular TV`** na barra inferior, digitar o código curto e confirmar — as chaves criptográficas (`signing_keys`), tema White Label, PIX e licença são aplicados automaticamente!
+- **Opção 2 — Provisionamento QR Code Android Enterprise (`v5.0.0` — Bancada em 3 Passos):** clique em **`QR Code de Bancada`** (`QrProvisioningModal`) para gerar na hora o QR Code oficial Android Enterprise (com opção de selecionar o cliente e incluir Wi-Fi da bancada **100% no seu navegador** — a senha Wi-Fi nunca é enviada ao servidor). Em uma TV Box recém-resetada, toque 6× na tela de boas-vindas, leia o QR Code e a box baixa, valida a assinatura oficial e ativa o NewLauncher TV `v5.0.0` automaticamente com Device Owner seguro (preservando sempre atualizações de apps de TV).
+- **Opção 3 — Com PC Windows (Técnico de Campo):** exibe o `enrollment_token` completo copiável para uso no **`NewLauncher Installer` (`run_installer.bat`)**, que também faz limpeza profunda e diagnóstico anti-spoof.
 
 A tela de dispositivos oferece visão em grade visual (`DeviceGalleryCard`) e tabela mostrando, para cada TV Box:
 - Miniatura da interface White Label cinematográfica aplicada ao aparelho;
 - **Presença Online Real (v3.1.0):** `ONLINE`, `PLAYING` (reproduzindo), `OFFLINE`, `PENDING` ou `BLOCKED`. Qualquer TV Box que ficar **mais de 5 minutos sem enviar heartbeat** é reconciliada automaticamente para **`OFFLINE`** (com `vpn_status = 'OFF'`), evitando falsos positivos de aparelhos desligados;
 - **Modo de Conexão:** selo destacando **Internet Direta** (padrão saudável) ou **Smart VPN Ativa** (recuperação sob demanda);
 - **Saúde de Limpeza On-Device (`clean_health_status`):** badge indicando **`CLEAN`** (TV limpa), **`ATTENTION`** (apps terceiros suspeitos pendentes) ou **`FIRMWARE_RISK`** (droppers detectados na partição de fábrica `/system`), além de botão rápido **`Limpar TV`** (dispara o comando `RUN_DEVICE_CLEAN`) e modal **`DeviceCleanHistoryModal`** (`GET /api/v1/partner/devices/:id/clean-history`) com histórico completo de varreduras, apps preservados e alertas automáticos `DEVICE_RISK_APPS_REMAINING`;
-- **Personalização Individual & Raio-X da TV (`v4.4.0`):** cartões e tabelas exibem selo **`Tela Personalizada`** (com prévia do banner individual), filtro **`Precisam de atenção`** (`WARNING`/`CRITICAL`) e atalhos em 1 clique para **`Personalizar Tela`** e **`Raio-X`** (`DeviceDiagnosticsModal`). Ao abrir o Raio-X, a TV Box entra automaticamente em **Modo Suporte Fast-Poll (`5s` por 2 minutos)**, coleta rede, velocidade real (`speedtest-chunk`), RAM/disco reais (alertando Android/RAM/disco falsificado ou queda em 7 dias), apps instalados, parasitas e eventos recentes, oferecendo cartões em português simples com ações em 1 clique e botão **`Copiar dica p/ WhatsApp`**.
+- **Personalização Individual, Raio-X da TV v5 & Acesso Remoto Visual (`v5.0.0`):** cartões e tabelas exibem selo **`Tela Personalizada`**, filtro **`Precisam de atenção`** (`WARNING`/`CRITICAL`) e atalhos em 1 clique para **`Personalizar Tela`**, **`Raio-X`** (`DeviceDiagnosticsModal`) e **`Ver Tela`** (`RemoteAssistModal`).
+  - No **Raio-X v5**, a TV Box entra automaticamente em **Modo Suporte Fast-Poll (`5s` por 2 minutos)**, mede velocidade real (`speedtest-chunk`), detecta bloqueio de operadora (**ISP Block Probe DNS vs DoH**), exibe o switch do **Escudo DNS Anti-Malware (`10.90.1.1`)**, mostra o **Top 15 de Armazenamento** com limpeza de cache em 1 clique (`CLEAR_TV_APP_CACHE`, preservando login/dados), status de **Acessibilidade / Auto-Cura** e painel de **Quarentena Ativa** (com proteção anti-brick), além do botão **`Copiar dica p/ WhatsApp`**.
+  - No **Acesso Remoto Visual (`Ver Tela`)**, o cliente recebe um banner de consentimento por **90 segundos** na TV e precisa aprovar explicitamente no controle remoto. Após aceitar, você visualiza a tela 16:9 ao vivo (100% em RAM, zero gravação em disco) e — com Acessibilidade opt-in ativa — pode enviar cliques (`TAP`), deslizes (`SWIPE`), teclas do Controle Remoto Virtual e digitar credenciais com máscara em 1 clique (`INPUT_TEXT`).
 - **Remoção Segura de TV Box Antiga (`Remover TV` — v3.1.0):** ao substituir um aparelho quebrado ou trocado pelo cliente, clique no botão **`Remover TV`** no cartão ou na tabela e confirme no modal — o sistema revoga o aparelho antigo (`DELETE /api/v1/partner/devices/:id`), limpa sessões/peers VPN com segurança sem erro de integridade, preserva o histórico financeiro e libera a troca pela nova TV Box;
 - Hardware real auditado (modelo, Android/API real, armazenamento livre, versão do launcher e do app de TV).
 
@@ -117,8 +120,8 @@ A tela de dispositivos oferece visão em grade visual (`DeviceGalleryCard`) e ta
 - **Upload Direto de APK em 1 Clique (`quick-upload` — v3.0):** basta arrastar ou selecionar o arquivo `.apk` (até 100 MB) sem precisar saber `package_name` nem `versionCode`. O servidor lê automaticamente o manifesto binário Android (AXML) com proteção anti-Zip-Bomb (`<= 8 MB`), extrai nome do pacote, versão, SHA-256 e certificado, e cria/atualiza o aplicativo no seu catálogo. **Regra mantida:** qualquer tentativa de marcar VPN em aplicativo protegido (Netflix, YouTube, etc.) continua bloqueada com **HTTP 422**.
 - **Substituição Segura do App de TV (`replace-tv-app`):** ao trocar o aplicativo de TV principal de um aparelho, a plataforma **revoga automaticamente** a política VPN e sessões anteriores daquele aparelho e vincula o novo aplicativo com **`vpn_authorized = false`** por segurança, exigindo revisão consciente antes de habilitar VPN seletiva.
 
-### 4.3. Envio dos 21 Comandos Remotos Assinados, Mensagem Direta e Trava/Destrava Anti-Brick
-Na tela de detalhes de qualquer dispositivo, você pode enviar mensagens diretas na TV, travar/destravar a launcher em 1 clique, ativar o Modo Turbo VPN, fazer um Raio-X completo ou disparar qualquer um dos **21 comandos remotos** protegidos por HMAC-SHA256 fail-closed e anti-replay:
+### 4.3. Envio dos 27 Comandos Remotos Assinados, Mensagem Direta e Trava/Destrava Anti-Brick
+Na tela de detalhes de qualquer dispositivo, você pode enviar mensagens diretas na TV, travar/destravar a launcher em 1 clique, ativar o Modo Turbo VPN, abrir o Acesso Remoto Visual consentido, fazer um Raio-X completo ou disparar qualquer um dos **27 comandos remotos** protegidos por HMAC-SHA256 fail-closed e anti-replay:
 
 | Comando | Quando Utilizar |
 |---|---|
@@ -142,13 +145,19 @@ Na tela de detalhes de qualquer dispositivo, você pode enviar mensagens diretas
 | **`INSTALL_APK_REMOTE`** *(v4.2)* | Enviar instalação remota de APK autorizado (via Cloudflare R2 / fora da VPN) |
 | **`DELIVER_APP_CREDENTIALS`** *(v4.2)* | Entregar com segurança as credenciais do app de TV ao dispositivo do cliente |
 | **`ENABLE_TV_VPN`** *(v4.3.1)* | Acionar o Modo Turbo da Smart VPN Seletiva remotamente para o app de TV autorizado (sujeito aos 8 Guardiões e consentimento real na TV) |
-| **`COLLECT_DIAGNOSTICS`** *(v4.4.0)* | Executar o **Raio-X Remoto completo** na TV Box (rede, teste de velocidade `1 MB` fora da VPN, RAM/disco reais/falsificados, assinatura do app de TV, parasitas e últimos 30 eventos), ativando Fast-Poll `5s` por 2 minutos |
+| **`COLLECT_DIAGNOSTICS`** *(v4.4.0)* | Executar o **Raio-X Remoto completo** na TV Box (rede, teste de velocidade `1 MB` fora da VPN, ISP Block Probe DNS vs DoH, Top 15 Storage, RAM/disco reais/falsificados, assinatura do app de TV, parasitas e últimos 30 eventos), ativando Fast-Poll `5s` por 2 minutos |
+| **`START_REMOTE_ASSIST`** *(v5.0.0)* | Solicitar sessão de **Acesso Remoto Visual consentido** (exibe pedido de 90s na TV; visualização e controle remoto em tempo real, 100% RAM-only) |
+| **`STOP_REMOTE_ASSIST`** *(v5.0.0)* | Encerrar imediatamente a sessão de Acesso Remoto Visual ativa na TV Box |
+| **`CLEAR_TV_APP_CACHE`** *(v5.0.0)* | Limpar **apenas o cache** do app de TV (ou pacote selecionado) sem apagar login/dados, reabrindo o app automaticamente (`relaunch_after`) |
+| **`QUARANTINE_APPS`** *(v5.0.0)* | Colocar/retirar pacotes suspeitos em **Quarentena Ativa** (impede abertura redirecionando para a Home, sempre protegendo sistema e apps essenciais) |
+| **`SET_DNS_SHIELD`** *(v5.0.0)* | Ativar ou desativar o **Escudo DNS Anti-Malware (`10.90.1.1`)** no túnel VPN do aparelho (bloqueia 45 domínios de droppers/botnets/adware) |
+| **`OPEN_ACCESSIBILITY_GUIDE`** *(v5.0.0)* | Abrir na tela da TV o guia ilustrado opt-in para ativar o Serviço de Acessibilidade seguro (necessário para controle remoto visual e auto-cura de cache) |
 
 ---
 
 ## 5. Regras Invioláveis da Smart VPN (Leitura Obrigatória)
 
-O modelo do **NewLauncher `v4.4.0`** foi projetado para oferecer **máxima estabilidade ao cliente com mínimo custo de servidor**. Para isso, existem regras técnicas inegociáveis aplicadas simultaneamente no painel, no servidor e no aplicativo Android:
+O modelo do **NewLauncher `v5.0.0`** foi projetado para oferecer **máxima estabilidade ao cliente com mínimo custo de servidor**. Para isso, existem regras técnicas inegociáveis aplicadas simultaneamente no painel, no servidor e no aplicativo Android:
 
 1. **Conexão Direta Sempre em Primeiro Lugar:** ligar a TV Box ou abrir o app de TV **não liga a VPN**. Se a internet do cliente estiver funcionando bem, 100% do uso ocorre direto pela operadora do cliente.
 2. **VPN Seletiva Apenas Quando Necessária (Automática ou Modo Turbo 1 Clique):** a VPN só atua sobre o aplicativo comercial de TV autorizado — e no modo automático é desligada assim que a rota direta volta ao normal ou ao fechar o app.

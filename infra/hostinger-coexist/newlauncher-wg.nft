@@ -1,12 +1,13 @@
 #!/usr/sbin/nft -f
 # ==============================================================================
-# NewLauncher v2.1.1 — Tabela nftables 100% Isolada (Hostinger KVM4 Coexist)
+# NewLauncher v5.0.0 — Tabela nftables 100% Isolada (Hostinger KVM4 Coexist)
 #
 # GARANTIAS ANTI-QUEBRA:
-# - NUNCA executa `flush ruleset`.
+# - NUNCA limpa o ruleset global do host (zero comando de limpeza global).
 # - Opera EXCLUSIVAMENTE dentro de `table inet newlauncher_wg`.
-# - Deixa `table inet tvguard` (wg0), Docker, EasyPanel e host 100% intocados.
-# - Protege portas 3333/3334/9108 contra acesso direto pela WAN (eth0).
+# - Deixa `table inet tvguard` (wg0), Docker, EasyPanel e porta 53 do host 100% intocados.
+# - Protege portas 3333/3334/9108 e 5353 contra acesso direto pela WAN (eth0) e outras redes.
+# - Redireciona consultas DNS de clientes wg1 com Escudo DNS ativo (10.90.1.1:53 -> :5353).
 # - Isola clientes wg1 entre si (wg1 -> wg1 DROP) e impede acesso lateral a Docker/SSH.
 # ==============================================================================
 
@@ -14,17 +15,30 @@ table inet newlauncher_wg
 delete table inet newlauncher_wg
 
 table inet newlauncher_wg {
+    chain prerouting {
+        type nat hook prerouting priority dstnat; policy accept;
+
+        # Redireciona DNS exclusivamente de clientes wg1 apontando para o Escudo DNS (10.90.1.1:53 -> :5353)
+        # Clientes sem Escudo DNS usam 1.1.1.1/9.9.9.9 e seguem direto via wg1 -> eth0 sem interceptacao.
+        iifname "wg1" ip saddr 10.90.1.0/24 ip daddr 10.90.1.1 udp dport 53 counter redirect to :5353 comment "newlauncher: wg1 DNS Shield UDP"
+        iifname "wg1" ip saddr 10.90.1.0/24 ip daddr 10.90.1.1 tcp dport 53 counter redirect to :5353 comment "newlauncher: wg1 DNS Shield TCP"
+    }
+
     chain input {
         type filter hook input priority filter - 4; policy accept;
 
         # 1. Restringe portas internas do NewLauncher a loopback e docker_gwbridge (Traefik)
         iifname != { "lo", "docker_gwbridge" } tcp dport { 3333, 3334, 9108 } counter drop comment "newlauncher: restrict internal ports to loopback and EasyPanel Traefik"
 
+        # 1b. Restringe porta 5353 do Escudo DNS exclusivamente a loopback (healthcheck) e wg1
+        iifname != { "lo", "wg1" } meta l4proto { tcp, udp } th dport 5353 counter drop comment "newlauncher: restrict DNS Shield port 5353"
+
         # 2. Libera porta WireGuard dedicada do NewLauncher (wg1: 51821/UDP)
         udp dport 51821 counter accept comment "newlauncher: WireGuard wg1 UDP ingress"
 
         # 3. Trafego vindo de dentro do tunel wg1 para o host (restrito)
         iifname "wg1" ct state established,related accept comment "newlauncher: wg1 established input"
+        iifname "wg1" ip saddr 10.90.1.0/24 ip daddr 10.90.1.1 meta l4proto { tcp, udp } th dport 5353 counter accept comment "newlauncher: allow wg1 DNS Shield"
         iifname "wg1" icmp type { echo-request, destination-unreachable, time-exceeded } limit rate 10/second accept comment "newlauncher: wg1 ICMP rate-limited"
         iifname "wg1" icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, nd-neighbor-solicit, nd-neighbor-advert } limit rate 10/second accept comment "newlauncher: wg1 ICMPv6 rate-limited"
 

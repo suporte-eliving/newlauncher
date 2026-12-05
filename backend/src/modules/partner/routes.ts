@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isPackageAntiBrickProtected } from '../../config/security-policy.js';
 import { runWithRlsContext } from '../../db/adapter.js';
 import { asBool, asNumber, nowIso, parseJsonSafe, type DbExecutor } from '../../db/types.js';
 import { recordAuditLog } from '../../shared/audit.js';
@@ -9,7 +10,12 @@ import {
   randomId,
   toIsoStringSafe,
 } from '../../shared/crypto.js';
-import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors.js';
+import {
+  BadRequestError,
+  ConflictError,
+  NotFoundError,
+  UnprocessableError,
+} from '../../shared/errors.js';
 import {
   optionalBoolean,
   optionalInt,
@@ -22,6 +28,7 @@ import {
 import { findTenantResourceOr404, requirePartner } from '../auth/guard.js';
 import { getCleanSummaryMapForDevices } from '../cleaner/service.js';
 import { issueSignedRemoteCommand } from '../commands/routes.js';
+import type { DeviceStorageTopApp } from '../diagnostics/analyzer.js';
 import { enrichDeviceRowsBatch } from '../diagnostics/batch-enrichment.js';
 import {
   assertAiAccessAllowed,
@@ -46,8 +53,193 @@ import {
 } from '../commercial/service.js';
 import { validateRemoteApkUrl } from '../vpn/isp-intelligence.js';
 
-const DEFAULT_LAUNCHER_APK_PATH = '/downloads/newlauncher-tv-v4.4.0-release.apk';
+const DEFAULT_LAUNCHER_APK_PATH = '/downloads/newlauncher-tv-v5.0.0-release.apk';
 const ANDROID_PACKAGE_NAME_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
+
+/**
+ * Helper compartilhado por `PATCH /api/v1/partner/devices/:id/shield` e
+ * `PATCH /api/v1/master/devices/:id/shield` (v5.0.0).
+ * Valida proteção anti-brick + App de TV (422), persiste em `devices`, grava auditoria
+ * e (quando `sync_now !== false`) enfileira `SET_DNS_SHIELD` / `QUARANTINE_APPS`.
+ */
+export async function applyDeviceShieldUpdate(
+  app: AppContext,
+  params: {
+    device: Record<string, unknown>;
+    tenantId: string;
+    actorUserId: string;
+    actorRole: string;
+    ipAddress: string;
+    body: Record<string, unknown>;
+    auditAction: string;
+    justification: string;
+  },
+): Promise<Record<string, unknown>> {
+  const deviceId = String(params.device.id);
+  const hasDnsShield = Object.prototype.hasOwnProperty.call(params.body, 'dns_shield_enabled');
+  const hasQuarantineEnabled = Object.prototype.hasOwnProperty.call(
+    params.body,
+    'quarantine_enabled',
+  );
+  const hasQuarantinedPackages = Object.prototype.hasOwnProperty.call(
+    params.body,
+    'quarantined_packages',
+  );
+
+  if (!hasDnsShield && !hasQuarantineEnabled && !hasQuarantinedPackages) {
+    throw new BadRequestError(
+      'Informe ao menos um campo de blindagem: dns_shield_enabled, quarantine_enabled ou quarantined_packages.',
+      'VALIDATION_ERROR',
+    );
+  }
+
+  let nextDnsShield = asBool(params.device.dns_shield_enabled);
+  if (hasDnsShield) {
+    const parsed = optionalBoolean(params.body, 'dns_shield_enabled');
+    if (parsed === null) {
+      throw new BadRequestError(
+        "O campo 'dns_shield_enabled' deve ser booleano (true/false).",
+        'VALIDATION_ERROR',
+      );
+    }
+    nextDnsShield = parsed;
+  }
+
+  let nextQuarantineEnabled = asBool(params.device.quarantine_enabled);
+  if (hasQuarantineEnabled) {
+    const parsed = optionalBoolean(params.body, 'quarantine_enabled');
+    if (parsed === null) {
+      throw new BadRequestError(
+        "O campo 'quarantine_enabled' deve ser booleano (true/false).",
+        'VALIDATION_ERROR',
+      );
+    }
+    nextQuarantineEnabled = parsed;
+  }
+
+  let nextQuarantinedPackages = parseJsonSafe<string[]>(
+    params.device.quarantined_packages_json,
+    [],
+  );
+  if (hasQuarantinedPackages) {
+    const cleaned = sanitizePackageList(params.body.quarantined_packages, 'quarantined_packages');
+    if (cleaned.length > 100) {
+      throw new BadRequestError(
+        'Limite máximo de 100 pacotes em quarentena por dispositivo excedido.',
+        'VALIDATION_ERROR',
+      );
+    }
+    const extraProtected =
+      typeof params.device.tv_app_package === 'string' && params.device.tv_app_package.trim()
+        ? [params.device.tv_app_package.trim()]
+        : [];
+    for (const pkg of cleaned) {
+      const check = isPackageAntiBrickProtected(pkg, app.policy, extraProtected);
+      if (check.protected) {
+        throw new UnprocessableError(check.reason, 'ANTI_BRICK_PACKAGE_FORBIDDEN', {
+          package_name: pkg,
+        });
+      }
+    }
+    nextQuarantinedPackages = cleaned;
+  }
+
+  const now = nowIso();
+  await app.db.execute(
+    `UPDATE devices
+     SET dns_shield_enabled = ?,
+         quarantine_enabled = ?,
+         quarantined_packages_json = ?,
+         updated_at = ?
+     WHERE id = ? AND tenant_id = ?`,
+    [
+      nextDnsShield,
+      nextQuarantineEnabled,
+      JSON.stringify(nextQuarantinedPackages),
+      now,
+      deviceId,
+      params.tenantId,
+    ],
+  );
+
+  const syncNow = optionalBoolean(params.body, 'sync_now') !== false;
+  const issuedCommands: Array<Record<string, unknown>> = [];
+
+  if (syncNow) {
+    if (hasDnsShield) {
+      const dnsCmd = await issueSignedRemoteCommand(app, {
+        tenantId: params.tenantId,
+        deviceId,
+        actorUserId: params.actorUserId,
+        ipAddress: params.ipAddress,
+        body: {
+          command_type: 'SET_DNS_SHIELD',
+          payload: {
+            enabled: nextDnsShield,
+            dns_v4: app.config.dnsShieldServerIpv4,
+            dns_v4_fallback: '1.1.1.1',
+            apply_immediately: true,
+          },
+        },
+      });
+      issuedCommands.push(dnsCmd);
+    }
+    if (hasQuarantineEnabled || hasQuarantinedPackages) {
+      const qCmd = await issueSignedRemoteCommand(app, {
+        tenantId: params.tenantId,
+        deviceId,
+        actorUserId: params.actorUserId,
+        ipAddress: params.ipAddress,
+        body: {
+          command_type: 'QUARANTINE_APPS',
+          payload: {
+            enabled: nextQuarantineEnabled,
+            mode: 'REPLACE',
+            packages: nextQuarantinedPackages,
+            auto_block_known_risk: true,
+          },
+        },
+      });
+      issuedCommands.push(qCmd);
+    }
+  }
+
+  await recordAuditLog(app.db, {
+    actorUserId: params.actorUserId,
+    actorRole: params.actorRole,
+    targetTenantId: params.tenantId,
+    action: params.auditAction,
+    entityType: 'device',
+    entityId: deviceId,
+    justification: params.justification,
+    ipAddress: params.ipAddress,
+    before: {
+      dns_shield_enabled: asBool(params.device.dns_shield_enabled),
+      quarantine_enabled: asBool(params.device.quarantine_enabled),
+      quarantined_packages: parseJsonSafe<string[]>(params.device.quarantined_packages_json, []),
+    },
+    after: {
+      dns_shield_enabled: nextDnsShield,
+      quarantine_enabled: nextQuarantineEnabled,
+      quarantined_packages: nextQuarantinedPackages,
+      sync_now: syncNow,
+      issued_command_ids: issuedCommands.map((c) => c.id),
+    },
+  });
+
+  return {
+    device_id: deviceId,
+    dns_shield_enabled: nextDnsShield,
+    dns_shield_server_ready: app.config.dnsShieldEnabled,
+    dns_shield_ipv4: app.config.dnsShieldServerIpv4,
+    quarantine_enabled: nextQuarantineEnabled,
+    quarantined_packages: nextQuarantinedPackages,
+    quarantine_blocks_count: asNumber(params.device.quarantine_blocks_count, 0),
+    sync_now: syncNow,
+    issued_commands: issuedCommands,
+    updated_at: now,
+  };
+}
 
 function sanitizePackageList(raw: unknown, fieldName: string): string[] {
   if (raw === undefined || raw === null) return [];
@@ -1053,6 +1245,13 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       customer_name: linkedCustomer?.name ?? null,
       customer_tv_username: linkedCustomer?.tv_username ?? null,
       locked_at: device.locked_at ? toIsoStringSafe(device.locked_at) : null,
+      accessibility_enabled: asBool(device.accessibility_enabled),
+      usage_stats_enabled: asBool(device.usage_stats_enabled),
+      quarantine_enabled: asBool(device.quarantine_enabled),
+      quarantined_packages: parseJsonSafe<string[]>(device.quarantined_packages_json, []),
+      quarantine_blocks_count: asNumber(device.quarantine_blocks_count, 0),
+      dns_shield_enabled: asBool(device.dns_shield_enabled),
+      storage_top_apps: parseJsonSafe<DeviceStorageTopApp[]>(device.storage_top_apps_json, []),
       clean_health_status: clean?.clean_health_status ?? 'UNKNOWN',
       last_clean_at: clean?.last_clean_at ?? null,
       remaining_risk_count: clean?.remaining_risk_count ?? 0,
@@ -1156,6 +1355,35 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       partner.tenantId,
     ]);
     sendJson(ctx.res, 200, updated);
+  });
+
+  // [v5.0.0] PATCH /api/v1/partner/devices/:id/shield (Escudo DNS + Quarentena Ativa com validação anti-brick 422)
+  router.patch('/api/v1/partner/devices/:id/shield', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    const id = ctx.params.id!;
+    const existing = await findTenantResourceOr404<Record<string, unknown>>(
+      app.db,
+      'devices',
+      id,
+      partner,
+      ctx.ip,
+      'Dispositivo não encontrado.',
+    );
+
+    const result = await applyDeviceShieldUpdate(app, {
+      device: existing,
+      tenantId: partner.tenantId,
+      actorUserId: partner.id,
+      actorRole: partner.role,
+      ipAddress: ctx.ip,
+      body: ctx.body,
+      auditAction: 'PARTNER_UPDATE_DEVICE_SHIELD',
+      justification:
+        optionalString(ctx.body, 'justification') ??
+        'Atualização da blindagem v5.0.0 (Escudo DNS / Quarentena) pelo painel do revendedor',
+    });
+
+    sendJson(ctx.res, 200, result);
   });
 
   // ===========================================================================

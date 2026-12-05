@@ -32,7 +32,7 @@ class RemoteCommandExecutorTest {
 
     @Test
     fun catalogHasExactly21PredefinedCommandsAndExecutesValidSignedCommand() {
-        assertEquals(21, PredefinedRemoteCommand.values().size)
+        assertEquals(27, PredefinedRemoteCommand.values().size)
         var executedCmd: PredefinedRemoteCommand? = null
         val executor = RemoteCommandExecutor(
             expectedDeviceId = { "dev-1" },

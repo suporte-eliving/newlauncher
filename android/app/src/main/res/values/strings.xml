@@ -2,6 +2,10 @@
 <resources>
     <string name="app_name">NewLauncher</string>
     <string name="device_admin_label">NewLauncher Modo Gerenciado</string>
+    <string name="accessibility_service_label">Blindagem e Suporte NewLauncher</string>
+    <string name="accessibility_service_description">Protege sua TV contra apps invasivos (quarentena), ajuda na limpeza automática de cache/vírus e permite controle remoto apenas quando você autorizar na tela.</string>
+    <string name="remote_assist_notif_title">Suporte Remoto NewLauncher ativo</string>
+    <string name="remote_assist_notif_body">Sua tela está sendo compartilhada com o atendimento. Você pode encerrar a qualquer momento.</string>
 
     <string name="default_tv_button_label">Assistir TV</string>
     <string name="default_banner_title">TV AO VIVO</string>

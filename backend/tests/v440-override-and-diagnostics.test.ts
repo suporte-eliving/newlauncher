@@ -857,7 +857,7 @@ describe('NewLauncher v4.4.0 — Personalização Individual por TV Box, Raio-X 
         ram_mb: 2048,
         storage_total_mb: 16384,
         storage_free_mb: 9200,
-        launcher_version: '4.4.0',
+        launcher_version: '5.0.0',
         tv_app_package: 'com.partner.tv',
         tv_app_version: '2.0.0',
         online_status: 'ONLINE',
@@ -921,7 +921,7 @@ describe('NewLauncher v4.4.0 — Personalização Individual por TV Box, Raio-X 
     const expiredLicenseAnalysis = analyzeDeviceDiagnostics({
       device: {
         id: 'dev-expired-lic',
-        launcher_version: '4.4.0',
+        launcher_version: '5.0.0',
         tv_app_package: 'com.partner.tv',
         online_status: 'ONLINE',
         direct_ok: true,
@@ -938,7 +938,7 @@ describe('NewLauncher v4.4.0 — Personalização Individual por TV Box, Raio-X 
     const lockedAnalysis = analyzeDeviceDiagnostics({
       device: {
         id: 'dev-locked',
-        launcher_version: '4.4.0',
+        launcher_version: '5.0.0',
         tv_app_package: 'com.partner.tv',
         online_status: 'ONLINE',
         direct_ok: true,

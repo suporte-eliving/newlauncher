@@ -120,14 +120,23 @@ class DirectNetworkHttpClient(context: Context) {
         return conn
     }
 
-    fun getJson(urlString: String, bearerToken: String? = null): Result<HttpResponseData> {
+    fun getJson(
+        urlString: String,
+        bearerToken: String? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
+        connectTimeoutMs: Int = 8_000,
+        readTimeoutMs: Int = 10_000
+    ): Result<HttpResponseData> {
         var conn: HttpURLConnection? = null
         return try {
-            conn = openDirectConnection(URL(urlString)).apply {
+            conn = openDirectConnection(URL(urlString), connectTimeoutMs, readTimeoutMs).apply {
                 requestMethod = "GET"
                 setRequestProperty("Accept", "application/json")
                 if (!bearerToken.isNullOrBlank()) {
                     setRequestProperty("Authorization", "Bearer $bearerToken")
+                }
+                for ((k, v) in extraHeaders) {
+                    if (k.isNotBlank() && v.isNotBlank()) setRequestProperty(k, v)
                 }
             }
             val code = conn.responseCode
@@ -145,16 +154,26 @@ class DirectNetworkHttpClient(context: Context) {
         }
     }
 
-    fun postJson(urlString: String, jsonBody: String, bearerToken: String? = null): Result<HttpResponseData> {
+    fun postJson(
+        urlString: String,
+        jsonBody: String,
+        bearerToken: String? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
+        connectTimeoutMs: Int = 8_000,
+        readTimeoutMs: Int = 10_000
+    ): Result<HttpResponseData> {
         var conn: HttpURLConnection? = null
         return try {
-            conn = openDirectConnection(URL(urlString)).apply {
+            conn = openDirectConnection(URL(urlString), connectTimeoutMs, readTimeoutMs).apply {
                 requestMethod = "POST"
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
                 if (!bearerToken.isNullOrBlank()) {
                     setRequestProperty("Authorization", "Bearer $bearerToken")
+                }
+                for ((k, v) in extraHeaders) {
+                    if (k.isNotBlank() && v.isNotBlank()) setRequestProperty(k, v)
                 }
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
@@ -165,6 +184,53 @@ class DirectNetworkHttpClient(context: Context) {
             val dateHeaderMs = runCatching { conn.date.takeIf { it > 0L } }.getOrNull()
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.let { readUtf8Bounded(it, 256 * 1024) }.orEmpty()
+            Result.success(HttpResponseData(code, body, dateHeaderMs))
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            try {
+                conn?.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * Envia payload binário (ex.: frame JPEG do Acesso Remoto Visual) SEMPRE via rede física direta
+     * (`NET_CAPABILITY_NOT_VPN`), garantindo que o tráfego de suporte nunca passe pela VPN seletiva.
+     */
+    fun postBytes(
+        urlString: String,
+        bytes: ByteArray,
+        contentType: String,
+        bearerToken: String? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
+        connectTimeoutMs: Int = 5_000,
+        readTimeoutMs: Int = 6_000
+    ): Result<HttpResponseData> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = openDirectConnection(URL(urlString), connectTimeoutMs, readTimeoutMs).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setFixedLengthStreamingMode(bytes.size)
+                setRequestProperty("Content-Type", contentType)
+                setRequestProperty("Accept", "application/json")
+                if (!bearerToken.isNullOrBlank()) {
+                    setRequestProperty("Authorization", "Bearer $bearerToken")
+                }
+                for ((k, v) in extraHeaders) {
+                    if (k.isNotBlank() && v.isNotBlank()) setRequestProperty(k, v)
+                }
+            }
+            conn.outputStream.use { out ->
+                out.write(bytes)
+                out.flush()
+            }
+            val code = conn.responseCode
+            val dateHeaderMs = runCatching { conn.date.takeIf { it > 0L } }.getOrNull()
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.let { readUtf8Bounded(it, 64 * 1024) }.orEmpty()
             Result.success(HttpResponseData(code, body, dateHeaderMs))
         } catch (e: Exception) {
             Result.failure(e)

@@ -5,7 +5,9 @@ import com.newlauncher.smartvpn.model.DiagnosticResult
 import com.newlauncher.smartvpn.model.VpnServerProfile
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.EOFException
 import java.io.InputStreamReader
+import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.SocketTimeoutException
@@ -13,6 +15,120 @@ import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.net.UnknownHostException
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+
+/**
+ * Veredito determinístico da comparação entre DNS do sistema (operadora) e DNS-over-HTTPS público.
+ */
+enum class DnsIntegrityVerdict {
+    CONSISTENT,
+    SYSTEM_FAILED_DOH_OK,
+    SYSTEM_POISONED_SINKHOLE,
+    DIVERGENT_NEEDS_HTTP_CHECK,
+    BOTH_FAILED
+}
+
+/**
+ * Resultado estruturado da sonda de bloqueio de operadora (DNS vs DoH + rota direta) para o Raio-X v5.0.0.
+ */
+data class IspBlockProbeSnapshot(
+    val checkedAtEpochMs: Long,
+    val systemDnsOk: Boolean,
+    val dohDnsOk: Boolean,
+    val dnsHijackSuspected: Boolean,
+    val directTvOk: Boolean,
+    val controlPlaneOk: Boolean,
+    val blockedEndpoints: List<String> = emptyList(),
+    val evidenceCode: String = "DIRECT_OK",
+    val dnsSystemIps: List<String> = emptyList(),
+    val dnsDohIps: List<String> = emptyList(),
+    val details: String = ""
+)
+
+/**
+ * Analisador puro (100% JVM sem I/O) para detectar envenenamento/sinkhole DNS de operadoras
+ * sem falsos positivos em GeoDNS/CDNs.
+ */
+object DnsComparisonAnalyzer {
+
+    fun isSinkholeOrPrivateIp(rawIp: String): Boolean {
+        val ip = rawIp.trim().lowercase()
+        if (ip.isEmpty()) return false
+
+        // IPv4-mapped IPv6 (ex.: ::ffff:127.0.0.1)
+        if (ip.startsWith("::ffff:")) {
+            return isSinkholeOrPrivateIp(ip.removePrefix("::ffff:"))
+        }
+
+        // IPv4 literal (a.b.c.d)
+        if (ip.contains('.') && !ip.contains(':')) {
+            val parts = ip.split('.')
+            if (parts.size != 4) return false
+            val octets = IntArray(4)
+            for (i in 0..3) {
+                val v = parts[i].toIntOrNull() ?: return false
+                if (v !in 0..255) return false
+                octets[i] = v
+            }
+            val a = octets[0]
+            val b = octets[1]
+            return when {
+                a == 0 -> true                                     // 0.0.0.0/8 (sinkhole clássico)
+                a == 127 -> true                                   // 127.0.0.0/8 (loopback sinkhole)
+                a == 10 -> true                                    // 10.0.0.0/8 (RFC1918)
+                a == 172 && b in 16..31 -> true                    // 172.16.0.0/12 (RFC1918)
+                a == 192 && b == 168 -> true                       // 192.168.0.0/16 (RFC1918)
+                a == 100 && b in 64..127 -> true                   // 100.64.0.0/10 (CGNAT RFC6598)
+                a == 169 && b == 254 -> true                       // 169.254.0.0/16 (link-local)
+                a == 255 && b == 255 && octets[2] == 255 && octets[3] == 255 -> true
+                else -> false
+            }
+        }
+
+        // IPv6 literal
+        if (ip.contains(':')) {
+            val clean = ip.substringBefore('%')
+            if (clean == "::" || clean == "::1" || clean == "0:0:0:0:0:0:0:0" || clean == "0:0:0:0:0:0:0:1") {
+                return true
+            }
+            val firstGroup = clean.substringBefore(':').padStart(4, '0')
+            val firstVal = firstGroup.toIntOrNull(16) ?: return false
+            if ((firstVal and 0xFE00) == 0xFC00) return true // fc00::/7 (ULA)
+            if ((firstVal and 0xFFC0) == 0xFE80) return true // fe80::/10 (link-local)
+            return false
+        }
+
+        return false
+    }
+
+    fun evaluateDnsIntegrity(
+        systemIps: List<String>,
+        dohIps: List<String>
+    ): DnsIntegrityVerdict {
+        val sys = systemIps.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+        val doh = dohIps.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+
+        if (sys.isEmpty() && doh.isEmpty()) {
+            return DnsIntegrityVerdict.BOTH_FAILED
+        }
+        val dohHasPublicIp = doh.any { !isSinkholeOrPrivateIp(it) }
+        if (sys.isEmpty()) {
+            return if (dohHasPublicIp) DnsIntegrityVerdict.SYSTEM_FAILED_DOH_OK else DnsIntegrityVerdict.BOTH_FAILED
+        }
+        val sysHasSinkhole = sys.any { isSinkholeOrPrivateIp(it) }
+        if (sysHasSinkhole && dohHasPublicIp) {
+            return DnsIntegrityVerdict.SYSTEM_POISONED_SINKHOLE
+        }
+        if (doh.isEmpty()) {
+            return DnsIntegrityVerdict.CONSISTENT
+        }
+        if (sys.any { it in doh }) {
+            return DnsIntegrityVerdict.CONSISTENT
+        }
+        return DnsIntegrityVerdict.DIVERGENT_NEEDS_HTTP_CHECK
+    }
+}
 
 /**
  * Resultado de sondagem leve a endpoints autorizados.
@@ -34,6 +150,9 @@ interface NetworkProbe {
     fun checkGeneralInternet(): Boolean
     fun checkDns(hosts: List<String>): Boolean
     fun checkDnsOverHttps(hosts: List<String>): Boolean = false
+    fun resolveSystemDnsIps(host: String): List<String> = emptyList()
+    fun resolveDohIps(host: String): List<String> = emptyList()
+    fun checkControlPlaneDirect(): Boolean = checkGeneralInternet()
     fun probeDirectTvEndpoints(endpoints: List<String>): EndpointProbeOutcome
     fun probeVpnServerHealth(server: VpnServerProfile): Boolean
     fun probeTvEndpointsViaVpn(endpoints: List<String>): EndpointProbeOutcome
@@ -75,10 +194,10 @@ class ExternalAppDiagnosticProbe(
 
         val sanitizedEndpoints = authorizedEndpoints.map { it.trim() }.filter { it.isNotEmpty() }
 
-        // 1b. [v4.4.0] Fallback seguro quando o app autorizado (ex.: UniTV via quick-upload)
-        // não possui diagnostic_endpoints cadastrados: valida conectividade direta via DNS +
-        // servidor de controle sem marcar eternamente DIRECT_DEGRADED (NO_AUTHORIZED_ENDPOINTS).
-        if (sanitizedEndpoints.isEmpty()) {
+        // 1b. [v4.4.0/v5.0.0] Fallback seguro quando o app autorizado (ex.: UniTV via quick-upload)
+        // não possui diagnostic_endpoints reais cadastrados (vazio ou apontando apenas para o próprio
+        // servidor de controle nossacidade.site): valida conectividade direta sem jamais disparar VPN automática!
+        if (sanitizedEndpoints.isEmpty() || isControlPlaneOnlyEndpoints(sanitizedEndpoints)) {
             val fallbackTargets = listOf(fallbackControlPlaneUrl.trim()).filter { it.isNotEmpty() }
             val fallbackHosts = extractHosts(fallbackTargets).ifEmpty { listOf("one.one.one.one") }
             val fallbackDnsOk = runCatching { networkProbe.checkDns(fallbackHosts) }.getOrDefault(false)
@@ -145,11 +264,15 @@ class ExternalAppDiagnosticProbe(
             }
         }
 
-        // 2. Resolução DNS funcionando?
+        // 2. Resolução DNS funcionando + detecção de sinkhole/envenenamento DNS (Sistema vs DoH)?
         val hosts = extractHosts(sanitizedEndpoints)
         val dnsOk = runCatching { networkProbe.checkDns(hosts) }.getOrDefault(false)
         if (!dnsOk) {
-            val dohOk = runCatching { networkProbe.checkDnsOverHttps(hosts) }.getOrDefault(false)
+            val dohIps = hosts.flatMap { h ->
+                runCatching { networkProbe.resolveDohIps(h) }.getOrDefault(emptyList())
+            }.distinct()
+            val dohOk = dohIps.any { !DnsComparisonAnalyzer.isSinkholeOrPrivateIp(it) } ||
+                runCatching { networkProbe.checkDnsOverHttps(hosts) }.getOrDefault(false)
             if (dohOk) {
                 return DiagnosticResult(
                     category = DiagnosticCategory.DIRECT_ROUTE_FAILURE_ELIGIBLE,
@@ -170,6 +293,39 @@ class ExternalAppDiagnosticProbe(
                 message = "Falha na resolução DNS dos endpoints; problema de DNS, não elegível para VPN automática.",
                 timestampEpochMs = nowEpochMs
             )
+        }
+
+        // 2b. [v5.0.0] Comparação System DNS vs DoH quando o sistema devolve IPs sinkhole/privados (0.0.0.0, 127.*, 10.*, 100.64.*, 192.168.*)
+        for (host in hosts) {
+            val sysIps = runCatching { networkProbe.resolveSystemDnsIps(host) }.getOrDefault(emptyList())
+            if (sysIps.any { DnsComparisonAnalyzer.isSinkholeOrPrivateIp(it) }) {
+                val dohIps = runCatching { networkProbe.resolveDohIps(host) }.getOrDefault(emptyList())
+                when (DnsComparisonAnalyzer.evaluateDnsIntegrity(sysIps, dohIps)) {
+                    DnsIntegrityVerdict.SYSTEM_POISONED_SINKHOLE -> {
+                        return DiagnosticResult(
+                            category = DiagnosticCategory.DIRECT_ROUTE_FAILURE_ELIGIBLE,
+                            internetReachable = true,
+                            dnsOk = false,
+                            tvEndpointsReachableDirect = false,
+                            evidenceCode = "ISP_DNS_POISONED_SINKHOLE",
+                            message = "DNS da operadora devolveu IP sinkhole/privado divergente do DoH público; elegível para rota alternativa seletiva.",
+                            timestampEpochMs = nowEpochMs
+                        )
+                    }
+                    DnsIntegrityVerdict.SYSTEM_FAILED_DOH_OK -> {
+                        return DiagnosticResult(
+                            category = DiagnosticCategory.DIRECT_ROUTE_FAILURE_ELIGIBLE,
+                            internetReachable = true,
+                            dnsOk = false,
+                            tvEndpointsReachableDirect = false,
+                            evidenceCode = "ISP_DNS_BLOCKED_DOH_CONFIRMED",
+                            message = "DNS da operadora falhou enquanto DoH público resolveu normalmente; elegível para rota alternativa seletiva.",
+                            timestampEpochMs = nowEpochMs
+                        )
+                    }
+                    else -> Unit
+                }
+            }
         }
 
         // 3. Sondagem leve direta nos endpoints autorizados do serviço de TV
@@ -197,6 +353,21 @@ class ExternalAppDiagnosticProbe(
         }
 
         if (outcome.dnsFailed) {
+            val dohFallbackOk = hosts.any { h ->
+                runCatching { networkProbe.resolveDohIps(h) }.getOrDefault(emptyList())
+                    .any { !DnsComparisonAnalyzer.isSinkholeOrPrivateIp(it) }
+            } || runCatching { networkProbe.checkDnsOverHttps(hosts) }.getOrDefault(false)
+            if (dohFallbackOk) {
+                return DiagnosticResult(
+                    category = DiagnosticCategory.DIRECT_ROUTE_FAILURE_ELIGIBLE,
+                    internetReachable = true,
+                    dnsOk = false,
+                    tvEndpointsReachableDirect = false,
+                    evidenceCode = "ISP_DNS_BLOCKED_DOH_CONFIRMED",
+                    message = "Falha de DNS local na sondagem direta com DoH público funcional; elegível para rota alternativa seletiva.",
+                    timestampEpochMs = nowEpochMs
+                )
+            }
             return DiagnosticResult(
                 category = DiagnosticCategory.DNS_FAILURE,
                 internetReachable = true,
@@ -236,6 +407,19 @@ class ExternalAppDiagnosticProbe(
         }
 
         if (outcome.timeoutOrReset) {
+            val controlPlaneOk = runCatching { networkProbe.checkControlPlaneDirect() }.getOrDefault(false)
+            if (!controlPlaneOk) {
+                return DiagnosticResult(
+                    category = DiagnosticCategory.NETWORK_OFFLINE,
+                    internetReachable = false,
+                    dnsOk = true,
+                    tvEndpointsReachableDirect = false,
+                    directLatencyMs = outcome.latencyMs,
+                    evidenceCode = "CONTROL_PLANE_UNREACHABLE_DIRECT",
+                    message = "Servidor de controle também inacessível na rota direta; indício de queda geral da conexão local.",
+                    timestampEpochMs = nowEpochMs
+                )
+            }
             return DiagnosticResult(
                 category = DiagnosticCategory.DIRECT_ROUTE_FAILURE_ELIGIBLE,
                 internetReachable = true,
@@ -243,7 +427,7 @@ class ExternalAppDiagnosticProbe(
                 tvEndpointsReachableDirect = false,
                 directLatencyMs = outcome.latencyMs,
                 evidenceCode = outcome.errorCode ?: "DIRECT_ROUTE_TIMEOUT_OR_RESET",
-                message = "Internet geral e DNS OK, porém endpoints autorizados falharam por timeout/reset na rota direta (elegível para teste de rota alternativa; causa externa não afirmada sem evidência).",
+                message = "Internet geral e servidor de controle OK, porém endpoints autorizados falharam por timeout/reset/TLS na rota direta (elegível para rota alternativa seletiva).",
                 timestampEpochMs = nowEpochMs
             )
         }
@@ -278,6 +462,106 @@ class ExternalAppDiagnosticProbe(
 
     fun isInternetReachable(): Boolean {
         return runCatching { networkProbe.checkGeneralInternet() }.getOrDefault(false)
+    }
+
+    /**
+     * [v5.0.0] Executa sonda estruturada de bloqueio de operadora (DNS sistema vs DoH + rota direta)
+     * para o Raio-X Remoto (`POST /api/v1/device/diagnostics-report -> isp_block_probe`).
+     */
+    fun runIspBlockProbe(
+        authorizedEndpoints: List<String>,
+        nowEpochMs: Long
+    ): IspBlockProbeSnapshot {
+        val controlPlaneOk = runCatching { networkProbe.checkControlPlaneDirect() }.getOrDefault(false)
+        val sanitized = authorizedEndpoints.map { it.trim() }.filter { it.isNotEmpty() }
+        if (sanitized.isEmpty() || isControlPlaneOnlyEndpoints(sanitized)) {
+            val cpHost = extractHosts(listOf(fallbackControlPlaneUrl)).firstOrNull().orEmpty()
+            val sysIps = if (cpHost.isNotEmpty()) runCatching { networkProbe.resolveSystemDnsIps(cpHost) }.getOrDefault(emptyList()) else emptyList()
+            val dohIps = if (cpHost.isNotEmpty()) runCatching { networkProbe.resolveDohIps(cpHost) }.getOrDefault(emptyList()) else emptyList()
+            return IspBlockProbeSnapshot(
+                checkedAtEpochMs = nowEpochMs,
+                systemDnsOk = sysIps.isNotEmpty() || controlPlaneOk,
+                dohDnsOk = dohIps.isNotEmpty(),
+                dnsHijackSuspected = false,
+                directTvOk = controlPlaneOk,
+                controlPlaneOk = controlPlaneOk,
+                blockedEndpoints = emptyList(),
+                evidenceCode = if (controlPlaneOk) "DIRECT_FALLBACK_CONTROL_PLANE_OK" else "NO_TV_ENDPOINTS_CONFIGURED",
+                dnsSystemIps = sysIps.take(8),
+                dnsDohIps = dohIps.take(8),
+                details = "Sem endpoints específicos do app de TV cadastrados; verificado apenas servidor de controle."
+            )
+        }
+
+        val hosts = extractHosts(sanitized)
+        val allSysIps = LinkedHashSet<String>()
+        val allDohIps = LinkedHashSet<String>()
+        val blocked = LinkedHashSet<String>()
+        var dnsHijackSuspected = false
+        var evidenceCode = "DIRECT_ENDPOINTS_HEALTHY"
+
+        for (host in hosts) {
+            val sysIps = runCatching { networkProbe.resolveSystemDnsIps(host) }.getOrDefault(emptyList())
+            val dohIps = runCatching { networkProbe.resolveDohIps(host) }.getOrDefault(emptyList())
+            allSysIps.addAll(sysIps)
+            allDohIps.addAll(dohIps)
+            val verdict = DnsComparisonAnalyzer.evaluateDnsIntegrity(sysIps, dohIps)
+            if (verdict == DnsIntegrityVerdict.SYSTEM_POISONED_SINKHOLE) {
+                dnsHijackSuspected = true
+                evidenceCode = "ISP_DNS_POISONED_SINKHOLE"
+                sanitized.filter { extractHosts(listOf(it)).contains(host) }.forEach { blocked.add(it) }
+            } else if (verdict == DnsIntegrityVerdict.SYSTEM_FAILED_DOH_OK) {
+                dnsHijackSuspected = true
+                if (evidenceCode == "DIRECT_ENDPOINTS_HEALTHY") {
+                    evidenceCode = "ISP_DNS_BLOCKED_DOH_CONFIRMED"
+                }
+                sanitized.filter { extractHosts(listOf(it)).contains(host) }.forEach { blocked.add(it) }
+            }
+        }
+
+        val directOutcome = runCatching { networkProbe.probeDirectTvEndpoints(sanitized) }
+            .getOrElse { EndpointProbeOutcome(reachable = false, errorCode = "PROBE_EXCEPTION") }
+
+        val directTvOk = directOutcome.reachable && !dnsHijackSuspected
+        if (!directOutcome.reachable) {
+            blocked.addAll(sanitized)
+            if (evidenceCode == "DIRECT_ENDPOINTS_HEALTHY") {
+                evidenceCode = directOutcome.errorCode ?: if (directOutcome.timeoutOrReset) {
+                    "DIRECT_ROUTE_TIMEOUT_OR_RESET"
+                } else {
+                    "DIRECT_UNKNOWN_FAILURE"
+                }
+            }
+        }
+
+        val systemDnsOk = allSysIps.isNotEmpty() && !allSysIps.all { DnsComparisonAnalyzer.isSinkholeOrPrivateIp(it) }
+        val dohDnsOk = allDohIps.any { !DnsComparisonAnalyzer.isSinkholeOrPrivateIp(it) }
+        val details = when {
+            dnsHijackSuspected -> "Divergência crítica detectada entre DNS da operadora e DoH público ($evidenceCode)."
+            !directTvOk && controlPlaneOk -> "Servidor de controle acessível, mas endpoint direto do app de TV falhou ($evidenceCode)."
+            directTvOk -> "Rota direta e DNS íntegros para os endpoints do app de TV."
+            else -> "Sem resposta direta do servidor de controle e dos endpoints de TV."
+        }
+
+        return IspBlockProbeSnapshot(
+            checkedAtEpochMs = nowEpochMs,
+            systemDnsOk = systemDnsOk,
+            dohDnsOk = dohDnsOk,
+            dnsHijackSuspected = dnsHijackSuspected,
+            directTvOk = directTvOk,
+            controlPlaneOk = controlPlaneOk,
+            blockedEndpoints = blocked.take(10),
+            evidenceCode = evidenceCode,
+            dnsSystemIps = allSysIps.take(8),
+            dnsDohIps = allDohIps.take(8),
+            details = details
+        )
+    }
+
+    private fun isControlPlaneOnlyEndpoints(endpoints: List<String>): Boolean {
+        val fallbackHost = extractHosts(listOf(fallbackControlPlaneUrl)).firstOrNull()?.lowercase() ?: return false
+        val endpointHosts = extractHosts(endpoints).map { it.lowercase() }
+        return endpointHosts.isNotEmpty() && endpointHosts.all { it == fallbackHost }
     }
 
     companion object {
@@ -330,12 +614,31 @@ class SocketHttpNetworkProbe(
     override fun checkDnsOverHttps(hosts: List<String>): Boolean {
         if (hosts.isEmpty()) return false
         return hosts.any { rawHost ->
-            val host = rawHost.trim()
-            if (host.isEmpty()) return@any false
-            val encodedHost = runCatching { URLEncoder.encode(host, "UTF-8") }.getOrElse { host }
-            queryDohResolver("https://cloudflare-dns.com/dns-query?name=$encodedHost&type=A") ||
-                queryDohResolver("https://dns.google/resolve?name=$encodedHost&type=A")
+            resolveDohIps(rawHost).any { !DnsComparisonAnalyzer.isSinkholeOrPrivateIp(it) }
         }
+    }
+
+    override fun resolveSystemDnsIps(host: String): List<String> {
+        val cleanHost = host.trim()
+        if (cleanHost.isEmpty()) return emptyList()
+        return runCatching {
+            InetAddress.getAllByName(cleanHost)
+                .mapNotNull { it.hostAddress?.trim()?.takeIf { addr -> addr.isNotEmpty() } }
+                .distinct()
+        }.getOrDefault(emptyList())
+    }
+
+    override fun resolveDohIps(host: String): List<String> {
+        val cleanHost = host.trim()
+        if (cleanHost.isEmpty()) return emptyList()
+        val encodedHost = runCatching { URLEncoder.encode(cleanHost, "UTF-8") }.getOrElse { cleanHost }
+        val cfIps = queryDohResolverIps("https://cloudflare-dns.com/dns-query?name=$encodedHost&type=A")
+        if (cfIps.isNotEmpty()) return cfIps
+        return queryDohResolverIps("https://dns.google/resolve?name=$encodedHost&type=A")
+    }
+
+    override fun checkControlPlaneDirect(): Boolean {
+        return probeSingleHttp(ExternalAppDiagnosticProbe.DEFAULT_CONTROL_PLANE_HEALTH_URL).reachable
     }
 
     override fun probeDirectTvEndpoints(endpoints: List<String>): EndpointProbeOutcome {
@@ -380,7 +683,7 @@ class SocketHttpNetworkProbe(
         return probeDirectTvEndpoints(endpoints)
     }
 
-    private fun queryDohResolver(urlString: String): Boolean {
+    private fun queryDohResolverIps(urlString: String): List<String> {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
@@ -393,7 +696,7 @@ class SocketHttpNetworkProbe(
                 setRequestProperty("Connection", "close")
             }
             if (conn.responseCode !in 200..299) {
-                return false
+                return emptyList()
             }
             val body = conn.inputStream?.let { stream ->
                 BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
@@ -410,9 +713,9 @@ class SocketHttpNetworkProbe(
                     sb.toString()
                 }
             }.orEmpty()
-            parseDohHasValidAnswer(body)
+            parseDohAnswerIps(body)
         } catch (_: Throwable) {
-            false
+            emptyList()
         } finally {
             conn?.disconnect()
         }
@@ -440,6 +743,27 @@ class SocketHttpNetworkProbe(
                 val answers = json.optJSONArray("Answer")
                 status == 0 && answers != null && answers.length() > 0
             }.getOrDefault(false)
+        }
+
+        internal fun parseDohAnswerIps(jsonBody: String): List<String> {
+            if (jsonBody.isBlank()) return emptyList()
+            return runCatching {
+                val json = JSONObject(jsonBody)
+                if (json.optInt("Status", -1) != 0) return@runCatching emptyList()
+                val answers = json.optJSONArray("Answer") ?: return@runCatching emptyList()
+                buildList {
+                    for (i in 0 until answers.length()) {
+                        val item = answers.optJSONObject(i) ?: continue
+                        val type = item.optInt("type", -1)
+                        val data = item.optString("data", "").trim()
+                        if (data.isEmpty()) continue
+                        // A (1) ou AAAA (28)
+                        if (type == 1 || type == 28) {
+                            add(data)
+                        }
+                    }
+                }.distinct()
+            }.getOrDefault(emptyList())
         }
     }
 
@@ -519,14 +843,43 @@ class SocketHttpNetworkProbe(
                 timeoutOrReset = true,
                 errorCode = "SOCKET_TIMEOUT"
             )
+        } catch (_: SSLHandshakeException) {
+            EndpointProbeOutcome(
+                reachable = false,
+                latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(0L),
+                timeoutOrReset = true,
+                errorCode = "TLS_OR_TCP_BLOCKED"
+            )
+        } catch (_: SSLException) {
+            EndpointProbeOutcome(
+                reachable = false,
+                latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(0L),
+                timeoutOrReset = true,
+                errorCode = "TLS_OR_TCP_BLOCKED"
+            )
+        } catch (_: EOFException) {
+            EndpointProbeOutcome(
+                reachable = false,
+                latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(0L),
+                timeoutOrReset = true,
+                errorCode = "TLS_OR_TCP_BLOCKED"
+            )
+        } catch (_: ConnectException) {
+            EndpointProbeOutcome(
+                reachable = false,
+                latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(0L),
+                timeoutOrReset = true,
+                errorCode = "TLS_OR_TCP_BLOCKED"
+            )
         } catch (t: Throwable) {
             val msg = t.message.orEmpty().lowercase()
-            val isResetOrRefused = msg.contains("reset") || msg.contains("refused") || msg.contains("unreachable")
+            val isResetOrRefused = msg.contains("reset") || msg.contains("refused") || msg.contains("unreachable") ||
+                msg.contains("handshake") || msg.contains("closed by peer")
             EndpointProbeOutcome(
                 reachable = false,
                 latencyMs = (System.currentTimeMillis() - start).coerceAtLeast(0L),
                 timeoutOrReset = isResetOrRefused,
-                errorCode = t.javaClass.simpleName
+                errorCode = if (isResetOrRefused) "TLS_OR_TCP_BLOCKED" else t.javaClass.simpleName
             )
         } finally {
             conn?.disconnect()

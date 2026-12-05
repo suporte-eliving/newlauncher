@@ -80,6 +80,7 @@ export async function authenticateUser(
     throw new UnauthorizedError('Sessão encerrada (token revogado). Faça login novamente.', 'TOKEN_REVOKED');
   }
 
+  const isRemoteAssistRoute = ctx.path.includes('/remote-assist');
   if (userRow.tenant_id) {
     const tenant = await app.db.queryOne<{ status: string }>(
       'SELECT status FROM tenants WHERE id = ?',
@@ -88,10 +89,18 @@ export async function authenticateUser(
     if (!tenant || tenant.status !== 'ACTIVE') {
       throw new ForbiddenError('Conta de revendedor suspensa ou inativa.', 'TENANT_INACTIVE');
     }
-    app.rateLimiter.check(`tenant:${userRow.tenant_id}`, 1000, 60_000);
+    if (isRemoteAssistRoute) {
+      app.rateLimiter.check(`tenant-ra:${userRow.tenant_id}`, 3000, 60_000);
+    } else {
+      app.rateLimiter.check(`tenant:${userRow.tenant_id}`, 1000, 60_000);
+    }
   }
 
-  app.rateLimiter.check(`user:${userRow.id}`, 300, 60_000);
+  if (isRemoteAssistRoute) {
+    app.rateLimiter.check(`user-ra:${userRow.id}`, 1800, 60_000);
+  } else {
+    app.rateLimiter.check(`user:${userRow.id}`, 300, 60_000);
+  }
 
   setCurrentRlsContext({
     role: userRow.role,
@@ -192,7 +201,8 @@ export async function findTenantResourceOr404<T extends Record<string, unknown>>
     | 'remote_commands'
     | 'alerts'
     | 'pix_payments'
-    | 'reseller_upgrade_orders',
+    | 'reseller_upgrade_orders'
+    | 'remote_assist_sessions',
   resourceId: string,
   partner: AuthenticatedPartner,
   ipAddress: string,

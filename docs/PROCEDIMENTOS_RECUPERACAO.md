@@ -1,7 +1,7 @@
-# Procedimentos Operacionais de Recuperação (Runbooks) — NewLauncher v4.4.0
+# Procedimentos Operacionais de Recuperação (Runbooks) — NewLauncher v5.0.0
 
-**Versão:** 4.4.0 *(Produção Coexistente Hostinger KVM4 `https://nossacidade.site` + Cloudflare R2)*  
-**Objetivo:** Guias práticos e testados para resposta rápida a incidentes no banco PostgreSQL 16 (**37 tabelas / 30 `FORCE RLS`** + backup automático diário + R2), na frota WireGuard Brasil (`wg1` coexistente e `wg0` dedicado — **jamais rodar `nft flush ruleset`!**), atualização segura de Nginx bind-mount (`--force-recreate web`), TV Boxes Android TV, revogação emergencial de VPN e rollback White Label.
+**Versão:** 5.0.0 *(Produção Coexistente Hostinger KVM4 `https://nossacidade.site` com 5 containers incl. `newlauncher-dns-shield` + Cloudflare R2)*  
+**Objetivo:** Guias práticos e testados para resposta rápida a incidentes no banco PostgreSQL 16 (**38 tabelas / 31 `FORCE RLS`** + backup automático diário + R2), na frota WireGuard Brasil (`wg1` coexistente + `newlauncher-dns-shield` `10.90.1.1:5353` e `wg0` dedicado — **jamais rodar `nft flush ruleset`!**), atualização segura de Nginx bind-mount (`--force-recreate web`), TV Boxes Android TV, revogação emergencial de VPN/Acesso Remoto e rollback White Label.
 
 ---
 
@@ -18,18 +18,18 @@
    cd /opt/newlauncher/infra
    docker compose --env-file .env.production stop newlauncher-backend
    ```
-3. **Execute a restauração segura** (o script exige `--confirm-restore`, valida SHA-256 antes de tocar no banco, descriptografa `.age`/`.gpg` se aplicável, verifica o índice via `pg_restore --list`, restaura em `--single-transaction` e valida a integridade das **37 tabelas** atuais — passe `--min-tables 37` — + presença das tabelas críticas):
+3. **Execute a restauração segura** (o script exige `--confirm-restore`, valida SHA-256 antes de tocar no banco, descriptografa `.age`/`.gpg` se aplicável, verifica o índice via `pg_restore --list`, restaura em `--single-transaction` e valida a integridade das **38 tabelas** atuais — passe `--min-tables 38` — + presença das tabelas críticas):
    ```bash
    # Backup sem criptografia:
    ./backup/restore-pg.sh \
      --file /var/backups/newlauncher/postgres/daily/newlauncher_newlauncher_<TIMESTAMP>.dump \
-     --min-tables 37 \
+     --min-tables 38 \
      --confirm-restore
 
    # Se criptografado com age:
    ./backup/restore-pg.sh \
      --file /var/backups/newlauncher/postgres/daily/newlauncher_newlauncher_<TIMESTAMP>.dump.age \
-     --min-tables 37 \
+     --min-tables 38 \
      --age-identity /root/keys/newlauncher-backup.age.key \
      --confirm-restore
    ```
@@ -38,7 +38,7 @@
    docker compose --env-file .env.production start newlauncher-backend
    ./backup/healthcheck-stack.sh --https-url https://nossacidade.site --json
    ```
-5. **Critério de sucesso:** exit code `0` (`HEALTHY`), `GET /api/v1/health` retornando **`tables_count: 37`** (`ok: true`) e **`protected_apps_count >= 127`**.
+5. **Critério de sucesso:** exit code `0` (`HEALTHY`), `GET /api/v1/health` retornando **`tables_count: 38`** (`ok: true`) e **`protected_apps_count >= 127`**.
 
 ---
 
@@ -49,7 +49,7 @@
 ### 2.1. Failover Automático (Sem Intervenção Manual)
 - Na produção Hostinger KVM4, o `wg-agent` sincroniza a cada **`2s`** (`NL_SYNC_INTERVAL_SECONDS=2`, com acionamento imediato via `POST /reconcile-now` no `/vpn/session/start`; em VPS dedicadas o padrão do template é configurável a partir de `>= 1s`). Ao atingir `OVERLOADED` ou `OFFLINE`, `listEligibleVpnServers()` em `backend/src/modules/vpn/policy.ts` **exclui imediatamente** a VPS da seleção de novas sessões e redireciona automaticamente para a próxima VPS saudável (`priority` + bônus `BR-SP` + carga + latência).
 
-> **REGRA CRÍTICA NA HOSTINGER KVM4:** **JAMAIS execute `nft flush ruleset`!** Para reaplicar regras de firewall do NewLauncher sem derrubar `easypanel`, `tvguard-server` (`wg0`) ou Docker, recarregue **exclusivamente** a tabela isolada com `sudo nft -f /etc/newlauncher/newlauncher-wg.nft` (que recria apenas `table inet newlauncher_wg`). Da mesma forma, ao alterar `infra/hostinger-coexist/nginx.hostinger.conf`, recrie o container `web` com `docker compose --env-file /etc/newlauncher/newlauncher.env -f /opt/newlauncher/infra/hostinger-coexist/docker-compose.hostinger.yml up -d --force-recreate web`.
+> **REGRA CRÍTICA NA HOSTINGER KVM4:** **JAMAIS execute `nft flush ruleset`!** Para reaplicar regras de firewall do NewLauncher (incluindo o redirect `dstnat` `:53 → :5353` do `newlauncher-dns-shield` na `wg1`) sem derrubar `easypanel`, `tvguard-server` (`wg0`) ou Docker, recarregue **exclusivamente** a tabela isolada com `sudo nft -f /etc/newlauncher/newlauncher-wg.nft` (que recria apenas `table inet newlauncher_wg`). Da mesma forma, ao alterar `infra/hostinger-coexist/nginx.hostinger.conf`, recrie o container `web` com `docker compose --env-file /etc/newlauncher/newlauncher.env -f /opt/newlauncher/infra/hostinger-coexist/docker-compose.hostinger.yml up -d --force-recreate web`. Para validar o Escudo DNS na Hostinger: `docker exec newlauncher-dns-shield nslookup -port=5353 nossacidade.site 127.0.0.1` e `nslookup -port=5353 adups.com 127.0.0.1` (deve resolver `0.0.0.0`).
 
 ### 2.2. Drenagem Manual de Emergência (Forçar Failover)
 1. Marque a VPS defeituosa como indisponível pelo Painel Master (`/master/vpn-servers`) ou via API:

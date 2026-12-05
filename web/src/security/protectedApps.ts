@@ -214,3 +214,99 @@ export function validatePackageForVpn(
     normalizedPackage,
   };
 }
+
+const ANTI_BRICK_QUARANTINE_PACKAGES = new Set(
+  [
+    'android',
+    'com.android.systemui',
+    'com.android.settings',
+    'com.android.tv.settings',
+    'com.android.vpndialogs',
+    'com.android.packageinstaller',
+    'com.google.android.packageinstaller',
+    'com.android.providers.settings',
+    'com.android.providers.media',
+    'com.android.providers.downloads',
+    'com.android.webview',
+    'com.google.android.webview',
+    'com.android.inputmethod.latin',
+    'com.google.android.gms',
+    'com.android.vending',
+    'com.google.android.gsf',
+    'com.google.android.gsf.login',
+    'com.google.android.apps.tv.launcherx',
+    'com.google.android.tvlauncher',
+    'com.google.android.leanbacklauncher',
+    'com.android.bluetooth',
+    'com.android.permissioncontroller',
+    'com.google.android.permissioncontroller',
+    'com.android.networkstack',
+    'com.google.android.networkstack',
+    'com.newlauncher.tv',
+    'com.newlauncher.tv.debug',
+    'com.tvguard.launcher',
+    'com.tvguard.vpn',
+    'com.global.unitviptv',
+    'com.google.android.youtube.tv',
+    'com.google.android.youtube',
+    'com.google.android.youtube.tvkids',
+    'com.google.android.apps.youtube.kids',
+    'com.liskovsoft.smarttubetv',
+    'com.liskovsoft.smarttubetv.beta',
+    'org.smarttube.stable',
+    'org.smarttube.beta',
+    'com.netflix.ninja',
+    'com.netflix.mediaclient',
+  ].map((p) => p.toLowerCase()),
+);
+
+const ANTI_BRICK_QUARANTINE_PREFIXES: readonly string[] = [
+  'com.newlauncher.',
+  'com.tvguard.',
+  'com.droidlogic.',
+  'com.amlogic.',
+  'android.rockchip.',
+  'com.mediatek.',
+  'com.realtek.',
+  'com.tanix.',
+  'com.ugoos.',
+  'com.beelink.',
+  'com.mecool.',
+  'com.nvidia.shieldtech',
+  'com.xiaomi.mitv.',
+  'com.xiaomi.tv.',
+  'com.mitv.',
+  'com.amazon.tv.',
+  'com.amazon.device.',
+  'com.amazon.webview.',
+  'com.intelbras.',
+  'com.elsys.',
+  'com.seirobotics.',
+  'com.homatics.',
+  'com.aquario.',
+  'com.btv.',
+  'com.htv.',
+  'com.tcl.',
+  'com.semp.',
+  'org.droidtv.',
+  'com.tpv.',
+  'com.sony.dtv.',
+  'com.hisense.',
+  'com.philco.',
+  'com.skyworth.',
+];
+
+/**
+ * Impede no frontend que aplicativos essenciais (NewLauncher, Configurações/Wi-Fi,
+ * sistema anti-brick, YouTube, Netflix ou o App de TV do cliente) sejam enviados para Quarentena.
+ */
+export function isProtectedFromQuarantine(
+  packageName: string,
+  tvAppPackage?: string | null,
+): boolean {
+  const pkg = packageName.trim().toLowerCase();
+  if (!pkg) return true;
+  if (tvAppPackage && pkg === tvAppPackage.trim().toLowerCase()) return true;
+  if (ANTI_BRICK_QUARANTINE_PACKAGES.has(pkg)) return true;
+  return ANTI_BRICK_QUARANTINE_PREFIXES.some((prefix) => pkg.startsWith(prefix));
+}

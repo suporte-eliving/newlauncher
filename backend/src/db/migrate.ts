@@ -18,10 +18,11 @@ const PG_MIGRATION_FILES = [
   '006_customer_quick_link_v41.sql',
   '007_device_ip_and_download_tracking_v41.sql',
   '008_device_visual_override_and_diagnostics.sql',
+  '009_v500_shield_and_remote_assist.sql',
 ] as const;
 
 /**
- * Executa todas as migrations oficiais PostgreSQL 16 (001..008) de forma 100% idempotente,
+ * Executa todas as migrations oficiais PostgreSQL 16 (001..009) de forma 100% idempotente,
  * garantindo compatibilidade tanto com bancos novos quanto com bancos PG16 já em produção.
  */
 export async function runPostgresMigrations(
@@ -336,5 +337,47 @@ export function runSqliteVisualOverrideAndDiagnosticsV44Migration(db: SqliteRawD
 
     CREATE INDEX IF NOT EXISTS idx_device_diagnostic_snapshots_tenant_device
       ON device_diagnostic_snapshots (tenant_id, device_id, created_at DESC);
+  `);
+}
+
+/**
+ * Aplica a Migration 009 (Blindagem v5.0.0 + Acesso Remoto Visual) de forma
+ * 100% idempotente em bancos SQLite novos ou já existentes, espelhando 1:1 PG16.
+ */
+export function runSqliteV500ShieldAndRemoteAssistMigration(db: SqliteRawDb): void {
+  addSqliteColumnIfMissing(db, 'devices', 'accessibility_enabled', 'INTEGER NOT NULL DEFAULT 0');
+  addSqliteColumnIfMissing(db, 'devices', 'usage_stats_enabled', 'INTEGER NOT NULL DEFAULT 0');
+  addSqliteColumnIfMissing(db, 'devices', 'quarantine_enabled', 'INTEGER NOT NULL DEFAULT 0');
+  addSqliteColumnIfMissing(db, 'devices', 'quarantined_packages_json', "TEXT NOT NULL DEFAULT '[]'");
+  addSqliteColumnIfMissing(db, 'devices', 'quarantine_blocks_count', 'INTEGER NOT NULL DEFAULT 0');
+  addSqliteColumnIfMissing(db, 'devices', 'dns_shield_enabled', 'INTEGER NOT NULL DEFAULT 0');
+  addSqliteColumnIfMissing(db, 'devices', 'storage_top_apps_json', "TEXT NOT NULL DEFAULT '[]'");
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS remote_assist_sessions (
+      id                      TEXT PRIMARY KEY,
+      tenant_id               TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+      device_id               TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+      created_by_user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      session_token_hash      TEXT NOT NULL,
+      status                  TEXT NOT NULL DEFAULT 'PENDING_CONSENT'
+                              CHECK (status IN ('PENDING_CONSENT', 'ACTIVE', 'ENDED', 'EXPIRED', 'DENIED')),
+      mode                    TEXT NOT NULL DEFAULT 'VIEW_AND_CONTROL'
+                              CHECK (mode IN ('VIEW_AND_CONTROL', 'VIEW_ONLY')),
+      control_capable         INTEGER NOT NULL DEFAULT 0,
+      expires_at              TEXT NOT NULL,
+      last_device_ping_at     TEXT,
+      last_operator_ping_at   TEXT,
+      started_at              TEXT,
+      ended_at                TEXT,
+      end_reason              TEXT,
+      created_at              TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_remote_assist_sessions_tenant_device
+      ON remote_assist_sessions (tenant_id, device_id, created_at DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_remote_assist_sessions_status_expires
+      ON remote_assist_sessions (status, expires_at);
   `);
 }

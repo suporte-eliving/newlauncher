@@ -2,14 +2,18 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import {
   Activity,
   AlertTriangle,
+  Ban,
   CheckCircle2,
   Clock,
   Copy,
   Cpu,
   Download,
+  Eraser,
   Gauge,
+  Globe,
   HardDrive,
   Info,
+  Monitor,
   RefreshCw,
   Shield,
   ShieldAlert,
@@ -21,8 +25,9 @@ import {
   Zap,
 } from 'lucide-react';
 import { apiClient, ApiClientError } from '../api/client';
+import { isProtectedFromQuarantine } from '../security/protectedApps';
 import {
-  REMOTE_COMMANDS_21,
+  REMOTE_COMMANDS_27,
   type DeviceDiagnosticsResponse,
   type DeviceItem,
   type DeviceScope,
@@ -182,6 +187,7 @@ export interface DeviceDiagnosticsModalProps {
   onClose: () => void;
   onActionCompleted?: () => void | Promise<void>;
   onOpenInstallApp?: (device: DeviceItem) => void;
+  onOpenRemoteAssist?: (device: DeviceItem) => void;
 }
 
 export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
@@ -190,6 +196,7 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
   onClose,
   onActionCompleted,
   onOpenInstallApp,
+  onOpenRemoteAssist,
 }) => {
   const tabsIdPrefix = useId().replace(/:/g, '');
   const [data, setData] = useState<DeviceDiagnosticsResponse | null>(null);
@@ -198,6 +205,7 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyIssueCode, setBusyIssueCode] = useState<string | null>(null);
+  const [shieldBusy, setShieldBusy] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<DiagTabId>('summary');
 
   // Polling 3s por até 45s ao clicar em "Fazer Raio-X Agora"
@@ -354,6 +362,12 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
       return;
     }
 
+    if (actionType === 'START_REMOTE_ASSIST' && onOpenRemoteAssist) {
+      onClose();
+      onOpenRemoteAssist(data?.device ?? device);
+      return;
+    }
+
     setBusyIssueCode(issue.code);
     setActionError(null);
     setActionFeedback(null);
@@ -384,7 +398,7 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
             auto_open: true,
           });
         }
-        setActionFeedback('Atualização do NewLauncher TV (v4.4.0) enviada para a TV Box!');
+        setActionFeedback('Atualização do NewLauncher TV (v5.0.0) enviada para a TV Box!');
       } else if (actionType === 'UNLOCK_LAUNCHER') {
         if (scope === 'master') {
           await apiClient.unlockMasterDevice(device.id);
@@ -402,6 +416,48 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
           triggered_from: 'diagnostics_1click',
         });
         setActionFeedback('Verificação e instalação do App de TV enviada para a TV Box!');
+      } else if (actionType === 'OPEN_ACCESSIBILITY_GUIDE') {
+        await apiClient.sendRemoteCommand(scope, device.id, 'OPEN_ACCESSIBILITY_GUIDE', {
+          reason: 'OPERATOR_GUIDED_SETUP',
+          highlight_features: ['AUTO_CLEAN', 'QUARANTINE', 'REMOTE_ASSIST_CONTROL'],
+        });
+        setActionFeedback(
+          'Guia do Assistente de Acessibilidade aberto na TV Box! Acompanhe no próximo sinal.',
+        );
+      } else if (actionType === 'CLEAR_TV_APP_CACHE') {
+        await apiClient.sendRemoteCommand(scope, device.id, 'CLEAR_TV_APP_CACHE', {
+          package_name: targetDevice.tv_app_package || undefined,
+          reason: 'DIAGNOSTICS_1CLICK_CACHE_ONLY',
+          relaunch_after: true,
+        });
+        setActionFeedback(
+          'Limpeza exclusiva de cache do App de TV enviada! Login e senha são 100% preservados.',
+        );
+      } else if (actionType === 'ENABLE_DNS_SHIELD') {
+        await apiClient.updateDeviceShield(scope, device.id, {
+          dns_shield_enabled: true,
+          sync_now: true,
+        });
+        setActionFeedback(
+          'Escudo DNS Anti-Vírus (10.90.1.1) ativado e sincronizado para esta TV Box!',
+        );
+      } else if (actionType === 'QUARANTINE_PARASITES') {
+        const safeTargets = combinedParasites.filter(
+          (pkg) => !isProtectedFromQuarantine(pkg, targetDevice.tv_app_package),
+        );
+        await apiClient.sendRemoteCommand(scope, device.id, 'QUARANTINE_APPS', {
+          enabled: true,
+          packages: safeTargets,
+          mode: 'ADD',
+          auto_block_known_risk: true,
+        });
+        setActionFeedback(
+          safeTargets.length > 0
+            ? `${safeTargets.length} app(s) de risco enviados para a Quarentena Ativa!`
+            : 'Quarentena Ativa habilitada para bloquear parasitas conhecidos automaticamente.',
+        );
+      } else if (actionType === 'START_REMOTE_ASSIST') {
+        setActionFeedback('Abra o botão "Ver Tela / Controle Remoto" no topo para iniciar a sessão.');
       }
       await loadDiagnostics(true);
       await onActionCompleted?.();
@@ -413,6 +469,225 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
       );
     } finally {
       setBusyIssueCode(null);
+    }
+  };
+
+  const handleToggleDnsShield = async () => {
+    if (!device) return;
+    const nextEnabled = !dnsShieldEnabled;
+    setShieldBusy('dns');
+    setActionError(null);
+    setActionFeedback(null);
+    try {
+      await apiClient.updateDeviceShield(scope, device.id, {
+        dns_shield_enabled: nextEnabled,
+        sync_now: true,
+      });
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              device: { ...prev.device, dns_shield_enabled: nextEnabled },
+              latest_snapshot: prev.latest_snapshot
+                ? {
+                    ...prev.latest_snapshot,
+                    payload: {
+                      ...prev.latest_snapshot.payload,
+                      dns_shield_enabled: nextEnabled,
+                    },
+                  }
+                : null,
+            }
+          : prev,
+      );
+      setActionFeedback(
+        nextEnabled
+          ? 'Escudo DNS Anti-Vírus (10.90.1.1) ativado na TV Box!'
+          : 'Escudo DNS Anti-Vírus desativado (retornando ao DNS padrão).',
+      );
+      await onActionCompleted?.();
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Não foi possível alterar o Escudo DNS Anti-Vírus agora.',
+      );
+    } finally {
+      setShieldBusy(null);
+    }
+  };
+
+  const handleToggleQuarantine = async () => {
+    if (!device) return;
+    const nextEnabled = !quarantineEnabled;
+    setShieldBusy('quarantine-toggle');
+    setActionError(null);
+    setActionFeedback(null);
+    try {
+      await apiClient.updateDeviceShield(scope, device.id, {
+        quarantine_enabled: nextEnabled,
+        quarantined_packages: quarantinedPackages,
+        sync_now: true,
+      });
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              device: { ...prev.device, quarantine_enabled: nextEnabled },
+              latest_snapshot: prev.latest_snapshot
+                ? {
+                    ...prev.latest_snapshot,
+                    payload: {
+                      ...prev.latest_snapshot.payload,
+                      quarantine_enabled: nextEnabled,
+                    },
+                  }
+                : null,
+            }
+          : prev,
+      );
+      setActionFeedback(
+        nextEnabled
+          ? 'Quarentena Ativa ligada! Apps parasitas serão bloqueados automaticamente na TV.'
+          : 'Quarentena Ativa pausada nesta TV Box.',
+      );
+      await onActionCompleted?.();
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Não foi possível alterar o status da Quarentena Ativa.',
+      );
+    } finally {
+      setShieldBusy(null);
+    }
+  };
+
+  const handleQuarantinePackageAction = async (
+    pkg: string,
+    mode: 'ADD' | 'REMOVE' | 'CLEAR',
+  ) => {
+    if (!device) return;
+    const tvPkg = effectiveDevice?.tv_app_package;
+    if (mode === 'ADD' && isProtectedFromQuarantine(pkg, tvPkg)) {
+      setActionError(
+        `Proteção Anti-Brick: "${pkg}" é essencial para a TV Box e nunca pode entrar na quarentena.`,
+      );
+      return;
+    }
+
+    setShieldBusy(`q-${mode}-${pkg}`);
+    setActionError(null);
+    setActionFeedback(null);
+    try {
+      const targetList = mode === 'CLEAR' ? [] : [pkg];
+      const nextList =
+        mode === 'CLEAR'
+          ? []
+          : mode === 'ADD'
+            ? Array.from(new Set([...quarantinedPackages, pkg]))
+            : quarantinedPackages.filter((item) => item.toLowerCase() !== pkg.toLowerCase());
+      const nextEnabled = mode === 'ADD' ? true : quarantineEnabled;
+
+      await apiClient.sendRemoteCommand(scope, device.id, 'QUARANTINE_APPS', {
+        enabled: nextEnabled,
+        packages: targetList,
+        mode,
+        auto_block_known_risk: true,
+      });
+
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              device: {
+                ...prev.device,
+                quarantine_enabled: nextEnabled,
+                quarantined_packages: nextList,
+              },
+              latest_snapshot: prev.latest_snapshot
+                ? {
+                    ...prev.latest_snapshot,
+                    payload: {
+                      ...prev.latest_snapshot.payload,
+                      quarantine_enabled: nextEnabled,
+                      quarantined_packages: nextList,
+                    },
+                  }
+                : null,
+            }
+          : prev,
+      );
+
+      setActionFeedback(
+        mode === 'ADD'
+          ? `"${pkg}" colocado na Quarentena Ativa com sucesso!`
+          : mode === 'REMOVE'
+            ? `"${pkg}" removido da Quarentena Ativa.`
+            : 'Lista manual de quarentena limpa com sucesso.',
+      );
+      await onActionCompleted?.();
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Não foi possível atualizar a quarentena deste aplicativo.',
+      );
+    } finally {
+      setShieldBusy(null);
+    }
+  };
+
+  const handleClearAppCache = async (packageName: string, label?: string) => {
+    if (!device || !packageName) return;
+    setShieldBusy(`cache-${packageName}`);
+    setActionError(null);
+    setActionFeedback(null);
+    try {
+      await apiClient.sendRemoteCommand(scope, device.id, 'CLEAR_TV_APP_CACHE', {
+        package_name: packageName,
+        reason: 'DIAGNOSTICS_TOP_STORAGE_CACHE_ONLY',
+        relaunch_after: true,
+      });
+      setActionFeedback(
+        `Limpeza exclusiva de cache enviada para "${label || packageName}"! Login e configurações permanecem intactos.`,
+      );
+      await loadDiagnostics(true);
+      await onActionCompleted?.();
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Não foi possível enviar a limpeza de cache agora.',
+      );
+    } finally {
+      setShieldBusy(null);
+    }
+  };
+
+  const handleGuideAccessibility = async () => {
+    if (!device) return;
+    setShieldBusy('a11y');
+    setActionError(null);
+    setActionFeedback(null);
+    try {
+      await apiClient.sendRemoteCommand(scope, device.id, 'OPEN_ACCESSIBILITY_GUIDE', {
+        reason: 'OPERATOR_GUIDED_SETUP',
+        highlight_features: ['AUTO_CLEAN', 'QUARANTINE', 'REMOTE_ASSIST_CONTROL'],
+      });
+      setActionFeedback(
+        'Guia do Assistente de Acessibilidade enviado para a tela da TV Box!',
+      );
+      await loadDiagnostics(true);
+      await onActionCompleted?.();
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Erro ao abrir o guia de acessibilidade na TV Box.',
+      );
+    } finally {
+      setShieldBusy(null);
     }
   };
 
@@ -497,6 +772,16 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
         return <Activity size={14} aria-hidden="true" />;
       case 'COPY_WHATSAPP':
         return <Copy size={14} aria-hidden="true" />;
+      case 'OPEN_ACCESSIBILITY_GUIDE':
+        return <ShieldCheck size={14} aria-hidden="true" />;
+      case 'CLEAR_TV_APP_CACHE':
+        return <Eraser size={14} aria-hidden="true" />;
+      case 'START_REMOTE_ASSIST':
+        return <Monitor size={14} aria-hidden="true" />;
+      case 'ENABLE_DNS_SHIELD':
+        return <Globe size={14} aria-hidden="true" />;
+      case 'QUARANTINE_PARASITES':
+        return <Ban size={14} aria-hidden="true" />;
       default:
         return null;
     }
@@ -505,14 +790,21 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
   const renderIssueActionBtnClass = (actionType: DiagnosticActionType): string => {
     switch (actionType) {
       case 'RUN_DEVICE_CLEAN':
+      case 'CLEAR_TV_APP_CACHE':
         return 'nl-btn-clean';
       case 'ENABLE_TV_VPN':
+      case 'ENABLE_DNS_SHIELD':
         return 'nl-btn-vpn';
+      case 'START_REMOTE_ASSIST':
+        return 'nl-btn-remote-assist';
+      case 'QUARANTINE_PARASITES':
+        return 'nl-btn-warning';
       case 'UPDATE_LAUNCHER':
       case 'UNLOCK_LAUNCHER':
         return 'nl-btn-success';
       case 'COLLECT_DIAGNOSTICS':
       case 'INSTALL_TV_APP':
+      case 'OPEN_ACCESSIBILITY_GUIDE':
         return 'nl-btn-primary';
       default:
         return 'nl-btn-secondary';
@@ -537,6 +829,16 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
         return 'Fazer Raio-X Agora';
       case 'COPY_WHATSAPP':
         return 'Copiar orientação';
+      case 'OPEN_ACCESSIBILITY_GUIDE':
+        return 'Guiar Acessibilidade';
+      case 'CLEAR_TV_APP_CACHE':
+        return 'Limpar só Cache';
+      case 'START_REMOTE_ASSIST':
+        return 'Ver Tela / Controlar';
+      case 'ENABLE_DNS_SHIELD':
+        return 'Ativar Escudo DNS';
+      case 'QUARANTINE_PARASITES':
+        return 'Quarentenar Parasitas';
       default:
         return '';
     }
@@ -561,6 +863,54 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
     payload?.storage_total_mb ?? effectiveDevice?.storage_total_mb ?? latestHb?.storage_total_mb ?? null;
   const storageFree =
     payload?.storage_free_mb ?? effectiveDevice?.storage_free_mb ?? latestHb?.storage_free_mb ?? null;
+
+  // Dados v5.0.0: Blindagem, Top 15 Storage, ISP Block Probe & Quarentena
+  const accessibilityEnabled = Boolean(
+    payload?.accessibility_enabled ?? effectiveDevice?.accessibility_enabled ?? false,
+  );
+  const usageStatsEnabled = Boolean(
+    payload?.usage_stats_enabled ?? effectiveDevice?.usage_stats_enabled ?? false,
+  );
+  const quarantineEnabled = Boolean(
+    payload?.quarantine_enabled ?? effectiveDevice?.quarantine_enabled ?? false,
+  );
+  const quarantinedPackages = useMemo(() => {
+    const rawList =
+      payload?.quarantined_packages && payload.quarantined_packages.length > 0
+        ? payload.quarantined_packages
+        : effectiveDevice?.quarantined_packages ?? [];
+    return Array.from(new Set(rawList.filter(Boolean)));
+  }, [payload?.quarantined_packages, effectiveDevice?.quarantined_packages]);
+  const quarantinedSetLower = useMemo(
+    () => new Set(quarantinedPackages.map((p) => p.toLowerCase())),
+    [quarantinedPackages],
+  );
+  const quarantineBlocksCount = Number(
+    payload?.quarantine_blocks_count ?? effectiveDevice?.quarantine_blocks_count ?? 0,
+  );
+  const dnsShieldEnabled = Boolean(
+    payload?.dns_shield_enabled ?? effectiveDevice?.dns_shield_enabled ?? false,
+  );
+  const selfHealEvents = Number(
+    payload?.tv_app_self_heal_events ?? effectiveDevice?.tv_app_self_heal_events ?? 0,
+  );
+  const ispBlockProbe = payload?.isp_block_probe ?? effectiveDevice?.isp_block_probe ?? null;
+  const ispBlockDetected = Boolean(
+    ispBlockProbe &&
+      (ispBlockProbe.dns_hijack_suspected === true ||
+        (ispBlockProbe.control_plane_ok === true && ispBlockProbe.direct_tv_ok === false)),
+  );
+  const storageTopApps = useMemo(() => {
+    const list =
+      payload?.storage_top_apps && payload.storage_top_apps.length > 0
+        ? payload.storage_top_apps
+        : effectiveDevice?.storage_top_apps ?? [];
+    return [...list].sort((a, b) => b.total_mb - a.total_mb).slice(0, 15);
+  }, [payload?.storage_top_apps, effectiveDevice?.storage_top_apps]);
+  const maxStorageAppMb = useMemo(
+    () => Math.max(...storageTopApps.map((a) => a.total_mb), 1),
+    [storageTopApps],
+  );
 
   const modalTitle = effectiveDevice?.customer_name
     ? `Raio-X da TV — ${effectiveDevice.customer_name}`
@@ -616,6 +966,21 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
             </div>
 
             <div className="nl-row" style={{ gap: 8 }}>
+              {onOpenRemoteAssist && effectiveDevice ? (
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-remote-assist"
+                  data-testid="diag-open-remote-assist-btn"
+                  onClick={() => {
+                    onClose();
+                    onOpenRemoteAssist(effectiveDevice);
+                  }}
+                >
+                  <Monitor size={16} aria-hidden="true" />
+                  Ver Tela / Controle Remoto
+                </button>
+              ) : null}
+
               <button
                 type="button"
                 className="nl-btn nl-btn-primary"
@@ -912,6 +1277,144 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                     </div>
                   </div>
 
+                  {/* Card v5.0.0: Teste de Bloqueio de Operadora (DNS vs DoH) */}
+                  <section
+                    className={`nl-v5-diag-panel ${ispBlockDetected ? 'nl-v5-diag-panel-danger' : ''}`}
+                    aria-label="Teste de bloqueio de operadora DNS versus DoH"
+                    data-testid="diag-isp-block-card"
+                  >
+                    <div className="nl-between" style={{ gap: 8 }}>
+                      <div className="nl-row" style={{ gap: 8 }}>
+                        <Globe size={16} aria-hidden="true" style={{ color: '#38bdf8' }} />
+                        <strong style={{ fontSize: 14 }}>
+                          Teste de Bloqueio de Operadora (DNS vs DoH)
+                        </strong>
+                      </div>
+                      {ispBlockProbe ? (
+                        <StatusBadge tone={ispBlockDetected ? 'danger' : 'success'}>
+                          {ispBlockDetected
+                            ? 'Bloqueio / Desvio de DNS Detectado'
+                            : 'Sem Bloqueio Detectado'}
+                        </StatusBadge>
+                      ) : (
+                        <StatusBadge tone="neutral">Aguardando Raio-X v5.0.0</StatusBadge>
+                      )}
+                    </div>
+
+                    {ispBlockProbe ? (
+                      <>
+                        <div className="nl-diag-metric-grid">
+                          <div className="nl-diag-metric-box">
+                            <span className="nl-diag-metric-label">DNS da Operadora</span>
+                            <span className="nl-diag-metric-value" style={{ fontSize: 14 }}>
+                              {ispBlockProbe.system_dns_ok === true
+                                ? 'OK'
+                                : ispBlockProbe.system_dns_ok === false
+                                  ? 'Falhou / Bloqueado'
+                                  : 'Não testado'}
+                            </span>
+                          </div>
+                          <div className="nl-diag-metric-box">
+                            <span className="nl-diag-metric-label">DNS Criptografado (DoH)</span>
+                            <span className="nl-diag-metric-value" style={{ fontSize: 14 }}>
+                              {ispBlockProbe.doh_dns_ok === true
+                                ? 'Respondeu OK'
+                                : ispBlockProbe.doh_dns_ok === false
+                                  ? 'Falhou'
+                                  : 'Não testado'}
+                            </span>
+                          </div>
+                          <div className="nl-diag-metric-box">
+                            <span className="nl-diag-metric-label">Rota Direta p/ App TV</span>
+                            <span className="nl-diag-metric-value" style={{ fontSize: 14 }}>
+                              {ispBlockProbe.direct_tv_ok === true
+                                ? 'Livre'
+                                : ispBlockProbe.direct_tv_ok === false
+                                  ? 'Bloqueada'
+                                  : 'Não testado'}
+                            </span>
+                          </div>
+                          <div className="nl-diag-metric-box">
+                            <span className="nl-diag-metric-label">Suspeita de DNS Hijack</span>
+                            <span className="nl-diag-metric-value" style={{ fontSize: 14 }}>
+                              {ispBlockProbe.dns_hijack_suspected === true
+                                ? 'Sim (Operadora bloqueando)'
+                                : ispBlockProbe.dns_hijack_suspected === false
+                                  ? 'Não'
+                                  : '—'}
+                            </span>
+                          </div>
+                        </div>
+                        {ispBlockProbe.blocked_endpoints &&
+                        ispBlockProbe.blocked_endpoints.length > 0 ? (
+                          <div className="nl-helper nl-mono">
+                            Endereços afetados: {ispBlockProbe.blocked_endpoints.join(', ')}
+                          </div>
+                        ) : null}
+                        {ispBlockProbe.details ? (
+                          <div className="nl-helper">{ispBlockProbe.details}</div>
+                        ) : null}
+                        {ispBlockDetected ? (
+                          <div>
+                            <button
+                              type="button"
+                              className="nl-btn nl-btn-sm nl-btn-vpn"
+                              disabled={busyIssueCode !== null}
+                              onClick={() =>
+                                void handleIssueAction({
+                                  code: 'ISP_BLOCK_MANUAL_VPN',
+                                  severity: 'CRITICAL',
+                                  title: 'Ativar VPN Própria',
+                                  description: '',
+                                  action_type: 'ENABLE_TV_VPN',
+                                  action_label: 'Ativar VPN Própria',
+                                })
+                              }
+                            >
+                              <Zap size={14} aria-hidden="true" /> Ativar VPN Própria Agora
+                            </button>
+                          </div>
+                        ) : null}
+                      </>
+                    ) : (
+                      <div className="nl-helper">
+                        Clique em <strong>Fazer Raio-X Agora</strong> para comparar o DNS da
+                        operadora com DNS criptografado (DoH) e confirmar se há bloqueio de canais.
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Toggle 1-clique v5.0.0: Escudo DNS Anti-Vírus (10.90.1.1) */}
+                  <div className="nl-v44-switch-row" data-testid="diag-dns-shield-row">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="nl-row" style={{ gap: 8 }}>
+                        <ShieldCheck size={16} aria-hidden="true" style={{ color: '#34d399' }} />
+                        <strong style={{ fontSize: 14 }}>
+                          Escudo DNS Anti-Vírus (10.90.1.1)
+                        </strong>
+                        <StatusBadge tone={dnsShieldEnabled ? 'success' : 'neutral'}>
+                          {dnsShieldEnabled ? 'Ativo' : 'Desligado'}
+                        </StatusBadge>
+                      </div>
+                      <div className="nl-helper" style={{ marginTop: 2 }}>
+                        Bloqueia automaticamente domínios de droppers FOTA, botnets BadBox/Vo1d e
+                        anúncios maliciosos quando a VPN Própria está conectada.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={dnsShieldEnabled}
+                      aria-label="Ativar ou desativar Escudo DNS Anti-Vírus (10.90.1.1)"
+                      className="nl-v44-switch-btn"
+                      disabled={shieldBusy === 'dns'}
+                      data-testid="diag-dns-shield-toggle"
+                      onClick={() => void handleToggleDnsShield()}
+                    >
+                      <span className="nl-v44-switch-thumb" aria-hidden="true" />
+                    </button>
+                  </div>
+
                   <section aria-label="Últimos eventos de conectividade">
                     <h3 style={{ margin: '0 0 8px', fontSize: 14.5 }}>
                       <Wifi size={15} aria-hidden="true" style={{ verticalAlign: 'middle', marginRight: 6 }} />
@@ -1103,7 +1606,226 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                         Última config: {formatDateTime(effectiveDevice?.last_config_sync_at)}
                       </span>
                     </div>
+
+                    {/* Badges reais v5.0.0: Acessibilidade, Armazenamento e Auto-Cura */}
+                    <div className="nl-diag-metric-box" data-testid="diag-accessibility-card">
+                      <span className="nl-diag-metric-label">Assistente de Acessibilidade</span>
+                      <div className="nl-row" style={{ gap: 6 }}>
+                        <StatusBadge tone={accessibilityEnabled ? 'success' : 'warning'}>
+                          {accessibilityEnabled ? 'Ativo' : 'Desativado'}
+                        </StatusBadge>
+                      </div>
+                      {!accessibilityEnabled ? (
+                        <button
+                          type="button"
+                          className="nl-btn nl-btn-sm nl-btn-primary"
+                          style={{ marginTop: 4 }}
+                          disabled={shieldBusy === 'a11y'}
+                          data-testid="diag-guide-a11y-btn"
+                          onClick={() => void handleGuideAccessibility()}
+                        >
+                          <ShieldCheck size={13} aria-hidden="true" />
+                          {shieldBusy === 'a11y' ? 'Enviando...' : 'Guiar na TV'}
+                        </button>
+                      ) : (
+                        <span className="nl-helper">
+                          Controle remoto, auto-limpeza e quarentena liberados
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="nl-diag-metric-box" data-testid="diag-usage-stats-card">
+                      <span className="nl-diag-metric-label">Leitura de Armazenamento</span>
+                      <div className="nl-row" style={{ gap: 6 }}>
+                        <StatusBadge tone={usageStatsEnabled ? 'success' : 'neutral'}>
+                          {usageStatsEnabled ? 'Liberada (UsageStats OK)' : 'Pendente'}
+                        </StatusBadge>
+                      </div>
+                      <span className="nl-helper">
+                        Permite medir disco e cache real de cada aplicativo
+                      </span>
+                    </div>
+
+                    <div className="nl-diag-metric-box" data-testid="diag-self-heal-card">
+                      <span className="nl-diag-metric-label">Auto-Cura de Travamento</span>
+                      <span className="nl-diag-metric-value nl-tabular">
+                        {selfHealEvents} {selfHealEvents === 1 ? 'recuperação' : 'recuperações'}
+                      </span>
+                      <span className="nl-helper">
+                        Reinícios seguros de cache sem apagar login do App TV
+                      </span>
+                    </div>
                   </div>
+
+                  {/* Tabela v5.0.0: Top 15 Apps por Consumo de Disco/Cache */}
+                  <section
+                    className="nl-v5-diag-panel"
+                    aria-label="Top 15 aplicativos por consumo de disco e cache"
+                    data-testid="diag-storage-top-apps"
+                  >
+                    <div className="nl-between" style={{ gap: 8 }}>
+                      <div>
+                        <h3 style={{ margin: 0, fontSize: 14.5 }}>
+                          <HardDrive
+                            size={15}
+                            aria-hidden="true"
+                            style={{ verticalAlign: 'middle', marginRight: 6 }}
+                          />
+                          Top 15 Apps por Consumo de Disco / Cache ({storageTopApps.length})
+                        </h3>
+                        <span className="nl-helper">
+                          Identifique vazamento de cache e limpe apenas o cache sem apagar o login do cliente.
+                        </span>
+                      </div>
+                      {effectiveDevice?.tv_app_package ? (
+                        <button
+                          type="button"
+                          className="nl-btn nl-btn-sm nl-btn-clean"
+                          disabled={shieldBusy === `cache-${effectiveDevice.tv_app_package}`}
+                          data-testid="diag-clear-tv-cache-btn"
+                          onClick={() =>
+                            void handleClearAppCache(
+                              effectiveDevice.tv_app_package!,
+                              catalogTvApp?.name || 'App de TV',
+                            )
+                          }
+                        >
+                          <Eraser size={14} aria-hidden="true" />
+                          {shieldBusy === `cache-${effectiveDevice.tv_app_package}`
+                            ? 'Limpando Cache...'
+                            : 'Limpar só Cache (mantém login)'}
+                        </button>
+                      ) : null}
+                    </div>
+
+                    {storageTopApps.length === 0 ? (
+                      <div className="nl-helper">
+                        Clique em <strong>Fazer Raio-X Agora</strong> (NewLauncher TV v5.0.0) para
+                        listar os 15 aplicativos que mais consomem espaço e cache nesta TV Box.
+                      </div>
+                    ) : (
+                      <div className="nl-table-wrap">
+                        <table className="nl-table">
+                          <thead>
+                            <tr>
+                              <th>Aplicativo</th>
+                              <th>Uso Proporcional</th>
+                              <th>App / Dados</th>
+                              <th>Cache</th>
+                              <th>Ação</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {storageTopApps.map((app) => {
+                              const isTvApp = Boolean(
+                                app.is_tv_app ||
+                                  (effectiveDevice?.tv_app_package &&
+                                    app.package_name.toLowerCase() ===
+                                      effectiveDevice.tv_app_package.toLowerCase()),
+                              );
+                              const widthPct = Math.max(
+                                4,
+                                Math.min(100, Math.round((app.total_mb / maxStorageAppMb) * 100)),
+                              );
+                              const pkgLower = app.package_name.trim().toLowerCase();
+                              const isCacheForbidden =
+                                pkgLower === 'android' ||
+                                pkgLower === 'com.android.systemui' ||
+                                pkgLower === 'com.android.settings' ||
+                                pkgLower === 'com.android.tv.settings' ||
+                                pkgLower === 'com.newlauncher.tv' ||
+                                pkgLower === 'com.newlauncher.tv.debug';
+                              const highTvCache = isTvApp && app.cache_mb >= 150;
+
+                              return (
+                                <tr
+                                  key={app.package_name}
+                                  className={isTvApp ? 'nl-v5-storage-tv-row' : undefined}
+                                >
+                                  <td>
+                                    <div className="nl-row" style={{ gap: 6 }}>
+                                      <strong style={{ fontSize: 13 }}>
+                                        {app.label || app.package_name}
+                                      </strong>
+                                      {isTvApp ? (
+                                        <StatusBadge tone="primary">App de TV</StatusBadge>
+                                      ) : null}
+                                      {app.is_risk ? (
+                                        <StatusBadge tone="danger">Risco</StatusBadge>
+                                      ) : null}
+                                    </div>
+                                    <div className="nl-mono nl-helper" style={{ fontSize: 11 }}>
+                                      {app.package_name}
+                                    </div>
+                                  </td>
+                                  <td style={{ minWidth: 140 }}>
+                                    <div className="nl-tabular" style={{ fontWeight: 700, fontSize: 12.5 }}>
+                                      {app.total_mb.toFixed(0)} MB
+                                    </div>
+                                    <div className="nl-progress-track" style={{ marginTop: 4 }}>
+                                      <div
+                                        className="nl-progress-fill"
+                                        style={{
+                                          width: `${widthPct}%`,
+                                          background: app.is_risk
+                                            ? 'var(--nl-danger)'
+                                            : highTvCache
+                                              ? 'var(--nl-warning)'
+                                              : isTvApp
+                                                ? '#38bdf8'
+                                                : 'var(--nl-primary)',
+                                        }}
+                                      />
+                                    </div>
+                                  </td>
+                                  <td className="nl-tabular" style={{ fontSize: 12.5 }}>
+                                    {app.app_mb.toFixed(0)} / {app.data_mb.toFixed(0)} MB
+                                  </td>
+                                  <td className="nl-tabular">
+                                    <StatusBadge
+                                      tone={
+                                        highTvCache
+                                          ? 'warning'
+                                          : app.cache_mb >= 200
+                                            ? 'warning'
+                                            : 'neutral'
+                                      }
+                                    >
+                                      {app.cache_mb.toFixed(0)} MB
+                                    </StatusBadge>
+                                  </td>
+                                  <td>
+                                    {!isCacheForbidden ? (
+                                      <button
+                                        type="button"
+                                        className={`nl-btn nl-btn-sm ${isTvApp ? 'nl-btn-clean' : 'nl-btn-secondary'}`}
+                                        disabled={shieldBusy === `cache-${app.package_name}`}
+                                        data-testid={
+                                          isTvApp
+                                            ? 'diag-storage-clear-tv-cache-row-btn'
+                                            : `diag-storage-clear-cache-${app.package_name}`
+                                        }
+                                        onClick={() =>
+                                          void handleClearAppCache(app.package_name, app.label)
+                                        }
+                                      >
+                                        <Eraser size={13} aria-hidden="true" />
+                                        {shieldBusy === `cache-${app.package_name}`
+                                          ? 'Enviando...'
+                                          : 'Limpar só Cache (mantém login)'}
+                                      </button>
+                                    ) : (
+                                      <span className="nl-helper">Sistema</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
                 </div>
               ) : null}
 
@@ -1125,12 +1847,12 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                         <StatusBadge
                           tone={
                             (payload?.launcher_version || effectiveDevice?.launcher_version) ===
-                            (data.latest_launcher_version || '4.4.0')
+                            (data.latest_launcher_version || '5.0.0')
                               ? 'success'
                               : 'warning'
                           }
                         >
-                          Atual: v{data.latest_launcher_version || '4.4.0'}
+                          Atual: v{data.latest_launcher_version || '5.0.0'}
                         </StatusBadge>
                       </div>
                     </div>
@@ -1183,14 +1905,122 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                     </div>
                   ) : null}
 
+                  {/* Painel v5.0.0: Quarentena Ativa de Parasitas */}
+                  <section
+                    className="nl-v5-diag-panel"
+                    aria-label="Quarentena ativa de aplicativos parasitas"
+                    data-testid="diag-quarantine-panel"
+                  >
+                    <div className="nl-v44-switch-row" style={{ background: 'transparent', border: 'none', padding: 0 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="nl-row" style={{ gap: 8 }}>
+                          <Ban size={16} aria-hidden="true" style={{ color: '#fbbf24' }} />
+                          <strong style={{ fontSize: 14 }}>Quarentena Ativa de Apps Parasitas</strong>
+                          <StatusBadge tone={quarantineEnabled ? 'success' : 'neutral'}>
+                            {quarantineEnabled ? 'Ativa' : 'Desligada'}
+                          </StatusBadge>
+                          <StatusBadge
+                            tone={quarantineBlocksCount > 0 ? 'warning' : 'neutral'}
+                          >
+                            <span data-testid="diag-quarantine-blocks-count">
+                              {quarantineBlocksCount} bloqueio(s) em tempo real
+                            </span>
+                          </StatusBadge>
+                        </div>
+                        <div className="nl-helper" style={{ marginTop: 2 }}>
+                          Fecha automaticamente vírus e apps parasitas bloqueados sem jamais afetar o
+                          NewLauncher, Wi-Fi/Configurações, YouTube, Netflix ou seu App de TV.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={quarantineEnabled}
+                        aria-label="Ativar ou desativar Quarentena Ativa"
+                        className="nl-v44-switch-btn"
+                        disabled={shieldBusy === 'quarantine-toggle'}
+                        data-testid="diag-quarantine-toggle"
+                        onClick={() => void handleToggleQuarantine()}
+                      >
+                        <span className="nl-v44-switch-thumb" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    {quarantinedPackages.length > 0 ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div className="nl-between">
+                          <span className="nl-helper" style={{ fontWeight: 600 }}>
+                            Apps atualmente na quarentena ({quarantinedPackages.length}):
+                          </span>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-secondary"
+                            disabled={shieldBusy !== null}
+                            onClick={() => void handleQuarantinePackageAction('*', 'CLEAR')}
+                          >
+                            Limpar lista
+                          </button>
+                        </div>
+                        <div className="nl-row" style={{ gap: 6 }}>
+                          {quarantinedPackages.map((pkg) => (
+                            <div key={pkg} className="nl-v5-quarantine-chip">
+                              <span className="nl-mono">{pkg}</span>
+                              <button
+                                type="button"
+                                className="nl-btn nl-btn-sm nl-btn-secondary"
+                                style={{ minHeight: 28, padding: '0 8px', fontSize: 11.5 }}
+                                disabled={shieldBusy === `q-REMOVE-${pkg}`}
+                                data-testid={`diag-quarantine-remove-${pkg}`}
+                                onClick={() => void handleQuarantinePackageAction(pkg, 'REMOVE')}
+                              >
+                                Remover
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="nl-helper">
+                        Nenhum app bloqueado manualmente. Com a Quarentena Ativa ligada, parasitas
+                        conhecidos são neutralizados automaticamente.
+                      </div>
+                    )}
+                  </section>
+
                   {combinedParasites.length > 0 ? (
                     <div className="nl-banner nl-banner-warning" role="alert">
                       <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
-                      <div>
+                      <div style={{ flex: 1 }}>
                         <strong>Apps de Risco / Parasitas Detectados ({combinedParasites.length}):</strong>
                         <div className="nl-mono" style={{ marginTop: 4 }}>
                           {combinedParasites.join(', ')}
                         </div>
+                        {combinedParasites.some(
+                          (pkg) =>
+                            !isProtectedFromQuarantine(pkg, effectiveDevice?.tv_app_package) &&
+                            !quarantinedSetLower.has(pkg.toLowerCase()),
+                        ) ? (
+                          <div className="nl-row" style={{ gap: 6, marginTop: 8 }}>
+                            <button
+                              type="button"
+                              className="nl-btn nl-btn-sm nl-btn-warning"
+                              disabled={busyIssueCode === 'MANUAL_QUARANTINE_PARASITES'}
+                              data-testid="diag-quarantine-all-parasites-btn"
+                              onClick={() =>
+                                void handleIssueAction({
+                                  code: 'MANUAL_QUARANTINE_PARASITES',
+                                  severity: 'WARNING',
+                                  title: 'Quarentenar parasitas',
+                                  description: '',
+                                  action_type: 'QUARANTINE_PARASITES',
+                                  action_label: 'Colocar Parasitas na Quarentena',
+                                })
+                              }
+                            >
+                              <Ban size={12} aria-hidden="true" /> Colocar Parasitas na Quarentena
+                            </button>
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                   ) : (
@@ -1212,16 +2042,66 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                               <th>Aplicativo</th>
                               <th>Pacote</th>
                               <th>Versão</th>
+                              <th>Quarentena</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {payload.third_party_apps.map((app) => (
-                              <tr key={app.package_name}>
-                                <td style={{ fontWeight: 600 }}>{app.label || app.package_name}</td>
-                                <td className="nl-mono">{app.package_name}</td>
-                                <td>{app.version_name || '—'}</td>
-                              </tr>
-                            ))}
+                            {payload.third_party_apps.map((app) => {
+                              const protectedAntiBrick = isProtectedFromQuarantine(
+                                app.package_name,
+                                effectiveDevice?.tv_app_package,
+                              );
+                              const inQuarantine = quarantinedSetLower.has(
+                                app.package_name.toLowerCase(),
+                              );
+                              return (
+                                <tr key={app.package_name}>
+                                  <td style={{ fontWeight: 600 }}>{app.label || app.package_name}</td>
+                                  <td className="nl-mono">{app.package_name}</td>
+                                  <td>{app.version_name || '—'}</td>
+                                  <td>
+                                    {protectedAntiBrick ? (
+                                      <StatusBadge
+                                        tone="success"
+                                        title="App essencial protegido contra bloqueio acidental (Anti-Brick)"
+                                      >
+                                        <ShieldCheck size={11} aria-hidden="true" /> Protegido
+                                      </StatusBadge>
+                                    ) : inQuarantine ? (
+                                      <button
+                                        type="button"
+                                        className="nl-btn nl-btn-sm nl-btn-secondary"
+                                        disabled={shieldBusy === `q-REMOVE-${app.package_name}`}
+                                        data-testid={`diag-app-unquarantine-${app.package_name}`}
+                                        onClick={() =>
+                                          void handleQuarantinePackageAction(
+                                            app.package_name,
+                                            'REMOVE',
+                                          )
+                                        }
+                                      >
+                                        Remover da Quarentena
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="nl-btn nl-btn-sm nl-btn-warning"
+                                        disabled={shieldBusy === `q-ADD-${app.package_name}`}
+                                        data-testid={`diag-app-quarantine-${app.package_name}`}
+                                        onClick={() =>
+                                          void handleQuarantinePackageAction(
+                                            app.package_name,
+                                            'ADD',
+                                          )
+                                        }
+                                      >
+                                        <Ban size={12} aria-hidden="true" /> Colocar na Quarentena
+                                      </button>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -1270,7 +2150,7 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                               <div className="nl-between">
                                 <div style={{ minWidth: 0 }}>
                                   <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-                                    {REMOTE_COMMANDS_21.find((c) => c.type === cmd.command_type)?.label ||
+                                    {REMOTE_COMMANDS_27.find((c) => c.type === cmd.command_type)?.label ||
                                       cmd.command_type}
                                   </div>
                                   <span className="nl-helper nl-mono" style={{ fontSize: 11.5 }}>
@@ -1310,7 +2190,7 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                     {!payload?.recent_events || payload.recent_events.length === 0 ? (
                       <div className="nl-helper">
                         Clique em <strong>Fazer Raio-X Agora</strong> para coletar os últimos 30
-                        eventos internos registrados na TV Box (requer NewLauncher TV v4.4.0).
+                        eventos internos registrados na TV Box (requer NewLauncher TV v5.0.0).
                       </div>
                     ) : (
                       <div className="nl-table-wrap">

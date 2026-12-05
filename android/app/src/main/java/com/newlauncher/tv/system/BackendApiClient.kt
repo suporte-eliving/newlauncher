@@ -205,7 +205,15 @@ class BackendApiClient(
         snapshot: SmartConnectionSnapshot,
         tvAppPackage: String,
         fallbackPrimaryDownloadPackage: String = "",
-        isScreenOn: Boolean = true
+        isScreenOn: Boolean = true,
+        accessibilityEnabled: Boolean = false,
+        usageStatsEnabled: Boolean = false,
+        quarantineEnabled: Boolean = false,
+        quarantineBlocksCount: Int = 0,
+        dnsShieldEnabled: Boolean = false,
+        dnsShieldActive: Boolean = false,
+        tvAppCrashRestarts24h: Int = 0,
+        storageTopApps: JSONArray? = null
     ): HeartbeatOutcome {
         val token = store.getDeviceToken()
         val base = store.getServerUrl()
@@ -267,6 +275,16 @@ class BackendApiClient(
             .put("is_device_owner", isDeviceOwner)
             .put("launcher_version", BuildConfig.VERSION_NAME)
             .put("launcher_version_code", BuildConfig.VERSION_CODE)
+            .put("accessibility_enabled", accessibilityEnabled)
+            .put("usage_stats_enabled", usageStatsEnabled)
+            .put("quarantine_enabled", quarantineEnabled)
+            .put("quarantine_blocks_count", quarantineBlocksCount.coerceAtLeast(0))
+            .put("dns_shield_enabled", dnsShieldEnabled)
+            .put("dns_shield_active", dnsShieldActive && snapshot.vpnActive)
+            .put("tv_app_crash_restarts_24h", tvAppCrashRestarts24h.coerceAtLeast(0))
+        if (storageTopApps != null) {
+            body.put("storage_top_apps", storageTopApps)
+        }
 
         val respResult = http.postJson("$base/api/v1/device/heartbeat", body.toString(), bearerToken = token)
         val resp = respResult.getOrNull()
@@ -436,7 +454,12 @@ class BackendApiClient(
             val data = root.optJSONObject("data") ?: root
             syncClockFromResponse(data, resp.serverDateHeaderEpochMs)
             val keys = store.getOrCreateWireGuardKeyPair()
-            parseVpnPeerConfig(data, selectedServer, keys.privateKeyBase64)
+            val parsed = parseVpnPeerConfig(data, selectedServer, keys.privateKeyBase64)
+            val peerObj = data.optJSONObject("peer")
+            val shieldActive = peerObj?.optBoolean("dns_shield_active", parsed.dnsV4 == "10.90.1.1" && parsed.dnsV4Secondary == null)
+                ?: (parsed.dnsV4 == "10.90.1.1" && parsed.dnsV4Secondary == null)
+            store.setDnsShieldActive(shieldActive)
+            parsed
         } catch (_: Exception) {
             null
         }
@@ -535,6 +558,135 @@ class BackendApiClient(
         } catch (_: Exception) {
             true to "ok"
         }
+    }
+
+    // =========================================================================
+    // [v5.0.0] Acesso Remoto Visual (HTTPS 100% fora da VPN, Zero Disco)
+    // =========================================================================
+
+    private fun resolveRemoteAssistUrl(customEndpoint: String?, defaultPath: String): String {
+        val base = store.getServerUrl().trim().removeSuffix("/")
+        val custom = customEndpoint?.trim().orEmpty()
+        if (custom.isEmpty()) return "$base$defaultPath"
+        if (custom.startsWith("https://", ignoreCase = true) || custom.startsWith("http://", ignoreCase = true)) {
+            return custom
+        }
+        val normalized = if (custom.startsWith("/")) custom else "/$custom"
+        return "$base$normalized"
+    }
+
+    fun sendRemoteAssistConsent(
+        sessionId: String,
+        sessionToken: String,
+        decision: String,
+        controlCapable: Boolean,
+        accessibilityEnabled: Boolean,
+        gestureCapable: Boolean,
+        screenWidth: Int,
+        screenHeight: Int,
+        captureWidth: Int,
+        captureHeight: Int,
+        reason: String? = null,
+        customEndpoint: String? = null
+    ): Result<HttpResponseData> {
+        val token = store.getDeviceToken()
+        if (token.isBlank()) return Result.failure(IllegalStateException("DEVICE_NOT_ENROLLED"))
+        val url = resolveRemoteAssistUrl(customEndpoint, "/api/v1/device/remote-assist/$sessionId/consent")
+        val body = JSONObject()
+            .put("decision", decision)
+            .put("control_capable", controlCapable)
+            .put("accessibility_enabled", accessibilityEnabled)
+            .put("gesture_capable", gestureCapable)
+            .put("screen_width", screenWidth)
+            .put("screen_height", screenHeight)
+            .put("capture_width", captureWidth)
+            .put("capture_height", captureHeight)
+            .put("api_level", Build.VERSION.SDK_INT)
+        if (!reason.isNullOrBlank()) {
+            body.put("reason", reason)
+        }
+        return http.postJson(
+            urlString = url,
+            jsonBody = body.toString(),
+            bearerToken = token,
+            extraHeaders = mapOf("X-Assist-Token" to sessionToken),
+            connectTimeoutMs = 5_000,
+            readTimeoutMs = 6_000
+        )
+    }
+
+    fun uploadRemoteAssistFrame(
+        sessionId: String,
+        sessionToken: String,
+        jpegBytes: ByteArray,
+        frameSeq: Long,
+        frameWidth: Int,
+        frameHeight: Int,
+        customEndpoint: String? = null
+    ): Result<HttpResponseData> {
+        val token = store.getDeviceToken()
+        if (token.isBlank()) return Result.failure(IllegalStateException("DEVICE_NOT_ENROLLED"))
+        val url = resolveRemoteAssistUrl(customEndpoint, "/api/v1/device/remote-assist/$sessionId/frame")
+        return http.postBytes(
+            urlString = url,
+            bytes = jpegBytes,
+            contentType = "image/jpeg",
+            bearerToken = token,
+            extraHeaders = mapOf(
+                "X-Assist-Token" to sessionToken,
+                "X-Frame-Seq" to frameSeq.toString(),
+                "X-Frame-Width" to frameWidth.toString(),
+                "X-Frame-Height" to frameHeight.toString()
+            ),
+            connectTimeoutMs = 4_000,
+            readTimeoutMs = 5_000
+        )
+    }
+
+    fun pollRemoteAssistInputs(
+        sessionId: String,
+        sessionToken: String,
+        afterSeq: Long,
+        waitMs: Int = 1_500,
+        customEndpoint: String? = null
+    ): Result<HttpResponseData> {
+        val token = store.getDeviceToken()
+        if (token.isBlank()) return Result.failure(IllegalStateException("DEVICE_NOT_ENROLLED"))
+        val baseUrl = resolveRemoteAssistUrl(customEndpoint, "/api/v1/device/remote-assist/$sessionId/inputs")
+        val sep = if (baseUrl.contains("?")) "&" else "?"
+        val clampedWait = waitMs.coerceIn(0, 1_500)
+        val url = "${baseUrl}${sep}wait_ms=$clampedWait&after_seq=${afterSeq.coerceAtLeast(0L)}"
+        return http.getJson(
+            urlString = url,
+            bearerToken = token,
+            extraHeaders = mapOf("X-Assist-Token" to sessionToken),
+            connectTimeoutMs = 4_000,
+            readTimeoutMs = clampedWait + 4_000
+        )
+    }
+
+    fun sendRemoteAssistEnded(
+        sessionId: String,
+        sessionToken: String,
+        reason: String,
+        details: String? = null,
+        customEndpoint: String? = null
+    ): Result<HttpResponseData> {
+        val token = store.getDeviceToken()
+        if (token.isBlank()) return Result.failure(IllegalStateException("DEVICE_NOT_ENROLLED"))
+        val url = resolveRemoteAssistUrl(customEndpoint, "/api/v1/device/remote-assist/$sessionId/ended")
+        val body = JSONObject().put("reason", reason)
+        if (!details.isNullOrBlank()) {
+            body.put("details", details.take(200))
+        }
+        return http.postJson(
+            urlString = url,
+            jsonBody = body.toString(),
+            bearerToken = token,
+            extraHeaders = mapOf("X-Assist-Token" to sessionToken),
+            connectTimeoutMs = 4_000,
+            readTimeoutMs = 5_000
+        )
     }
 
     private data class MemoryAndStorageMb(
@@ -641,8 +793,9 @@ class BackendApiClient(
         }
 
         /**
-         * [P1-3] Faz parsing do payload `POST /api/v1/device/vpn/session/start` incluindo
-         * `dns_v4_secondary` (fallback `9.9.9.9`) e `persistent_keepalive` (padrão `15s`, range `10..60`).
+         * [P1-3 / v5.0.0] Faz parsing do payload `POST /api/v1/device/vpn/session/start` incluindo
+         * `dns_v4_secondary` (respeitando `null` explícito para DNS Shield `10.90.1.1`, com fallback
+         * `9.9.9.9` apenas quando a chave está ausente no JSON) e `persistent_keepalive` (`10..60`).
          */
         fun parseVpnPeerConfig(
             data: JSONObject,
@@ -651,18 +804,30 @@ class BackendApiClient(
         ): VpnPeerConfig {
             val srv = data.getJSONObject("server")
             val peer = data.getJSONObject("peer")
-            val addressV6 = peer.optString("address_v6", "").trim()
-                .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            val addressV6 = if (peer.has("address_v6") && !peer.isNull("address_v6")) {
+                peer.optString("address_v6", "").trim()
+                    .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            } else {
+                null
+            }
             val dnsV4 = peer.optString("dns_v4", "1.1.1.1").trim()
                 .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) } ?: "1.1.1.1"
-            val dnsV4Secondary = if (peer.has("dns_v4_secondary") && !peer.isNull("dns_v4_secondary")) {
-                peer.optString("dns_v4_secondary", "").trim()
-                    .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            val dnsV4Secondary = if (peer.has("dns_v4_secondary")) {
+                if (peer.isNull("dns_v4_secondary")) {
+                    null
+                } else {
+                    peer.optString("dns_v4_secondary", "").trim()
+                        .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                }
             } else {
                 "9.9.9.9"
             }
-            val dnsV6 = peer.optString("dns_v6", "").trim()
-                .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            val dnsV6 = if (peer.has("dns_v6") && !peer.isNull("dns_v6")) {
+                peer.optString("dns_v6", "").trim()
+                    .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            } else {
+                null
+            }
             val keepalive = peer.optInt("persistent_keepalive", 15).coerceIn(10, 60)
             val allowedIps = if (addressV6 != null) listOf("0.0.0.0/0", "::/0") else listOf("0.0.0.0/0")
             return VpnPeerConfig(

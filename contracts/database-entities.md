@@ -1,15 +1,15 @@
-# NewLauncher — Arquitetura de Banco de Dados (37 Entidades · PostgreSQL 16 + `FORCE RLS`)
+# NewLauncher — Arquitetura de Banco de Dados (38 Entidades · PostgreSQL 16 + `FORCE RLS`)
 
-> **Auditado contra `backend/migrations/001`..`008` e `backend/src/db/{sqlite-schema,migrate,adapter}.ts` (release `v4.4.0`).**
+> **Auditado contra `backend/migrations/001`..`009` e `backend/src/db/{sqlite-schema,migrate,adapter}.ts` (release `v5.0.0`).**
 
-SGBD de produção: **PostgreSQL 16** (migrations idempotentes `001_init_schema.sql` até `008_device_visual_override_and_diagnostics.sql` em `backend/migrations/`).  
-Execução local/testes sem Docker: adaptador dual `SqliteAdapter` (`node:sqlite`, Node `>= 22`) mantendo exatamente as mesmas **37 tabelas**, chaves estrangeiras, índices compostos liderados por `tenant_id` e transações atômicas.
+SGBD de produção: **PostgreSQL 16** (migrations idempotentes `001_init_schema.sql` até `009_v500_shield_and_remote_assist.sql` em `backend/migrations/`).  
+Execução local/testes sem Docker: adaptador dual `SqliteAdapter` (`node:sqlite`, Node `>= 22`) mantendo exatamente as mesmas **38 tabelas**, chaves estrangeiras (`TEXT`), índices compostos liderados por `tenant_id` e transações atômicas.
 
 ---
 
 ## Regra Multi-Tenant (Inviolável)
 - Toda tabela de negócio de revendedor possui `tenant_id TEXT NOT NULL REFERENCES tenants(id)` (ou `nullable` em tabelas híbridas controladas por política explícita).
-- No PostgreSQL 16, **30 das 37 tabelas** possuem **`ENABLE ROW LEVEL SECURITY`** e **`FORCE ROW LEVEL SECURITY`** (impedindo bypass inclusive pelo owner do schema), usando `nl_is_super_admin()` e `nl_current_tenant_id()` propagados por `AsyncLocalStorage` no `PostgresAdapter`.
+- No PostgreSQL 16, **31 das 38 tabelas** possuem **`ENABLE ROW LEVEL SECURITY`** e **`FORCE ROW LEVEL SECURITY`** (impedindo bypass inclusive pelo owner do schema), usando `nl_is_super_admin()` e `nl_current_tenant_id()` propagados por `AsyncLocalStorage` no `PostgresAdapter`.
 - Toda consulta de revendedor filtra `WHERE tenant_id = ?` extraído **exclusivamente do JWT validado** (nunca do body/query/header).
 - Acesso cross-tenant de revendedor retorna **HTTP `404`** (`findTenantResourceOr404`, nunca `403`) e registra `CROSS_TENANT_ACCESS_ATTEMPT` em `security_events`.
 - Acesso cross-tenant de `super_admin` é permitido somente em rotas `/api/v1/master/*` e sempre gera `audit_logs`.
@@ -25,10 +25,11 @@ Execução local/testes sem Docker: adaptador dual `SqliteAdapter` (`node:sqlite
 6. `006_customer_quick_link_v41.sql` — coluna `customers.quick_install_code` + índice único parcial para link rápido `nossacidade.site/CODIGO`.
 7. `007_device_ip_and_download_tracking_v41.sql` — `devices.public_ip`, `customers.last_download_ip` e `customers.last_download_at` para rastreamento de downloads `/b/:codigo`.
 8. `008_device_visual_override_and_diagnostics.sql` — adiciona 6 colunas em `devices` (`visual_override JSONB NOT NULL DEFAULT '{}'::jsonb`, `visual_override_updated_at`, `last_config_sync_at`, `tv_app_cert_sha256`, `is_default_home`, `install_non_market_apps`), índice parcial `idx_devices_tenant_visual_override` e a **37ª tabela `device_diagnostic_snapshots`** com **`ENABLE + FORCE ROW LEVEL SECURITY`**.
+9. `009_v500_shield_and_remote_assist.sql` — adiciona 7 colunas de blindagem/armazenamento em `devices` (`accessibility_enabled`, `usage_stats_enabled`, `quarantine_enabled`, `quarantined_packages_json`, `quarantine_blocks_count`, `dns_shield_enabled`, `storage_top_apps_json`) e a **38ª tabela `remote_assist_sessions`** (todas PKs/FKs `TEXT`) com **`ENABLE + FORCE ROW LEVEL SECURITY`**.
 
 ---
 
-## Lista Completa das 37 Tabelas
+## Lista Completa das 38 Tabelas
 
 ### Bloco Base (`001_init_schema.sql` — 31 tabelas)
 1. `tenants` *(Global)* — id, slug, name, status (`PENDING|ACTIVE|SUSPENDED|ARCHIVED`), plan_type, billing_mode (`TRIAL|FIXED_PLAN|CREDITS`), plan_name, plan_price_brl, max_clients, plan_activated_at, plan_expires_at, pix_config_json, change_credits, cotas `free_{image,app,pix}_quota_{total,used}`, campos `ai_*`, created_at, updated_at
@@ -58,7 +59,7 @@ Execução local/testes sem Docker: adaptador dual `SqliteAdapter` (`node:sqlite
 25. `traffic_metrics` *(`FORCE RLS`)* — id, tenant_id, vpn_server_id, device_id, period_bucket, measured_vpn_rx_bytes, measured_vpn_tx_bytes, direct_sessions_count, vpn_sessions_count, estimated_saved_bytes, is_estimate_saved (`true`), updated_at
 26. `installation_jobs` *(`FORCE RLS`)* — id, tenant_id, customer_id, device_id, technician_user_id, target_ip, clean_mode (`NONE|FAST|DEEP|FACTORY_RESET`), status (`QUEUED|RUNNING|COMPLETED|FAILED|RESUMED`), progress_percent, current_step, before_metrics_json, after_metrics_json, report_json, started_at, finished_at
 27. `update_jobs` *(`FORCE RLS`)* — id, tenant_id, device_id, application_id, target_version_id, channel, status (`PENDING|DOWNLOADING|VERIFIED|INSTALLED|FAILED|DEFERRED`), error_message, created_at, updated_at
-28. `remote_commands` *(`FORCE RLS`)* — id, tenant_id, device_id, issued_by_user_id, command_type (catálogo fechado de **21 comandos**, incluindo `COLLECT_DIAGNOSTICS`), payload_json, nonce (unique), signature, status (`PENDING|DELIVERED|EXECUTED|EXPIRED|REJECTED|FAILED`), result_json, expires_at, created_at, executed_at
+28. `remote_commands` *(`FORCE RLS`)* — id, tenant_id, device_id, issued_by_user_id, command_type (catálogo fechado de **27 comandos**, incluindo #22..#27 da v5.0.0), payload_json, nonce (unique), signature, status (`PENDING|DELIVERED|EXECUTED|EXPIRED|REJECTED|FAILED`), result_json, expires_at, created_at, executed_at
 29. `alerts` *(`FORCE RLS` híbrida)* — id, tenant_id (nullable), device_id, vpn_server_id, severity (`INFO|WARNING|CRITICAL`), category, fingerprint, title, message, occurrence_count, status (`OPEN|ACKNOWLEDGED|RESOLVED`), webhook_dispatched, first_seen_at, last_seen_at
 30. `audit_logs` *(Global Master)* — id, actor_user_id, actor_role, target_tenant_id, action, entity_type, entity_id, justification, ip_address, before_json, after_json, created_at
 31. `security_events` *(`FORCE RLS` híbrida)* — id, tenant_id, actor_user_id, device_id, event_type, severity, ip_address, details_json, created_at
@@ -74,3 +75,6 @@ Execução local/testes sem Docker: adaptador dual `SqliteAdapter` (`node:sqlite
 
 ### Bloco Personalização Individual & Raio-X Remoto v4.4.0 (`008_device_visual_override_and_diagnostics.sql` — +1 tabela)
 37. `device_diagnostic_snapshots` *(`FORCE RLS`)* — id (UUID), tenant_id (FK `tenants`), device_id (FK `devices`, `ON DELETE CASCADE`), triggered_by (`REMOTE_COMMAND|...`), payload_json (JSONB com telemetria completa do Raio-X Remoto: rede, velocidade, RAM/disco reais/spoofed, apps de terceiros, parasitas, `firmware_compromise_signals` e ring buffer `recent_events`), summary_json (JSONB com `health_score`, `overall_status`, `whatsapp_summary_text` e `issues[]`), created_at (retenção de até 20 snapshots por dispositivo; índice `(tenant_id, device_id, created_at DESC)`)
+
+### Bloco Blindagem v5.0.0 & Acesso Remoto Visual (`009_v500_shield_and_remote_assist.sql` — +1 tabela)
+38. `remote_assist_sessions` *(`FORCE RLS`)* — id (`TEXT`), tenant_id (`TEXT` FK `tenants`), device_id (`TEXT` FK `devices`, `ON DELETE CASCADE`), created_by_user_id (`TEXT` FK `users`), session_token_hash (`TEXT`, SHA-256 hex), status (`PENDING_CONSENT|ACTIVE|ENDED|EXPIRED|DENIED`), mode (`VIEW_AND_CONTROL|VIEW_ONLY`), control_capable (`BOOLEAN`), expires_at, last_device_ping_at, last_operator_ping_at, started_at, ended_at, end_reason, created_at (índices `(tenant_id, device_id, created_at DESC)` e `(status, expires_at)` — frames JPEG trafegam 100% em RAM, zero escrita em DB/disco)

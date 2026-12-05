@@ -15,13 +15,16 @@ import android.os.SystemClock
 import android.provider.Settings
 import com.newlauncher.smartvpn.engine.ServerSyncedClockProvider
 import com.newlauncher.smartvpn.model.SmartConnectionSnapshot
+import com.newlauncher.smartvpn.player.IspBlockProbeSnapshot
 import com.newlauncher.smartvpn.tunnel.AndroidPackageInspector
 import com.newlauncher.smartvpn.tunnel.AndroidThirdPartyVpnDetector
 import com.newlauncher.tv.BuildConfig
 import com.newlauncher.tv.NewLauncherDeviceAdminReceiver
+import com.newlauncher.tv.accessibility.NewLauncherAccessibilityService
 import com.newlauncher.tv.cleaner.DeviceCleanerEngine
 import com.newlauncher.tv.core.DiagnosticEventLog
 import com.newlauncher.tv.core.HardwareMemoryParser
+import com.newlauncher.tv.storage.AppStorageAndUsageCollector
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -58,7 +61,10 @@ class DeviceDiagnosticsCollector(
     private val appsRepo: InstalledAppsRepository,
     private val cleanerEngine: DeviceCleanerEngine,
     private val syncedClock: ServerSyncedClockProvider,
-    private val eventLog: DiagnosticEventLog
+    private val eventLog: DiagnosticEventLog,
+    private val storageCollector: AppStorageAndUsageCollector = AppStorageAndUsageCollector(context),
+    private val ispBlockProbeProvider: ((tvAppPackage: String) -> IspBlockProbeSnapshot?)? = null,
+    private val selfHealEventsProvider: (() -> Int)? = null
 ) {
     private val appContext = context.applicationContext
     private val packageInspector = AndroidPackageInspector(appContext)
@@ -141,7 +147,33 @@ class DeviceDiagnosticsCollector(
                 .forEach { put(it) }
         }
 
-        // 4. Logs internos recentes (últimos 30)
+        // 4. [v5.0.0] Blindagem, Top 15 Storage/Cache, Sonda de Bloqueio de Operadora (DNS vs DoH) e Logs internos
+        val accessibilityEnabled = runCatching {
+            NewLauncherAccessibilityService.isAccessibilityServiceEnabled(appContext)
+        }.getOrDefault(false)
+        val usageStatsEnabled = runCatching { storageCollector.hasUsageStatsPermission() }.getOrDefault(false)
+        val quarantineEnabled = store.isQuarantineEnabled()
+        val quarantinedPackagesArr = JSONArray().apply {
+            store.getQuarantinedPackages().forEach { put(it) }
+        }
+        val quarantineBlocksCount = store.getQuarantineBlocksCount()
+        val dnsShieldEnabled = store.isDnsShieldEnabled()
+        val tvAppSelfHealEvents = runCatching {
+            selfHealEventsProvider?.invoke() ?: store.getTvAppSelfHealEventsCount()
+        }.getOrDefault(0).coerceAtLeast(0)
+
+        val storageTopAppsList = runCatching {
+            storageCollector.collectTopApps(
+                tvAppPackage = effectiveTvPkg,
+                cleanerPolicy = cleanerEngine.getCurrentPolicy(),
+                nowMs = nowMs
+            )
+        }.getOrDefault(emptyList())
+        val storageTopAppsArr = AppStorageAndUsageCollector.toJsonArray(storageTopAppsList)
+
+        val ispProbeSnapshot = runCatching { ispBlockProbeProvider?.invoke(effectiveTvPkg) }.getOrNull()
+        val ispProbeJson = ispProbeSnapshot?.let { buildIspBlockProbeJson(it) }
+
         val recentEventsArr = eventLog.toJsonArray(DiagnosticEventLog.MAX_ENTRIES)
 
         return JSONObject().apply {
@@ -197,6 +229,22 @@ class DeviceDiagnosticsCollector(
             put("firmware_compromise_signals", firmwareSignalsArr)
             // Logs internos
             put("recent_events", recentEventsArr)
+            // [v5.0.0] Blindagem, Quarentena, Armazenamento Top 15, Auto-Cura e Bloqueio de Operadora
+            put("accessibility_enabled", accessibilityEnabled)
+            put("usage_stats_enabled", usageStatsEnabled)
+            put("quarantine_enabled", quarantineEnabled)
+            put("quarantined_packages", quarantinedPackagesArr)
+            put("quarantine_blocks_count", quarantineBlocksCount)
+            put("dns_shield_enabled", dnsShieldEnabled)
+            put("tv_app_self_heal_events", tvAppSelfHealEvents)
+            put("storage_top_apps", storageTopAppsArr)
+            if (ispProbeSnapshot != null && ispProbeJson != null) {
+                put("isp_block_probe", ispProbeJson)
+                put("isp_block_suspected", ispProbeSnapshot.dnsHijackSuspected || (ispProbeSnapshot.controlPlaneOk && !ispProbeSnapshot.directTvOk))
+                put("isp_block_evidence_code", ispProbeSnapshot.evidenceCode)
+                put("dns_system_ips", JSONArray(ispProbeSnapshot.dnsSystemIps))
+                put("dns_doh_ips", JSONArray(ispProbeSnapshot.dnsDohIps))
+            }
         }
     }
 
@@ -458,6 +506,22 @@ class DeviceDiagnosticsCollector(
                 Settings.Secure.getInt(context.contentResolver, Settings.Secure.INSTALL_NON_MARKET_APPS, -1)
             } catch (_: Throwable) {
                 -1
+            }
+        }
+
+        fun buildIspBlockProbeJson(snapshot: IspBlockProbeSnapshot): JSONObject {
+            return JSONObject().apply {
+                put("checked_at", DiagnosticEventLog.formatIsoUtc(snapshot.checkedAtEpochMs))
+                put("system_dns_ok", snapshot.systemDnsOk)
+                put("doh_dns_ok", snapshot.dohDnsOk)
+                put("dns_hijack_suspected", snapshot.dnsHijackSuspected)
+                put("direct_tv_ok", snapshot.directTvOk)
+                put("control_plane_ok", snapshot.controlPlaneOk)
+                put("blocked_endpoints", JSONArray(snapshot.blockedEndpoints))
+                put("evidence_code", snapshot.evidenceCode)
+                put("dns_system_ips", JSONArray(snapshot.dnsSystemIps))
+                put("dns_doh_ips", JSONArray(snapshot.dnsDohIps))
+                put("details", snapshot.details)
             }
         }
 

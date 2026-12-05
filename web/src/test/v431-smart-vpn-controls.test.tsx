@@ -233,10 +233,10 @@ describe('v4.3.1 — Modo Turbo VPN Seletiva (1 Clique) & Catálogo REMOTE_COMMA
     );
     expect(onDeviceUpdated).toHaveBeenCalledTimes(2);
 
-    // Verifica rótulo atualizado do botão NewLauncher TV (v4.4.0)
+    // Verifica rótulo atualizado do botão NewLauncher TV (v5.0.0)
     await user.click(screen.getByTestId('remote-action-install-btn'));
     expect(await screen.findByTestId('remote-update-launcher-btn')).toHaveTextContent(
-      'Atualizar NewLauncher TV (v4.4.0)',
+      'Atualizar NewLauncher TV (v5.0.0)',
     );
     expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
   }, 20_000);
@@ -292,8 +292,8 @@ describe('v4.3.1 — Modo Turbo VPN Seletiva (1 Clique) & Catálogo REMOTE_COMMA
     });
 
     const devicesRender = render(<PartnerDevicesPage />);
-    expect(await screen.findByText(/20 comandos remotos assinados/i)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /20 Comandos & Detalhes/i }));
+    expect(await screen.findByText(/27 comandos remotos assinados/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /27 Comandos & Detalhes/i }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Ativar VPN na TV (Modo Turbo)')).toBeInTheDocument();
     expect(EMOJI_REGEX.test(devicesRender.container.textContent || '')).toBe(false);

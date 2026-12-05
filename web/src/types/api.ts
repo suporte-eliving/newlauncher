@@ -561,6 +561,29 @@ export interface DeviceLastHeartbeatSummary {
   reported_at?: string | null;
 }
 
+export interface DeviceStorageTopApp {
+  package_name: string;
+  label: string;
+  total_mb: number;
+  app_mb: number;
+  data_mb: number;
+  cache_mb: number;
+  is_system?: boolean;
+  is_tv_app?: boolean;
+  is_risk?: boolean;
+}
+
+export interface IspBlockProbeResult {
+  checked_at?: string | null;
+  system_dns_ok?: boolean | null;
+  doh_dns_ok?: boolean | null;
+  dns_hijack_suspected?: boolean | null;
+  direct_tv_ok?: boolean | null;
+  control_plane_ok?: boolean | null;
+  blocked_endpoints?: string[];
+  details?: string | null;
+}
+
 export interface DeviceItem {
   id: string;
   tenant_id: string;
@@ -629,6 +652,16 @@ export interface DeviceItem {
     theme?: LauncherThemeConfig;
     layout?: LauncherLayoutConfig;
   } | null;
+  // v5.0.0 — Blindagem, Quarentena, Escudo DNS, Storage Top 15 & ISP Probe
+  accessibility_enabled?: boolean;
+  usage_stats_enabled?: boolean;
+  quarantine_enabled?: boolean;
+  quarantined_packages?: string[];
+  quarantine_blocks_count?: number;
+  dns_shield_enabled?: boolean;
+  storage_top_apps?: DeviceStorageTopApp[];
+  isp_block_probe?: IspBlockProbeResult | null;
+  tv_app_self_heal_events?: number;
 }
 
 export type DeviceScope = 'partner' | 'master';
@@ -703,6 +736,11 @@ export type DiagnosticActionType =
   | 'SYNC_CONFIG'
   | 'COLLECT_DIAGNOSTICS'
   | 'COPY_WHATSAPP'
+  | 'OPEN_ACCESSIBILITY_GUIDE'
+  | 'CLEAR_TV_APP_CACHE'
+  | 'START_REMOTE_ASSIST'
+  | 'ENABLE_DNS_SHIELD'
+  | 'QUARANTINE_PARASITES'
   | 'NONE';
 
 export interface DiagnosticIssueItem {
@@ -785,6 +823,16 @@ export interface DiagnosticSnapshotPayload {
   system_droppers?: string[];
   firmware_compromise_signals?: string[];
   recent_events?: DiagnosticEventItem[];
+  // v5.0.0 — Blindagem, Storage Top 15 & Teste de Bloqueio de Operadora
+  accessibility_enabled?: boolean | null;
+  usage_stats_enabled?: boolean | null;
+  quarantine_enabled?: boolean | null;
+  quarantined_packages?: string[];
+  quarantine_blocks_count?: number | null;
+  dns_shield_enabled?: boolean | null;
+  storage_top_apps?: DeviceStorageTopApp[];
+  isp_block_probe?: IspBlockProbeResult | null;
+  tv_app_self_heal_events?: number | null;
   [key: string]: unknown;
 }
 
@@ -1162,11 +1210,27 @@ export interface RemoteCommandDefinition {
     | 'INSTALL_APK_REMOTE'
     | 'DELIVER_APP_CREDENTIALS'
     | 'ENABLE_TV_VPN'
-    | 'COLLECT_DIAGNOSTICS';
+    | 'COLLECT_DIAGNOSTICS'
+    | 'START_REMOTE_ASSIST'
+    | 'STOP_REMOTE_ASSIST'
+    | 'CLEAR_TV_APP_CACHE'
+    | 'QUARANTINE_APPS'
+    | 'SET_DNS_SHIELD'
+    | 'OPEN_ACCESSIBILITY_GUIDE';
   label: string;
   description: string;
   danger?: boolean;
-  highlight?: 'clean' | 'unlock' | 'install' | 'credentials' | 'vpn' | 'diagnostics';
+  highlight?:
+    | 'clean'
+    | 'unlock'
+    | 'install'
+    | 'credentials'
+    | 'vpn'
+    | 'diagnostics'
+    | 'remote_assist'
+    | 'shield'
+    | 'cache'
+    | 'accessibility';
   requiresMessage?: boolean;
   interactiveAction?: 'purge' | 'install' | 'credentials';
 }
@@ -1382,6 +1446,182 @@ export const REMOTE_COMMANDS_21: readonly RemoteCommandDefinition[] = [
     highlight: 'diagnostics',
   },
 ] as const;
+
+/**
+ * Catálogo completo v5.0.0 — 27 comandos oficiais (21 anteriores + Acesso Remoto Visual,
+ * Cache do App de TV mantendo login, Quarentena Ativa, Escudo DNS Anti-Vírus e Guia de Acessibilidade).
+ */
+export const REMOTE_COMMANDS_27: readonly RemoteCommandDefinition[] = [
+  ...REMOTE_COMMANDS_21,
+  {
+    type: 'START_REMOTE_ASSIST',
+    label: 'Iniciar Acesso Remoto Visual',
+    description:
+      'Abre sessão segura para ver a tela da TV ao vivo e controlar à distância após consentimento do cliente.',
+    highlight: 'remote_assist',
+  },
+  {
+    type: 'STOP_REMOTE_ASSIST',
+    label: 'Encerrar Acesso Remoto Visual',
+    description:
+      'Finaliza imediatamente qualquer sessão de compartilhamento de tela aberta nesta TV Box.',
+  },
+  {
+    type: 'CLEAR_TV_APP_CACHE',
+    label: 'Limpar Só Cache do App de TV',
+    description:
+      'Remove apenas arquivos temporários do App de TV para resolver travamentos sem apagar login nem senha.',
+    highlight: 'cache',
+  },
+  {
+    type: 'QUARANTINE_APPS',
+    label: 'Quarentena Ativa de Parasitas',
+    description:
+      'Bloqueia em tempo real a abertura de apps parasitas e vírus mantendo apps essenciais e sistema protegidos.',
+    highlight: 'shield',
+  },
+  {
+    type: 'SET_DNS_SHIELD',
+    label: 'Escudo DNS Anti-Vírus (10.90.1.1)',
+    description:
+      'Filtra domínios de botnets, droppers FOTA e adware diretamente pelo DNS blindado da VPN Própria.',
+    highlight: 'shield',
+  },
+  {
+    type: 'OPEN_ACCESSIBILITY_GUIDE',
+    label: 'Guiar Assistente de Acessibilidade',
+    description:
+      'Abre passo a passo simples na TV para ativar limpeza automática, quarentena e controle remoto total.',
+    highlight: 'accessibility',
+  },
+] as const;
+
+// ===================== NEWLAUNCHER v5.0.0 — ACESSO REMOTO VISUAL, QR BANCADA & ESCUDO =====================
+
+export type RemoteAssistSessionStatus =
+  | 'PENDING_CONSENT'
+  | 'ACTIVE'
+  | 'ENDED'
+  | 'EXPIRED'
+  | 'DENIED';
+
+export type RemoteAssistMode = 'VIEW_AND_CONTROL' | 'VIEW_ONLY';
+
+export type RemoteAssistKey =
+  | 'DPAD_UP'
+  | 'DPAD_DOWN'
+  | 'DPAD_LEFT'
+  | 'DPAD_RIGHT'
+  | 'DPAD_CENTER'
+  | 'BACK'
+  | 'HOME'
+  | 'MENU'
+  | 'RECENTS'
+  | 'ENTER'
+  | 'DEL'
+  | 'VOLUME_UP'
+  | 'VOLUME_DOWN'
+  | 'VOLUME_MUTE';
+
+export type RemoteAssistInputPayload =
+  | { type: 'KEY'; key: RemoteAssistKey }
+  | { type: 'TAP'; x: number; y: number; duration_ms?: number }
+  | {
+      type: 'SWIPE';
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      duration_ms?: number;
+    }
+  | { type: 'INPUT_TEXT'; text: string; submit?: boolean };
+
+export interface RemoteAssistSession {
+  id: string;
+  session_id: string;
+  device_id: string;
+  status: RemoteAssistSessionStatus;
+  mode: RemoteAssistMode;
+  control_capable: boolean;
+  has_frame?: boolean;
+  frame_seq?: number;
+  frame_width?: number | null;
+  frame_height?: number | null;
+  frame_updated_at?: string | null;
+  started_at?: string | null;
+  ended_at?: string | null;
+  end_reason?: string | null;
+  expires_at: string;
+  last_device_ping_at?: string | null;
+  last_operator_ping_at?: string | null;
+  created_at?: string;
+  command_id?: string | null;
+}
+
+export interface RemoteAssistFrameResult {
+  status: 'FRAME' | 'NOT_MODIFIED' | 'NO_FRAME' | 'ENDED';
+  blob?: Blob;
+  etag?: string | null;
+  frameSeq?: number;
+  width?: number | null;
+  height?: number | null;
+  updatedAt?: string | null;
+  sessionStatus?: RemoteAssistSessionStatus | string | null;
+}
+
+export interface RemoteAssistInputResponse {
+  queued: boolean;
+  seq?: number;
+  queue_depth?: number;
+}
+
+export interface ProvisioningQrAdminExtras {
+  server_url: string;
+  tenant_slug: string;
+  activation_code?: string;
+  [key: string]: unknown;
+}
+
+export interface ProvisioningQrPayload {
+  'android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME': string;
+  'android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION': string;
+  'android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM': string;
+  'android.app.extra.PROVISIONING_SKIP_ENCRYPTION': boolean;
+  'android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED': boolean;
+  'android.app.extra.PROVISIONING_LOCALE': string;
+  'android.app.extra.PROVISIONING_TIME_ZONE': string;
+  'android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE': ProvisioningQrAdminExtras;
+  'android.app.extra.PROVISIONING_WIFI_SSID'?: string;
+  'android.app.extra.PROVISIONING_WIFI_PASSWORD'?: string;
+  'android.app.extra.PROVISIONING_WIFI_SECURITY_TYPE'?: 'WPA' | 'WEP' | 'NONE';
+  [key: string]: unknown;
+}
+
+export interface ProvisioningQrResponse {
+  apk_version: string;
+  apk_download_url: string;
+  component_name: string;
+  cert_sha256_hex: string;
+  signature_checksum_b64url: string;
+  qr_payload: ProvisioningQrPayload;
+}
+
+export interface UpdateDeviceShieldPayload {
+  dns_shield_enabled?: boolean;
+  quarantine_enabled?: boolean;
+  quarantined_packages?: string[];
+  sync_now?: boolean;
+}
+
+export interface UpdateDeviceShieldResponse {
+  device?: DeviceItem;
+  dns_shield_enabled?: boolean;
+  quarantine_enabled?: boolean;
+  quarantined_packages?: string[];
+  commands?: RemoteCommandRecord[];
+  message?: string;
+  [key: string]: unknown;
+}
 
 // ===================== NEWLAUNCHER v4.0 — MONETIZAÇÃO, COTAS & IA GPT-6 LUNA =====================
 

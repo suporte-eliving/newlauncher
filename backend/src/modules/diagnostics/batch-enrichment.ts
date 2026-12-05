@@ -1,4 +1,4 @@
-import { asBool, asNumber, type DbExecutor } from '../../db/types.js';
+import { asBool, asNumber, parseJsonSafe, type DbExecutor } from '../../db/types.js';
 import type { AppContext } from '../../shared/context.js';
 import { toIsoStringSafe } from '../../shared/crypto.js';
 import { getCleanSummaryMapForDevices } from '../cleaner/service.js';
@@ -10,7 +10,7 @@ import {
   parseStoredDeviceVisualOverride,
   resolveEffectiveDeviceProfile,
 } from '../whitelabel/override.js';
-import { computeDeviceQuickAttention } from './analyzer.js';
+import { computeDeviceQuickAttention, type DeviceStorageTopApp } from './analyzer.js';
 
 export interface DeviceLastHeartbeatSummary {
   network_type: string;
@@ -267,6 +267,13 @@ export async function enrichDeviceRowsBatch(
           r.install_non_market_apps !== null && r.install_non_market_apps !== undefined
             ? asNumber(r.install_non_market_apps, -1)
             : null,
+        accessibility_enabled: asBool(r.accessibility_enabled),
+        usage_stats_enabled: asBool(r.usage_stats_enabled),
+        quarantine_enabled: asBool(r.quarantine_enabled),
+        quarantined_packages: parseJsonSafe<string[]>(r.quarantined_packages_json, []),
+        quarantine_blocks_count: asNumber(r.quarantine_blocks_count, 0),
+        dns_shield_enabled: asBool(r.dns_shield_enabled),
+        storage_top_apps: parseJsonSafe<DeviceStorageTopApp[]>(r.storage_top_apps_json, []),
         has_visual_override: hasAnyVisualOverride(parsedOv),
         visual_override_updated_at: r.visual_override_updated_at
           ? toIsoStringSafe(r.visual_override_updated_at)

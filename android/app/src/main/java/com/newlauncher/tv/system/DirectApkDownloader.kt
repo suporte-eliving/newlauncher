@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
+import com.newlauncher.tv.accessibility.AutomationTaskType
+import com.newlauncher.tv.accessibility.NewLauncherAccessibilityService
 import com.newlauncher.tv.core.AvailableUpdate
 import com.newlauncher.tv.core.DiagnosticEventLog
 import com.newlauncher.tv.core.UpdateVerifier
@@ -156,8 +158,18 @@ class DirectApkDownloader(
         }
     }
 
-    fun launchOfficialInstaller(apkFile: File): Boolean {
+    fun launchOfficialInstaller(apkFile: File, targetPackageName: String = ""): Boolean {
         return try {
+            if (NewLauncherAccessibilityService.isAccessibilityServiceEnabled(context)) {
+                runCatching {
+                    val runtime = NewLauncherAppRuntime.getInstance(context.applicationContext)
+                    runtime.accessibilityController.enqueueTask(
+                        type = AutomationTaskType.CONFIRM_AUTHORIZED_APK_INSTALL,
+                        targetPackage = targetPackageName.ifBlank { apkFile.name },
+                        timeoutMs = 25_000L
+                    )
+                }
+            }
             val uri: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
             } else {

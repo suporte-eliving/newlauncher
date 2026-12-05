@@ -951,8 +951,10 @@ describe('NewLauncher v4.4.0 — Personalização Individual por TV Box, Raio-X 
     assert.ok(lockIssue, 'Deve gerar issue LAUNCHER_LOCKED');
     assert.equal(lockIssue!.action_type, 'UNLOCK_LAUNCHER');
 
-    // [Regressão P0] HEAD /api/v1/health deve retornar 200 OK (evita falso HTTP_404 no watchdog e na validação pós-VPN do Android v4.4.0)
+    // [Regressão P0] HEAD /api/v1/health e qualquer rota GET devem responder 200 OK a HEAD (RFC 9110)
     const headHealth = await fetch(`${baseUrl}/api/v1/health`, { method: 'HEAD' });
     assert.equal(headHealth.status, 200);
+    const headPixMeta = await fetch(`${baseUrl}/api/v1/public/pix-app/meta`, { method: 'HEAD' });
+    assert.equal(headPixMeta.status, 200);
   });
 });

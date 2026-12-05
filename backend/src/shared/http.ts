@@ -101,15 +101,25 @@ export class MiniRouter {
     pathname: string,
   ): { handler: RouteHandler; params: Record<string, string> } | null {
     const cleanPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
-    for (const r of this.routes) {
-      if (r.method !== method.toUpperCase()) continue;
-      const m = r.regex.exec(cleanPath);
-      if (!m) continue;
-      const params: Record<string, string> = {};
-      r.paramNames.forEach((name, idx) => {
-        params[name] = decodeURIComponent(m[idx + 1] ?? '');
-      });
-      return { handler: r.handler, params };
+    const upperMethod = method.toUpperCase();
+    const findFor = (targetMethod: string) => {
+      for (const r of this.routes) {
+        if (r.method !== targetMethod) continue;
+        const m = r.regex.exec(cleanPath);
+        if (!m) continue;
+        const params: Record<string, string> = {};
+        r.paramNames.forEach((name, idx) => {
+          params[name] = decodeURIComponent(m[idx + 1] ?? '');
+        });
+        return { handler: r.handler, params };
+      }
+      return null;
+    };
+    const exact = findFor(upperMethod);
+    if (exact) return exact;
+    // Padrão HTTP (RFC 9110): toda rota GET responde a HEAD automaticamente quando não houver handler HEAD dedicado
+    if (upperMethod === 'HEAD') {
+      return findFor('GET');
     }
     return null;
   }

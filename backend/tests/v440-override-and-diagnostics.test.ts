@@ -950,5 +950,9 @@ describe('NewLauncher v4.4.0 — Personalização Individual por TV Box, Raio-X 
     const lockIssue = lockedAnalysis.issues.find((i) => i.code === 'LAUNCHER_LOCKED');
     assert.ok(lockIssue, 'Deve gerar issue LAUNCHER_LOCKED');
     assert.equal(lockIssue!.action_type, 'UNLOCK_LAUNCHER');
+
+    // [Regressão P0] HEAD /api/v1/health deve retornar 200 OK (evita falso HTTP_404 no watchdog e na validação pós-VPN do Android v4.4.0)
+    const headHealth = await fetch(`${baseUrl}/api/v1/health`, { method: 'HEAD' });
+    assert.equal(headHealth.status, 200);
   });
 });

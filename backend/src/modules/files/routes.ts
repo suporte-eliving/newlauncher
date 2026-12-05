@@ -3,6 +3,14 @@ import { NotFoundError, UnauthorizedError } from '../../shared/errors.js';
 import { sendJson, type MiniRouter } from '../../shared/http.js';
 
 export function registerFileAndHealthRoutes(router: MiniRouter, app: AppContext): void {
+  // HEAD /api/v1/health — usado pelo Android TV v4.4.0 (watchdog direto, validação pós-VPN e latência do Raio-X)
+  router.add('HEAD', '/api/v1/health', async (ctx) => {
+    ctx.res.statusCode = 200;
+    ctx.res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    ctx.res.setHeader('Cache-Control', 'no-store');
+    ctx.res.end();
+  });
+
   // GET /api/v1/health
   router.get('/api/v1/health', async (ctx) => {
     const tables = await app.db.listTables();

@@ -9,6 +9,7 @@ import {
   runSqliteMonetizationV4Migration,
   runSqliteQuickLinkV41Migration,
   runSqliteV500ShieldAndRemoteAssistMigration,
+  runSqliteV510HelpRequestsAndDownloaderMigration,
   runSqliteVisualOverrideAndDiagnosticsV44Migration,
 } from './migrate.js';
 import { SQLITE_INIT_SCHEMA_SQL } from './sqlite-schema.js';
@@ -115,6 +116,7 @@ export class SqliteAdapter implements DbAdapter {
     runSqliteQuickLinkV41Migration(this.db);
     runSqliteVisualOverrideAndDiagnosticsV44Migration(this.db);
     runSqliteV500ShieldAndRemoteAssistMigration(this.db);
+    runSqliteV510HelpRequestsAndDownloaderMigration(this.db);
   }
 
   private getDb(): NodeSqliteDatabase {

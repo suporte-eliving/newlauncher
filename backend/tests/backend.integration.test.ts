@@ -265,9 +265,9 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     }
   });
 
-  it('1) Cria exatamente as 38 tabelas canônicas (32 + 4 tabelas v4.0 + 1 tabela v4.4.0 + 1 tabela v5.0.0), valida migrations PG16 (com FORCE RLS) e popula protected_applications', async () => {
+  it('1) Cria exatamente as 39 tabelas canônicas (32 + 4 tabelas v4.0 + 1 tabela v4.4.0 + 1 tabela v5.0.0 + 1 tabela v5.1.0), valida migrations PG16 (com FORCE RLS) e popula protected_applications', async () => {
     const tables = await app.db.listTables();
-    assert.equal(tables.length, 38, `Esperava 38 tabelas, encontrou ${tables.length}: ${tables.join(', ')}`);
+    assert.equal(tables.length, 39, `Esperava 39 tabelas, encontrou ${tables.length}: ${tables.join(', ')}`);
 
     const expectedTables = [
       'ai_usage_logs',
@@ -284,6 +284,7 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
       'device_credentials',
       'device_diagnostic_snapshots',
       'device_heartbeats',
+      'device_help_requests',
       'devices',
       'enrollment_tokens',
       'installation_jobs',
@@ -317,6 +318,7 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     const m4 = fs.readFileSync(path.join(app.config.migrationsDir, '004_commercial_v3.sql'), 'utf8');
     const m5 = fs.readFileSync(path.join(app.config.migrationsDir, '005_monetization_ai_v4.sql'), 'utf8');
     const m9 = fs.readFileSync(path.join(app.config.migrationsDir, '009_v500_shield_and_remote_assist.sql'), 'utf8');
+    const m10 = fs.readFileSync(path.join(app.config.migrationsDir, '010_v510_help_requests_and_downloader.sql'), 'utf8');
     assert.equal((m1.match(/CREATE TABLE IF NOT EXISTS /g) ?? []).length, 31);
     assert.ok(m2.includes('ENABLE ROW LEVEL SECURITY'));
     assert.ok(m2.includes('FORCE ROW LEVEL SECURITY'), '[B-09] Migration 002 deve ativar FORCE ROW LEVEL SECURITY');
@@ -329,6 +331,9 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
     assert.ok(m5.includes('ALTER TABLE ai_usage_logs FORCE ROW LEVEL SECURITY'));
     assert.ok(m9.includes('CREATE TABLE IF NOT EXISTS remote_assist_sessions'));
     assert.ok(m9.includes('ALTER TABLE remote_assist_sessions FORCE ROW LEVEL SECURITY'));
+    assert.ok(m10.includes('CREATE TABLE IF NOT EXISTS device_help_requests'));
+    assert.ok(m10.includes('ALTER TABLE device_help_requests ENABLE ROW LEVEL SECURITY'));
+    assert.ok(m10.includes('ALTER TABLE device_help_requests FORCE ROW LEVEL SECURITY'));
 
     const dockerfile = fs.readFileSync(path.resolve(app.config.migrationsDir, '..', 'Dockerfile'), 'utf8');
     assert.ok(dockerfile.includes('FROM node:26-alpine'), '[B-13] Dockerfile multi-stage Node 26 deve existir');
@@ -339,8 +344,8 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
       '/api/v1/health',
     );
     assert.equal(health.status, 200);
-    assert.equal(health.json.data?.version, '5.0.0');
-    assert.equal(health.json.data?.tables_count, 38);
+    assert.equal(health.json.data?.version, '5.1.0');
+    assert.equal(health.json.data?.tables_count, 39);
     assert.ok((health.json.data?.protected_apps_count ?? 0) >= 37);
   });
 
@@ -2334,8 +2339,8 @@ describe('NewLauncher v2.0 Backend — Suíte Completa de Testes Integrados Reai
       'short_code deve seguir formato numérico rápido de 6 dígitos sem letras (ex.: 482915)',
     );
     assert.ok(
-      tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v5.0.0-release.apk'),
-      'download_apk_url deve apontar para o APK v5.0.0',
+      tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v5.1.0-release.apk'),
+      'download_apk_url deve apontar para o APK v5.1.0',
     );
 
     // 14b) POST /api/v1/device/enroll aceita short_code numérico com espaços via activation_code e retorna signing_keys isoladas!

@@ -113,12 +113,12 @@ class NewLauncherAppRuntime private constructor(context: Context) {
     val apkDownloader = DirectApkDownloader(appContext, directHttp, eventLog)
     val packageController = SilentPackageController(appContext, apkDownloader)
 
-    // [v5.0.0] Pilares de Blindagem, Armazenamento Top 15, Auto-Cura Cache-Only e Acesso Remoto Visual
+    // [v5.0.0 / v5.1.0] Pilares de Blindagem, Armazenamento Top 15, Auto-Cura Cache-Only e Acesso Remoto Visual WS
     val accessibilityController = AccessibilityAutomationController(clockNowMs = { syncedClock.nowEpochMs() })
     val quarantinePolicy = QuarantineGuardPolicy()
     val storageCollector = AppStorageAndUsageCollector(appContext)
     val selfHealWatchdog = TvAppSelfHealWatchdog()
-    val remoteAssistManager = RemoteAssistManager(appContext, apiClient, syncedClock, eventLog)
+    val remoteAssistManager = RemoteAssistManager(appContext, apiClient, syncedClock, eventLog, directHttp, store)
 
     @Volatile
     private var remoteAssistPolicyEnabled: Boolean = true
@@ -163,6 +163,11 @@ class NewLauncherAppRuntime private constructor(context: Context) {
 
     private val _enrolledFlow = MutableStateFlow(store.isEnrolled())
     val enrolledFlow: StateFlow<Boolean> = _enrolledFlow.asStateFlow()
+
+    private val _accessibilityEnabledFlow = MutableStateFlow(
+        runCatching { NewLauncherAccessibilityService.isAccessibilityServiceEnabled(appContext) }.getOrDefault(false)
+    )
+    val accessibilityEnabledFlow: StateFlow<Boolean> = _accessibilityEnabledFlow.asStateFlow()
 
     val cleanerEngine: DeviceCleanerEngine = DeviceCleanerEngine(
         context = appContext,
@@ -526,9 +531,37 @@ class NewLauncherAppRuntime private constructor(context: Context) {
     }
 
     fun onAccessibilityServiceConnected() {
+        _accessibilityEnabledFlow.value = true
         store.setPendingOpenAccessibilityGuide(false)
         eventLog.info("ACCESSIBILITY", "SERVICE_CONNECTED", "Blindagem e Suporte NewLauncher ativado")
         remoteAssistManager.onAccessibilityConnected()
+        sendHeartbeatAndProcessCommandsAsync(force = true)
+    }
+
+    fun onAccessibilityServiceDisconnected() {
+        _accessibilityEnabledFlow.value = false
+        eventLog.info("ACCESSIBILITY", "SERVICE_DISCONNECTED", "Blindagem e Suporte NewLauncher desconectado")
+    }
+
+    fun refreshAccessibilityState(): Boolean {
+        val enabled = runCatching {
+            NewLauncherAccessibilityService.isAccessibilityServiceEnabled(appContext)
+        }.getOrDefault(false)
+        _accessibilityEnabledFlow.value = enabled
+        return enabled
+    }
+
+    /**
+     * [v5.1.0] Ativa Fast-Poll local de 5s durante `durationMs` (default 5 minutos = 300_000L)
+     * quando o cliente solicita ajuda SOS na TV, disparando heartbeat imediato.
+     */
+    fun activateSosFastPoll(durationMs: Long = HeartbeatScheduleController.SOS_FAST_POLL_DURATION_MS) {
+        heartbeatSchedule.activateLocalFastPoll(
+            intervalSeconds = HeartbeatScheduleController.FAST_POLL_MIN_SECONDS,
+            durationMs = durationMs,
+            nowEpochMs = syncedClock.nowEpochMs()
+        )
+        syncFastPollLoopIfNeeded()
         sendHeartbeatAndProcessCommandsAsync(force = true)
     }
 
@@ -1153,6 +1186,12 @@ class NewLauncherAppRuntime private constructor(context: Context) {
             sendHeartbeatAndProcessCommandsAsync(force = true)
             onResult?.invoke()
         }
+    }
+
+    fun resolveEffectiveTvPackageForRepair(): String = resolveManualVpnTargetPackage(null)
+
+    fun ensureVpnPolicySyncedForPackage(targetPkg: String) {
+        ensurePolicySyncedForManualVpn(targetPkg)
     }
 
     private fun resolveManualVpnTargetPackage(requestedPackage: String?): String {

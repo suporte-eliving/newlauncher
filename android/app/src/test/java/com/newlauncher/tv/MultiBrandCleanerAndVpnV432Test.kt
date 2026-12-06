@@ -66,8 +66,8 @@ class MultiBrandCleanerAndVpnV432Test {
         )) {
             assertTrue("ProtectedAppsPolicy deve bloquear '$mixedCaseProtected'", ProtectedAppsPolicy.isProtected(mixedCaseProtected))
         }
-        assertEquals(50000, BuildConfig.VERSION_CODE)
-        assertEquals("5.0.0", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+        assertEquals(50100, BuildConfig.VERSION_CODE)
+        assertEquals("5.1.0", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
     }
 
     @Test

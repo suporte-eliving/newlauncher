@@ -96,7 +96,7 @@ export const LandingComparisonSection: React.FC = () => (
           A diferença entre apagar incêndio no WhatsApp e operar uma revenda profissional
         </h2>
         <p className="nl-site-sub">
-          Compare a rotina manual que consome seu dia com a operação padronizada no painel do NewLauncher v5.0.0.
+          Compare a rotina manual que consome seu dia com a operação padronizada no painel do NewLauncher v5.1.0.
         </p>
       </div>
 
@@ -108,7 +108,7 @@ export const LandingComparisonSection: React.FC = () => (
           </div>
           <div className="nl-conv-matrix-colhead nl-conv-matrix-colhead-after">
             <CheckCircle size={19} weight="duotone" aria-hidden="true" className="nl-conv-matrix-icon-after" />
-            <h3 className="nl-conv-matrix-coltitle">Com o NewLauncher v5.0.0</h3>
+            <h3 className="nl-conv-matrix-coltitle">Com o NewLauncher v5.1.0</h3>
           </div>
         </div>
 
@@ -127,7 +127,7 @@ export const LandingComparisonSection: React.FC = () => (
 
               <div className="nl-conv-matrix-cell nl-conv-matrix-cell-after">
                 <span className="nl-conv-matrix-mobile-label nl-conv-matrix-mobile-label-after">
-                  Com o NewLauncher v5.0.0
+                  Com o NewLauncher v5.1.0
                 </span>
                 <div className="nl-conv-matrix-cell-body">
                   <CheckCircle size={16} weight="bold" aria-hidden="true" className="nl-conv-matrix-icon-after" />
@@ -253,7 +253,7 @@ export const LandingFooter: React.FC = () => {
               <FooterLogoMark />
             </span>
             <div>
-              <div className="nl-conv-footer-name">NewLauncher v5.0.0</div>
+              <div className="nl-conv-footer-name">NewLauncher v5.1.0</div>
               <p className="nl-conv-footer-tagline">
                 Sua marca em TV Boxes, Sticks e Smart TVs Android, PIX automático sem taxa, Controle à Distância e Cadastros por IA.
               </p>
@@ -306,7 +306,7 @@ export const LandingFooter: React.FC = () => {
             <div className="nl-conv-modal-head">
               <h2 id="nl-legal-title" className="nl-conv-modal-title">
                 {legalModal === 'terms'
-                  ? 'Termos de Uso: NewLauncher v5.0.0'
+                  ? 'Termos de Uso: NewLauncher v5.1.0'
                   : 'Política de Privacidade (LGPD): NewLauncher'}
               </h2>
               <button
@@ -328,7 +328,7 @@ export const LandingFooter: React.FC = () => {
                   Cada revendedor é integralmente responsável pelos aplicativos comerciais cadastrados em sua conta, pelas cobranças PIX emitidas em sua própria conta bancária e pelo relacionamento com seus clientes finais.
                 </p>
                 <p>
-                  Condições comerciais v5.0.0: Teste Grátis de 2 horas (até 5 clientes, prévia 16:9 ao vivo e degustação de Cadastros por IA); Plano Revendedor de R$ 100 em pagamento único (uma única vez, sem mensalidade, até 100 clientes ativos) com configuração inicial completa (visual da marca, App de TV, VPN Própria e PIX automático taxa zero) e primeira semana liberada de Cadastros por IA; expansão de +100 clientes por +R$ 50 em pagamento único (sem mensalidade); pacote opcional contínuo de Cadastros por IA por R$ 50/mês via PIX sem fidelidade; atualizações futuras de marca ou APK sob demanda (R$ 20 avulsa, 3 por R$ 50 ou 6 por R$ 90). Mensagens na TV, Trava Remota, Limpar TV Turbo, Controle à Distância e PIX taxa zero estão sempre inclusos.
+                  Condições comerciais v5.1.0: Teste Grátis de 2 horas (até 5 clientes, prévia 16:9 ao vivo e degustação de Cadastros por IA); Plano Revendedor de R$ 100 em pagamento único (uma única vez, sem mensalidade, até 100 clientes ativos) com configuração inicial completa (visual da marca, App de TV, VPN Própria e PIX automático taxa zero) e primeira semana liberada de Cadastros por IA; expansão de +100 clientes por +R$ 50 em pagamento único (sem mensalidade); pacote opcional contínuo de Cadastros por IA por R$ 50/mês via PIX sem fidelidade; atualizações futuras de marca ou APK sob demanda (R$ 20 avulsa, 3 por R$ 50 ou 6 por R$ 90). Mensagens na TV, Trava Remota, Limpar TV Turbo, Controle à Distância e PIX taxa zero estão sempre inclusos.
                 </p>
               </div>
             ) : (

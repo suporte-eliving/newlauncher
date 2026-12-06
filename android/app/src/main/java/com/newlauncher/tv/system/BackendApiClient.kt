@@ -48,6 +48,14 @@ data class HeartbeatOutcome(
     val supportFastPollActive: Boolean = false
 )
 
+data class HelpRequestOutcome(
+    val ok: Boolean,
+    val id: String = "",
+    val status: String = "",
+    val supportMessage: String = "",
+    val errorCode: String = ""
+)
+
 class BackendApiClient(
     private val context: Context,
     private val http: DirectNetworkHttpClient,
@@ -560,6 +568,69 @@ class BackendApiClient(
         }
     }
 
+    /**
+     * [v5.1.0] Envia pedido de ajuda SOS ("Preciso de Ajuda") via rede física direta (`NOT_VPN`),
+     * com histórico do auto-conserto e Raio-X rápido embutido opcional.
+     */
+    fun sendHelpRequest(
+        reason: String,
+        autoRepairAttempted: Boolean,
+        autoRepairResolved: Boolean,
+        autoRepairSteps: List<JSONObject>,
+        diagnosticsReport: JSONObject? = null
+    ): HelpRequestOutcome {
+        val token = store.getDeviceToken()
+        val base = store.getServerUrl().trim().removeSuffix("/")
+        if (token.isBlank() || base.isBlank()) {
+            return HelpRequestOutcome(
+                ok = false,
+                errorCode = "DEVICE_NOT_ENROLLED",
+                supportMessage = "Esta TV ainda não está vinculada ao painel do seu revendedor."
+            )
+        }
+        val payload = buildHelpRequestPayload(
+            reason = reason,
+            autoRepairAttempted = autoRepairAttempted,
+            autoRepairResolved = autoRepairResolved,
+            autoRepairSteps = autoRepairSteps,
+            diagnosticsReport = diagnosticsReport
+        )
+        val respResult = http.postJson(
+            urlString = "$base/api/v1/device/help-request",
+            jsonBody = payload.toString(),
+            bearerToken = token,
+            connectTimeoutMs = 8_000,
+            readTimeoutMs = 12_000
+        )
+        val resp = respResult.getOrNull()
+        if (resp == null) {
+            eventLog?.warn(
+                "NETWORK",
+                "HELP_REQUEST_IO_ERROR",
+                respResult.exceptionOrNull()?.message ?: "Sem conexão ao enviar pedido de ajuda"
+            )
+            return HelpRequestOutcome(
+                ok = false,
+                errorCode = "NETWORK_IO_ERROR",
+                supportMessage = "Não foi possível falar com o servidor agora. Verifique seu Wi-Fi ou cabo de rede."
+            )
+        }
+        runCatching {
+            val root = JSONObject(resp.body)
+            syncClockFromResponse(root.optJSONObject("data") ?: root, resp.serverDateHeaderEpochMs)
+        }.onFailure {
+            syncClockFromResponse(null, resp.serverDateHeaderEpochMs)
+        }
+        val parsed = parseHelpRequestResponse(resp.statusCode, resp.body)
+        if (parsed.ok) {
+            store.setLastHelpRequestAtMs(currentNowEpochMs())
+            eventLog?.info("SUPPORT", "SOS_HELP_REQUEST_SENT", "id=${parsed.id} status=${parsed.status}")
+        } else {
+            eventLog?.warn("SUPPORT", "SOS_HELP_REQUEST_FAILED", "${parsed.errorCode}: ${parsed.supportMessage}")
+        }
+        return parsed
+    }
+
     // =========================================================================
     // [v5.0.0] Acesso Remoto Visual (HTTPS 100% fora da VPN, Zero Disco)
     // =========================================================================
@@ -852,5 +923,83 @@ class BackendApiClient(
                 dnsV4Secondary = dnsV4Secondary
             )
         }
+
+        /**
+         * [v5.1.0] Constrói payload canônico de `POST /api/v1/device/help-request` (100% puro JVM).
+         */
+        fun buildHelpRequestPayload(
+            reason: String,
+            autoRepairAttempted: Boolean,
+            autoRepairResolved: Boolean,
+            autoRepairSteps: List<JSONObject>,
+            diagnosticsReport: JSONObject? = null
+        ): JSONObject {
+            val cleanReason = reason.trim().ifEmpty { "Cliente acionou Preciso de Ajuda na TV" }.take(500)
+            val stepsArr = JSONArray()
+            autoRepairSteps.take(20).forEach { stepObj ->
+                stepsArr.put(stepObj)
+            }
+            return JSONObject().apply {
+                put("reason", cleanReason)
+                put("auto_repair_attempted", autoRepairAttempted)
+                put("auto_repair_resolved", autoRepairResolved)
+                put("auto_repair_steps", stepsArr)
+                if (diagnosticsReport != null) {
+                    put("diagnostics_report", diagnosticsReport)
+                }
+            }
+        }
+
+        /**
+         * [v5.1.0] Faz parsing resiliente da resposta de `POST /api/v1/device/help-request` (100% puro JVM),
+         * aceitando tanto JSON plano (`{ id, status, support_message }`) quanto envelope `{ data: {...} }`.
+         */
+        fun parseHelpRequestResponse(statusCode: Int, body: String): HelpRequestOutcome {
+            if (statusCode !in 200..299) {
+                val parsedErr = runCatching {
+                    val root = JSONObject(body)
+                    val errObj = root.optJSONObject("error")
+                    val msg = errObj?.optString("message", "")?.trim().orEmpty()
+                        .ifEmpty { root.optString("message", "").trim() }
+                    val code = errObj?.optString("code", "")?.trim().orEmpty()
+                        .ifEmpty { "HTTP_$statusCode" }
+                    code to msg
+                }.getOrNull()
+                val friendly = parsedErr?.second?.takeIf { it.isNotEmpty() } ?: when (statusCode) {
+                    429 -> "Pedido já enviado recentemente. Aguarde alguns instantes que seu suporte já foi avisado."
+                    401, 403 -> "Esta TV precisa ser reativada junto ao suporte."
+                    else -> "Servidor temporariamente indisponível. Tente novamente em instantes."
+                }
+                return HelpRequestOutcome(
+                    ok = false,
+                    errorCode = parsedErr?.first?.takeIf { it.isNotEmpty() } ?: "HTTP_$statusCode",
+                    supportMessage = friendly
+                )
+            }
+            return try {
+                val root = JSONObject(body)
+                val data = root.optJSONObject("data") ?: root
+                val id = data.optString("id", "").trim()
+                val status = data.optString("status", "OPEN").trim().ifEmpty { "OPEN" }
+                val supportMsg = data.optString("support_message", "").trim()
+                    .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                    ?: DEFAULT_HELP_REQUEST_SUCCESS_MESSAGE
+                HelpRequestOutcome(
+                    ok = true,
+                    id = id,
+                    status = status,
+                    supportMessage = supportMsg
+                )
+            } catch (_: Exception) {
+                HelpRequestOutcome(
+                    ok = true,
+                    status = "OPEN",
+                    supportMessage = DEFAULT_HELP_REQUEST_SUCCESS_MESSAGE
+                )
+            }
+        }
+
+        private const val DEFAULT_HELP_REQUEST_SUCCESS_MESSAGE =
+            "Pedido enviado! Fique nesta tela que seu suporte já recebeu o alerta."
     }
 }

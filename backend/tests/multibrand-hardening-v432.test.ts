@@ -565,7 +565,7 @@ describe('Hardening Multi-Marca v4.3.2/v4.3.3 — Política 127/90/97+31, Pool I
     );
     assert.equal(tokRes.status, 201);
     assert.ok(
-      tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v5.0.0-release.apk'),
+      tokRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v5.1.0-release.apk'),
     );
 
     const beforeEnrollMs = Date.now();

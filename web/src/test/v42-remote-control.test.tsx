@@ -136,7 +136,8 @@ describe('v4.2 — Controle Total à Distância (Purge Apps, Instalar APK, Envia
     expect(screen.getByText(/Modo Automático Total \(Sem Clique na TV\)/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Sem cliente vinculado/i).length).toBeGreaterThanOrEqual(1);
 
-    // 1. Vincular Fabio em 1 clique direto no card
+    // 1. Expande "Mais opções" e vincula Fabio em 1 clique direto no card
+    await user.click(screen.getByTestId('device-card-more-options-btn-dev-smx68'));
     const cardSelect = screen.getByLabelText(/Cliente vinculado para Smx68/i);
     expect(cardSelect).toHaveValue('');
     await user.selectOptions(cardSelect, 'cust-fabio');
@@ -254,7 +255,8 @@ describe('v4.2 — Controle Total à Distância (Purge Apps, Instalar APK, Envia
     expect(await screen.findByRole('heading', { name: 'TX3 Sala' })).toBeInTheDocument();
     expect(screen.getByText(/Modo Padrão \(confirmação na tela\)/i)).toBeInTheDocument();
 
-    // Abre direto na aba de Instalar Novo App / APK
+    // Expande "Mais opções" e abre direto na aba de Instalar Novo App / APK
+    await user.click(screen.getByTestId('device-card-more-options-btn-dev-tx3'));
     await user.click(screen.getByTestId('device-card-install-btn-dev-tx3'));
     const installForm = await screen.findByTestId('remote-install-form');
 
@@ -430,6 +432,7 @@ describe('v4.2 — Controle Total à Distância (Purge Apps, Instalar APK, Envia
     const { container, unmount } = render(<PartnerDevicesPage />);
 
     expect(await screen.findByRole('heading', { name: 'Smx68' })).toBeInTheDocument();
+    await user.click(screen.getByTestId('device-card-more-options-btn-dev-fabio'));
     await user.click(screen.getByTestId('device-card-creds-btn-dev-fabio'));
 
     const credForm = await screen.findByTestId('remote-credentials-form');

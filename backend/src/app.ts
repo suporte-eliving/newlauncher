@@ -24,6 +24,8 @@ import {
   registerRemoteAssistRoutes,
   sweepExpiredRemoteAssistSessions,
 } from './modules/remote-assist/routes.js';
+import { attachRemoteAssistWebSocketServer } from './modules/remote-assist/ws-server.js';
+import { registerSupportRoutes } from './modules/support/routes.js';
 import { registerVpnRoutes } from './modules/vpn/routes.js';
 import { registerDeviceVisualOverrideRoutes } from './modules/whitelabel/override.js';
 import { registerWhiteLabelRoutes } from './modules/whitelabel/routes.js';
@@ -115,6 +117,7 @@ export async function createNewLauncherApp(
   registerCleanerRoutes(router, appCtx);
   registerDiagnosticsRoutes(router, appCtx);
   registerRemoteAssistRoutes(router, appCtx);
+  registerSupportRoutes(router, appCtx);
   registerCommercialRoutes(router, appCtx);
   registerAiRoutes(router, appCtx);
   registerAlertRoutes(router, appCtx);
@@ -196,6 +199,8 @@ export async function createNewLauncherApp(
     });
   });
 
+  const wsServer = attachRemoteAssistWebSocketServer(server, appCtx);
+
   const listen = async (port = config.port, host = config.host): Promise<{ port: number; baseUrl: string }> => {
     return new Promise((resolve, reject) => {
       server.once('error', reject);
@@ -214,6 +219,7 @@ export async function createNewLauncherApp(
   };
 
   const close = async (): Promise<void> => {
+    wsServer.close();
     remoteAssistHub.stop();
     await new Promise<void>((resolve) => {
       if (!server.listening) {

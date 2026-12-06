@@ -36,6 +36,28 @@ class HeartbeatScheduleController(
         }
     }
 
+    /**
+     * [v5.1.0] Ativa Fast-Poll local (ex.: pedido SOS "Preciso de Ajuda" na TV — 5s por 300s),
+     * sem alterar `maxFastPollDurationMs = 120_000L` usado por `onServerRecommendedInterval`.
+     */
+    fun activateLocalFastPoll(
+        intervalSeconds: Int = FAST_POLL_MIN_SECONDS,
+        durationMs: Long = SOS_FAST_POLL_DURATION_MS,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Long {
+        synchronized(lock) {
+            val upperSec = (normalIntervalSeconds - 1).coerceAtLeast(FAST_POLL_MIN_SECONDS)
+            val clampedSec = intervalSeconds.coerceIn(FAST_POLL_MIN_SECONDS, upperSec)
+            val clampedDuration = durationMs.coerceIn(10_000L, 600_000L)
+            fastPollIntervalMs = clampedSec.toLong() * 1_000L
+            val targetExpiry = nowEpochMs + clampedDuration
+            if (targetExpiry > fastPollExpiresAtEpochMs) {
+                fastPollExpiresAtEpochMs = targetExpiry
+            }
+            return currentIntervalMsLocked(nowEpochMs)
+        }
+    }
+
     fun isFastPollActive(nowEpochMs: Long): Boolean {
         synchronized(lock) {
             val active = fastPollIntervalMs != null && nowEpochMs < fastPollExpiresAtEpochMs
@@ -87,6 +109,7 @@ class HeartbeatScheduleController(
         const val DEFAULT_INTERVAL_SECONDS: Int = 60
         const val FAST_POLL_MIN_SECONDS: Int = 5
         const val FAST_POLL_MAX_DURATION_MS: Long = 120_000L
+        const val SOS_FAST_POLL_DURATION_MS: Long = 300_000L
         private const val JITTER_ALLOWANCE_MS: Long = 1_000L
         private const val MIN_SPACING_FLOOR_MS: Long = 2_000L
     }

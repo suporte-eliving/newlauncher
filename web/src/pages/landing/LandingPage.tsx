@@ -134,7 +134,7 @@ export const LandingPage: React.FC = () => {
               <NewLauncherLogoMark />
             </span>
             <span className="nl-site-brand-wordmark">NewLauncher</span>
-            <span className="nl-site-brand-version nl-site-mono">v5.0.0</span>
+            <span className="nl-site-brand-version nl-site-mono">v5.1.0</span>
           </a>
 
           <nav aria-label="Navegação principal do site">
@@ -311,7 +311,7 @@ export const LandingPage: React.FC = () => {
         {/* 6. Como começar em 3 Passos (#como-funciona) */}
         <LandingStepsSection />
 
-        {/* 7. Calculadora Interativa de Lucro + Planos v5.0.0 (#preco) */}
+        {/* 7. Calculadora Interativa de Lucro + Planos v5.1.0 (#preco) */}
         <ProfitCalculatorPricing />
 
         {/* 8. FAQ Editorial Side-by-Side (#duvidas) */}

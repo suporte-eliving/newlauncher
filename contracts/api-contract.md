@@ -1,6 +1,6 @@
-# NewLauncher — Contrato Canônico de API REST (`/api/v1` — 183 Rotas HTTP + 3 Aliases `HEAD` = 186 Handlers em 18 Módulos)
+# NewLauncher — Contrato Canônico de API REST (`/api/v1` — 195 Rotas HTTP + 3 Aliases `HEAD` = 198 Handlers em 19 Módulos + 2 Canais WebSocket RFC 6455)
 
-> **Auditado contra o código real (`backend/src/modules/*/routes.ts` + `backend/src/modules/whitelabel/override.ts`, release `v5.0.0`).**  
+> **Auditado contra o código real (`backend/src/modules/*/routes.ts` + `backend/src/modules/whitelabel/override.ts` + `backend/src/modules/remote-assist/ws-server.ts`, release `v5.1.0`).**  
 > **Domínio de produção:** `https://nossacidade.site` (coexistência legada `https://newlauncher.d9v63q.easypanel.host`).
 
 Envelope padrão de sucesso:
@@ -24,7 +24,7 @@ Envelope padrão de erro:
 - `POST /api/v1/auth/mfa/verify` — ativa MFA TOTP RFC 6238
 - `GET /api/v1/auth/me` — perfil autenticado + permissões + `tenant_id`
 
-## 2. Provisionamento, Telemetria & Diagnóstico de Dispositivo (`enrollment` — 9 rotas + `cleaner` — 1 rota + `diagnostics` — 2 rotas)
+## 2. Provisionamento, Telemetria, Suporte SOS & Diagnóstico de Dispositivo (`enrollment` — 9 rotas + `cleaner` — 1 rota + `diagnostics` — 2 rotas + `support` — 1 rota)
 - `POST /api/v1/enrollment/tokens` — cria token de uso único + código curto `XXXX-XXXX` (`short_code_hash` SHA-256)
 - `POST /api/v1/device/enroll` — vincula TV Box via `enrollment_token` ou `short_code`, retorna `device_id`, `device_token`, `signing_keys` isoladas por `device_id`, `launcher_profile` (já com merge de `visual_override` quando existir), `vpn_policy`, `assigned_apps`, `license` e `server_time` / `server_time_epoch_ms`
 - `GET /api/v1/device/config` (`Bearer <device_token>`) — perfil white-label efetivo (global + `devices.visual_override` com URLs assinadas e `pinned_card_message`), atualiza `last_config_sync_at`, carrossel PIX/banners, política VPN assinada (`policy_signature`, com fallback seguro de `diagnostic_endpoints` e múltiplos `trusted_cert_sha256s`), servidores VPN elegíveis, política Limpar TV Turbo (`4.1.0`), bloco `shield_v5` (`quarantine_enabled`, `quarantined_packages`, `dns_shield_enabled`, `dns_shield_ipv4`, `dns_shield_server_ready`, `tv_app_self_heal_cache_only`, `remote_assist_enabled`), `tenant_trial`, atualizações e `server_time_epoch_ms`
@@ -36,12 +36,14 @@ Envelope padrão de erro:
 - `POST /api/v1/device/commands/:id/ack` — confirma execução/rejeição de comando remoto com anti-replay
 - `POST /api/v1/device/clean-report` (`cleaner`) — recebe relatório do **Limpar TV Turbo** (`90` assinaturas, droppers neutralizados vs ativos, `firmware_compromise_signals` elevando para `FIRMWARE_RISK` + alerta `CRITICAL`) exclusivamente fora da VPN (`NOT_VPN`)
 - `GET /api/v1/device/speedtest-chunk` (`diagnostics`, `Bearer <device_token>`) — retorna chunk binário bruto (`application/octet-stream`, `Cache-Control: no-store`, `bytes` entre `16384` e `1048576`, default `1048576`, rate-limit `1 req / 60s` por aparelho, `429` se exceder) exclusivamente fora da VPN (`NOT_VPN`)
-- `POST /api/v1/device/diagnostics-report` (`diagnostics`, `Bearer <device_token>`) — recebe snapshot plano completo do **Raio-X Remoto v5.0.0** (rede, velocidade, RAM/disco reais e spoofed, `isp_block_probe` DNS vs DoH, `storage_top_apps` Top 15, `tv_app_self_heal_events`, flags `accessibility_enabled`/`usage_stats_enabled`/`quarantine_*`/`dns_shield_enabled`, apps de terceiros, parasitas, `firmware_compromise_signals` e até 30 `recent_events`), persiste em `device_diagnostic_snapshots` (retenção `20`/device), atualiza `devices`/`network_diagnostics` e retorna `201 { ok, snapshot_id, summary }`
-- **Acesso Remoto Visual TV Box (`remote-assist` — 4 rotas, dupla auth `Bearer <device_token>` + `X-Assist-Token`, 100% RAM / ZERO disco):**
-  - `POST /api/v1/device/remote-assist/:sessionId/consent` — aceita ou recusa consentimento explícito na TV (`ACCEPTED|DENIED`, `control_capable`)
-  - `POST /api/v1/device/remote-assist/:sessionId/frame` — recebe frame `image/jpeg` (`<= 512 KB`, magic bytes `FF D8 FF`, `410 Gone` se encerrada) exclusivamente em RAM
-  - `GET /api/v1/device/remote-assist/:sessionId/inputs?wait_ms=1500&after_seq=N` — long-poll curto (até `1500 ms`) que drena fila FIFO de inputs (`KEY|TAP|SWIPE|INPUT_TEXT`)
-  - `POST /api/v1/device/remote-assist/:sessionId/ended` — encerra sessão iniciada na TV e libera Buffer JPEG da RAM
+- `POST /api/v1/device/diagnostics-report` (`diagnostics`, `Bearer <device_token>`) — recebe snapshot plano completo do **Raio-X Remoto v5.0.0/v5.1.0** (rede, velocidade, RAM/disco reais e spoofed, `isp_block_probe` DNS vs DoH, `storage_top_apps` Top 15, `tv_app_self_heal_events`, flags `accessibility_enabled`/`usage_stats_enabled`/`quarantine_*`/`dns_shield_enabled`, apps de terceiros, parasitas, `firmware_compromise_signals` e até 30 `recent_events`), persiste em `device_diagnostic_snapshots` (retenção `20`/device), atualiza `devices`/`network_diagnostics` e retorna `201 { ok, snapshot_id, summary }`
+- `POST /api/v1/device/help-request` (`support`, `Bearer <device_token>`, rate-limit `6/min/device`) — botão **"Preciso de Ajuda" (SOS na TV v5.1.0)**: recebe `reason`, resumo do auto-reparo (`auto_repair_attempted`, `auto_repair_resolved`, `auto_repair_steps[]`) e `diagnostics_report` opcional (persistido em modo best-effort via `persistDeviceDiagnosticsReport`), cria registro `OPEN` em `device_help_requests`, emite alerta `CRITICAL` (`SOS_HELP_REQUEST`), ativa Fast-Poll (`5s` por `300s`) e retorna `201 { id, device_id, customer_id, status, diagnostics_snapshot_id, fast_poll_active, support_message, created_at }`
+- **Acesso Remoto Visual TV Box (`remote-assist` — 4 rotas HTTPS + 1 canal WebSocket RFC 6455, dupla auth `Bearer <device_token>` + `X-Assist-Token`, 100% RAM / ZERO disco):**
+  - `POST /api/v1/device/remote-assist/:sessionId/consent` — aceita ou recusa consentimento explícito na TV (`ACCEPTED|DENIED`, `control_capable`); faz broadcast `STATUS` aos operadores WS
+  - `POST /api/v1/device/remote-assist/:sessionId/frame` — recebe frame `image/jpeg` (`<= 512 KB`, magic bytes `FF D8 FF`, `410 Gone` se encerrada) exclusivamente em RAM e faz push imediato Binary `0x2` aos operadores WS conectados (interop HTTPS → WS)
+  - `GET /api/v1/device/remote-assist/:sessionId/inputs?wait_ms=1500&after_seq=N` — long-poll curto (até `1500 ms`) que drena fila FIFO de inputs (`KEY|TAP|SWIPE|INPUT_TEXT`) no modo fallback HTTPS
+  - `POST /api/v1/device/remote-assist/:sessionId/ended` — encerra sessão iniciada na TV, fecha sockets WS com close code `4410` e libera Buffer JPEG da RAM
+  - `WS /api/v1/ws/remote-assist/device/:sessionId` *(v5.1.0 — RFC 6455 puro zero-deps)* — canal bidirecional tempo real da TV Box: recebe Binary `0x2` (JPEG `<= 512 KB`, `FF D8 FF`), Text `0x1` (`META`, `PING`, `ENDED`) e entrega instantaneamente Text `0x1` `{ type: "INPUT", input }` sem duplicar na fila HTTP; close code `4410` ao encerrar sessão; fallback automático para HTTPS em queda de rede
 
 ## 3. Portal Público, Vitrine `/:slug`, Links Curtos e App NewLauncher PIX (`public-portal` — 10 rotas `GET`/`PATCH` + 2 aliases `HEAD` = 12 handlers + `commercial` — 1 rota)
 - `GET /api/v1/public/slug-availability/:slug` — checa disponibilidade de slug (rejeita reservados e puramente numéricos)
@@ -64,8 +66,10 @@ Envelope padrão de erro:
   - `GET|POST /api/v1/master/assets` *(v4.4.0 — galeria/upload de imagens por `tenant_id`, teto **4 MB** + magic bytes PNG/JPEG/WebP + bloqueio SVG XSS)*
   - `GET /api/v1/master/devices/:id/diagnostics` *(Raio-X Remoto v5.0.0 completo + ativação automática do Modo Suporte Fast-Poll `5s` por 2 min)*
   - `PATCH /api/v1/master/devices/:id/shield` *(v5.0.0 — configura `dns_shield_enabled`, `quarantine_enabled`, `quarantined_packages` com validação anti-brick `422` + sincronismo imediato)*
-  - `POST /api/v1/master/devices/:id/remote-assist`, `GET /api/v1/master/devices/:id/remote-assist/:sessionId`, `GET /api/v1/master/devices/:id/remote-assist/:sessionId/frame`, `POST /api/v1/master/devices/:id/remote-assist/:sessionId/input`, `POST /api/v1/master/devices/:id/remote-assist/:sessionId/stop` *(v5.0.0 — Acesso Remoto Visual consentido 100% em RAM)*
-  - `GET /api/v1/master/provisioning-qr` *(v5.0.0 — payload QR Code Android Enterprise com checksum oficial Base64 URL-safe, sem senha Wi-Fi no servidor)*
+  - `POST /api/v1/master/devices/:id/remote-assist`, `GET /api/v1/master/devices/:id/remote-assist/:sessionId`, `GET /api/v1/master/devices/:id/remote-assist/:sessionId/frame`, `POST /api/v1/master/devices/:id/remote-assist/:sessionId/input`, `POST /api/v1/master/devices/:id/remote-assist/:sessionId/stop`, `POST /api/v1/master/devices/:id/remote-assist/:sessionId/ws-ticket` *(v5.0.0/v5.1.0 — Acesso Remoto Visual consentido 100% em RAM + ticket one-time 30s para `WS /api/v1/ws/remote-assist/operator/:sessionId?ticket=...`, zero JWT na URL, sigilo absoluto `INPUT_TEXT`, close code `4410`)*
+  - `GET /api/v1/master/help-requests`, `POST /api/v1/master/help-requests/:id/resolve`, `POST /api/v1/master/devices/:id/one-click-fix` *(v5.1.0 — gestão de pedidos SOS das TVs e botão "Consertar TV Agora (1 Clique)" determinístico sem duplicatas)*
+  - `GET /api/v1/master/install-kit`, `PATCH /api/v1/master/install-kit` *(v5.1.0 — código numérico curto do Downloader 4–10 dígitos em `platform_monetization_settings.downloader_short_code` com fallback `env.DOWNLOADER_SHORT_CODE` e template WhatsApp)*
+  - `GET /api/v1/master/provisioning-qr` *(v5.0.0/v5.1.0 — payload QR Code Android Enterprise `5.1.0` com checksum oficial Base64 URL-safe, sem senha Wi-Fi no servidor)*
   - `GET|POST /api/v1/master/devices/:id/commands`, `GET /api/v1/master/devices/:id/clean-history`
   - `GET /api/v1/master/customers` (omite campos `*_enc`), `GET /api/v1/master/licenses`, `GET /api/v1/master/credits/transactions`, `POST /api/v1/master/credits/grant` (`idempotency_key` obrigatório)
   - `GET|POST /api/v1/master/applications`, `PATCH /api/v1/master/applications/:id`, `POST /api/v1/master/applications/test-endpoint`, `POST /api/v1/master/applications/:id/versions`, `POST /api/v1/master/applications/quick-upload`
@@ -88,8 +92,9 @@ Envelope padrão de erro:
   - `GET|PATCH|DELETE /api/v1/partner/devices/:id/visual-override` *(v4.4.0 — personalização visual individual desta TV Box; `PATCH` faz merge parcial e `null` volta a herdar da marca; dispara `SYNC_CONFIG`)*
   - `GET /api/v1/partner/devices/:id/diagnostics` *(Raio-X Remoto v5.0.0 com `health_score`, `overall_status`, `isp_block_probe`, `storage_top_apps`, `whatsapp_summary_text`, `issues[]` e Fast-Poll `5s`)*
   - `PATCH /api/v1/partner/devices/:id/shield` *(v5.0.0 — Escudo DNS e Quarentena Ativa com proteção anti-brick `422`)*
-  - `POST /api/v1/partner/devices/:id/remote-assist`, `GET /api/v1/partner/devices/:id/remote-assist/:sessionId`, `GET /api/v1/partner/devices/:id/remote-assist/:sessionId/frame`, `POST /api/v1/partner/devices/:id/remote-assist/:sessionId/input`, `POST /api/v1/partner/devices/:id/remote-assist/:sessionId/stop` *(v5.0.0 — Acesso Remoto Visual consentido 100% em RAM, cross-tenant = `404`)*
-  - `GET /api/v1/partner/provisioning-qr` *(v5.0.0 — payload QR Code Android Enterprise com `customer_id` opcional, sem senha Wi-Fi no servidor)*
+  - `POST /api/v1/partner/devices/:id/remote-assist`, `GET /api/v1/partner/devices/:id/remote-assist/:sessionId`, `GET /api/v1/partner/devices/:id/remote-assist/:sessionId/frame`, `POST /api/v1/partner/devices/:id/remote-assist/:sessionId/input`, `POST /api/v1/partner/devices/:id/remote-assist/:sessionId/stop`, `POST /api/v1/partner/devices/:id/remote-assist/:sessionId/ws-ticket` *(v5.0.0/v5.1.0 — Acesso Remoto Visual consentido 100% em RAM + ticket one-time 30s para `WS /api/v1/ws/remote-assist/operator/:sessionId?ticket=...`, cross-tenant = `404`, close code `4410`)*
+  - `GET /api/v1/partner/help-requests`, `POST /api/v1/partner/help-requests/:id/resolve`, `POST /api/v1/partner/devices/:id/one-click-fix`, `GET /api/v1/partner/install-kit` *(v5.1.0 — pedidos SOS com isolamento `404`, botão "Consertar TV Agora (1 Clique)" determinístico com `whatsapp_message` sem emojis/jargão e Kit de Instalação com código Downloader + `?customer_id`)*
+  - `GET /api/v1/partner/provisioning-qr` *(v5.0.0/v5.1.0 — payload QR Code Android Enterprise `5.1.0` com `customer_id` opcional, sem senha Wi-Fi no servidor)*
   - `POST /api/v1/partner/devices/:id/{lock,unlock,message}`, `POST /api/v1/partner/messages/broadcast`
   - `POST /api/v1/partner/devices/:id/{purge-apps,install-apk,send-credentials,replace-tv-app}`
   - `GET /api/v1/partner/commands/catalog` (**27 comandos** predefinidos de `PREDEFINED_REMOTE_COMMANDS`, incluindo #22..#27 da v5.0.0), `GET|POST /api/v1/partner/devices/:id/commands`
@@ -99,7 +104,7 @@ Envelope padrão de erro:
 - **Aplicativos, Jobs & Alertas (`applications`, `partner`, `alerts`):** `GET|POST /api/v1/partner/applications`, `POST /api/v1/partner/applications/test-endpoint`, `PATCH /api/v1/partner/applications/:id`, `POST /api/v1/partner/applications/:id/versions`, `POST /api/v1/partner/applications/quick-upload`, `GET|POST /api/v1/partner/installation-jobs`, `PATCH /api/v1/partner/installation-jobs/:id`, `GET|POST /api/v1/partner/update-jobs`, `GET /api/v1/partner/alerts`, `PATCH /api/v1/partner/alerts/:id`
 
 ## 6. Arquivos Assinados, Saúde & Infraestrutura (`files`, `vpn`, `metrics`)
-- `GET /api/v1/health` — saúde do backend (`version: "5.0.0"`) + contagem de tabelas do banco (`38`)
+- `GET /api/v1/health` — saúde do backend (`version: "5.1.0"`) + contagem de tabelas do banco (`39`)
 - `GET /api/v1/files/:token` — download direto via URL temporária assinada ou redirect `302` Cloudflare R2 (APKs e banners — **nunca** passa pela VPN)
 - `POST /api/v1/infra/wg-agent/heartbeat` — autenticação por `X-VPN-Server-Key` para sincronizar peers ativos e métricas reais de tráfego WireGuard
 - `GET /api/v1/infra/metrics` — métricas Prometheus 0.0.4 (bloqueado externamente via Traefik/Nginx; acesso restrito à rede interna/Bearer token)

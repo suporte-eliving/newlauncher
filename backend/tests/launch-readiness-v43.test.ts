@@ -288,8 +288,8 @@ describe('Auditoria Final v4.3 — Prontidão de Lançamento ("Pronto para Vende
     assert.equal(installRes.json.data!.support_whatsapp, null);
     assert.equal(installRes.json.data!.whatsapp_url, null);
     assert.equal(installRes.json.data!.sample_brcode, null);
-    assert.equal(installRes.json.data!.apk_version_name, '5.0.0');
-    assert.ok(installRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v5.0.0-release.apk'));
+    assert.equal(installRes.json.data!.apk_version_name, '5.1.0');
+    assert.ok(installRes.json.data!.download_apk_url.endsWith('/downloads/newlauncher-tv-v5.1.0-release.apk'));
     assert.equal(installRes.rawText.includes('999990000'), false);
 
     // 6. TV Box /api/v1/device/config -> ZERO QR falso, slides WA/PIX ocultos, BANNER com brand_name real
@@ -814,7 +814,7 @@ describe('Auditoria Final v4.3 — Prontidão de Lançamento ("Pronto para Vende
     assert.equal(devCfg.json.data!.launcher_profile.auto_open_tv_on_boot, true);
     assert.equal(devCfg.json.data!.launcher_profile.auto_open_tv_delay_sec, 3);
 
-    // 2. Confirma todas as 9 migrations SQL PG16 presentes e idempotentes
+    // 2. Confirma todas as 10 migrations SQL PG16 presentes e idempotentes
     const migFiles = fs
       .readdirSync(app.config.migrationsDir)
       .filter((f) => f.endsWith('.sql'))
@@ -829,6 +829,7 @@ describe('Auditoria Final v4.3 — Prontidão de Lançamento ("Pronto para Vende
       '007_device_ip_and_download_tracking_v41.sql',
       '008_device_visual_override_and_diagnostics.sql',
       '009_v500_shield_and_remote_assist.sql',
+      '010_v510_help_requests_and_downloader.sql',
     ]);
     for (const file of migFiles) {
       const sql = fs.readFileSync(path.join(app.config.migrationsDir, file), 'utf8');

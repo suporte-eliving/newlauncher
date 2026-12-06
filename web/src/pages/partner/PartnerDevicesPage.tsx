@@ -16,6 +16,7 @@ import {
   Sparkles,
   Terminal,
   Trash2,
+  Wrench,
   Zap,
 } from 'lucide-react';
 import {
@@ -33,6 +34,8 @@ import {
 } from '../../components/DeviceRemoteControlPanel';
 import { DeviceVisualOverrideModal } from '../../components/DeviceVisualOverrideModal';
 import { EnrollmentActivationModal } from '../../components/EnrollmentActivationModal';
+import { HelpRequestsBanner } from '../../components/HelpRequestsBanner';
+import { OneClickFixModal } from '../../components/OneClickFixModal';
 import { emitQuotasUpdated } from '../../components/PartnerQuotaBar';
 import { QrProvisioningModal } from '../../components/QrProvisioningModal';
 import { RemoteAssistModal } from '../../components/RemoteAssistModal';
@@ -56,7 +59,9 @@ import {
   type CustomerItem,
   type DeviceItem,
   type EnrollmentTokenResponse,
+  type HelpRequestItem,
   type LauncherProfile,
+  type OneClickFixResponse,
   type PartnerQuotaSummary,
   type RemoteActionResponse,
   type RemoteCommandRecord,
@@ -110,11 +115,18 @@ export const PartnerDevicesPage: React.FC = () => {
   const [cleanFilter, setCleanFilter] = useState('');
   const [onlyAttention, setOnlyAttention] = useState(false);
 
-  // Modais v4.4.0 / v5.0.0 — Personalização Individual, Raio-X, Acesso Remoto Visual & QR Bancada
+  // Modais v4.4.0 / v5.1.0 — Personalização Individual, Raio-X, Acesso Remoto Visual, QR Bancada, SOS & 1-Clique
   const [overrideDevice, setOverrideDevice] = useState<DeviceItem | null>(null);
   const [diagnosticsDevice, setDiagnosticsDevice] = useState<DeviceItem | null>(null);
   const [remoteAssistDevice, setRemoteAssistDevice] = useState<DeviceItem | null>(null);
   const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [helpRequests, setHelpRequests] = useState<HelpRequestItem[]>([]);
+  const [resolvingHelpId, setResolvingHelpId] = useState<string | null>(null);
+  const [fixingDeviceId, setFixingDeviceId] = useState<string | null>(null);
+  const [oneClickFixDevice, setOneClickFixDevice] = useState<DeviceItem | null>(null);
+  const [oneClickFixResult, setOneClickFixResult] = useState<OneClickFixResponse | null>(null);
+  const [oneClickFixLoading, setOneClickFixLoading] = useState(false);
+  const [oneClickFixError, setOneClickFixError] = useState<string | null>(null);
 
   // Ação rápida Limpar TV + Modal Histórico de Limpeza + Modal Vincular TV v3.0.1 + Vínculo 1-clique
   const [quickCleanDeviceId, setQuickCleanDeviceId] = useState<string | null>(null);
@@ -155,16 +167,18 @@ export const PartnerDevicesPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [devs, custs, profs, appList] = await Promise.all([
+      const [devs, custs, profs, appList, helpList] = await Promise.all([
         apiClient.getPartnerDevices(),
         apiClient.getPartnerCustomers().catch(() => []),
         apiClient.getPartnerProfiles().catch(() => []),
         apiClient.getPartnerApplications().catch(() => []),
+        apiClient.getHelpRequests('partner').catch(() => []),
       ]);
       setDevices(devs);
       setCustomers(custs);
       setProfiles(profs);
       setApps(appList);
+      setHelpRequests(helpList);
       setSelectedDevice((prev) => {
         if (!prev) return null;
         return devs.find((d) => d.id === prev.id) ?? prev;
@@ -179,6 +193,23 @@ export const PartnerDevicesPage: React.FC = () => {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Polling leve (20s) de chamados "Preciso de Ajuda" abertos/em atendimento
+  useEffect(() => {
+    let active = true;
+    const timer = window.setInterval(() => {
+      void apiClient
+        .getHelpRequests('partner')
+        .then((list) => {
+          if (active) setHelpRequests(list);
+        })
+        .catch(() => {});
+    }, 20_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const refreshRecentCommands = useCallback(
     async (deviceId: string, optimisticCommand?: RemoteCommandRecord) => {
@@ -341,6 +372,75 @@ export const PartnerDevicesPage: React.FC = () => {
       );
     } finally {
       setQuickCleanDeviceId(null);
+    }
+  };
+
+  const resolveDeviceFromHelpRequest = (req: HelpRequestItem): DeviceItem => {
+    const existing = devices.find((d) => d.id === req.device_id);
+    if (existing) return existing;
+    return {
+      id: req.device_id,
+      tenant_id: req.tenant_id,
+      tenant_name: req.tenant_name ?? undefined,
+      customer_id: req.customer_id ?? null,
+      customer_name: req.customer_name ?? null,
+      alias: req.device_alias ?? null,
+      model: req.device_model || 'TV Box',
+      launcher_version: req.launcher_version ?? undefined,
+      online_status: (req.online_status as DeviceItem['online_status']) || 'ONLINE',
+      vpn_status: (req.vpn_status as DeviceItem['vpn_status']) || 'OFF',
+      accessibility_enabled: req.accessibility_enabled,
+    };
+  };
+
+  const handleOneClickFix = async (
+    device: DeviceItem,
+    options?: { include_launcher_update?: boolean; force_vpn?: boolean },
+  ) => {
+    setOneClickFixDevice(device);
+    setOneClickFixLoading(true);
+    setOneClickFixError(null);
+    if (!options?.include_launcher_update) {
+      setOneClickFixResult(null);
+    }
+    setFixingDeviceId(device.id);
+    try {
+      const res = await apiClient.oneClickFixDevice('partner', device.id, options ?? {});
+      setOneClickFixResult(res);
+      void apiClient
+        .getHelpRequests('partner')
+        .then((list) => setHelpRequests(list))
+        .catch(() => {});
+    } catch (err) {
+      setOneClickFixError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Não foi possível enviar o reparo automático para a TV Box.',
+      );
+    } finally {
+      setOneClickFixLoading(false);
+      setFixingDeviceId(null);
+    }
+  };
+
+  const handleResolveHelpRequest = async (req: HelpRequestItem) => {
+    setResolvingHelpId(req.id);
+    setError(null);
+    setQuickCleanNotice(null);
+    try {
+      await apiClient.resolveHelpRequest('partner', req.id);
+      setHelpRequests((prev) => prev.filter((item) => item.id !== req.id));
+      setQuickCleanNotice(
+        `Pedido de ajuda de "${req.customer_name || req.device_alias || 'cliente'}" marcado como resolvido.`,
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Não foi possível marcar o pedido de ajuda como resolvido.',
+      );
+    } finally {
+      setResolvingHelpId(null);
     }
   };
 
@@ -560,7 +660,7 @@ export const PartnerDevicesPage: React.FC = () => {
     <>
       <PageHeader
         title="Galeria Visual de Aparelhos (16:9)"
-        subtitle="Acesso Remoto Visual, QR de Bancada, Blindagem v5.0.0 e 27 comandos remotos assinados."
+        subtitle="Consertar TV em 1 clique, Acesso Remoto Visual em tempo real, QR de Bancada, Blindagem v5.1.0 e 27 comandos remotos assinados."
         actions={
           <>
             <button
@@ -601,6 +701,16 @@ export const PartnerDevicesPage: React.FC = () => {
             </button>
           </>
         }
+      />
+
+      <HelpRequestsBanner
+        requests={helpRequests}
+        scope="partner"
+        fixingDeviceId={fixingDeviceId}
+        resolvingId={resolvingHelpId}
+        onFixDevice={(req) => void handleOneClickFix(resolveDeviceFromHelpRequest(req))}
+        onViewScreen={(req) => setRemoteAssistDevice(resolveDeviceFromHelpRequest(req))}
+        onResolve={(req) => void handleResolveHelpRequest(req)}
       />
 
       <section className="nl-card" aria-label="Filtros da galeria de aparelhos">
@@ -810,10 +920,12 @@ export const PartnerDevicesPage: React.FC = () => {
               device={device}
               fallbackProfile={defaultTenantProfile}
               cleaning={quickCleanDeviceId === device.id}
+              fixing={fixingDeviceId === device.id}
               customers={customers}
               linkingCustomer={linkingDeviceId === device.id}
               onLinkCustomer={handleCardLinkCustomer}
               onQuickRemoteAction={(d, action) => openDeviceModal(d, action)}
+              onOneClickFix={(d) => void handleOneClickFix(d)}
               onQuickClean={(d) => void handleQuickClean(d)}
               onOpenCleanHistory={(d) => setCleanHistoryDevice(d)}
               onCustomizeScreen={(d) => setOverrideDevice(d)}
@@ -890,6 +1002,14 @@ export const PartnerDevicesPage: React.FC = () => {
                       <td>{formatRelativeSeen(d.last_seen_at)}</td>
                       <td>
                         <div className="nl-row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-one-click-fix"
+                            disabled={fixingDeviceId === d.id}
+                            onClick={() => void handleOneClickFix(d)}
+                          >
+                            <Wrench size={13} aria-hidden="true" /> Consertar TV
+                          </button>
                           <button
                             type="button"
                             className="nl-btn nl-btn-sm nl-btn-remote-assist"
@@ -994,7 +1114,7 @@ export const PartnerDevicesPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Bloco em Destaque no Topo: Controle Total à Distância v5.0.0 */}
+            {/* Bloco em Destaque no Topo: Controle Total à Distância v5.1.0 */}
             <DeviceRemoteControlPanel
               device={selectedDevice}
               customers={customers}
@@ -1377,6 +1497,29 @@ export const PartnerDevicesPage: React.FC = () => {
         customer={customers.find((c) => c.id === remoteAssistDevice?.customer_id) ?? null}
         onClose={() => setRemoteAssistDevice(null)}
         onActionCompleted={() => void load()}
+      />
+
+      <OneClickFixModal
+        open={Boolean(oneClickFixDevice)}
+        device={oneClickFixDevice}
+        result={oneClickFixResult}
+        loading={oneClickFixLoading}
+        error={oneClickFixError}
+        onClose={() => {
+          setOneClickFixDevice(null);
+          setOneClickFixResult(null);
+          setOneClickFixError(null);
+        }}
+        onRetry={() => {
+          if (oneClickFixDevice) {
+            void handleOneClickFix(oneClickFixDevice);
+          }
+        }}
+        onRetryWithUpdate={() => {
+          if (oneClickFixDevice) {
+            void handleOneClickFix(oneClickFixDevice, { include_launcher_update: true });
+          }
+        }}
       />
 
       <QrProvisioningModal

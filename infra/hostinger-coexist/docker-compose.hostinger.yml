@@ -1,5 +1,5 @@
 # ==============================================================================
-# NewLauncher v5.0.0 — Stack Docker Compose Coexistente (Hostinger KVM4)
+# NewLauncher v5.1.0 — Stack Docker Compose Coexistente (Hostinger KVM4)
 #
 # Regras anti-quebra:
 #   - 100% isolado dos serviços EasyPanel (easypanel, ids-app, helena, tvguard).
@@ -58,6 +58,7 @@ services:
       TRUST_PROXY_HOPS: "1"
       DNS_SHIELD_ENABLED: ${DNS_SHIELD_ENABLED:-true}
       DNS_SHIELD_SERVER_IPV4: ${DNS_SHIELD_SERVER_IPV4:-10.90.1.1}
+      DOWNLOADER_SHORT_CODE: ${DOWNLOADER_SHORT_CODE:-}
     volumes:
       - /var/lib/newlauncher/storage:/var/lib/newlauncher/storage
       - ../../contracts:/contracts:ro

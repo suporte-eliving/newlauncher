@@ -25,6 +25,19 @@ data class RemoteAssistCaptureProfile(
     val jpegQuality: Int
 )
 
+enum class RemoteAssistTransportMode {
+    WEBSOCKET,
+    HTTPS_FALLBACK
+}
+
+data class RemoteAssistWsCaptureProfile(
+    val width: Int,
+    val height: Int,
+    val jpegQuality: Int,
+    val minIntervalMs: Long,
+    val throttledIntervalMs: Long
+)
+
 data class RemoteAssistSessionRequest(
     val sessionId: String,
     val sessionToken: String,
@@ -38,7 +51,9 @@ data class RemoteAssistSessionRequest(
     val consentEndpoint: String?,
     val frameEndpoint: String?,
     val inputsEndpoint: String?,
-    val endedEndpoint: String?
+    val endedEndpoint: String?,
+    val wsEndpoint: String? = null,
+    val wsMaxFps: Int = 6
 ) {
     fun isExpired(nowEpochMs: Long): Boolean = expiresAtEpochMs <= nowEpochMs
 
@@ -151,6 +166,87 @@ object RemoteAssistPolicy {
     }
 
     /**
+     * [v5.1.0] Perfil adaptativo de captura para transporte WebSocket RFC 6455:
+     * - RAM > 1536 MB: `854×480`, `jpegQuality = 58`, `minIntervalMs = 140L` (~7 FPS, faixa 6–8 FPS / 130–170ms),
+     *   `throttledIntervalMs = 240L` se `sendDurationMs > 180ms`.
+     * - RAM <= 1536 MB (ex.: MXQ 1 GB): `640×360`, `jpegQuality = 52`, `minIntervalMs = 280L` (~3.5 FPS, faixa 3–4 FPS / 250–330ms),
+     *   `throttledIntervalMs = 420L` se `sendDurationMs > 180ms`.
+     */
+    fun resolveWsCaptureProfile(
+        ramTotalMb: Long,
+        requestedWidth: Int = 854,
+        requestedHeight: Int = 480,
+        requestedWsMaxFps: Int = 6,
+        requestedQuality: Int = 58
+    ): RemoteAssistWsCaptureProfile {
+        val isLowRam = ramTotalMb in 1L..LOW_RAM_THRESHOLD_MB
+        val capW = if (isLowRam) 640 else 854
+        val capH = if (isLowRam) 360 else 480
+        val capQuality = if (isLowRam) 52 else 58
+        val baseMinMs = if (isLowRam) 280L else 140L
+        val baseThrottledMs = if (isLowRam) 420L else 240L
+
+        val rawW = (if (requestedWidth > 0) requestedWidth else capW).coerceIn(320, capW)
+        val rawH = (if (requestedHeight > 0) requestedHeight else capH).coerceIn(180, capH)
+        val evenW = (rawW and 1.inv()).coerceAtLeast(320)
+        val evenH = (rawH and 1.inv()).coerceAtLeast(180)
+        val quality = (if (requestedQuality > 0) requestedQuality else capQuality).coerceIn(35, capQuality)
+
+        val effectiveMinMs = if (requestedWsMaxFps in 1..5 && !isLowRam) {
+            maxOf(baseMinMs, 1_000L / requestedWsMaxFps)
+        } else if (requestedWsMaxFps in 1..3 && isLowRam) {
+            maxOf(baseMinMs, 1_000L / requestedWsMaxFps)
+        } else {
+            baseMinMs
+        }
+        val effectiveThrottledMs = maxOf(baseThrottledMs, effectiveMinMs + 100L)
+
+        return RemoteAssistWsCaptureProfile(
+            width = evenW,
+            height = evenH,
+            jpegQuality = quality,
+            minIntervalMs = effectiveMinMs,
+            throttledIntervalMs = effectiveThrottledMs
+        )
+    }
+
+    /**
+     * [v5.1.0] Calcula o próximo intervalo entre frames de forma suave e sem oscilações:
+     * - No WebSocket: faz throttle para `wsProfile.throttledIntervalMs` quando `sendDurationMs > 180ms`,
+     *   e reduz gradualmente de volta a `wsProfile.minIntervalMs` quando a rede estabiliza (`<= 120ms`).
+     * - No fallback HTTPS: reduz para `maxOf(httpsBaseIntervalMs, 1_000L)` quando `sendDurationMs > 450ms`.
+     */
+    fun computeNextAdaptiveIntervalMs(
+        transport: RemoteAssistTransportMode,
+        sendDurationMs: Long,
+        wsProfile: RemoteAssistWsCaptureProfile,
+        httpsBaseIntervalMs: Long,
+        currentIntervalMs: Long
+    ): Long {
+        val safeDur = sendDurationMs.coerceAtLeast(0L)
+        return when (transport) {
+            RemoteAssistTransportMode.HTTPS_FALLBACK -> {
+                val safeBase = httpsBaseIntervalMs.coerceAtLeast(333L)
+                if (safeDur > 450L) maxOf(safeBase, 1_000L) else safeBase
+            }
+            RemoteAssistTransportMode.WEBSOCKET -> {
+                val minMs = wsProfile.minIntervalMs
+                val maxMs = wsProfile.throttledIntervalMs.coerceAtLeast(minMs)
+                val clampedCurrent = currentIntervalMs.coerceIn(minMs, maxMs)
+                when {
+                    safeDur > WS_THROTTLE_SEND_DURATION_MS -> maxMs
+                    safeDur <= WS_RECOVERY_SEND_DURATION_MS -> (clampedCurrent - WS_RECOVERY_STEP_MS).coerceAtLeast(minMs)
+                    else -> clampedCurrent
+                }
+            }
+        }
+    }
+
+    const val WS_THROTTLE_SEND_DURATION_MS: Long = 180L
+    const val WS_RECOVERY_SEND_DURATION_MS: Long = 120L
+    const val WS_RECOVERY_STEP_MS: Long = 40L
+
+    /**
      * Faz parsing do payload do comando `#22 START_REMOTE_ASSIST`, suportando todos os
      * campos canônicos unificados pelo coordenador (`max_width` com fallback `target_width`,
      * `max_height` com fallback `target_height`, endpoints opcionais etc.).
@@ -174,6 +270,7 @@ object RemoteAssistPolicy {
         val width = payload.optInt("max_width", payload.optInt("target_width", 854))
         val height = payload.optInt("max_height", payload.optInt("target_height", 480))
         val fps = payload.optInt("max_fps", 2).coerceIn(1, 3)
+        val wsMaxFps = payload.optInt("ws_max_fps", 6).coerceIn(1, 10)
         val quality = payload.optInt("jpeg_quality", 58).coerceIn(35, 80)
         val operatorName = payload.optString("operator_name", "").trim()
             .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
@@ -184,6 +281,8 @@ object RemoteAssistPolicy {
             return payload.optString(key, "").trim()
                 .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
         }
+
+        val wsEndpoint = cleanEndpoint("ws_device_endpoint") ?: cleanEndpoint("ws_endpoint")
 
         return RemoteAssistSessionRequest(
             sessionId = sessionId,
@@ -198,7 +297,9 @@ object RemoteAssistPolicy {
             consentEndpoint = cleanEndpoint("consent_endpoint"),
             frameEndpoint = cleanEndpoint("frame_endpoint"),
             inputsEndpoint = cleanEndpoint("inputs_endpoint"),
-            endedEndpoint = cleanEndpoint("ended_endpoint")
+            endedEndpoint = cleanEndpoint("ended_endpoint"),
+            wsEndpoint = wsEndpoint,
+            wsMaxFps = wsMaxFps
         )
     }
 

@@ -19,10 +19,11 @@ const PG_MIGRATION_FILES = [
   '007_device_ip_and_download_tracking_v41.sql',
   '008_device_visual_override_and_diagnostics.sql',
   '009_v500_shield_and_remote_assist.sql',
+  '010_v510_help_requests_and_downloader.sql',
 ] as const;
 
 /**
- * Executa todas as migrations oficiais PostgreSQL 16 (001..009) de forma 100% idempotente,
+ * Executa todas as migrations oficiais PostgreSQL 16 (001..010) de forma 100% idempotente,
  * garantindo compatibilidade tanto com bancos novos quanto com bancos PG16 já em produção.
  */
 export async function runPostgresMigrations(
@@ -379,5 +380,40 @@ export function runSqliteV500ShieldAndRemoteAssistMigration(db: SqliteRawDb): vo
 
     CREATE INDEX IF NOT EXISTS idx_remote_assist_sessions_status_expires
       ON remote_assist_sessions (status, expires_at);
+  `);
+}
+
+/**
+ * Aplica a Migration 010 (Pedidos de Ajuda SOS na TV + Código Curto do Downloader v5.1.0)
+ * de forma 100% idempotente em bancos SQLite novos ou já existentes, espelhando 1:1 PG16.
+ */
+export function runSqliteV510HelpRequestsAndDownloaderMigration(db: SqliteRawDb): void {
+  addSqliteColumnIfMissing(db, 'platform_monetization_settings', 'downloader_short_code', 'TEXT');
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS device_help_requests (
+      id                      TEXT PRIMARY KEY,
+      tenant_id               TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+      device_id               TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+      customer_id             TEXT REFERENCES customers(id) ON DELETE SET NULL,
+      status                  TEXT NOT NULL DEFAULT 'OPEN'
+                              CHECK (status IN ('OPEN', 'IN_PROGRESS', 'RESOLVED')),
+      reason                  TEXT,
+      auto_repair_attempted   INTEGER NOT NULL DEFAULT 0,
+      auto_repair_resolved    INTEGER NOT NULL DEFAULT 0,
+      auto_repair_steps_json  TEXT NOT NULL DEFAULT '[]',
+      diagnostics_snapshot_id TEXT REFERENCES device_diagnostic_snapshots(id) ON DELETE SET NULL,
+      resolved_by_user_id     TEXT REFERENCES users(id) ON DELETE SET NULL,
+      resolved_note           TEXT,
+      created_at              TEXT NOT NULL,
+      updated_at              TEXT NOT NULL,
+      resolved_at             TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_device_help_requests_tenant_status
+      ON device_help_requests (tenant_id, status, created_at DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_device_help_requests_tenant_device
+      ON device_help_requests (tenant_id, device_id, created_at DESC);
   `);
 }

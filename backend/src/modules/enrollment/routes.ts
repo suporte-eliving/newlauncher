@@ -406,7 +406,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     );
     const downloadApkUrl =
       app.config.launcherApkDownloadUrl ??
-      `${basePublicUrl}/downloads/newlauncher-tv-v5.0.0-release.apk`;
+      `${basePublicUrl}/downloads/newlauncher-tv-v5.1.0-release.apk`;
 
     sendJson(ctx.res, 201, {
       id,
@@ -2616,7 +2616,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     const componentName = 'com.newlauncher.tv/.NewLauncherDeviceAdminReceiver';
     const apkDownloadUrl =
       app.config.launcherApkDownloadUrl ??
-      'https://media.nossacidade.site/releases/newlauncher-tv-v5.0.0-release.apk';
+      'https://media.nossacidade.site/releases/newlauncher-tv-v5.1.0-release.apk';
     const certSha256Hex = app.config.launcherSigningCertSha256
       .trim()
       .replace(/[:\-\s]/g, '')
@@ -2635,7 +2635,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     }
 
     return {
-      apk_version: '5.0.0',
+      apk_version: '5.1.0',
       apk_download_url: apkDownloadUrl,
       component_name: componentName,
       cert_sha256_hex: certSha256Hex,

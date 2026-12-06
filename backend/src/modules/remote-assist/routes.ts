@@ -53,7 +53,7 @@ import {
   type RemoteAssistSessionStatus,
 } from './hub.js';
 
-interface RemoteAssistSessionRow {
+export interface RemoteAssistSessionRow {
   id: string;
   tenant_id: string;
   device_id: string;
@@ -71,7 +71,7 @@ interface RemoteAssistSessionRow {
   created_at: string | Date;
 }
 
-function isOpenStatus(status: string): boolean {
+export function isOpenStatus(status: string): boolean {
   return status === 'PENDING_CONSENT' || status === 'ACTIVE';
 }
 
@@ -110,7 +110,7 @@ async function emitStopRemoteAssistSafe(
   }
 }
 
-async function terminateSessionRow(
+export async function terminateSessionRow(
   app: AppContext,
   session: RemoteAssistSessionRow,
   nextStatus: 'ENDED' | 'EXPIRED' | 'DENIED',
@@ -131,7 +131,7 @@ async function terminateSessionRow(
     [nextStatus, now, endReason, session.id, session.tenant_id],
   );
 
-  app.remoteAssistHub.closeSession(session.id);
+  app.remoteAssistHub.closeSession(session.id, endReason);
 
   if (opts.notifyDeviceReason) {
     await emitStopRemoteAssistSafe(
@@ -155,14 +155,14 @@ async function terminateSessionRow(
  * Avalia TTL (15 min), timeout de consentimento (90 s) e inatividade (2 min) de uma sessão.
  * Se vencida, encerra no banco, limpa Buffer JPEG da RAM e retorna o registro atualizado.
  */
-async function evaluateSessionLifecycle(
+export async function evaluateSessionLifecycle(
   app: AppContext,
   session: RemoteAssistSessionRow,
   nowMs = Date.now(),
   ipAddress = '127.0.0.1',
 ): Promise<RemoteAssistSessionRow> {
   if (!isOpenStatus(session.status)) {
-    app.remoteAssistHub.closeSession(session.id);
+    app.remoteAssistHub.closeSession(session.id, session.end_reason ?? session.status);
     return session;
   }
 
@@ -521,7 +521,9 @@ export function registerRemoteAssistRoutes(router: MiniRouter, app: AppContext):
       nowMs,
     );
 
-    // Emite comando assinado #22 START_REMOTE_ASSIST com todos os campos canônicos (incl. max_width=854, max_height=480, max_fps=3, jpeg_quality=58)
+    // Emite comando assinado #22 START_REMOTE_ASSIST com todos os campos canônicos
+    // (preserva max_fps=3 para retrocompatibilidade v5.0.0 e adiciona ws_max_fps=6 + ws_device_endpoint v5.1.0)
+    const wsDeviceEndpoint = `/api/v1/ws/remote-assist/device/${sessionId}`;
     const command = await issueSignedRemoteCommand(app, {
       tenantId,
       deviceId,
@@ -537,6 +539,7 @@ export function registerRemoteAssistRoutes(router: MiniRouter, app: AppContext):
           operator_name: operatorName,
           expires_at: expiresAt,
           max_fps: 3,
+          ws_max_fps: 6,
           max_width: 854,
           max_height: 480,
           jpeg_quality: 58,
@@ -544,6 +547,8 @@ export function registerRemoteAssistRoutes(router: MiniRouter, app: AppContext):
           frame_endpoint: `/api/v1/device/remote-assist/${sessionId}/frame`,
           inputs_endpoint: `/api/v1/device/remote-assist/${sessionId}/inputs`,
           ended_endpoint: `/api/v1/device/remote-assist/${sessionId}/ended`,
+          ws_device_endpoint: wsDeviceEndpoint,
+          ws_endpoint: wsDeviceEndpoint,
         },
         ttl_seconds: Math.min(300, ttlSeconds),
       },
@@ -723,11 +728,13 @@ export function registerRemoteAssistRoutes(router: MiniRouter, app: AppContext):
         tenantId: current.tenant_id,
         deviceId: current.device_id,
         mode: current.mode,
+        status: current.status,
+        controlCapable: asBool(current.control_capable),
       },
       nowMs,
     );
 
-    const queued = app.remoteAssistHub.enqueueInput(current.id, action, nowMs);
+    const queued = app.remoteAssistHub.dispatchOrEnqueueInput(current.id, action, nowMs);
     if (!queued) {
       throw new ConflictError(
         'A sessão de acesso remoto foi encerrada.',
@@ -818,6 +825,55 @@ export function registerRemoteAssistRoutes(router: MiniRouter, app: AppContext):
     });
   };
 
+  // [v5.1.0] Ticket efêmero one-time (TTL 30s) para upgrade WebSocket do operador sem JWT na URL
+  const handleCreateWsTicket = async (
+    ctx: HttpRequestContext,
+    scope: { isMaster: boolean; partner?: AuthenticatedPartner; master?: AuthenticatedUser },
+  ) => {
+    const { actor, session } = await resolveOperatorDeviceAndSession(app, ctx, scope, true);
+    const nowMs = Date.now();
+    const current = await evaluateSessionLifecycle(app, session!, nowMs, ctx.ip);
+
+    if (!isOpenStatus(current.status)) {
+      throw new AppError(
+        410,
+        'SESSION_ENDED',
+        'A sessão de acesso remoto já foi encerrada ou expirou.',
+      );
+    }
+
+    app.remoteAssistHub.ensureSession(
+      {
+        sessionId: current.id,
+        tenantId: current.tenant_id,
+        deviceId: current.device_id,
+        mode: current.mode,
+        status: current.status,
+        controlCapable: asBool(current.control_capable),
+      },
+      nowMs,
+    );
+
+    const ticketInfo = app.remoteAssistHub.createWsTicket(
+      {
+        sessionId: current.id,
+        deviceId: current.device_id,
+        tenantId: current.tenant_id,
+        actorUserId: actor.id,
+        role: actor.role,
+      },
+      nowMs,
+    );
+
+    sendJson(ctx.res, 201, {
+      ticket: ticketInfo.ticket,
+      session_id: current.id,
+      ws_path: `/api/v1/ws/remote-assist/operator/${current.id}?ticket=${encodeURIComponent(ticketInfo.ticket)}`,
+      expires_in_seconds: ticketInfo.expiresInSeconds,
+      expires_at: ticketInfo.expiresAt,
+    });
+  };
+
   // --- Rotas Partner ---
   router.post('/api/v1/partner/devices/:id/remote-assist', async (ctx) => {
     const partner = await requirePartner(app, ctx);
@@ -838,6 +894,10 @@ export function registerRemoteAssistRoutes(router: MiniRouter, app: AppContext):
   router.post('/api/v1/partner/devices/:id/remote-assist/:sessionId/stop', async (ctx) => {
     const partner = await requirePartner(app, ctx);
     await handleStopSession(ctx, { isMaster: false, partner });
+  });
+  router.post('/api/v1/partner/devices/:id/remote-assist/:sessionId/ws-ticket', async (ctx) => {
+    const partner = await requirePartner(app, ctx);
+    await handleCreateWsTicket(ctx, { isMaster: false, partner });
   });
 
   // --- Rotas Master ---
@@ -860,6 +920,10 @@ export function registerRemoteAssistRoutes(router: MiniRouter, app: AppContext):
   router.post('/api/v1/master/devices/:id/remote-assist/:sessionId/stop', async (ctx) => {
     const master = await requireMaster(app, ctx);
     await handleStopSession(ctx, { isMaster: true, master });
+  });
+  router.post('/api/v1/master/devices/:id/remote-assist/:sessionId/ws-ticket', async (ctx) => {
+    const master = await requireMaster(app, ctx);
+    await handleCreateWsTicket(ctx, { isMaster: true, master });
   });
 
   // ===========================================================================
@@ -923,8 +987,15 @@ export function registerRemoteAssistRoutes(router: MiniRouter, app: AppContext):
         tenantId: current.tenant_id,
         deviceId: current.device_id,
         mode: current.mode,
+        status: 'ACTIVE',
+        controlCapable,
       },
       nowMs,
+    );
+    app.remoteAssistHub.updateSessionState(
+      current.id,
+      { status: 'ACTIVE', controlCapable },
+      true,
     );
     app.remoteAssistHub.touchDevice(current.id, nowMs);
 

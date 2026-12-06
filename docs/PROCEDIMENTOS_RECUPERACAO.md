@@ -1,7 +1,7 @@
-# Procedimentos Operacionais de Recuperação (Runbooks) — NewLauncher v5.0.0
+# Procedimentos Operacionais de Recuperação (Runbooks) — NewLauncher v5.1.0
 
-**Versão:** 5.0.0 *(Produção Coexistente Hostinger KVM4 `https://nossacidade.site` com 5 containers incl. `newlauncher-dns-shield` + Cloudflare R2)*  
-**Objetivo:** Guias práticos e testados para resposta rápida a incidentes no banco PostgreSQL 16 (**38 tabelas / 31 `FORCE RLS`** + backup automático diário + R2), na frota WireGuard Brasil (`wg1` coexistente + `newlauncher-dns-shield` `10.90.1.1:5353` e `wg0` dedicado — **jamais rodar `nft flush ruleset`!**), atualização segura de Nginx bind-mount (`--force-recreate web`), TV Boxes Android TV, revogação emergencial de VPN/Acesso Remoto e rollback White Label.
+**Versão:** 5.1.0 *(Produção Coexistente Hostinger KVM4 `https://nossacidade.site` com 5 containers incl. `newlauncher-dns-shield` + WebSocket RFC 6455 + Cloudflare R2)*  
+**Objetivo:** Guias práticos e testados para resposta rápida a incidentes no banco PostgreSQL 16 (**39 tabelas / 32 `FORCE RLS`** + backup automático diário + R2), na frota WireGuard Brasil (`wg1` coexistente + `newlauncher-dns-shield` `10.90.1.1:5353` e `wg0` dedicado — **jamais rodar `nft flush ruleset`!**), atualização segura de Nginx bind-mount (`--force-recreate web`), TV Boxes Android TV, revogação emergencial de VPN/Acesso Remoto e rollback White Label.
 
 ---
 
@@ -18,18 +18,18 @@
    cd /opt/newlauncher/infra
    docker compose --env-file .env.production stop newlauncher-backend
    ```
-3. **Execute a restauração segura** (o script exige `--confirm-restore`, valida SHA-256 antes de tocar no banco, descriptografa `.age`/`.gpg` se aplicável, verifica o índice via `pg_restore --list`, restaura em `--single-transaction` e valida a integridade das **38 tabelas** atuais — passe `--min-tables 38` — + presença das tabelas críticas):
+3. **Execute a restauração segura** (o script exige `--confirm-restore`, valida SHA-256 antes de tocar no banco, descriptografa `.age`/`.gpg` se aplicável, verifica o índice via `pg_restore --list`, restaura em `--single-transaction` e valida a integridade das **39 tabelas** atuais — passe `--min-tables 39` — + presença das tabelas críticas):
    ```bash
    # Backup sem criptografia:
    ./backup/restore-pg.sh \
      --file /var/backups/newlauncher/postgres/daily/newlauncher_newlauncher_<TIMESTAMP>.dump \
-     --min-tables 38 \
+     --min-tables 39 \
      --confirm-restore
 
    # Se criptografado com age:
    ./backup/restore-pg.sh \
      --file /var/backups/newlauncher/postgres/daily/newlauncher_newlauncher_<TIMESTAMP>.dump.age \
-     --min-tables 38 \
+     --min-tables 39 \
      --age-identity /root/keys/newlauncher-backup.age.key \
      --confirm-restore
    ```
@@ -38,7 +38,7 @@
    docker compose --env-file .env.production start newlauncher-backend
    ./backup/healthcheck-stack.sh --https-url https://nossacidade.site --json
    ```
-5. **Critério de sucesso:** exit code `0` (`HEALTHY`), `GET /api/v1/health` retornando **`tables_count: 38`** (`ok: true`) e **`protected_apps_count >= 127`**.
+5. **Critério de sucesso:** exit code `0` (`HEALTHY`), `GET /api/v1/health` retornando **`tables_count: 39`** (`ok: true`) e **`protected_apps_count >= 127`**.
 
 ---
 

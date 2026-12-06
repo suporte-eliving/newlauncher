@@ -685,7 +685,7 @@
                 android:gravity="center_vertical"
                 android:nextFocusDown="@id/btnDockVpnTurbo"
                 android:nextFocusLeft="@id/btnDockVpnTurbo"
-                android:nextFocusRight="@id/btnDockSupport"
+                android:nextFocusRight="@id/btnDockHelpSos"
                 android:orientation="horizontal"
                 android:paddingStart="@dimen/dock_padding_h"
                 android:paddingEnd="@dimen/dock_padding_h">
@@ -710,6 +710,41 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
+            <!-- Botão SOS Preciso de Ajuda (v5.1.0 — Auto-Conserto 5s + Alerta ao Suporte) -->
+            <LinearLayout
+                android:id="@+id/btnDockHelpSos"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="@dimen/dock_gap"
+                android:background="@drawable/bg_dock_sos_selector"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:nextFocusDown="@id/btnDockHelpSos"
+                android:nextFocusLeft="@id/btnDockVpnTurbo"
+                android:nextFocusRight="@id/btnDockSupport"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/dock_padding_h"
+                android:paddingEnd="@dimen/dock_padding_h">
+
+                <ImageView
+                    android:layout_width="@dimen/dock_icon_size"
+                    android:layout_height="@dimen/dock_icon_size"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_help_sos" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:text="@string/dock_help_sos"
+                    android:textColor="@color/amber_bright"
+                    android:textSize="@dimen/dock_text_size"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
             <LinearLayout
                 android:id="@+id/btnDockSupport"
                 android:layout_width="wrap_content"
@@ -720,7 +755,7 @@
                 android:focusable="true"
                 android:gravity="center_vertical"
                 android:nextFocusDown="@id/btnDockSupport"
-                android:nextFocusLeft="@id/btnDockVpnTurbo"
+                android:nextFocusLeft="@id/btnDockHelpSos"
                 android:nextFocusRight="@id/btnDockWifi"
                 android:orientation="horizontal"
                 android:paddingStart="@dimen/dock_padding_h"

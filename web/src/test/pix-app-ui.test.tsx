@@ -370,6 +370,7 @@ describe('App Próprio NewLauncher PIX — Painel Master, Painel Partner e Pági
     expect(await screen.findByRole('heading', { name: 'TV Sala Master' })).toBeInTheDocument();
     expect(screen.getByText(/27 comandos remotos em todos os revendedores/i)).toBeInTheDocument();
 
+    await user.click(screen.getByTestId('device-card-more-options-btn-dev-master-20'));
     await user.click(screen.getByRole('button', { name: /Comandos & Detalhes/i }));
 
     expect(await screen.findByText(/27 Comandos Remotos \(Master\)/i)).toBeInTheDocument();

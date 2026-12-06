@@ -1,13 +1,13 @@
-# Relatório de Arquitetura e Medição de Consumo de Banda — NewLauncher v5.0.0
+# Relatório de Arquitetura e Medição de Consumo de Banda — NewLauncher v5.1.0
 
-**Versão de referência:** NewLauncher TV **`v5.0.0`** (`schema_version: 2.3.0`)  
+**Versão de referência:** NewLauncher TV **`v5.1.0`** (`schema_version: 2.3.0`)  
 **Princípio de Honestidade Metrológica:** Este documento e todos os endpoints da plataforma separam estritamente **Medições Reais de Banda** (coletadas diretamente dos contadores do kernel WireGuard e de sessões encerradas) de **Economia Estimada** (projeção marcada explicitamente com `is_estimate_saved: true`). **Os dois números nunca são misturados nem apresentados como equivalentes.**
 
 ---
 
 ## 1. Arquitetura de Economia Extrema de Banda VPN
 
-O **NewLauncher `v5.0.0`** elimina o principal gargalo financeiro e operacional das VPNs tradicionais em TV Boxes: o roteamento indiscriminado de tráfego pesado pelas VPS.
+O **NewLauncher `v5.1.0`** elimina o principal gargalo financeiro e operacional das VPNs tradicionais em TV Boxes: o roteamento indiscriminado de tráfego pesado pelas VPS.
 
 ### 1.1. Matriz de Classificação de Tráfego
 | Tipo de Tráfego / Aplicativo | Rota Efetiva | Passa pela VPS VPN? | Mecanismo de Garantia |
@@ -17,7 +17,7 @@ O **NewLauncher `v5.0.0`** elimina o principal gargalo financeiro e operacional 
 | **Bancos Brasileiros, Carteiras Digitais & Gov.br (12 pacotes)** | Internet direta do cliente | **NUNCA (0%)** | Lista imutável antifraude fora da VPN |
 | **Navegadores, Downloaders (Downloader/Send Files/X-plore) & Lojas** | Internet direta do cliente | **NUNCA (0%)** | Lista imutável + 8 prefixos (`com.android.`, `com.google.android.`, `android.`, `com.newlauncher.`, `com.tvguard.`, `com.amazon.`, `com.apple.atve.`, `com.xiaomi.mitv.`) |
 | **Download de APKs (`/tv`, `/apk`, `/pix-apk`, `/b/:codigo`) e Banners/Logos White Label** | Internet direta via **Cloudflare R2** (`media.nossacidade.site`) / `/api/v1/files/:token` | **NUNCA (0%)** | `com.newlauncher.tv` protegido + entrega R2 (egress zero) + bloqueio `geo $is_vpn_egress_ip` (`403`) no Nginx standalone |
-| **Telemetria, Heartbeats, Licenças, Clean Report, Raio-X (`diagnostics-report` + `speedtest-chunk`), Acesso Remoto Visual (`remote-assist/*` RAM-only) e Comandos (`/api/v1/device/*`)** | Internet direta do cliente | **NUNCA (0%)** | `DirectNetworkHttpClient` (`NOT_VPN`) e processo `:app` fora de `addAllowedApplication()` |
+| **Telemetria, Heartbeats, Licenças, Clean Report, Raio-X (`diagnostics-report` + `speedtest-chunk`), SOS (`help-request`), Acesso Remoto Visual (`remote-assist/*` e `WS /api/v1/ws/remote-assist/device/*` RAM-only) e Comandos (`/api/v1/device/*`)** | Internet direta do cliente | **NUNCA (0%)** | `DirectNetworkHttpClient` (`NOT_VPN` + `openDirectTcpSocket`) e processo `:app` fora de `addAllowedApplication()` |
 | **App Comercial de TV Autorizado — rota direta saudável** | Internet direta do cliente (`DIRECT_OK`) | **NÃO (0%)** | Política **Direct-First**: abrir o app de TV não ativa VPN |
 | **App Comercial de TV Autorizado — falha de rota ISP (DNS vs DoH / TLS reset) ou Modo Turbo** | Túnel WireGuard seletivo (`wg1`/`wg0`, `25 Mbps/peer`, `Keepalive 15s`, `MTU 1280`, Escudo DNS `10.90.1.1`) | **SIM (somente durante a falha / Modo Turbo)** | 8 Guardiões + checagem de retorno direto no modo automático + desligamento por inatividade (`5 min` automático / `10 min` no Modo Turbo com piso `5 KB/s`) |
 
@@ -37,7 +37,7 @@ flowchart LR
     API -- "GET /api/v1/master/metrics/bandwidth\nGET /api/v1/master/overview\nGET /api/v1/partner/overview" --> Web["Painéis Master e Partner"]
 ```
 
-> **Nota transparente sobre o schema de banco de dados:** Na implementação real (`backend/migrations/001`–`009`, **38 entidades** / **31 com `FORCE RLS`**), os snapshots periódicos de uso de banda por servidor, revendedor, dispositivo e dia (`period_bucket = YYYY-MM-DD`) residem na tabela **`traffic_metrics`** (além do histórico por sessão em **`vpn_sessions`**, snapshots de Raio-X em **`device_diagnostic_snapshots`**, metadados de sessões de suporte visual em **`remote_assist_sessions`** e acumulados instantâneos por servidor em **`vpn_servers`**).
+> **Nota transparente sobre o schema de banco de dados:** Na implementação real (`backend/migrations/001`–`010`, **39 entidades** / **32 com `FORCE RLS`**), os snapshots periódicos de uso de banda por servidor, revendedor, dispositivo e dia (`period_bucket = YYYY-MM-DD`) residem na tabela **`traffic_metrics`** (além do histórico por sessão em **`vpn_sessions`**, snapshots de Raio-X em **`device_diagnostic_snapshots`**, pedidos SOS em **`device_help_requests`**, metadados de sessões de suporte visual em **`remote_assist_sessions`** e acumulados instantâneos por servidor em **`vpn_servers`**).
 
 ### 2.2. Cálculo Exato no `wg-agent` (`infra/wireguard-vps/wg-agent/src/metrics-calculator.ts`)
 A cada ciclo de sincronização (`NL_SYNC_INTERVAL_SECONDS=2` na produção Hostinger KVM4 sobre `wg1`, com reconciliação imediata `POST /reconcile-now`; configurável `>= 1s` em VPS dedicadas):

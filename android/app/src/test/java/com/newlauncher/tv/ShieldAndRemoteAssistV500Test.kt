@@ -64,8 +64,8 @@ class ShieldAndRemoteAssistV500Test {
 
     @Test
     fun version500_catalog27CommandsHmacAntiReplay_andAllP0PolicyCountsIntact() {
-        assertEquals(50000, BuildConfig.VERSION_CODE)
-        assertEquals("5.0.0", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+        assertEquals(50100, BuildConfig.VERSION_CODE)
+        assertEquals("5.1.0", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
         assertEquals(27, PredefinedRemoteCommand.values().size)
         assertEquals(127, ProtectedAppsPolicy.NEVER_ROUTE_THROUGH_VPN_PACKAGES.size)
         assertEquals(8, ProtectedAppsPolicy.NEVER_ROUTE_PREFIXES.size)

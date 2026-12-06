@@ -30,7 +30,7 @@ describe('NewLauncher v4.3 — Auditoria "Pronto para Vender Amanhã"', () => {
     sessionStorage.clear();
   });
 
-  it('(a) exibe versão v5.0.0 na LandingPage e index.html, com zero referências a v4.0/v4.3 ou easypanel e link /tv oficial', () => {
+  it('(a) exibe versão v5.1.0 na LandingPage e index.html, com zero referências a v4.0/v4.3/v5.0.0 ou easypanel e link /tv oficial', () => {
     const { container } = render(
       <MemoryRouter initialEntries={['/']}>
         <AuthProvider initialUser={null}>
@@ -40,7 +40,8 @@ describe('NewLauncher v4.3 — Auditoria "Pronto para Vender Amanhã"', () => {
     );
 
     const renderedText = container.textContent || '';
-    expect(renderedText).toContain('v5.0.0');
+    expect(renderedText).toContain('v5.1.0');
+    expect(renderedText).not.toMatch(/\bv5\.0\.0\b/i);
     expect(renderedText).not.toMatch(/\bv4\.3\b/i);
     expect(renderedText).not.toMatch(/\bv4\.0\b/i);
     expect(renderedText).not.toMatch(/easypanel/i);
@@ -52,8 +53,9 @@ describe('NewLauncher v4.3 — Auditoria "Pronto para Vender Amanhã"', () => {
     expect(footerApkLink).toHaveAttribute('href', 'https://nossacidade.site/tv');
 
     const indexHtml = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
-    expect(indexHtml).toContain('NewLauncher v5.0.0');
-    expect(indexHtml).toContain('"softwareVersion": "5.0.0"');
+    expect(indexHtml).toContain('NewLauncher v5.1.0');
+    expect(indexHtml).toContain('"softwareVersion": "5.1.0"');
+    expect(indexHtml).not.toMatch(/\bv5\.0\.0\b/i);
     expect(indexHtml).not.toMatch(/\bv4\.3\b/i);
     expect(indexHtml).not.toMatch(/\bv4\.0\b/i);
     expect(indexHtml).not.toMatch(/easypanel/i);

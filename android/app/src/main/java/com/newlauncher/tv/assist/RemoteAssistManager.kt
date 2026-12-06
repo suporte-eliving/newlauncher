@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.newlauncher.smartvpn.engine.ServerSyncedClockProvider
@@ -11,6 +12,8 @@ import com.newlauncher.tv.accessibility.NewLauncherAccessibilityService
 import com.newlauncher.tv.core.DiagnosticEventLog
 import com.newlauncher.tv.core.HardwareMemoryParser
 import com.newlauncher.tv.system.BackendApiClient
+import com.newlauncher.tv.system.DeviceCredentialsStore
+import com.newlauncher.tv.system.DirectNetworkHttpClient
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,10 +31,13 @@ data class ActiveRemoteAssistBanner(
 )
 
 /**
- * Orquestrador singleton da sessão de Acesso Remoto Visual & Controle Remoto v5.0.0.
+ * Orquestrador singleton da sessão de Acesso Remoto Visual & Controle Remoto v5.1.0.
  *
  * - 100% consentido pelo cliente na TV (`RemoteAssistConsentActivity` + `MediaProjection`);
- * - 100% fora da VPN (`DirectNetworkHttpClient`);
+ * - 100% fora da VPN (`DirectNetworkHttpClient`, tanto WebSocket RFC 6455 quanto HTTPS);
+ * - WebSocket tempo real (6–8 FPS RAM > 1.5GB, 3–4 FPS RAM <= 1.5GB, input ~0ms) com
+ *   **fallback instantâneo e transparente para HTTPS v5.0.0** em caso de queda/erro não-terminal,
+ *   sem derrubar `MediaProjection` nem pedir novo consentimento;
  * - Zero WebRTC, zero gravação de frames em disco;
  * - Auto-stop garantido por TTL (15 min), inatividade (2 min), perda de rede (30s) ou ação do cliente/operador.
  */
@@ -39,7 +45,9 @@ class RemoteAssistManager(
     context: Context,
     private val apiClient: BackendApiClient,
     private val syncedClock: ServerSyncedClockProvider,
-    private val eventLog: DiagnosticEventLog
+    private val eventLog: DiagnosticEventLog,
+    private val directHttp: DirectNetworkHttpClient? = null,
+    private val store: DeviceCredentialsStore? = null
 ) {
     private val appContext = context.applicationContext
     private val inputDispatcher = RemoteInputDispatcher(appContext)
@@ -58,6 +66,16 @@ class RemoteAssistManager(
     private var pendingRequest: RemoteAssistSessionRequest? = null
     private var activeRequest: RemoteAssistSessionRequest? = null
     private var activeCaptureProfile: RemoteAssistCaptureProfile? = null
+    private var activeWsProfile: RemoteAssistWsCaptureProfile? = null
+    private var activeControlCapable: Boolean = false
+    private var activeTransportMode: RemoteAssistTransportMode = RemoteAssistTransportMode.HTTPS_FALLBACK
+    private var activeWsClient: RemoteAssistWsClient? = null
+    private var activeHttpsBaseIntervalMs: Long = 500L
+    private var currentAdaptiveIntervalMs: Long = 500L
+    private var lastDispatchedInputSeq: Long = 0L
+    private var lastSentMetaWidth: Int = 0
+    private var lastSentMetaHeight: Int = 0
+
     private var activeDeadlineMs: Long = 0L
     private var lastOperatorActivityMs: Long = 0L
     private var networkDownSinceMs: Long? = null
@@ -78,6 +96,11 @@ class RemoteAssistManager(
 
     fun isAwaitingConsentFor(sessionId: String): Boolean = synchronized(lock) {
         pendingRequest?.sessionId == sessionId
+    }
+
+    fun getCurrentCaptureIntervalMs(sessionId: String): Long = synchronized(lock) {
+        if (activeRequest?.sessionId != sessionId) return@synchronized 500L
+        currentAdaptiveIntervalMs
     }
 
     fun startSessionFromCommand(
@@ -158,23 +181,40 @@ class RemoteAssistManager(
             activeDeadlineMs = pending.effectiveDeadlineEpochMs(syncedClock.nowEpochMs())
             lastOperatorActivityMs = syncedClock.nowEpochMs()
             networkDownSinceMs = null
+            lastDispatchedInputSeq = 0L
+            lastSentMetaWidth = 0
+            lastSentMetaHeight = 0
+            activeTransportMode = RemoteAssistTransportMode.HTTPS_FALLBACK
             pending
         }
 
         val ramMb = readRealRamMbSafely()
-        val profile = RemoteAssistPolicy.resolveCaptureProfile(
+        val httpsProfile = RemoteAssistPolicy.resolveCaptureProfile(
             ramTotalMb = ramMb,
             requestedWidth = req.maxWidth,
             requestedHeight = req.maxHeight,
             requestedFps = req.maxFps,
             requestedQuality = req.jpegQuality
         )
-        synchronized(lock) { activeCaptureProfile = profile }
+        val wsProfile = RemoteAssistPolicy.resolveWsCaptureProfile(
+            ramTotalMb = ramMb,
+            requestedWidth = req.maxWidth,
+            requestedHeight = req.maxHeight,
+            requestedWsMaxFps = req.wsMaxFps,
+            requestedQuality = req.jpegQuality
+        )
+        val httpsBaseMs = (1_000L / httpsProfile.fps).coerceAtLeast(333L)
+        synchronized(lock) {
+            activeCaptureProfile = httpsProfile
+            activeWsProfile = wsProfile
+            activeHttpsBaseIntervalMs = httpsBaseMs
+            currentAdaptiveIntervalMs = httpsBaseMs
+        }
 
         eventLog.info(
             "ASSIST",
             "ASSIST_CONSENT_ACCEPTED",
-            "session=${req.sessionId.take(12)} ${profile.width}x${profile.height}@${profile.fps}fps q=${profile.jpegQuality}"
+            "session=${req.sessionId.take(12)} ${wsProfile.width}x${wsProfile.height} wsMin=${wsProfile.minIntervalMs}ms https=${httpsProfile.fps}fps q=${wsProfile.jpegQuality}"
         )
 
         val svcIntent = Intent(appContext, RemoteAssistCaptureService::class.java).apply {
@@ -184,10 +224,10 @@ class RemoteAssistManager(
             putExtra(RemoteAssistCaptureService.EXTRA_FRAME_ENDPOINT, req.frameEndpoint)
             putExtra(RemoteAssistCaptureService.EXTRA_RESULT_CODE, resultCode)
             putExtra(RemoteAssistCaptureService.EXTRA_PROJECTION_DATA, projectionData)
-            putExtra(RemoteAssistCaptureService.EXTRA_CAPTURE_WIDTH, profile.width)
-            putExtra(RemoteAssistCaptureService.EXTRA_CAPTURE_HEIGHT, profile.height)
-            putExtra(RemoteAssistCaptureService.EXTRA_CAPTURE_FPS, profile.fps)
-            putExtra(RemoteAssistCaptureService.EXTRA_JPEG_QUALITY, profile.jpegQuality)
+            putExtra(RemoteAssistCaptureService.EXTRA_CAPTURE_WIDTH, wsProfile.width)
+            putExtra(RemoteAssistCaptureService.EXTRA_CAPTURE_HEIGHT, wsProfile.height)
+            putExtra(RemoteAssistCaptureService.EXTRA_CAPTURE_FPS, httpsProfile.fps)
+            putExtra(RemoteAssistCaptureService.EXTRA_JPEG_QUALITY, wsProfile.jpegQuality)
         }
 
         runCatching {
@@ -217,16 +257,17 @@ class RemoteAssistManager(
         captureWidth: Int,
         captureHeight: Int
     ) {
+        val accEnabled = NewLauncherAccessibilityService.isAccessibilityServiceEnabled(appContext)
         val req = synchronized(lock) {
             val cur = activeRequest
             if (cur == null || cur.sessionId != sessionId) return
             activeScreenWidth = screenWidth.coerceAtLeast(1)
             activeScreenHeight = screenHeight.coerceAtLeast(1)
             lastOperatorActivityMs = syncedClock.nowEpochMs()
+            activeControlCapable = (cur.mode == RemoteAssistMode.VIEW_AND_CONTROL) && accEnabled
             cur
         }
 
-        val accEnabled = NewLauncherAccessibilityService.isAccessibilityServiceEnabled(appContext)
         val controlCapable = (req.mode == RemoteAssistMode.VIEW_AND_CONTROL) && accEnabled
         val gestureCapable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
 
@@ -251,15 +292,276 @@ class RemoteAssistManager(
                 captureHeight = captureHeight,
                 customEndpoint = req.consentEndpoint
             ).getOrNull()
-            if (res != null && (res.statusCode == 403 || res.statusCode == 404 || res.statusCode == 410)) {
+            if (res != null && (res.statusCode == 401 || res.statusCode == 403 || res.statusCode == 404 || res.statusCode == 410)) {
                 stopActiveSession("SERVER_REJECTED_CONSENT_${res.statusCode}", notifyServer = false)
                 return@execute
             }
             startWatchdogLocked(req.sessionId)
-            if (controlCapable) {
-                startInputPollingLoop(req)
+            connectWebSocketOrFallback(req, captureWidth, captureHeight)
+        }
+    }
+
+    private fun connectWebSocketOrFallback(
+        req: RemoteAssistSessionRequest,
+        captureWidth: Int,
+        captureHeight: Int
+    ) {
+        val http = directHttp
+        val credStore = store
+        if (http == null || credStore == null) {
+            fallbackToHttpsTransport(req, "WS_DIRECT_CLIENT_UNAVAILABLE")
+            return
+        }
+        val baseUrl = credStore.getServerUrl().trim()
+        val deviceToken = credStore.getDeviceToken().trim()
+        if (baseUrl.isBlank() || deviceToken.isBlank()) {
+            fallbackToHttpsTransport(req, "WS_CREDENTIALS_MISSING")
+            return
+        }
+
+        val wsUrl = Rfc6455Codec.buildWsUrl(
+            serverBaseUrl = baseUrl,
+            sessionId = req.sessionId,
+            customWsEndpoint = req.wsEndpoint
+        )
+
+        val wsClient = RemoteAssistWsClient(
+            wsUrl = wsUrl,
+            deviceToken = deviceToken,
+            sessionToken = req.sessionToken,
+            socketOpener = { host, port, useTls, connTimeoutMs, readTimeoutMs ->
+                http.openDirectTcpSocket(host, port, useTls, connTimeoutMs, readTimeoutMs)
+            },
+            listener = object : RemoteAssistWsListener {
+                override fun onConnected() {
+                    eventLog.info("ASSIST", "ASSIST_WS_CONNECTED", "session=${req.sessionId.take(12)}")
+                }
+
+                override fun onInputAction(action: RemoteInputAction) {
+                    dispatchIncomingInputAction(req.sessionId, action)
+                }
+
+                override fun onServerStatus(status: String, operatorActive: Boolean?) {
+                    if (status != "ACTIVE" && status != "PENDING_CONSENT" && status.isNotEmpty()) {
+                        stopActiveSession("WS_STATUS_$status", notifyServer = false)
+                        return
+                    }
+                    onFrameUploadNetworkResult(req.sessionId, ok = true, operatorActive = operatorActive)
+                }
+
+                override fun onServerStop(reason: String) {
+                    stopActiveSession("WS_SERVER_STOP_$reason", notifyServer = false)
+                }
+
+                override fun onClosed(
+                    isTerminal: Boolean,
+                    closeCode: Int?,
+                    httpStatus: Int?,
+                    reason: String
+                ) {
+                    val stillSameSession = synchronized(lock) { activeRequest?.sessionId == req.sessionId }
+                    if (!stillSameSession) return
+                    if (isTerminal) {
+                        stopActiveSession(
+                            reason = "WS_TERMINAL_${closeCode ?: httpStatus ?: reason}",
+                            notifyServer = false
+                        )
+                    } else {
+                        fallbackToHttpsTransport(
+                            req = req,
+                            reason = "WS_FALLBACK_${closeCode ?: httpStatus ?: reason}"
+                        )
+                    }
+                }
+            }
+        )
+
+        val connectedOk = wsClient.connect()
+        if (!connectedOk) {
+            // Se não foi terminal, listener.onClosed já acionou fallbackToHttpsTransport; garante idempotência
+            val stillActive = synchronized(lock) { activeRequest?.sessionId == req.sessionId }
+            if (stillActive) {
+                fallbackToHttpsTransport(req, "WS_CONNECT_RETURNED_FALSE")
+            }
+            return
+        }
+
+        val installed = synchronized(lock) {
+            if (activeRequest?.sessionId != req.sessionId) {
+                false
+            } else {
+                activeWsClient = wsClient
+                activeTransportMode = RemoteAssistTransportMode.WEBSOCKET
+                val wsProf = activeWsProfile
+                if (wsProf != null) {
+                    currentAdaptiveIntervalMs = wsProf.minIntervalMs
+                }
+                lastSentMetaWidth = captureWidth
+                lastSentMetaHeight = captureHeight
+                true
             }
         }
+        if (!installed) {
+            wsClient.close(1000, "SESSION_ALREADY_CHANGED", notifyListener = false)
+            return
+        }
+        wsClient.sendMeta(captureWidth, captureHeight, 0L)
+    }
+
+    /**
+     * Fallback instantâneo e transparente para HTTPS v5.0.0:
+     * - Idempotente;
+     * - Jamais derruba `MediaProjection` nem solicita novo consentimento;
+     * - Retoma `inputPollThread` a partir de `lastDispatchedInputSeq` sem duplicar/perder inputs.
+     */
+    private fun fallbackToHttpsTransport(req: RemoteAssistSessionRequest, reason: String) {
+        val oldWs: RemoteAssistWsClient?
+        val shouldStartInputPoll: Boolean
+        val startSeq: Long
+        synchronized(lock) {
+            if (activeRequest?.sessionId != req.sessionId) return
+            val alreadyHttpsAndPolling = activeTransportMode == RemoteAssistTransportMode.HTTPS_FALLBACK &&
+                activeWsClient == null &&
+                (!activeControlCapable || inputPollRunning.get())
+            if (alreadyHttpsAndPolling) return
+
+            oldWs = activeWsClient
+            activeWsClient = null
+            activeTransportMode = RemoteAssistTransportMode.HTTPS_FALLBACK
+            currentAdaptiveIntervalMs = activeHttpsBaseIntervalMs
+            shouldStartInputPoll = activeControlCapable && !inputPollRunning.get()
+            startSeq = lastDispatchedInputSeq
+        }
+
+        runCatching { oldWs?.close(1001, "FALLBACK_HTTPS", notifyListener = false) }
+        eventLog.warn(
+            "ASSIST",
+            "ASSIST_HTTPS_FALLBACK",
+            "session=${req.sessionId.take(12)} reason=$reason"
+        )
+
+        if (shouldStartInputPoll) {
+            startInputPollingLoop(req, startAfterSeq = startSeq)
+        }
+    }
+
+    /**
+     * Despacha um frame JPEG capturado em RAM pelo [RemoteAssistCaptureService]:
+     * usa WebSocket binário (0x2) quando ativo, ou cai transparentemente para HTTPS POST no mesmo frame!
+     */
+    fun dispatchCapturedFrame(
+        sessionId: String,
+        jpegBytes: ByteArray,
+        frameSeq: Long,
+        frameWidth: Int,
+        frameHeight: Int
+    ) {
+        val (req, mode, wsClient, wsProfile, httpsBase, curInterval, needsMeta) = synchronized(lock) {
+            val active = activeRequest
+            if (active == null || active.sessionId != sessionId) return
+            val metaChanged = frameSeq == 1L || frameWidth != lastSentMetaWidth || frameHeight != lastSentMetaHeight
+            FrameDispatchSnapshot(
+                req = active,
+                mode = activeTransportMode,
+                wsClient = activeWsClient,
+                wsProfile = activeWsProfile ?: RemoteAssistPolicy.resolveWsCaptureProfile(2_048L),
+                httpsBaseMs = activeHttpsBaseIntervalMs,
+                currentIntervalMs = currentAdaptiveIntervalMs,
+                needsMeta = metaChanged
+            )
+        }
+
+        if (mode == RemoteAssistTransportMode.WEBSOCKET && wsClient != null && wsClient.isConnected()) {
+            val start = SystemClock.elapsedRealtime()
+            if (needsMeta) {
+                if (wsClient.sendMeta(frameWidth, frameHeight, frameSeq)) {
+                    synchronized(lock) {
+                        if (activeRequest?.sessionId == sessionId) {
+                            lastSentMetaWidth = frameWidth
+                            lastSentMetaHeight = frameHeight
+                        }
+                    }
+                }
+            }
+            val sent = wsClient.sendBinaryFrame(jpegBytes)
+            val durationMs = (SystemClock.elapsedRealtime() - start).coerceAtLeast(0L)
+            if (sent) {
+                synchronized(lock) {
+                    if (activeRequest?.sessionId == sessionId && activeTransportMode == RemoteAssistTransportMode.WEBSOCKET) {
+                        currentAdaptiveIntervalMs = RemoteAssistPolicy.computeNextAdaptiveIntervalMs(
+                            transport = RemoteAssistTransportMode.WEBSOCKET,
+                            sendDurationMs = durationMs,
+                            wsProfile = wsProfile,
+                            httpsBaseIntervalMs = httpsBase,
+                            currentIntervalMs = curInterval
+                        )
+                    }
+                }
+                onFrameUploadNetworkResult(sessionId, ok = true, operatorActive = null)
+                return
+            }
+            // Falha ao enviar no WS -> aciona fallback e já envia ESTE frame via HTTPS!
+            fallbackToHttpsTransport(req, "WS_FRAME_SEND_FAILED")
+        }
+
+        // Transporte HTTPS (ou fallback no mesmo frame)
+        val httpsStart = SystemClock.elapsedRealtime()
+        val res = apiClient.uploadRemoteAssistFrame(
+            sessionId = req.sessionId,
+            sessionToken = req.sessionToken,
+            jpegBytes = jpegBytes,
+            frameSeq = frameSeq,
+            frameWidth = frameWidth,
+            frameHeight = frameHeight,
+            customEndpoint = req.frameEndpoint
+        )
+        val rttMs = (SystemClock.elapsedRealtime() - httpsStart).coerceAtLeast(0L)
+        synchronized(lock) {
+            if (activeRequest?.sessionId == sessionId) {
+                currentAdaptiveIntervalMs = RemoteAssistPolicy.computeNextAdaptiveIntervalMs(
+                    transport = RemoteAssistTransportMode.HTTPS_FALLBACK,
+                    sendDurationMs = rttMs,
+                    wsProfile = wsProfile,
+                    httpsBaseIntervalMs = httpsBase,
+                    currentIntervalMs = currentAdaptiveIntervalMs
+                )
+            }
+        }
+
+        val resp = res.getOrNull()
+        if (resp == null) {
+            onFrameUploadNetworkResult(sessionId, ok = false, operatorActive = null)
+        } else if (resp.statusCode == 401 || resp.statusCode == 403 || resp.statusCode == 404 || resp.statusCode == 410) {
+            stopActiveSession(
+                reason = "SERVER_SESSION_CLOSED_HTTP_${resp.statusCode}",
+                notifyServer = false
+            )
+        } else if (resp.statusCode in 200..299) {
+            val opActive = runCatching {
+                val root = JSONObject(resp.body)
+                val data = root.optJSONObject("data") ?: root
+                if (data.has("operator_active")) data.optBoolean("operator_active", true) else null
+            }.getOrNull()
+            onFrameUploadNetworkResult(sessionId, ok = true, operatorActive = opActive)
+        }
+    }
+
+    private fun dispatchIncomingInputAction(sessionId: String, action: RemoteInputAction) {
+        val now = syncedClock.nowEpochMs()
+        val (sw, sh, allowed) = synchronized(lock) {
+            if (activeRequest?.sessionId != sessionId) return
+            if (!activeControlCapable) return
+            if (action.seq > 0L && action.seq <= lastDispatchedInputSeq) return
+            if (action.seq > lastDispatchedInputSeq) {
+                lastDispatchedInputSeq = action.seq
+            }
+            lastOperatorActivityMs = now
+            Triple(activeScreenWidth, activeScreenHeight, true)
+        }
+        if (!allowed) return
+        // REGRA P0: safeLogSummary() JAMAIS expõe o conteúdo de INPUT_TEXT!
+        Log.d(TAG, "Input remoto recebido: ${action.safeLogSummary()}")
+        runCatching { inputDispatcher.dispatch(action, sw, sh) }
     }
 
     fun onProjectionStartFailed(sessionId: String, reason: String) {
@@ -296,14 +598,23 @@ class RemoteAssistManager(
 
     fun stopActiveSession(reason: String, notifyServer: Boolean = true) {
         val endedReq: RemoteAssistSessionRequest?
+        val wsToClose: RemoteAssistWsClient?
         synchronized(lock) {
             endedReq = activeRequest ?: pendingRequest
+            wsToClose = activeWsClient
+            activeWsClient = null
             pendingRequest = null
             activeRequest = null
             activeCaptureProfile = null
+            activeWsProfile = null
+            activeControlCapable = false
+            activeTransportMode = RemoteAssistTransportMode.HTTPS_FALLBACK
             activeDeadlineMs = 0L
             lastOperatorActivityMs = 0L
             networkDownSinceMs = null
+            lastDispatchedInputSeq = 0L
+            lastSentMetaWidth = 0
+            lastSentMetaHeight = 0
             consentTimeoutFuture?.cancel(false)
             consentTimeoutFuture = null
             watchdogFuture?.cancel(false)
@@ -320,6 +631,15 @@ class RemoteAssistManager(
                 action = RemoteAssistCaptureService.ACTION_STOP
             }
             appContext.startService(stopIntent)
+        }
+
+        if (wsToClose != null) {
+            controlExecutor.execute {
+                if (notifyServer && wsToClose.isConnected()) {
+                    runCatching { wsToClose.sendEnded(reason) }
+                }
+                runCatching { wsToClose.close(1000, reason, notifyListener = false) }
+            }
         }
 
         if (endedReq != null) {
@@ -360,12 +680,16 @@ class RemoteAssistManager(
         }
     }
 
-    private fun startInputPollingLoop(req: RemoteAssistSessionRequest) {
+    private fun startInputPollingLoop(
+        req: RemoteAssistSessionRequest,
+        startAfterSeq: Long = 0L
+    ) {
         synchronized(lock) {
             if (activeRequest?.sessionId != req.sessionId) return
+            if (inputPollRunning.get()) return
             inputPollRunning.set(true)
             val thread = Thread({
-                var lastSeq = 0L
+                var lastSeq = startAfterSeq
                 while (inputPollRunning.get() && !Thread.currentThread().isInterrupted) {
                     val stillActive = synchronized(lock) { activeRequest?.sessionId == req.sessionId }
                     if (!stillActive) break
@@ -383,7 +707,7 @@ class RemoteAssistManager(
                         runCatching { Thread.sleep(500L) }
                         continue
                     }
-                    if (resp.statusCode == 403 || resp.statusCode == 404 || resp.statusCode == 410) {
+                    if (resp.statusCode == 401 || resp.statusCode == 403 || resp.statusCode == 404 || resp.statusCode == 410) {
                         stopActiveSession("INPUTS_POLL_CLOSED_HTTP_${resp.statusCode}", notifyServer = false)
                         break
                     }
@@ -397,16 +721,9 @@ class RemoteAssistManager(
                             lastSeq = batch.highestSeq
                         }
                         if (batch.inputs.isNotEmpty()) {
-                            val now = syncedClock.nowEpochMs()
-                            val (sw, sh) = synchronized(lock) {
-                                lastOperatorActivityMs = now
-                                activeScreenWidth to activeScreenHeight
-                            }
                             for (action in batch.inputs) {
                                 if (!inputPollRunning.get()) break
-                                // REGRA P0: safeLogSummary() JAMAIS expõe o conteúdo de INPUT_TEXT!
-                                Log.d(TAG, "Input remoto recebido: ${action.safeLogSummary()}")
-                                runCatching { inputDispatcher.dispatch(action, sw, sh) }
+                                dispatchIncomingInputAction(req.sessionId, action)
                             }
                         }
                     } else {
@@ -461,6 +778,16 @@ class RemoteAssistManager(
         )
         return resolved.totalMb
     }
+
+    private data class FrameDispatchSnapshot(
+        val req: RemoteAssistSessionRequest,
+        val mode: RemoteAssistTransportMode,
+        val wsClient: RemoteAssistWsClient?,
+        val wsProfile: RemoteAssistWsCaptureProfile,
+        val httpsBaseMs: Long,
+        val currentIntervalMs: Long,
+        val needsMeta: Boolean
+    )
 
     companion object {
         private const val TAG = "RemoteAssistMgr"

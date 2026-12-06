@@ -731,6 +731,7 @@ describe('6. v2.1 Limpeza On-Device: RUN_DEVICE_CLEAN, Badges de Segurança e Hi
     render(<PartnerDevicesPage />);
 
     expect(await screen.findByRole('heading', { name: 'TV Box Sala MXQ' })).toBeInTheDocument();
+    await user.click(screen.getByTestId('device-card-more-options-btn-dev-mxq'));
     await user.click(screen.getByRole('button', { name: /^Limpar TV$/i }));
     await waitFor(() => {
       const cmdCall = fetchSpy.mock.calls.find(
@@ -778,6 +779,7 @@ describe('6. v2.1 Limpeza On-Device: RUN_DEVICE_CLEAN, Badges de Segurança e Hi
     render(<MasterDevicesPage />);
     expect(await screen.findByRole('heading', { name: 'TV Quarto' })).toBeInTheDocument();
 
+    await user.click(screen.getByTestId('device-card-more-options-btn-dev-clean-1'));
     await user.click(screen.getByRole('button', { name: /Histórico/i }));
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledWith(
@@ -1159,6 +1161,7 @@ describe('9. v3.1.0 Teste Grátis 2h (5 clientes), Autocadastro no Login, Upgrad
 
     const { unmount } = render(<PartnerDevicesPage />);
     expect(await screen.findByRole('heading', { name: 'MXQ Antiga Sala' })).toBeInTheDocument();
+    await user.click(screen.getByTestId('device-card-more-options-btn-dev-old-1'));
     await user.click(screen.getByRole('button', { name: /Remover TV/i }));
     await user.click(screen.getByRole('button', { name: /Confirmar Remoção da TV/i }));
 
@@ -1172,6 +1175,7 @@ describe('9. v3.1.0 Teste Grátis 2h (5 clientes), Autocadastro no Login, Upgrad
 
     render(<MasterDevicesPage />);
     expect(await screen.findByRole('heading', { name: 'TX3 Queimada' })).toBeInTheDocument();
+    await user.click(screen.getByTestId('device-card-more-options-btn-dev-old-2'));
     await user.click(screen.getByRole('button', { name: /Remover TV/i }));
     await user.click(screen.getByRole('button', { name: /Confirmar Remoção da TV/i }));
 

@@ -1,31 +1,31 @@
-# Manual Simplificado de Instalação — NewLauncher v5.0.0 (Sem PC na TV, QR Code ou Com PC Windows)
+# Manual Simplificado de Instalação — NewLauncher v5.1.0 (Sem PC na TV, QR Code ou Com PC Windows)
 
 **Público-Alvo:** Técnicos de campo e revendedores que preparam TV Boxes / Android TV para clientes finais.  
-**Download Direto do APK TV `v5.0.0` (Cloudflare R2):** **`https://nossacidade.site/tv`** (ou `https://nossacidade.site/apk`, `7,15 MB`, `7.500.151 B`, `versionCode 50000`, SHA-256 `fc92d252ae9c23b00a12dd8bf3e5b8c240f87264fc71cd5072970e3083869f5e`) · Link curto por cliente: `https://nossacidade.site/b/<CODIGO>`.  
+**Download Direto do APK TV `v5.1.0` (Cloudflare R2):** **`https://nossacidade.site/tv`** (ou `https://nossacidade.site/apk`, `7,19 MB`, `7.541.335 B`, `versionCode 50100`, SHA-256 `7da915a51c149016e02be75fdb7aebdff3fcf4ba09b2598555032a48405b1c76`) · Link curto por cliente: `https://nossacidade.site/b/<CODIGO>` · Código Numérico do **Downloader** (`install-kit`, configurado no Painel Master).  
 **App Companheiro NewLauncher PIX `v1.0.1` (para o celular do revendedor):** **`https://nossacidade.site/pix`** (APK direto: `https://nossacidade.site/pix-apk`).  
 **Instalador Windows (Com PC):** `d:\dev-2027\vpn\newlauncher\installer\run_installer.bat` (recomendado) ou `dist\NewLauncherInstaller.exe` (`v3.0.1`).
 
 ---
 
-## Opção A — Instalação Rápida **SEM PC** (Direto na Própria TV Box — `v5.0.0`)
+## Opção A — Instalação Rápida **SEM PC** (Direto na Própria TV Box — `v5.1.0`)
 
 Ideal quando o técnico ou revendedor quer ativar uma TV Box usando apenas o controle remoto, sem ligar notebook nem ADB:
 
-1. **No Painel Partner** (`https://nossacidade.site/login`), abra **Clientes** ou **Dispositivos** e clique em **`Vincular Nova TV`** / **`Link Rápido`** — anote o **Código de Ativação curto (`XXXX-XXXX`)** ou envie o link curto **`https://nossacidade.site/b/<CODIGO>`** ao cliente.
-2. **Na TV Box**, baixe e instale o APK oficial **`newlauncher-tv-v5.0.0-release.apk`** digitando **`https://nossacidade.site/tv`** no Downloader by AFTVnews / navegador (ou via pendrive).
+1. **No Painel Partner** (`https://nossacidade.site/login`), abra **Clientes** ou **Dispositivos** e clique em **`Vincular Nova TV`** / **`Link Rápido`** — o modal exibe o **Código Numérico do Downloader** (`install-kit`, quando configurado), o **Código de Ativação curto (`XXXX-XXXX`)**, o link curto **`https://nossacidade.site/b/<CODIGO>`** e o botão **`Copiar instruções pro WhatsApp`** com o passo a passo pronto para enviar ao cliente.
+2. **Na TV Box**, baixe e instale o APK oficial **`newlauncher-tv-v5.1.0-release.apk`** digitando o **Código Numérico do Downloader** (ou a URL **`https://nossacidade.site/tv`**) no Downloader by AFTVnews / navegador (ou via pendrive).
 3. Abra o **NewLauncher TV** e clique no botão discreto **`Vincular TV`** na barra inferior.
 4. Digite o código curto no controle remoto (o campo Servidor já vem preenchido com **`https://nossacidade.site`**) e aperte **Ativar TV Agora**.
-5. **Pronto!** O app vincula pela internet direta (`NOT_VPN`), baixa automaticamente as chaves seguras (`signing_keys`), aplica seu White Label, carrossel PIX, vencimento e ativa o **Limpar TV Express (`v4.3.4`)**, **Auto-Cura cache-only** e **Escudo DNS**. O botão `Vincular TV` some automaticamente após a ativação (permanecendo acessível apenas no Diagnóstico Técnico caso precise revincular no futuro).
+5. **Pronto!** O app vincula pela internet direta (`NOT_VPN`), baixa automaticamente as chaves seguras (`signing_keys`), aplica seu White Label, carrossel PIX, vencimento e exibe uma única vez o **Assistente de Boas-Vindas 3 Passos com Guia Falado PT-BR (`v5.1.0`)** para ativar a Acessibilidade opt-in sem complicação (ou pular). Ficam ativos o **Limpar TV Express (`v4.3.4`)**, **Auto-Cura cache-only**, **Escudo DNS** e o botão **SOS "Preciso de Ajuda" + Auto-Conserto 5s**. O botão `Vincular TV` some automaticamente após a ativação (permanecendo acessível apenas no Diagnóstico Técnico caso precise revincular no futuro).
 
 ---
 
-## Opção A2 — Provisionamento **QR Code Android Enterprise** (TV Box Recém-Resetada — `v5.0.0`)
+## Opção A2 — Provisionamento **QR Code Android Enterprise** (TV Box Recém-Resetada — `v5.0.0+` / `v5.1.0`)
 
 Ideal em bancada para preparar TV Boxes novas ou recém-restauradas de fábrica (Android 7 a 15) **sem PC e sem digitar códigos**:
 
 1. **No Painel Partner/Master**, abra **`QR Code de Bancada`** (`QrProvisioningModal`), selecione o cliente (opcional) e preencha o Wi-Fi da bancada *(os dados de Wi-Fi são mesclados 100% localmente no seu navegador — a senha nunca é enviada ao servidor!)*.
 2. **Na TV Box recém-resetada** (tela inicial de boas-vindas), toque ou clique **6 vezes** no mesmo ponto para abrir o leitor QR Android Enterprise e aponte para o QR gerado (checksum oficial `-JQaB1yCeWdvUsM-xyAIBiB9dYi88dLinPm5GnHWOoc`).
-3. A TV Box baixa o APK **`newlauncher-tv-v5.0.0-release.apk`** diretamente do Cloudflare R2, valida a assinatura oficial, ativa **Device Owner seguro** (regra P0: **nunca** bloqueia fontes desconhecidas nem atualizações de apps de TV) e já vincula automaticamente à sua revenda!
+3. A TV Box baixa o APK **`newlauncher-tv-v5.1.0-release.apk`** diretamente do Cloudflare R2, valida a assinatura oficial, ativa **Device Owner seguro** (regra P0: **nunca** bloqueia fontes desconhecidas nem atualizações de apps de TV) e já vincula automaticamente à sua revenda!
 
 ---
 
@@ -107,21 +107,21 @@ Ao clicar em **Iniciar Instalação** (ou via CLI), o orquestrador executa as **
 14. Teste de inicialização do NewLauncher TV e encerramento seguro do ADB de rede (`verify_boot_and_startup`)
 15. Geração dos relatórios finais **HTML** e **JSON** (`generate_final_report`)
 
-Exemplo via linha de comando apontando explicitamente para a produção oficial `https://nossacidade.site` e o APK **`v5.0.0`** (inclui ativação opcional segura de **Device Owner** ou `--no-device-owner` para pular):
+Exemplo via linha de comando apontando explicitamente para a produção oficial `https://nossacidade.site` e o APK **`v5.1.0`** (inclui ativação opcional segura de **Device Owner** ou `--no-device-owner` para pular):
 ```powershell
 .\run_installer.bat --install 192.168.15.7 `
   --api-url https://nossacidade.site `
   --clean-mode FAST --approve-clean `
-  --newlauncher-apk ..\releases\newlauncher-tv-v5.0.0-release.apk
+  --newlauncher-apk ..\releases\newlauncher-tv-v5.1.0-release.apk
 
 # Para pular a tentativa de Device Owner (ex.: aparelho já com conta Google configurada):
 .\run_installer.bat --install 192.168.15.7 `
   --api-url https://nossacidade.site `
   --clean-mode FAST --approve-clean --no-device-owner `
-  --newlauncher-apk ..\releases\newlauncher-tv-v5.0.0-release.apk
+  --newlauncher-apk ..\releases\newlauncher-tv-v5.1.0-release.apk
 ```
 
-> **Modo Device Owner Opcional Seguro (`try_set_device_owner` — Regra P0 `v4.3.5+` mantida na `v5.0.0`):** durante a configuração do launcher, o instalador pode tentar registrar `com.newlauncher.tv/.NewLauncherDeviceAdminReceiver` como Device Owner via `dpm set-device-owner`. Se o aparelho já tiver contas configuradas ou o firmware não permitir, a etapa **nunca falha nem bloqueia a instalação** — o app na TV opera em modo convencional guiado. Mesmo com Device Owner ativo, o NewLauncher **JAMAIS** aplica `DISALLOW_INSTALL_UNKNOWN_SOURCES` nem `DISALLOW_INSTALL_APPS` (limpa explicitamente bloqueios legados e mantém `install_non_market_apps = 1` em Android `< 8.0`), garantindo que o app de TV (ex.: UniTV) possa sempre atualizar normalmente!
+> **Modo Device Owner Opcional Seguro (`try_set_device_owner` — Regra P0 `v4.3.5+` mantida na `v5.1.0`):** durante a configuração do launcher, o instalador pode tentar registrar `com.newlauncher.tv/.NewLauncherDeviceAdminReceiver` como Device Owner via `dpm set-device-owner`. Se o aparelho já tiver contas configuradas ou o firmware não permitir, a etapa **nunca falha nem bloqueia a instalação** — o app na TV opera em modo convencional guiado. Mesmo com Device Owner ativo, o NewLauncher **JAMAIS** aplica `DISALLOW_INSTALL_UNKNOWN_SOURCES` nem `DISALLOW_INSTALL_APPS` (limpa explicitamente bloqueios legados e mantém `install_non_market_apps = 1` em Android `< 8.0`), garantindo que o app de TV (ex.: UniTV) possa sempre atualizar normalmente!
 
 ### Passo 6 — Retomada Automática (Em Caso de Queda de Energia ou Wi-Fi)
 Se o Wi-Fi cair ou a TV Box reiniciar no meio do processo (inclusive após um `FACTORY_RESET`), **não é necessário começar do zero**:
@@ -138,7 +138,9 @@ O instalador pula automaticamente todas as etapas já concluídas com sucesso e 
 
 Ao concluir a etapa 15, o aparelho já está **100% pronto para uso imediato na casa do cliente**:
 - **Zero código na TV:** o vínculo com a conta do revendedor, o tema White Label e a licença foram gravados automaticamente via `enrollment_token` — o cliente jamais precisa digitar códigos longos com controle remoto.
-- **Ligar e assistir (Design Cinematográfico 16:9):** ao ligar a TV Box na tomada, ela abre direto na tela cinematográfica limpa do **NewLauncher TV `v5.0.0`** com o botão grande **`▶ Assistir TV`** já destacado no foco do controle remoto (basta apertar **OK**), já mantendo o heartbeat, os comandos remotos e o Watchdog Auto-Cura cache-only ativos em segundo plano mesmo enquanto o cliente assiste TV.
+- **Ligar e assistir (Design Cinematográfico 16:9):** ao ligar a TV Box na tomada, ela abre direto na tela cinematográfica limpa do **NewLauncher TV `v5.1.0`** com o botão grande **`▶ Assistir TV`** já destacado no foco do controle remoto (basta apertar **OK**), já mantendo o heartbeat, os comandos remotos e o Watchdog Auto-Cura cache-only ativos em segundo plano mesmo enquanto o cliente assiste TV.
+- **Guia Falado em Voz PT-BR & Assistente 3 Passos (`v5.1.0`):** o app fala instruções claras em Português do Brasil (`TvVoiceGuide`, offline-safe) durante o Assistente de Boas-Vindas de 3 passos (`WelcomeWizardDialog`), na ativação de Acessibilidade e na tela de Ajuda — ideal para idosos ou pessoas sem afinidade técnica.
+- **Botão SOS "Preciso de Ajuda" + Auto-Conserto em 5 segundos (`v5.1.0`):** direto na barra inferior da TV, o cliente pode apertar **"Preciso de Ajuda"** (`HelpSosDialog`). Em 5 segundos, o **Auto-Conserto (`TvAutoRepairEngine`)** limpa **apenas o cache** (nunca apaga login/dados), verifica se a operadora bloqueou o app de TV e ativa a Smart VPN seletiva automaticamente se necessário. Se mesmo assim não resolver, basta apertar **"Ainda não resolveu — Chamar Suporte"** para enviar um pedido SOS com Raio-X rápido direto para o banner no topo do Painel do Revendedor!
 - **Botão `Limpar TV` Express (`v4.3.4`) em 1 clique:** o cliente (ou o revendedor remotamente) abre o modal **`Limpar e Proteger TV`**, onde os **17 apps essenciais (`CORE_PRESERVED_CLIENT_APPS`: UniTV, YouTube/SmartTube, Netflix e NewLauncher)** + o App de TV configurado + sistema/teclados ficam **100% protegidos e ocultos da lista de remoção**, enquanto todos os apps extras/pesados/vírus já vêm **pré-marcados** para apagar em 1 clique!
 - **Apps comuns sempre livres:** YouTube, Netflix, Prime Video, Globoplay, bancos brasileiros e os demais **127 apps oficiais protegidos** funcionam **100% na internet direta**, sem lentidão e sem bloqueios de VPN.
 - **Mensagens humanas e simples:** em vez de códigos técnicos confusos, a tela exibe apenas o essencial (relógio, status simples de conexão, selo discreto de saúde da limpeza e contato de suporte/QR Code do revendedor caso precise de ajuda).

@@ -271,9 +271,9 @@ class DiagnosticsAndReliabilityV440Test {
         syncedClock.syncWithServerTime(serverNow)
         assertEquals(-600L, DeviceDiagnosticsCollector.computeClockSkewSeconds(syncedClock, serverNow - 600_000L))
 
-        // Versão v5.0.0 + P0 intacto (127 apps protegidos + 8 prefixos)
-        assertEquals(50000, BuildConfig.VERSION_CODE)
-        assertEquals("5.0.0", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+        // Versão v5.1.0 + P0 intacto (127 apps protegidos + 8 prefixos)
+        assertEquals(50100, BuildConfig.VERSION_CODE)
+        assertEquals("5.1.0", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
         assertEquals(127, ProtectedAppsPolicy.NEVER_ROUTE_THROUGH_VPN_PACKAGES.size)
         assertEquals(8, ProtectedAppsPolicy.NEVER_ROUTE_PREFIXES.size)
     }

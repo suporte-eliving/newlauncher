@@ -1,11 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Download, ExternalLink, Laptop, Link2, MessageCircle, ShieldCheck } from 'lucide-react';
-import { copyTextToClipboard } from '../utils/format';
-import { Modal } from './ui';
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Hash,
+  Laptop,
+  Link2,
+  MessageCircle,
+  ShieldCheck,
+} from 'lucide-react';
+import { apiClient } from '../api/client';
+import type { InstallKitResponse } from '../types/api';
+import { buildWhatsappShareUrl, copyTextToClipboard } from '../utils/format';
+import { Modal, StatusBadge } from './ui';
 
 export interface CustomerQuickLinkModalProps {
   open: boolean;
   onClose: () => void;
+  customerId?: string | null;
   customerName: string;
   customerPhone?: string | null;
   quickInstallCode: string;
@@ -16,18 +29,10 @@ export interface CustomerQuickLinkModalProps {
   onOpenAdvancedToken?: () => void;
 }
 
-function normalizeWhatsappDigits(phone?: string | null): string {
-  const digits = String(phone || '').replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.length >= 10 && digits.length <= 11 && !digits.startsWith('55')) {
-    return `55${digits}`;
-  }
-  return digits;
-}
-
 export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
   open,
   onClose,
+  customerId,
   customerName,
   customerPhone,
   quickInstallCode,
@@ -37,8 +42,27 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
   isNewlyCreated = false,
   onOpenAdvancedToken,
 }) => {
-  const [copiedField, setCopiedField] = useState<'url' | 'direct' | 'code' | null>(null);
+  const [copiedField, setCopiedField] = useState<
+    'url' | 'direct' | 'code' | 'downloader' | 'whatsapp' | null
+  >(null);
+  const [installKit, setInstallKit] = useState<InstallKitResponse | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void apiClient
+      .getInstallKit('partner', customerId || undefined)
+      .then((kit) => {
+        if (active) setInstallKit(kit);
+      })
+      .catch(() => {
+        // fallback silencioso
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, customerId]);
 
   useEffect(
     () => () => {
@@ -50,29 +74,32 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
   );
 
   const firstName = customerName.trim().split(/\s+/)[0] || 'cliente';
-  const cleanPhone = normalizeWhatsappDigits(customerPhone);
   const resolvedDirectApkUrl =
     (directApkUrl || '').trim() ||
     (quickInstallCode ? `https://nossacidade.site/b/${quickInstallCode}` : 'https://nossacidade.site/tv');
   const resolvedPendriveApkUrl = (shortApkUrl || '').trim() || 'https://nossacidade.site/tv';
   const displayShortDirect = resolvedDirectApkUrl.replace(/^https?:\/\//i, '');
+  const downloaderShortCode = (installKit?.downloader_short_code || '').trim() || null;
 
   const whatsappMessage = [
     `Olá, ${firstName}! Sua TV já está pronta para instalar.`,
     '',
     'Siga estes 3 passos simples na sua TV Box:',
-    `1. Abra o Google na TV Box e digite: ${quickInstallUrl} (ou no Downloader: ${displayShortDirect})`,
+    downloaderShortCode
+      ? `1. Abra o app Downloader na TV Box e digite o código ${downloaderShortCode} (ou acesse: ${quickInstallUrl})`
+      : `1. Abra o Google na TV Box e digite: ${quickInstallUrl} (ou no Downloader: ${displayShortDirect})`,
     '2. Baixe e instale o NewLauncher.',
     `3. Abra o NewLauncher e digite seu código: ${quickInstallCode}`,
     '',
     'Depois é só clicar em TV para baixar e abrir seus canais sozinho, ou em Limpar TV para deixar a TV Box rápida.',
   ].join('\n');
 
-  const whatsappHref = cleanPhone
-    ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(whatsappMessage)}`
-    : `https://wa.me/?text=${encodeURIComponent(whatsappMessage)}`;
+  const whatsappHref = buildWhatsappShareUrl(customerPhone, whatsappMessage);
 
-  const handleCopy = (value: string, field: 'url' | 'direct' | 'code') => {
+  const handleCopy = (
+    value: string,
+    field: 'url' | 'direct' | 'code' | 'downloader' | 'whatsapp',
+  ) => {
     void copyTextToClipboard(value);
     setCopiedField(field);
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
@@ -121,6 +148,48 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
             }}
           />
         </div>
+
+        {/* Card Gigante v5.1.0: Código Numérico do Downloader */}
+        {downloaderShortCode ? (
+          <div className="nl-v51-downloader-card" data-testid="customer-downloader-card">
+            <div className="nl-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <div className="nl-row" style={{ gap: 6 }}>
+                <Hash size={15} aria-hidden="true" style={{ color: '#38bdf8' }} />
+                <strong style={{ fontSize: 13.5, color: '#f0f9ff' }}>
+                  Código Numérico do Downloader
+                </strong>
+              </div>
+              <StatusBadge tone="primary">Mais fácil no controle</StatusBadge>
+            </div>
+            <div className="nl-v51-downloader-code-row">
+              <span
+                data-testid="enrollment-downloader-code"
+                className="nl-mono nl-tabular nl-v51-downloader-code"
+              >
+                {downloaderShortCode}
+              </span>
+              <button
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-primary"
+                onClick={() => handleCopy(downloaderShortCode, 'downloader')}
+              >
+                {copiedField === 'downloader' ? (
+                  <>
+                    <Check size={13} aria-hidden="true" /> Número Copiado!
+                  </>
+                ) : (
+                  <>
+                    <Copy size={13} aria-hidden="true" /> Copiar Número
+                  </>
+                )}
+              </button>
+            </div>
+            <span className="nl-helper" style={{ fontSize: 12, color: '#bae6fd' }}>
+              Peça para abrir o Downloader na TV, digitar <strong>{downloaderShortCode}</strong> e
+              apertar Go.
+            </span>
+          </div>
+        ) : null}
 
         {/* Link Curto em Destaque */}
         <div
@@ -343,10 +412,14 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
               ? 'Link direto do Downloader copiado.'
               : copiedField === 'code'
                 ? 'Código de ativação copiado.'
-                : ''}
+                : copiedField === 'downloader'
+                  ? 'Código numérico do Downloader copiado.'
+                  : copiedField === 'whatsapp'
+                    ? 'Instruções para o WhatsApp copiadas.'
+                    : ''}
         </span>
 
-        {/* CTA Gigante do WhatsApp */}
+        {/* CTA Gigante do WhatsApp + Copiar instruções prontas */}
         <a
           href={whatsappHref}
           target="_blank"
@@ -357,6 +430,24 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
           <MessageCircle size={19} aria-hidden="true" />
           <span>Enviar no WhatsApp do Cliente</span>
         </a>
+
+        <button
+          type="button"
+          className="nl-btn nl-btn-secondary"
+          style={{ width: '100%' }}
+          data-testid="enrollment-copy-whatsapp-btn"
+          onClick={() => handleCopy(whatsappMessage, 'whatsapp')}
+        >
+          {copiedField === 'whatsapp' ? (
+            <>
+              <Check size={15} aria-hidden="true" /> Instruções copiadas para o WhatsApp!
+            </>
+          ) : (
+            <>
+              <Copy size={15} aria-hidden="true" /> Copiar instruções pro WhatsApp
+            </>
+          )}
+        </button>
 
         {/* Ações secundárias */}
         <div

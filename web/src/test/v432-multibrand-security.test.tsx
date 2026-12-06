@@ -270,9 +270,9 @@ describe('NewLauncher v4.3.2 — Segurança 127 Apps Oficiais & Posicionamento M
     });
     expect(EMOJI_REGEX.test(portalRender.container.textContent || '')).toBe(false);
 
-    // 3. index.html v5.0.0 Multi-Marca + VPN Própria + Pagamento Único
+    // 3. index.html v5.1.0 Multi-Marca + VPN Própria + Pagamento Único
     const html = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
-    expect(html).toContain('"softwareVersion": "5.0.0"');
+    expect(html).toContain('"softwareVersion": "5.1.0"');
     expect(html).toContain('Sua Marca na TV Box e Android TV');
     expect(html).toContain('Fire TV Stick, Mi Box, Google TV');
     expect(html).toContain('Intelbras Izy Play');

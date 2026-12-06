@@ -8,12 +8,12 @@ Instalador profissional Windows (Python `>= 3.12`, zero dependências externas d
   - **Lista Imutável de Proteção de Firmware** carregada de `contracts/security-policy.json` (`97` pacotes anti-brick + `31` prefixos OEM, com fallback embutido para o `.exe` standalone; zero root; preservação padrão dos apps de streaming sem autorização explícita).
   - **3 Modos obrigatórios**: `FAST` (Rápido), `DEEP` (Profundo com preview obrigatório e `approval_hash`) e `FACTORY_RESET` (Instalação do Zero com aviso explícito de perda de contas/dados/Wi-Fi/sessão ADB, backup prévio e guia de retomada).
   - **Medição real ANTES e DEPOIS** (`/data` livre, pacotes `-3`, processos ativos, `load average`, RAM disponível).
-- **Orquestrador de 15 Etapas com Retomada (`workflow.py`)**: barra de progresso real, persistência atômica em `job_state.json` para retomada após interrupções, cadastro automático sem digitar código na TV (`enrollment_token`), ativação opcional e segura de **Device Owner** (`try_set_device_owner`, respeitando a regra P0 da `v4.3.5+` mantida na `v5.0.0` que nunca bloqueia atualizações de apps de TV), neutralização opcional de parasitas de fábrica (`FACTORY_PARASITE_PACKAGES_V433`), sincronização com `installation_jobs` na API REST (`/api/v1`) e relatório final HTML + JSON.
+- **Orquestrador de 15 Etapas com Retomada (`workflow.py`)**: barra de progresso real, persistência atômica em `job_state.json` para retomada após interrupções, cadastro automático sem digitar código na TV (`enrollment_token`), ativação opcional e segura de **Device Owner** (`try_set_device_owner`, respeitando a regra P0 da `v4.3.5+` mantida na `v5.1.0` que nunca bloqueia atualizações de apps de TV), neutralização opcional de parasitas de fábrica (`FACTORY_PARASITE_PACKAGES_V433`), sincronização com `installation_jobs` na API REST (`/api/v1`) e relatório final HTML + JSON.
 - **Interface Desktop Windows (`gui.py`)** e **CLI (`cli.py`)**.
 
 ## Execução rápida
 
-> **Dica para produção atual (`v5.0.0` / `https://nossacidade.site`):** os defaults internos do código (`workflow.py`) ainda apontam para o domínio coexistente legado e candidatos até `v4.3.2`, portanto informe `--api-url https://nossacidade.site` e `--newlauncher-apk ..\releases\newlauncher-tv-v5.0.0-release.apk` na linha de comando quando instalar a versão atual. *(Alternativamente, em TV Boxes recém-resetadas de fábrica Android 7–15, você também pode usar o **Provisionamento QR Code Android Enterprise** diretamente pelo Painel Partner/Master na `v5.0.0` sem precisar conectar o PC!)*
+> **Dica para produção atual (`v5.1.0` / `https://nossacidade.site`):** os defaults internos do código (`workflow.py`) ainda apontam para o domínio coexistente legado e candidatos até `v4.3.2`, portanto informe `--api-url https://nossacidade.site` e `--newlauncher-apk ..\releases\newlauncher-tv-v5.1.0-release.apk` na linha de comando quando instalar a versão atual. *(Alternativamente, você também pode usar o **Código Numérico do Downloader** pelo `install-kit` da `v5.1.0` ou o **Provisionamento QR Code Android Enterprise** diretamente pelo Painel Partner/Master em TV Boxes recém-resetadas Android 7–15 sem precisar conectar o PC!)*
 
 ```powershell
 # Interface gráfica (Windows)
@@ -28,7 +28,7 @@ Instalador profissional Windows (Python `>= 3.12`, zero dependências externas d
 .\run_installer.bat --install 192.168.15.7 `
   --api-url https://nossacidade.site `
   --clean-mode FAST --approve-clean `
-  --newlauncher-apk ..\releases\newlauncher-tv-v5.0.0-release.apk
+  --newlauncher-apk ..\releases\newlauncher-tv-v5.1.0-release.apk
 .\run_installer.bat --resume .\jobs\job_state_nl-....json
 ```
 

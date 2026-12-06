@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   Ban,
+  ChevronDown,
   Clock,
   Download,
   Globe,
@@ -17,6 +18,7 @@ import {
   Trash2,
   Tv,
   UserCheck,
+  Wrench,
 } from 'lucide-react';
 import type { CustomerItem, DeviceItem, LauncherProfile } from '../types/api';
 import { formatRelativeSeen } from '../utils/format';
@@ -34,6 +36,7 @@ interface DeviceGalleryCardProps {
   fallbackProfile?: Partial<LauncherProfile> | null;
   showTenant?: boolean;
   cleaning?: boolean;
+  fixing?: boolean;
   customers?: CustomerItem[];
   linkingCustomer?: boolean;
   onLinkCustomer?: (device: DeviceItem, customerId: string | null) => void | Promise<void>;
@@ -44,6 +47,7 @@ interface DeviceGalleryCardProps {
   onCustomizeScreen?: (device: DeviceItem) => void;
   onOpenDiagnostics?: (device: DeviceItem) => void;
   onOpenRemoteAssist?: (device: DeviceItem) => void;
+  onOneClickFix?: (device: DeviceItem) => void;
   onRemove?: (device: DeviceItem) => void;
 }
 
@@ -52,6 +56,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
   fallbackProfile,
   showTenant = false,
   cleaning = false,
+  fixing = false,
   customers,
   linkingCustomer = false,
   onLinkCustomer,
@@ -62,9 +67,11 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
   onCustomizeScreen,
   onOpenDiagnostics,
   onOpenRemoteAssist,
+  onOneClickFix,
   onRemove,
 }) => {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(device.customer_id || '');
+  const [showMoreOptions, setShowMoreOptions] = useState(false);
 
   useEffect(() => {
     setSelectedCustomerId(device.customer_id || '');
@@ -89,7 +96,21 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
       : 0;
 
   const showRemoteBlock = Boolean(onQuickRemoteAction);
-  const cardSelectId = `card-customer-${device.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const safeDomId = device.id.replace(/[^a-zA-Z0-9_-]/g, '');
+  const cardSelectId = `card-customer-${safeDomId}`;
+  const moreOptionsPanelId = `card-more-options-${safeDomId}`;
+
+  const primaryActionsCount =
+    (onOneClickFix ? 1 : 0) + (onOpenRemoteAssist ? 1 : 0) + (onOpenDiagnostics ? 1 : 0);
+
+  const hasSecondaryOptions = Boolean(
+    showRemoteBlock ||
+      onCustomizeScreen ||
+      onQuickClean ||
+      onOpenCleanHistory ||
+      onManage ||
+      onRemove,
+  );
 
   return (
     <article
@@ -193,7 +214,10 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
           </StatusBadge>
         ) : null}
         {device.accessibility_enabled ? (
-          <StatusBadge tone="primary" title="Assistente de Acessibilidade ativo para controle remoto e auto-limpeza">
+          <StatusBadge
+            tone="primary"
+            title="Assistente de Acessibilidade ativo para controle remoto e auto-limpeza"
+          >
             <ShieldCheck size={11} aria-hidden="true" /> Acessibilidade OK
           </StatusBadge>
         ) : null}
@@ -216,78 +240,6 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
           Licença: {device.license_status || 'Não vinculada'}
         </StatusBadge>
       </div>
-
-      {/* Bloco em destaque v4.2: Controle Total à Distância direto no card da TV Box */}
-      {showRemoteBlock && onQuickRemoteAction ? (
-        <div
-          className="nl-remote-card-box"
-          data-testid={`device-card-remote-control-${device.id}`}
-        >
-          <div className="nl-between" style={{ gap: 6 }}>
-            <span style={{ fontSize: 12.5, fontWeight: 700, color: '#e0f2fe' }}>
-              Controle Total à Distância (Sem Mexer na TV)
-            </span>
-          </div>
-
-          {onLinkCustomer && customers ? (
-            <div className="nl-row" style={{ gap: 6, alignItems: 'center' }}>
-              <label htmlFor={cardSelectId} className="sr-only">
-                Cliente vinculado para {device.alias || device.model}
-              </label>
-              <select
-                id={cardSelectId}
-                className="nl-select nl-card-select"
-                value={selectedCustomerId}
-                onChange={(e) => setSelectedCustomerId(e.target.value)}
-              >
-                <option value="">Sem cliente vinculado</option>
-                {customers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="nl-btn nl-btn-primary nl-btn-sm"
-                disabled={linkingCustomer}
-                data-testid={`device-card-link-customer-btn-${device.id}`}
-                onClick={() => void onLinkCustomer(device, selectedCustomerId || null)}
-              >
-                <UserCheck size={13} aria-hidden="true" />
-                {linkingCustomer ? 'Vinculando...' : 'Vincular Cliente'}
-              </button>
-            </div>
-          ) : null}
-
-          <div className="nl-remote-card-actions">
-            <button
-              type="button"
-              className="nl-btn nl-btn-danger nl-btn-sm"
-              data-testid={`device-card-purge-btn-${device.id}`}
-              onClick={() => onQuickRemoteAction(device, 'purge')}
-            >
-              <Trash2 size={13} aria-hidden="true" /> Excluir Todos os Apps
-            </button>
-            <button
-              type="button"
-              className="nl-btn nl-btn-ai nl-btn-sm"
-              data-testid={`device-card-install-btn-${device.id}`}
-              onClick={() => onQuickRemoteAction(device, 'install')}
-            >
-              <Download size={13} aria-hidden="true" /> Instalar Novo App / APK
-            </button>
-            <button
-              type="button"
-              className="nl-btn nl-btn-warning nl-btn-sm"
-              data-testid={`device-card-creds-btn-${device.id}`}
-              onClick={() => onQuickRemoteAction(device, 'credentials')}
-            >
-              <KeyRound size={13} aria-hidden="true" /> Enviar Usuário e Senha
-            </button>
-          </div>
-        </div>
-      ) : null}
 
       <dl
         style={{
@@ -313,14 +265,20 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
         </div>
         <div>
           <dt style={{ color: 'var(--nl-text-muted)' }}>Launcher / App TV</dt>
-          <dd className="nl-tabular" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 4 }}>
+          <dd
+            className="nl-tabular"
+            style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 4 }}
+          >
             <Tv size={12} aria-hidden="true" />
             v{device.launcher_version || '—'} / {device.tv_app_version || '—'}
           </dd>
         </div>
         <div>
           <dt style={{ color: 'var(--nl-text-muted)' }}>Espaço livre</dt>
-          <dd className="nl-tabular" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 4 }}>
+          <dd
+            className="nl-tabular"
+            style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 4 }}
+          >
             <HardDrive size={12} aria-hidden="true" />
             {storageTotal > 0 ? `${storageFree} MB / ${storageTotal} MB` : 'Não reportado'}
           </dd>
@@ -352,14 +310,31 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
         </div>
       ) : null}
 
-      {(onOpenRemoteAssist || onCustomizeScreen || onOpenDiagnostics) ? (
+      {/* Linha Principal Ultra-Limpa v5.1.0: 3 ações primárias */}
+      {primaryActionsCount > 0 ? (
         <div
           className={
-            onOpenRemoteAssist && onCustomizeScreen && onOpenDiagnostics
+            primaryActionsCount === 3
               ? 'nl-v5-card-quick-row-3'
-              : 'nl-v44-card-quick-row'
+              : primaryActionsCount === 2
+                ? 'nl-v44-card-quick-row'
+                : 'nl-v51-card-quick-row-1'
           }
+          data-testid={`device-card-primary-actions-${device.id}`}
         >
+          {onOneClickFix ? (
+            <button
+              type="button"
+              className="nl-btn nl-btn-one-click-fix nl-btn-sm"
+              disabled={fixing}
+              aria-busy={fixing}
+              data-testid={`device-card-one-click-fix-btn-${device.id}`}
+              onClick={() => onOneClickFix(device)}
+            >
+              <Wrench size={14} aria-hidden="true" />
+              {fixing ? 'Consertando...' : 'Consertar TV'}
+            </button>
+          ) : null}
           {onOpenRemoteAssist ? (
             <button
               type="button"
@@ -368,16 +343,6 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
               onClick={() => onOpenRemoteAssist(device)}
             >
               <Monitor size={14} aria-hidden="true" /> Ver Tela
-            </button>
-          ) : null}
-          {onCustomizeScreen ? (
-            <button
-              type="button"
-              className="nl-btn nl-btn-custom-screen nl-btn-sm"
-              data-testid={`device-card-customize-btn-${device.id}`}
-              onClick={() => onCustomizeScreen(device)}
-            >
-              <Palette size={14} aria-hidden="true" /> Personalizar Tela
             </button>
           ) : null}
           {onOpenDiagnostics ? (
@@ -393,53 +358,165 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
         </div>
       ) : null}
 
-      <div className="nl-row" style={{ gap: 8 }}>
-        {onQuickClean ? (
+      {/* Botão Expansível "Mais opções" (fechado por padrão — preserva 100% dos controles avançados) */}
+      {hasSecondaryOptions ? (
+        <div className="nl-v51-more-options-wrap">
           <button
             type="button"
-            className="nl-btn nl-btn-clean nl-btn-sm"
-            style={{ flex: 1 }}
-            disabled={cleaning}
-            onClick={() => onQuickClean(device)}
+            className="nl-btn nl-btn-secondary nl-btn-sm nl-v51-more-options-btn"
+            aria-expanded={showMoreOptions}
+            aria-controls={moreOptionsPanelId}
+            data-testid={`device-card-more-options-btn-${device.id}`}
+            onClick={() => setShowMoreOptions((prev) => !prev)}
           >
-            <Sparkles size={14} aria-hidden="true" />
-            {cleaning ? 'Limpando...' : 'Limpar TV'}
+            <span>{showMoreOptions ? 'Menos opções' : 'Mais opções'}</span>
+            <ChevronDown
+              size={15}
+              aria-hidden="true"
+              className={`nl-v51-more-chevron ${showMoreOptions ? 'open' : ''}`}
+            />
           </button>
-        ) : null}
 
-        {onOpenCleanHistory ? (
-          <button
-            type="button"
-            className="nl-btn nl-btn-secondary nl-btn-sm"
-            style={{ flex: 1 }}
-            onClick={() => onOpenCleanHistory(device)}
-          >
-            <ShieldCheck size={14} aria-hidden="true" /> Histórico
-          </button>
-        ) : null}
+          {showMoreOptions ? (
+            <div
+              id={moreOptionsPanelId}
+              className="nl-v51-more-options-panel"
+              data-testid={`device-card-more-options-panel-${device.id}`}
+            >
+              {/* Bloco Controle Total à Distância (100% dos data-testids preservados) */}
+              {showRemoteBlock && onQuickRemoteAction ? (
+                <div
+                  className="nl-remote-card-box"
+                  data-testid={`device-card-remote-control-${device.id}`}
+                >
+                  <div className="nl-between" style={{ gap: 6 }}>
+                    <span style={{ fontSize: 12.5, fontWeight: 700, color: '#e0f2fe' }}>
+                      Controle Total à Distância (Sem Mexer na TV)
+                    </span>
+                  </div>
 
-        {onManage ? (
-          <button
-            type="button"
-            className="nl-btn nl-btn-secondary nl-btn-sm"
-            style={{ flex: '1 1 160px' }}
-            onClick={() => onManage(device)}
-          >
-            <Terminal size={14} aria-hidden="true" />{' '}
-            27 Comandos &amp; Detalhes
-          </button>
-        ) : null}
+                  {onLinkCustomer && customers ? (
+                    <div className="nl-row" style={{ gap: 6, alignItems: 'center' }}>
+                      <label htmlFor={cardSelectId} className="sr-only">
+                        Cliente vinculado para {device.alias || device.model}
+                      </label>
+                      <select
+                        id={cardSelectId}
+                        className="nl-select nl-card-select"
+                        value={selectedCustomerId}
+                        onChange={(e) => setSelectedCustomerId(e.target.value)}
+                      >
+                        <option value="">Sem cliente vinculado</option>
+                        {customers.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="nl-btn nl-btn-primary nl-btn-sm"
+                        disabled={linkingCustomer}
+                        data-testid={`device-card-link-customer-btn-${device.id}`}
+                        onClick={() => void onLinkCustomer(device, selectedCustomerId || null)}
+                      >
+                        <UserCheck size={13} aria-hidden="true" />
+                        {linkingCustomer ? 'Vinculando...' : 'Vincular Cliente'}
+                      </button>
+                    </div>
+                  ) : null}
 
-        {onRemove ? (
-          <button
-            type="button"
-            className="nl-btn nl-btn-danger nl-btn-sm"
-            onClick={() => onRemove(device)}
-          >
-            <Trash2 size={14} aria-hidden="true" /> Remover TV
-          </button>
-        ) : null}
-      </div>
+                  <div className="nl-remote-card-actions">
+                    <button
+                      type="button"
+                      className="nl-btn nl-btn-danger nl-btn-sm"
+                      data-testid={`device-card-purge-btn-${device.id}`}
+                      onClick={() => onQuickRemoteAction(device, 'purge')}
+                    >
+                      <Trash2 size={13} aria-hidden="true" /> Excluir Todos os Apps
+                    </button>
+                    <button
+                      type="button"
+                      className="nl-btn nl-btn-ai nl-btn-sm"
+                      data-testid={`device-card-install-btn-${device.id}`}
+                      onClick={() => onQuickRemoteAction(device, 'install')}
+                    >
+                      <Download size={13} aria-hidden="true" /> Instalar Novo App / APK
+                    </button>
+                    <button
+                      type="button"
+                      className="nl-btn nl-btn-warning nl-btn-sm"
+                      data-testid={`device-card-creds-btn-${device.id}`}
+                      onClick={() => onQuickRemoteAction(device, 'credentials')}
+                    >
+                      <KeyRound size={13} aria-hidden="true" /> Enviar Usuário e Senha
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="nl-row" style={{ gap: 8 }}>
+                {onCustomizeScreen ? (
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-custom-screen nl-btn-sm"
+                    style={{ flex: '1 1 150px' }}
+                    data-testid={`device-card-customize-btn-${device.id}`}
+                    onClick={() => onCustomizeScreen(device)}
+                  >
+                    <Palette size={14} aria-hidden="true" /> Personalizar Tela
+                  </button>
+                ) : null}
+
+                {onQuickClean ? (
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-clean nl-btn-sm"
+                    style={{ flex: 1 }}
+                    disabled={cleaning}
+                    onClick={() => onQuickClean(device)}
+                  >
+                    <Sparkles size={14} aria-hidden="true" />
+                    {cleaning ? 'Limpando...' : 'Limpar TV'}
+                  </button>
+                ) : null}
+
+                {onOpenCleanHistory ? (
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-secondary nl-btn-sm"
+                    style={{ flex: 1 }}
+                    onClick={() => onOpenCleanHistory(device)}
+                  >
+                    <ShieldCheck size={14} aria-hidden="true" /> Histórico
+                  </button>
+                ) : null}
+
+                {onManage ? (
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-secondary nl-btn-sm"
+                    style={{ flex: '1 1 160px' }}
+                    onClick={() => onManage(device)}
+                  >
+                    <Terminal size={14} aria-hidden="true" /> 27 Comandos &amp; Detalhes
+                  </button>
+                ) : null}
+
+                {onRemove ? (
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-danger nl-btn-sm"
+                    onClick={() => onRemove(device)}
+                  >
+                    <Trash2 size={14} aria-hidden="true" /> Remover TV
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </article>
   );
 };

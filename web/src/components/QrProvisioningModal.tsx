@@ -205,7 +205,7 @@ export const QrProvisioningModal: React.FC<QrProvisioningModalProps> = ({
                 <strong style={{ fontSize: 14.5 }}>QR Code Oficial de Fábrica</strong>
               </div>
               <StatusBadge tone="success">
-                <ShieldCheck size={11} aria-hidden="true" /> NewLauncher v{qrData?.apk_version || '5.0.0'}
+                <ShieldCheck size={11} aria-hidden="true" /> NewLauncher v{qrData?.apk_version || '5.1.0'}
               </StatusBadge>
             </div>
 
@@ -428,7 +428,7 @@ export const QrProvisioningModal: React.FC<QrProvisioningModalProps> = ({
                 </li>
                 <li>
                   <strong>Ativação automática blindada:</strong> o Android baixa o NewLauncher TV v
-                  {qrData?.apk_version || '5.0.0'} oficial e ativa o Modo Automático (Device Owner)
+                  {qrData?.apk_version || '5.1.0'} oficial e ativa o Modo Automático (Device Owner)
                   pronto para controle à distância.
                 </li>
               </ol>

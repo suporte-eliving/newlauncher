@@ -20,7 +20,7 @@ export function registerFileAndHealthRoutes(router: MiniRouter, app: AppContext)
     sendJson(ctx.res, 200, {
       status: 'ok',
       service: 'newlauncher-backend',
-      version: '5.0.0',
+      version: '5.1.0',
       dialect: app.db.dialect,
       storage_driver: app.storage.driver,
       r2_bucket: app.storage.r2Bucket,

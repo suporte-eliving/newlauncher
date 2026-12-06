@@ -19,6 +19,7 @@ import com.newlauncher.tv.ui.FocusHelper
 class AccessibilityOnboardingDialog(
     context: Context,
     private val highlightFeatures: List<String> = emptyList(),
+    private val voiceGuide: TvVoiceGuide? = null,
     private val onDismissed: (() -> Unit)? = null
 ) : Dialog(context, R.style.Theme_NewLauncherDialog) {
 
@@ -74,6 +75,8 @@ class AccessibilityOnboardingDialog(
         FocusHelper.attachPressFeedback(binding.btnAccLater)
 
         binding.btnAccOpenSettings.setOnClickListener {
+            // NÃO para a fala aqui para o cliente continuar ouvindo o passo a passo na tela do Android
+            voiceGuide?.speak(TvVoiceGuide.Scripts.ACCESSIBILITY_GO_SETTINGS)
             dismiss()
             val opened = NewLauncherAccessibilityService.openAccessibilitySettings(context)
             if (opened) {
@@ -92,6 +95,7 @@ class AccessibilityOnboardingDialog(
         }
 
         binding.btnAccAppDetails.setOnClickListener {
+            voiceGuide?.speak(TvVoiceGuide.Scripts.ACCESSIBILITY_API33_DETAILS)
             dismiss()
             val opened = NewLauncherAccessibilityService.openAppDetailsSettings(context)
             if (opened) {
@@ -104,7 +108,12 @@ class AccessibilityOnboardingDialog(
         }
 
         binding.btnAccLater.setOnClickListener {
+            voiceGuide?.stop()
             dismiss()
+        }
+
+        setOnCancelListener {
+            voiceGuide?.stop()
         }
 
         setOnDismissListener {
@@ -115,6 +124,7 @@ class AccessibilityOnboardingDialog(
             binding.root.post {
                 FocusHelper.animateDialogEnter(binding.root)
                 binding.btnAccOpenSettings.requestFocus()
+                voiceGuide?.speak(TvVoiceGuide.Scripts.ACCESSIBILITY_OPEN)
             }
         }
     }

@@ -835,6 +835,7 @@ export const PartnerCustomersPage: React.FC = () => {
       <CustomerQuickLinkModal
         open={Boolean(quickLinkTarget)}
         onClose={() => setQuickLinkTarget(null)}
+        customerId={quickLinkTarget?.customerId ?? null}
         customerName={quickLinkTarget?.customerName ?? ''}
         customerPhone={quickLinkTarget?.customerPhone ?? null}
         quickInstallCode={quickLinkTarget?.quickInstallCode ?? ''}

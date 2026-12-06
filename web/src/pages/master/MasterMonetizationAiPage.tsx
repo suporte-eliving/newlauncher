@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Hash,
   KeyRound,
   PlugZap,
   QrCode,
@@ -32,6 +33,7 @@ import {
 } from '../../components/ui';
 import type {
   AiProvider,
+  InstallKitResponse,
   MasterAiMetrics,
   MasterAiTestConnectionResponse,
   MonetizationSettings,
@@ -185,6 +187,12 @@ export const MasterMonetizationAiPage: React.FC = () => {
   const [freeRemoteLock, setFreeRemoteLock] = useState(true);
   const [freeCleaner, setFreeCleaner] = useState(true);
 
+  // Código Numérico do Downloader (Instalação Rápida v5.1.0)
+  const [installKit, setInstallKit] = useState<InstallKitResponse | null>(null);
+  const [downloaderCodeInput, setDownloaderCodeInput] = useState('');
+  const [savingDownloaderCode, setSavingDownloaderCode] = useState(false);
+  const [downloaderCodeError, setDownloaderCodeError] = useState<string | null>(null);
+
   const hydrateForm = useCallback((s: MonetizationSettings) => {
     setAiProvider(s.ai_provider);
     setAiModel(s.ai_model || getSuggestedModel(s.ai_provider));
@@ -220,7 +228,7 @@ export const MasterMonetizationAiPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [cfg, aiMetrics, orderList, pendingList] = await Promise.all([
+      const [cfg, aiMetrics, orderList, pendingList, kit] = await Promise.all([
         apiClient.getMasterMonetizationSettings(),
         apiClient.getMasterAiMetrics().catch(() => null),
         apiClient
@@ -229,9 +237,13 @@ export const MasterMonetizationAiPage: React.FC = () => {
         orderStatusFilter !== 'PENDING' && orderStatusFilter !== 'ALL'
           ? apiClient.getMasterUpgradeOrders('PENDING').catch(() => null)
           : Promise.resolve(null),
+        apiClient.getInstallKit('master').catch(() => null),
       ]);
       setSettings(cfg);
       hydrateForm(cfg);
+      setInstallKit(kit);
+      setDownloaderCodeInput(kit?.downloader_short_code ?? cfg.downloader_short_code ?? '');
+      setDownloaderCodeError(null);
       setMetrics(aiMetrics ?? cfg.metrics ?? null);
       setOrders(orderList);
       if (orderStatusFilter === 'PENDING' || orderStatusFilter === 'ALL') {
@@ -383,8 +395,61 @@ export const MasterMonetizationAiPage: React.FC = () => {
     }
   };
 
+  const handleSaveDownloaderCode = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const cleaned = downloaderCodeInput.trim();
+    if (cleaned && !/^\d{4,10}$/.test(cleaned)) {
+      setDownloaderCodeError(
+        'Digite entre 4 e 10 números (ex.: 738492) ou deixe em branco para usar apenas o link curto.',
+      );
+      return;
+    }
+    setSavingDownloaderCode(true);
+    setDownloaderCodeError(null);
+    setError(null);
+    setFeedback(null);
+    try {
+      const updated = await apiClient.updateMasterInstallKit(cleaned || null);
+      setInstallKit(updated);
+      setDownloaderCodeInput(updated.downloader_short_code ?? '');
+      setFeedback(
+        updated.downloader_short_code
+          ? `Código numérico do Downloader (${updated.downloader_short_code}) salvo com sucesso!`
+          : 'Código numérico do Downloader limpo com sucesso.',
+      );
+    } catch (err) {
+      setDownloaderCodeError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Erro ao salvar código numérico do Downloader.',
+      );
+    } finally {
+      setSavingDownloaderCode(false);
+    }
+  };
+
   const webhookLink = buildMasterWebhookLink(settings);
   const masterPairingUri = buildMasterPixAppPairingUri(settings, masterPixMerchantName);
+  const previewDownloaderCode = downloaderCodeInput.trim();
+  const downloaderShortUrlClean = (installKit?.short_url || 'https://nossacidade.site/tv').replace(
+    /^https?:\/\//i,
+    '',
+  );
+  const liveDownloaderWhatsappPreview = previewDownloaderCode
+    ? [
+        'Ola! Para instalar sua TV em 2 minutos:',
+        '1. Abra o app Downloader na TV Box',
+        `2. Digite o codigo ${previewDownloaderCode} (ou o endereco ${downloaderShortUrlClean}) e aperte Go`,
+        '3. Instale e abra o NewLauncher TV',
+        '4. Digite seu codigo de ativacao: [CODIGO_DO_CLIENTE]',
+      ].join('\n')
+    : [
+        'Ola! Para instalar sua TV em 2 minutos:',
+        '1. Abra o app Downloader na TV Box',
+        `2. Digite o endereco ${downloaderShortUrlClean} e aperte Go`,
+        '3. Instale e abra o NewLauncher TV',
+        '4. Digite seu codigo de ativacao: [CODIGO_DO_CLIENTE]',
+      ].join('\n');
 
   return (
     <>
@@ -1030,7 +1095,7 @@ export const MasterMonetizationAiPage: React.FC = () => {
           <div className="nl-between">
             <h2 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
               <Coins size={17} aria-hidden="true" style={{ color: '#fbbf24' }} />
-              Preços Dinâmicos & Flags Comerciais v5.0.0
+              Preços Dinâmicos & Flags Comerciais v5.1.0
             </h2>
             <StatusBadge tone="primary">Editável em tempo real</StatusBadge>
           </div>
@@ -1120,6 +1185,109 @@ export const MasterMonetizationAiPage: React.FC = () => {
           </div>
         </section>
       </form>
+
+      {/* Card v5.1.0: Código Numérico do Downloader (Instalação Rápida v5.1.0) */}
+      <section
+        className="nl-card"
+        data-testid="master-downloader-code-card"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 14,
+          borderColor: 'rgba(56, 189, 248, 0.36)',
+        }}
+      >
+        <div className="nl-between" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <div>
+            <h2
+              style={{
+                margin: 0,
+                fontSize: 16,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <Hash size={17} aria-hidden="true" style={{ color: '#38bdf8' }} />
+              Código Numérico do Downloader (Instalação Rápida v5.1.0)
+            </h2>
+            <p className="nl-page-subtitle" style={{ marginTop: 4 }}>
+              Código curto oficial (AFTVnews Downloader) exibido automaticamente para todos os
+              revendedores nos modais de ativação e mensagens de WhatsApp.
+            </p>
+          </div>
+          <StatusBadge
+            tone={
+              installKit?.downloader_short_code
+                ? 'success'
+                : 'neutral'
+            }
+          >
+            {installKit?.downloader_short_code
+              ? `Ativo (${installKit.downloader_short_code_source || 'DATABASE'})`
+              : 'Não configurado'}
+          </StatusBadge>
+        </div>
+
+        <form onSubmit={handleSaveDownloaderCode} className="nl-grid-2" style={{ alignItems: 'start' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="nl-field">
+              <label htmlFor="m-downloader-code" className="nl-label">
+                Código Numérico do Downloader (4 a 10 dígitos ou vazio)
+              </label>
+              <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
+                <input
+                  id="m-downloader-code"
+                  type="text"
+                  inputMode="numeric"
+                  className="nl-input nl-mono nl-tabular"
+                  data-testid="master-downloader-code-input"
+                  aria-invalid={Boolean(downloaderCodeError)}
+                  aria-describedby={downloaderCodeError ? 'm-downloader-code-err' : 'm-downloader-code-help'}
+                  placeholder="Ex.: 738492 (deixe vazio para desativar)"
+                  value={downloaderCodeInput}
+                  onChange={(e) => {
+                    setDownloaderCodeInput(e.target.value);
+                    if (downloaderCodeError) setDownloaderCodeError(null);
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="nl-btn nl-btn-primary"
+                  disabled={savingDownloaderCode}
+                  aria-busy={savingDownloaderCode}
+                  data-testid="master-downloader-code-save-btn"
+                >
+                  <Save size={15} aria-hidden="true" />
+                  {savingDownloaderCode ? 'Salvando...' : 'Salvar Código'}
+                </button>
+              </div>
+              {downloaderCodeError ? (
+                <span id="m-downloader-code-err" className="nl-error-text" role="alert">
+                  {downloaderCodeError}
+                </span>
+              ) : (
+                <span id="m-downloader-code-help" className="nl-helper">
+                  Aponte o encurtador do Downloader para{' '}
+                  <code className="nl-mono">{installKit?.short_url || 'https://nossacidade.site/tv'}</code>{' '}
+                  (APK v{installKit?.apk_version || '5.1.0'}).
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span className="nl-label">Prévia ao vivo da mensagem WhatsApp</span>
+            <pre
+              className="nl-v51-whatsapp-preview"
+              data-testid="master-downloader-whatsapp-preview"
+              style={{ margin: 0, fontFamily: 'inherit' }}
+            >
+              {liveDownloaderWhatsappPreview}
+            </pre>
+          </div>
+        </form>
+      </section>
 
       {/* Bloco 4: Pedidos PIX de Revendedores */}
       <section className="nl-card" style={{ padding: 0 }} data-testid="master-upgrade-orders-section">

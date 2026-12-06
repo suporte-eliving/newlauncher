@@ -1,0 +1,287 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="@dimen/dialog_width"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_dialog_panel"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:orientation="vertical"
+    android:padding="@dimen/dialog_padding">
+
+    <!-- Cabeçalho: Badge + 3 Pílulas de Progresso + Botão Pular -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tvWelcomeBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_live_hd_pill"
+            android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.07"
+            android:paddingStart="12dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="4dp"
+            android:text="PREPARAÇÃO RÁPIDA · 3 PASSOS"
+            android:textColor="@color/emerald_bright"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <Button
+            android:id="@+id/btnWelcomeSkip"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:background="@drawable/bg_dialog_button_selector"
+            android:focusable="true"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="Pular"
+            android:textAllCaps="false"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <!-- 3 Pílulas indicadoras dos passos -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/pillWelcomeStep1"
+            android:layout_width="0dp"
+            android:layout_height="30dp"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_header_pill_online"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:text="1. Proteção"
+            android:textColor="@color/emerald_bright"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/pillWelcomeStep2"
+            android:layout_width="0dp"
+            android:layout_height="30dp"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_micro_badge_neutral"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:text="2. Limpeza"
+            android:textColor="@color/text_muted"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/pillWelcomeStep3"
+            android:layout_width="0dp"
+            android:layout_height="30dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_micro_badge_neutral"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:text="3. Tudo Pronto"
+            android:textColor="@color/text_muted"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Título e Subtítulo do Passo Atual -->
+    <TextView
+        android:id="@+id/tvWelcomeTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:fontFamily="sans-serif-black"
+        android:text="Passo 1: Ligar Proteção Automática"
+        android:textColor="@color/text_primary"
+        android:textSize="@dimen/dialog_title_size"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/tvWelcomeSubtitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:lineSpacingExtra="4dp"
+        android:text="Ative a proteção automática para manter sua TV rápida, bloqueada contra apps invasivos e pronta para ajuda remota."
+        android:textColor="@color/text_secondary"
+        android:textSize="@dimen/dialog_body_size" />
+
+    <!-- Cartão de detalhes / progresso / resumo -->
+    <LinearLayout
+        android:id="@+id/cardWelcomeContent"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:background="@drawable/bg_dialog_card"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView
+            android:id="@+id/tvWelcomeStatusLine"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:lineSpacingExtra="4dp"
+            android:text="Na tela seguinte, procure &quot;Blindagem e Suporte NewLauncher&quot; e aperte OK duas vezes."
+            android:textColor="@color/text_primary"
+            android:textSize="14sp" />
+
+        <ProgressBar
+            android:id="@+id/pbWelcomeClean"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="12dp"
+            android:layout_marginTop="12dp"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/bg_cleaner_progress"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvWelcomeApi33Note"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:lineSpacingExtra="3dp"
+            android:text="Android 13+: se aparecer bloqueado como configuração restrita, aperte &quot;Liberar Restrições&quot;, abra o menu ⋮ no topo e toque em &quot;Permitir configurações restritas&quot;."
+            android:textColor="@color/amber_bright"
+            android:textSize="12sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- Ações do Passo 1 -->
+    <LinearLayout
+        android:id="@+id/boxWelcomeStep1Actions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:gravity="end"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnWelcomeStep1Next"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/dialog_btn_height"
+            android:layout_marginEnd="12dp"
+            android:background="@drawable/bg_dialog_button_selector"
+            android:focusable="true"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:text="Próximo"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnWelcomeApi33Details"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/dialog_btn_height"
+            android:layout_marginEnd="12dp"
+            android:background="@drawable/bg_dialog_button_selector"
+            android:focusable="true"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:text="Liberar Restrições"
+            android:textAllCaps="false"
+            android:textColor="@color/amber_bright"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btnWelcomeActivateNow"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/dialog_btn_height"
+            android:background="@drawable/bg_dialog_button_primary_selector"
+            android:focusable="true"
+            android:paddingStart="28dp"
+            android:paddingEnd="28dp"
+            android:text="Ativar Agora"
+            android:textAllCaps="false"
+            android:textColor="@color/text_on_emerald"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Ações do Passo 2 -->
+    <LinearLayout
+        android:id="@+id/boxWelcomeStep2Actions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:gravity="end"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/btnWelcomeCleanNow"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:background="@drawable/bg_dialog_button_primary_selector"
+            android:focusable="true"
+            android:text="Limpar Agora"
+            android:textAllCaps="false"
+            android:textColor="@color/text_on_emerald"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Ações do Passo 3 -->
+    <LinearLayout
+        android:id="@+id/boxWelcomeStep3Actions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:gravity="end"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/btnWelcomeStayHome"
+            android:layout_width="wrap_content"
+            android:layout_height="56dp"
+            android:layout_marginEnd="12dp"
+            android:background="@drawable/bg_dialog_button_selector"
+            android:focusable="true"
+            android:paddingStart="22dp"
+            android:paddingEnd="22dp"
+            android:text="Ficar na Tela Inicial"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnWelcomeOpenTv"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_dialog_button_primary_selector"
+            android:focusable="true"
+            android:text="Abrir Minha TV Agora"
+            android:textAllCaps="false"
+            android:textColor="@color/text_on_emerald"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

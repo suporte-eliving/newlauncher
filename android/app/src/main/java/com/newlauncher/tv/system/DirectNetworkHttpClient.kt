@@ -12,10 +12,16 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.Inet4Address
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.Socket
 import java.net.URL
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLPeerUnverifiedException
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 
 data class HttpResponseData(
     val statusCode: Int,
@@ -118,6 +124,58 @@ class DirectNetworkHttpClient(context: Context) {
         conn.useCaches = false
         conn.setRequestProperty("Connection", "close")
         return conn
+    }
+
+    /**
+     * [v5.1.0] Abre um socket TCP (ou TLS com validação rigorosa de hostname) vinculado à rede física
+     * NÃO-VPN (`NET_CAPABILITY_NOT_VPN`), garantindo que o WebSocket de Acesso Remoto Visual NUNCA
+     * trafegue pelo túnel seletivo de TV.
+     */
+    fun openDirectTcpSocket(
+        host: String,
+        port: Int,
+        useTls: Boolean,
+        connectTimeoutMs: Int = 5_000,
+        readTimeoutMs: Int = 20_000
+    ): Socket {
+        val directNet = findDirectNonVpnNetwork()
+        val plainSocket: Socket = try {
+            directNet?.socketFactory?.createSocket() ?: Socket()
+        } catch (_: Exception) {
+            Socket()
+        }
+        try {
+            plainSocket.tcpNoDelay = true
+            plainSocket.soTimeout = readTimeoutMs
+            plainSocket.connect(InetSocketAddress(host, port), connectTimeoutMs)
+            if (!useTls) {
+                return plainSocket
+            }
+            val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            val sslSocket = sslFactory.createSocket(
+                plainSocket,
+                host,
+                port,
+                true
+            ) as SSLSocket
+            try {
+                sslSocket.tcpNoDelay = true
+                sslSocket.soTimeout = readTimeoutMs
+                sslSocket.startHandshake()
+                val verified = HttpsURLConnection.getDefaultHostnameVerifier()
+                    .verify(host, sslSocket.session)
+                if (!verified) {
+                    throw SSLPeerUnverifiedException("Hostname '$host' não verificado no certificado TLS.")
+                }
+                return sslSocket
+            } catch (tlsErr: Throwable) {
+                runCatching { sslSocket.close() }
+                throw tlsErr
+            }
+        } catch (err: Throwable) {
+            runCatching { plainSocket.close() }
+            throw err
+        }
     }
 
     fun getJson(

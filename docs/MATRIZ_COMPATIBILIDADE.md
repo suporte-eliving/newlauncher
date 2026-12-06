@@ -1,6 +1,6 @@
-# Matriz de Compatibilidade — NewLauncher v5.0.0
+# Matriz de Compatibilidade — NewLauncher v5.1.0
 
-**Versão de referência:** NewLauncher TV **`v5.0.0`** (`versionCode = 50000`) · NewLauncher PIX **`v1.0.1`** (`versionCode = 10001`) · Installer **`v3.0.1`**  
+**Versão de referência:** NewLauncher TV **`v5.1.0`** (`versionCode = 50100`) · NewLauncher PIX **`v1.0.1`** (`versionCode = 10001`) · Installer **`v3.0.1`**  
 **Política de Transparência:** Esta matriz distingue explicitamente o que está **validado em hardware físico real**, o que está **suportado por configuração/build e testes automatizados**, e **limitações conhecidas de ambiente ou firmware**.
 
 ---
@@ -8,25 +8,25 @@
 ## 1. Compatibilidade Android / Android TV / TV Box (`android/app` + `android/smart-vpn-core`)
 
 Configuração real de compilação (`android/app/build.gradle.kts` e `android/smart-vpn-core/build.gradle.kts`):
-- **Versão atual:** `versionName = "5.0.0"`, `versionCode = 50000`, `DEFAULT_SERVER_URL = "https://nossacidade.site"`, `DEFAULT_TV_PACKAGE = "com.global.unitviptv"`
+- **Versão atual:** `versionName = "5.1.0"`, `versionCode = 50100`, `DEFAULT_SERVER_URL = "https://nossacidade.site"`, `DEFAULT_TV_PACKAGE = "com.global.unitviptv"`
 - **`minSdk = 21`** (Android 5.0) com `coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")` e `<uses-sdk tools:overrideLibrary="com.wireguard.android.tunnel" />`
 - **`compileSdk = 35`** / **`targetSdk = 35`** (Android 15) · **Gradle `8.9` / AGP `8.7.3` / Kotlin `2.2.20` (requer JDK 21 — ou JDK 17; JDK 25 falha no Gradle 8.9)**
 - **Motor WireGuard nativo:** `com.wireguard.android:tunnel:1.0.20260102` (`GoBackend` + `libwg-go.so`, exige **API 23+** / Android 6.0+ ou Fire OS 6–8 para `__register_atfork`)
-- **Artefato release oficial:** `newlauncher-tv-v5.0.0-release.apk` (`7.500.151 bytes` / `~7,15 MB`, SHA-256 `fc92d252ae9c23b00a12dd8bf3e5b8c240f87264fc71cd5072970e3083869f5e`, assinatura `v1+v2+v3` cert `f8941a075c8279676f52c33ec7200806207d7588bcf1d2e29cf9b91a71d63a87`), distribuído via `https://nossacidade.site/tv` e `/apk` (302 → Cloudflare R2).
+- **Artefato release oficial:** `newlauncher-tv-v5.1.0-release.apk` (`7.541.335 bytes` / `~7,19 MB`, SHA-256 `7da915a51c149016e02be75fdb7aebdff3fcf4ba09b2598555032a48405b1c76`, assinatura `v1+v2+v3` cert `f8941a075c8279676f52c33ec7200806207d7588bcf1d2e29cf9b91a71d63a87`), distribuído via `https://nossacidade.site/tv` e `/apk` (302 → Cloudflare R2).
 
 | Faixa Android / API | Nível de Suporte | Detalhes Técnicos & Requisitos | Status de Validação |
 |---|---|---|---|
-| **Android 7.1.2 (API 25)** | **Suportado (Alvo Legado Crítico)** | Suporta `VpnService.Builder.addAllowedApplication()`, `install_non_market_apps = 1` (mantido liberado pelo Device Owner desde a `v4.3.5`), `FileProvider`, `GoBackend` em processo `:vpn`, Raio-X Remoto zero-root (`v4.4.0`+), fallback Storage Top 15 (`estimated=true`), Provisionamento QR (`onProfileProvisioningComplete` API 24–28), Acesso Remoto Visual adaptativo `640×360` (`v5.0.0`) e ADB TCP `5555` | **Validado em hardware físico real MXQ `rk322x_box`** (baseline física `2,25 s` cold start, `26,99–28,52 MB` PSS, Clean On-Device, `RUN_DEVICE_CLEAN` e Home padrão oficial) + suítes unitárias até `v5.0.0` |
+| **Android 7.1.2 (API 25)** | **Suportado (Alvo Legado Crítico)** | Suporta `VpnService.Builder.addAllowedApplication()`, `install_non_market_apps = 1` (mantido liberado pelo Device Owner desde a `v4.3.5`), `FileProvider`, `GoBackend` em processo `:vpn`, Raio-X Remoto zero-root (`v4.4.0`+), fallback Storage Top 15 (`estimated=true`), Provisionamento QR (`onProfileProvisioningComplete` API 24–28), Acesso Remoto Visual adaptativo `640×360` via WebSocket RFC 6455 (codec Base64 puro API 21–35) + fallback HTTPS, Guia Falado PT-BR offline-safe (`runCatching` silencioso sem TTS), Assistente 3 Passos, Botão SOS + Auto-Conserto 5s (`v5.1.0`) e ADB TCP `5555` | **Validado em hardware físico real MXQ `rk322x_box`** (baseline física `2,25 s` cold start, `26,99–28,52 MB` PSS, Clean On-Device, `RUN_DEVICE_CLEAN` e Home padrão oficial) + suítes unitárias até `v5.1.0` |
 | **Android 8.0 – 10 (API 26–29)** | **Suportado** | `NotificationChannel` obrigatório para Foreground Service (`startForegroundService`), `StorageStatsManager` real (API 26+), `ProvisioningModeActivity` (API 29+), `REQUEST_INSTALL_PACKAGES` via `appops`, `addAllowedApplication()` nativo, `ServerSyncedClockProvider` para TV Boxes sem CMOS | Coberto por build SDK 35 + testes unitários JVM (`smart-vpn-core` e `app`) |
 | **Android 11 – 12L (API 30–32)** | **Suportado** | Pareamento oficial `adb pair IP:PORTA CODIGO` + `adb mdns services`, visibilidade de pacotes declarada em `<queries>`, telemetria real `rxBytes`/`txBytes` via `GoBackend` (sem depender de `TrafficStats`), ordem estrita `startForeground(MEDIA_PROJECTION)` → `getMediaProjection` → `registerCallback` → `createVirtualDisplay` | Coberto por build SDK 35 + testes unitários do instalador e Android |
 | **Android 13 (API 33)** | **Suportado** | Permissão `POST_NOTIFICATIONS` declarada em `smart-vpn-core/AndroidManifest.xml` para notificação discreta apenas quando o túnel estiver ativo + guia opt-in com dica de *Configurações Restritas* para Acessibilidade (`v5.0.0`) | Coberto por build SDK 35 + manifesto |
-| **Android 14 – 15 (API 34–35)** | **Suportado** | `FOREGROUND_SERVICE_SPECIAL_USE`, `FOREGROUND_SERVICE_MEDIA_PROJECTION` e `<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" ... />` com promoção Foreground imediata na 1ª linha de `onStartCommand` (`stopWithTask="false"`) + onboarding Acessibilidade para restrição sideload API 33–35 (`v5.0.0`) | Coberto por build `targetSdk = 35` + testes `VpnResilienceV432Test` e `ShieldAndRemoteAssistV500Test` |
-| **Fire OS 6, 7 e 8 (Fire TV Stick)** | **Suportado (Launcher + Smart VPN)** | Sonda multi-endpoint sem dependência exclusiva do Google (`gstatic` → `1.1.1.1` → `nossacidade.site`), detecção ISP DNS vs DoH (`v5.0.0`), anti-brick `com.amazon.tv.*` / `com.amazon.device.*` / `com.amazon.webview.*`, D-Pad para confirmação `VpnService` | Coberto por políticas multi-marca `v4.3.2`–`v5.0.0` e testes JVM |
+| **Android 14 – 15 (API 34–35)** | **Suportado** | `FOREGROUND_SERVICE_SPECIAL_USE`, `FOREGROUND_SERVICE_MEDIA_PROJECTION` e `<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" ... />` com promoção Foreground imediata na 1ª linha de `onStartCommand` (`stopWithTask="false"`) + onboarding Acessibilidade com Guia Falado PT-BR para restrição sideload API 33–35 (`v5.0.0`–`v5.1.0`) | Coberto por build `targetSdk = 35` + testes `VpnResilienceV432Test`, `ShieldAndRemoteAssistV500Test` e `EasyUxAndWsV510Test` |
+| **Fire OS 6, 7 e 8 (Fire TV Stick)** | **Suportado (Launcher + Smart VPN)** | Sonda multi-endpoint sem dependência exclusiva do Google (`gstatic` → `1.1.1.1` → `nossacidade.site`), detecção ISP DNS vs DoH (`v5.0.0`), anti-brick `com.amazon.tv.*` / `com.amazon.device.*` / `com.amazon.webview.*`, D-Pad para confirmação `VpnService` | Coberto por políticas multi-marca `v4.3.2`–`v5.1.0` e testes JVM |
 | **Android 5.0 – 5.1 / Fire OS 5 (API 21–22)** | **Launcher + Limpador OK · VPN Incompatível** | Compila com `minSdk = 21` + desugaring, porém `libwg-go.so` (`1.0.20260102`) exige `__register_atfork` (API 23+) e Fire OS 5 tem `VpnService` quebrado; o motor **aborta sem VPN global** e sinaliza `UNSUPPORTED_DEVICE` | Coberto por guarda `supportsPerAppVpn = API 23+` (sem validação em hardware físico Android 5) |
 
 ---
 
-## 2. Regra Crítica P0 do Modo Gerenciado / Device Owner (`v4.3.5+` — preservado na `v5.0.0`)
+## 2. Regra Crítica P0 do Modo Gerenciado / Device Owner (`v4.3.5+` — preservado na `v5.1.0`)
 
 No modo opcional de **Device Owner** (`com.newlauncher.tv/.NewLauncherDeviceAdminReceiver`), o método `applyDeviceOwnerShield()` obedece estritamente à regra P0:
 - **JAMAIS aplica** `DISALLOW_INSTALL_UNKNOWN_SOURCES`, `DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY`, `DISALLOW_INSTALL_APPS`, `DISALLOW_UNINSTALL_APPS` ou `DISALLOW_APPS_CONTROL`.
@@ -69,7 +69,7 @@ Dados reais coletados via ADB na unidade física de bancada (`192.168.15.7:5555`
 | **Modelo / Plataforma** | `TVBOX` | `rockchip` / `rk322x_box` / CPU `RK3229` ARMv7 (4 cores) | Exige binário nativo **`armeabi-v7a`** e otimização extrema de RAM |
 | **Versão Android** | **`12.0`** *(spoofado)* | **Android 7.1.2 Nougat (`ro.build.version.sdk=25`)** | `device_inspector.py` detecta `SPOOF_ANDROID_VERSION` (`CRITICAL`) e guia compatibilidade pela API real (`25`) |
 | **Memória RAM** | **`261.343.232 kB` (~255 GB)** *(spoofado no kernel)* | Hardware físico real típico 1–2 GB | `device_inspector.py` detecta **`SPOOF_RAM` (`CRITICAL`)**; `GoRuntimeTuner.kt` aplica tuning adaptativo (`<= 1,5 GB`: `GOGC=40 / 20MiB`, `>= 2 GB`: `GOGC=80 / 48MiB`, ou `GOGC=20 / 18MiB` em 32-bit spoofed) |
-| **Armazenamento (`/data`)** | — | **`4,8 GB` total** (`4.940 MB`), `3,26–3,28 GB` livre | Exige APK enxuto (`7,15 MB` reais na `v5.0.0`), cache LRU de imagens (16 arquivos), Storage Top 15 + Auto-Cura cache-only e Limpar TV Express (`v4.3.4`) |
+| **Armazenamento (`/data`)** | — | **`4,8 GB` total** (`4.940 MB`), `3,26–3,28 GB` livre | Exige APK enxuto (`7,19 MB` reais na `v5.1.0`), cache LRU de imagens (16 arquivos), Storage Top 15 + Auto-Cura cache-only e Limpar TV Express (`v4.3.4`) |
 | **Tela / Densidade** | — | **`1280×720` @ `160 dpi`** (`1280×672` útil; HD 720p) | Layouts calibrados e validados em capturas PNG reais |
 | **`VpnDialogs` / Split-Tunnel** | — | `/system/priv-app/VpnDialogs/VpnDialogs.apk` **presente**; `ip rule` por `uidrange` confirmado em kernel | Firmware **compatível** com isolamento seletivo (`addAllowedApplication`) |
 | **Postura de Firmware** | `rk322x_box-userdebug 12.0 NHG47K` | `userdebug`, `test-keys`, `ro.adb.secure=0`, droppers em `/system` (`com.adups.fota`, `com.shzhtxcz.txbox`, `com.shzhtxcz.txcz.test`, `com.uv.droid.uota`, `com.uv.droid.uotaback`) | Todos detectados e reportados honestamente; auto-neutralizados em Device Owner sem tocar em `/system` |
@@ -103,7 +103,7 @@ Um aparelho Android **só** é considerado compatível com a Smart VPN Seletiva 
 | Ambiente | Status | Observações Técnicas Reais |
 |---|---|---|
 | **Windows 10 / 11 (64-bit) via `run_installer.bat`** | **Suportado** | Python `3.12+` sem dependências externas em runtime + `adb.exe`; funciona inclusive sob **WDAC / Smart App Control** |
-| **Windows 10 / 11 via `dist\NewLauncherInstaller.exe`** | **Validado `--help EXIT 0`; distribuição pública sob WDAC exige Authenticode** | Sem assinatura Authenticode EV/OV comercial, máquinas com Smart App Control estrito podem bloquear `.exe`; use `run_installer.bat` como alternativa oficial. Ao instalar a `v5.0.0`, passe `--api-url https://nossacidade.site --newlauncher-apk ..\releases\newlauncher-tv-v5.0.0-release.apk` (ou utilize o QR Code Android Enterprise `v5.0.0` sem PC). |
+| **Windows 10 / 11 via `dist\NewLauncherInstaller.exe`** | **Validado `--help EXIT 0`; distribuição pública sob WDAC exige Authenticode** | Sem assinatura Authenticode EV/OV comercial, máquinas com Smart App Control estrito podem bloquear `.exe`; use `run_installer.bat` como alternativa oficial. Ao instalar a `v5.1.0`, passe `--api-url https://nossacidade.site --newlauncher-apk ..\releases\newlauncher-tv-v5.1.0-release.apk` (ou utilize o Código Numérico do Downloader `install-kit` / QR Code Android Enterprise sem PC). |
 
 ---
 
@@ -111,7 +111,7 @@ Um aparelho Android **só** é considerado compatível com a Smart VPN Seletiva 
 
 | Componente | Versões Homologadas / Configuradas no Código |
 |---|---|
-| **Stack Central / Hostinger Coexist (Docker)** | Docker Engine 24+, Docker Compose v2, `postgres:16-alpine` / `16.6-alpine` (`38` tabelas + `31` `FORCE RLS`), `node:26-alpine` (backend, `engines >= 22`), `node:22-alpine` build + `nginx:1.27.3-alpine` (web/gateway), `node:22-alpine` (`wg-agent`), `alpine:3.21` + `dnsmasq` (`newlauncher-dns-shield`, `read_only`, `cap_drop: [ALL]`), `prom/prometheus:v2.55.1` |
+| **Stack Central / Hostinger Coexist (Docker)** | Docker Engine 24+, Docker Compose v2, `postgres:16-alpine` / `16.6-alpine` (`39` tabelas + `32` `FORCE RLS`), `node:26-alpine` (backend, `engines >= 22`), `node:22-alpine` build + `nginx:1.27.3-alpine` (web/gateway com suporte WebSocket RFC 6455 `/api/v1/ws/`), `node:22-alpine` (`wg-agent`), `alpine:3.21` + `dnsmasq` (`newlauncher-dns-shield`, `read_only`, `cap_drop: [ALL]`), `prom/prometheus:v2.55.1` |
 | **Storage / CDN de Mídia e APKs** | **Cloudflare R2** (`STORAGE_DRIVER=r2`, `https://media.nossacidade.site`, egress zero) com fallback local `/var/lib/newlauncher/storage` |
 | **VPS WireGuard Brasil** | Ubuntu `22.04 LTS` ou `24.04 LTS`, kernel Linux com `wireguard` + `nftables` + `tcp_bbr`, `wireguard-tools`, Node.js `>= 22.18` |
 | **Painéis Web (React 19 + Vite 6)** | Google Chrome, Microsoft Edge e Mozilla Firefox atuais (desktop e mobile responsivo); site comercial (`/`), vitrine (`/:slug`), Master (`/master`, 19 módulos) e Partner (`/partner`, 11 módulos) |

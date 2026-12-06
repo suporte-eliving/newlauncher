@@ -564,6 +564,25 @@ CREATE TABLE IF NOT EXISTS remote_assist_sessions (
     created_at              TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS device_help_requests (
+    id                      TEXT PRIMARY KEY,
+    tenant_id               TEXT NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+    device_id               TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    customer_id             TEXT REFERENCES customers(id) ON DELETE SET NULL,
+    status                  TEXT NOT NULL DEFAULT 'OPEN'
+                            CHECK (status IN ('OPEN', 'IN_PROGRESS', 'RESOLVED')),
+    reason                  TEXT,
+    auto_repair_attempted   INTEGER NOT NULL DEFAULT 0,
+    auto_repair_resolved    INTEGER NOT NULL DEFAULT 0,
+    auto_repair_steps_json  TEXT NOT NULL DEFAULT '[]',
+    diagnostics_snapshot_id TEXT REFERENCES device_diagnostic_snapshots(id) ON DELETE SET NULL,
+    resolved_by_user_id     TEXT REFERENCES users(id) ON DELETE SET NULL,
+    resolved_note           TEXT,
+    created_at              TEXT NOT NULL,
+    updated_at              TEXT NOT NULL,
+    resolved_at             TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_users_tenant_role ON users (tenant_id, role);
 CREATE INDEX IF NOT EXISTS idx_customers_tenant_status ON customers (tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_devices_tenant_status ON devices (tenant_id, online_status, vpn_status);
@@ -596,4 +615,6 @@ CREATE INDEX IF NOT EXISTS idx_devices_tenant_visual_override ON devices (tenant
 CREATE INDEX IF NOT EXISTS idx_device_diagnostic_snapshots_tenant_device ON device_diagnostic_snapshots (tenant_id, device_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_remote_assist_sessions_tenant_device ON remote_assist_sessions (tenant_id, device_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_remote_assist_sessions_status_expires ON remote_assist_sessions (status, expires_at);
+CREATE INDEX IF NOT EXISTS idx_device_help_requests_tenant_status ON device_help_requests (tenant_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_device_help_requests_tenant_device ON device_help_requests (tenant_id, device_id, created_at DESC);
 `;

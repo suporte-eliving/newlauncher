@@ -10,6 +10,7 @@ import {
   findTenantResourceOr404,
   requireMaster,
   requirePartner,
+  type AuthenticatedDevice,
 } from '../auth/guard.js';
 import { CLEAN_REPORT_EVENT_TYPE, getDeviceCleanHistory } from '../cleaner/service.js';
 import { reconcileStaleDevicesOffline } from '../commercial/service.js';
@@ -20,12 +21,13 @@ import {
   LATEST_LAUNCHER_VERSION_CODE,
   normalizeDiagnosticsReportPayload,
   parseVpnPolicyMetaForDiagnostics,
+  type DeviceDiagnosticsAnalysis,
   type DeviceStorageTopApp,
   type NormalizedDiagnosticsSnapshotPayload,
 } from './analyzer.js';
 import { activateSupportFastPoll, isSupportFastPollActive } from './fast-poll.js';
 
-const MAX_DIAGNOSTICS_REPORT_BYTES = 256 * 1024;
+export const MAX_DIAGNOSTICS_REPORT_BYTES = 256 * 1024;
 const SPEEDTEST_MAX_BYTES = 1_048_576; // 1 MB
 const SPEEDTEST_MIN_BYTES = 16_384; // 16 KB
 const MAX_SNAPSHOTS_PER_DEVICE = 20;
@@ -407,6 +409,289 @@ async function buildDeviceDiagnosticsResponse(
   };
 }
 
+/**
+ * Persiste um snapshot de diagnóstico do Raio-X Remoto para um dispositivo autenticado,
+ * atualiza colunas de saúde/blindagem em `devices`, alimenta `network_diagnostics`, reconcilia
+ * certificado do App de TV, mantém retenção de 20 snapshots e emite alerta proativo se necessário.
+ * Reutilizado por `POST /api/v1/device/diagnostics-report` e `POST /api/v1/device/help-request`.
+ */
+export async function persistDeviceDiagnosticsReport(
+  app: AppContext,
+  dev: AuthenticatedDevice,
+  rawBodyObj: Record<string, unknown>,
+  ip: string,
+  opts: { defaultTriggeredBy?: string } = {},
+): Promise<{
+  snapshot_id: string;
+  summary: DeviceDiagnosticsAnalysis;
+  payload: NormalizedDiagnosticsSnapshotPayload;
+}> {
+  const now = nowIso();
+  const normalizedInput =
+    opts.defaultTriggeredBy &&
+    (rawBodyObj.triggered_by === undefined ||
+      rawBodyObj.triggered_by === null ||
+      String(rawBodyObj.triggered_by).trim() === '')
+      ? { ...rawBodyObj, triggered_by: opts.defaultTriggeredBy }
+      : rawBodyObj;
+  const payload = normalizeDiagnosticsReportPayload(normalizedInput, now);
+
+  const hasExplicitQuarantinedPackages =
+    Object.prototype.hasOwnProperty.call(rawBodyObj, 'quarantined_packages') ||
+    (rawBodyObj.shield &&
+      typeof rawBodyObj.shield === 'object' &&
+      !Array.isArray(rawBodyObj.shield) &&
+      Object.prototype.hasOwnProperty.call(rawBodyObj.shield, 'quarantined_packages'));
+  const hasExplicitStorageTopApps =
+    Object.prototype.hasOwnProperty.call(rawBodyObj, 'storage_top_apps') ||
+    (rawBodyObj.hardware &&
+      typeof rawBodyObj.hardware === 'object' &&
+      !Array.isArray(rawBodyObj.hardware) &&
+      Object.prototype.hasOwnProperty.call(rawBodyObj.hardware, 'storage_top_apps')) ||
+    (rawBodyObj.system &&
+      typeof rawBodyObj.system === 'object' &&
+      !Array.isArray(rawBodyObj.system) &&
+      Object.prototype.hasOwnProperty.call(rawBodyObj.system, 'storage_top_apps'));
+
+  // 1. Atualiza campos de saúde e blindagem v5.0.0+ em `devices`
+  await app.db.execute(
+    `UPDATE devices
+     SET tv_app_cert_sha256 = COALESCE(?, tv_app_cert_sha256),
+         is_default_home = COALESCE(?, is_default_home),
+         install_non_market_apps = COALESCE(?, install_non_market_apps),
+         local_ip = COALESCE(?, local_ip),
+         ram_mb = COALESCE(?, ram_mb),
+         storage_total_mb = COALESCE(?, storage_total_mb),
+         storage_free_mb = COALESCE(?, storage_free_mb),
+         tv_app_package = COALESCE(?, tv_app_package),
+         tv_app_version = COALESCE(?, tv_app_version),
+         launcher_version = COALESCE(?, launcher_version),
+         android_version = COALESCE(?, android_version),
+         api_level = COALESCE(?, api_level),
+         public_ip = COALESCE(?, public_ip),
+         accessibility_enabled = COALESCE(?, accessibility_enabled),
+         usage_stats_enabled = COALESCE(?, usage_stats_enabled),
+         quarantine_enabled = COALESCE(?, quarantine_enabled),
+         quarantined_packages_json = COALESCE(?, quarantined_packages_json),
+         quarantine_blocks_count = COALESCE(?, quarantine_blocks_count),
+         dns_shield_enabled = COALESCE(?, dns_shield_enabled),
+         storage_top_apps_json = COALESCE(?, storage_top_apps_json),
+         last_seen_at = ?,
+         updated_at = ?
+     WHERE id = ? AND tenant_id = ?`,
+    [
+      payload.tv_app_cert_sha256,
+      payload.is_default_home,
+      payload.install_non_market_apps,
+      payload.local_ip,
+      payload.ram_total_mb && payload.ram_total_mb > 0 ? payload.ram_total_mb : null,
+      payload.storage_total_mb && payload.storage_total_mb > 0 ? payload.storage_total_mb : null,
+      payload.storage_free_mb !== null && payload.storage_free_mb >= 0 ? payload.storage_free_mb : null,
+      payload.tv_app_package,
+      payload.tv_app_version,
+      payload.launcher_version,
+      payload.android_version,
+      payload.api_level,
+      ip || null,
+      payload.accessibility_enabled ?? null,
+      payload.usage_stats_enabled ?? null,
+      payload.quarantine_enabled ?? null,
+      hasExplicitQuarantinedPackages ? JSON.stringify(payload.quarantined_packages ?? []) : null,
+      payload.quarantine_blocks_count ?? null,
+      payload.dns_shield_enabled ?? null,
+      hasExplicitStorageTopApps ? JSON.stringify(payload.storage_top_apps ?? []) : null,
+      now,
+      now,
+      dev.deviceId,
+      dev.tenantId,
+    ],
+  );
+
+  if (payload.is_device_owner !== null) {
+    await app.db.execute(
+      `UPDATE device_capabilities SET is_device_owner = ?, updated_at = ?
+       WHERE device_id = ? AND tenant_id = ?`,
+      [payload.is_device_owner, now, dev.deviceId, dev.tenantId],
+    );
+  }
+
+  // 2. Alimenta `network_diagnostics` com dados reais de rede/latência/DNS
+  await app.db.execute(
+    `INSERT INTO network_diagnostics (
+      id, device_id, tenant_id, network_type, dns_ok, internet_ok, tv_endpoint_ok,
+      direct_latency_ms, vpn_latency_ms, diagnosis_code, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+    [
+      randomId(),
+      dev.deviceId,
+      dev.tenantId,
+      payload.network_type,
+      payload.dns_ok ?? false,
+      payload.internet_ok ?? (payload.dns_ok ?? false),
+      payload.tv_endpoint_ok ?? (payload.vpn_state === 'DIRECT_OK'),
+      payload.server_latency_ms,
+      payload.vpn_reason_code ?? payload.vpn_state ?? 'DIAGNOSTICS_SNAPSHOT',
+      now,
+    ],
+  );
+
+  // 3. Reconciliação segura de certificado do App de TV autorizado
+  if (payload.tv_app_cert_sha256 && payload.tv_app_package) {
+    await reconcileObservedTvAppCertInVpnPolicy(app, app.db, {
+      tenantId: dev.tenantId,
+      deviceId: dev.deviceId,
+      packageName: payload.tv_app_package,
+      observedCertSha256: payload.tv_app_cert_sha256,
+      ipAddress: ip,
+    });
+  }
+
+  // 4. Roda analyzer.ts com o snapshot recém-recebido + histórico do aparelho
+  const deviceRow = await app.db.queryOne<Record<string, unknown>>(
+    'SELECT * FROM devices WHERE id = ? AND tenant_id = ?',
+    [dev.deviceId, dev.tenantId],
+  );
+  const fullDiag = deviceRow
+    ? await buildDeviceDiagnosticsResponse(app, deviceRow, dev.tenantId)
+    : null;
+
+  const freshAnalysis = deviceRow
+    ? analyzeDeviceDiagnostics({
+        device: {
+          id: dev.deviceId,
+          alias: (deviceRow.alias as string | null) ?? null,
+          model: (deviceRow.model as string | null) ?? null,
+          android_version: payload.android_version ?? ((deviceRow.android_version as string | null) ?? null),
+          api_level:
+            payload.api_level ??
+            (deviceRow.api_level !== null && deviceRow.api_level !== undefined
+              ? asNumber(deviceRow.api_level, 0)
+              : null),
+          abi: (deviceRow.abi as string | null) ?? null,
+          ram_mb:
+            payload.ram_total_mb ??
+            (deviceRow.ram_mb !== null && deviceRow.ram_mb !== undefined
+              ? asNumber(deviceRow.ram_mb, 0)
+              : null),
+          storage_total_mb:
+            payload.storage_total_mb ??
+            (deviceRow.storage_total_mb !== null && deviceRow.storage_total_mb !== undefined
+              ? asNumber(deviceRow.storage_total_mb, 0)
+              : null),
+          storage_free_mb:
+            payload.storage_free_mb ??
+            (deviceRow.storage_free_mb !== null && deviceRow.storage_free_mb !== undefined
+              ? asNumber(deviceRow.storage_free_mb, 0)
+              : null),
+          launcher_version:
+            payload.launcher_version ?? ((deviceRow.launcher_version as string | null) ?? null),
+          tv_app_package:
+            payload.tv_app_package ?? ((deviceRow.tv_app_package as string | null) ?? null),
+          tv_app_version:
+            payload.tv_app_version ?? ((deviceRow.tv_app_version as string | null) ?? null),
+          tv_app_cert_sha256:
+            payload.tv_app_cert_sha256 ?? ((deviceRow.tv_app_cert_sha256 as string | null) ?? null),
+          is_default_home: payload.is_default_home,
+          install_non_market_apps: payload.install_non_market_apps,
+          online_status: (deviceRow.online_status as string | null) ?? 'ONLINE',
+          vpn_status: (deviceRow.vpn_status as string | null) ?? 'OFF',
+          direct_ok: asBool(deviceRow.direct_ok),
+          launcher_locked: asBool(deviceRow.launcher_locked),
+          last_seen_at: now,
+          accessibility_enabled:
+            payload.accessibility_enabled ?? asBool(deviceRow.accessibility_enabled),
+          usage_stats_enabled: payload.usage_stats_enabled ?? asBool(deviceRow.usage_stats_enabled),
+          quarantine_enabled: payload.quarantine_enabled ?? asBool(deviceRow.quarantine_enabled),
+          quarantined_packages: hasExplicitQuarantinedPackages
+            ? payload.quarantined_packages ?? []
+            : parseJsonSafe<string[]>(deviceRow.quarantined_packages_json, []),
+          quarantine_blocks_count:
+            payload.quarantine_blocks_count ?? asNumber(deviceRow.quarantine_blocks_count, 0),
+          dns_shield_enabled: payload.dns_shield_enabled ?? asBool(deviceRow.dns_shield_enabled),
+          storage_top_apps: hasExplicitStorageTopApps
+            ? payload.storage_top_apps ?? []
+            : parseJsonSafe<DeviceStorageTopApp[]>(deviceRow.storage_top_apps_json, []),
+        },
+        latestSnapshot: payload,
+        recentHeartbeats: (fullDiag?.recent_heartbeats as Array<Record<string, unknown>> | undefined) ?? [],
+        recentCommands:
+          (fullDiag?.recent_commands as
+            | Array<{
+                command_type: string;
+                status: string;
+                result?: Record<string, unknown> | null;
+                created_at?: string;
+              }>
+            | undefined) ?? [],
+        recentConnectivityEvents:
+          (fullDiag?.recent_connectivity_events as Array<Record<string, unknown>> | undefined) ?? [],
+        latestCleanReport: (fullDiag?.latest_clean_report as never) ?? null,
+      })
+    : analyzeDeviceDiagnostics({
+        device: { id: dev.deviceId, last_seen_at: now },
+        latestSnapshot: payload,
+      });
+
+  const snapshotId = randomId();
+  await app.db.execute(
+    `INSERT INTO device_diagnostic_snapshots (
+      id, tenant_id, device_id, triggered_by, payload_json, summary_json, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      snapshotId,
+      dev.tenantId,
+      dev.deviceId,
+      payload.triggered_by,
+      JSON.stringify(payload),
+      JSON.stringify(freshAnalysis),
+      now,
+    ],
+  );
+
+  // Retenção automática: mantém os últimos 20 snapshots por aparelho
+  const oldSnapshots = await app.db.query<{ id: string }>(
+    `SELECT id FROM device_diagnostic_snapshots
+     WHERE tenant_id = ? AND device_id = ?
+     ORDER BY created_at DESC LIMIT 100 OFFSET ?`,
+    [dev.tenantId, dev.deviceId, MAX_SNAPSHOTS_PER_DEVICE],
+  );
+  for (const old of oldSnapshots) {
+    await app.db.execute(
+      'DELETE FROM device_diagnostic_snapshots WHERE id = ? AND tenant_id = ?',
+      [old.id, dev.tenantId],
+    );
+  }
+
+  // Alerta proativo se o Raio-X encontrou firmware comprometido ou parasitas
+  if (payload.firmware_compromise_signals.length > 0 || payload.active_parasites.length > 0) {
+    await upsertGroupedAlert(app.db, {
+      tenantId: dev.tenantId,
+      deviceId: dev.deviceId,
+      severity: 'CRITICAL',
+      category: 'DEVICE_DIAGNOSTICS_SECURITY',
+      fingerprint: `diag_security:${dev.deviceId}`,
+      title: 'Raio-X detectou parasitas ou sinais de firmware comprometido',
+      message: [
+        payload.active_parasites.length > 0
+          ? `Parasitas ativos: ${payload.active_parasites.join(', ')}`
+          : null,
+        payload.firmware_compromise_signals.length > 0
+          ? `Firmware comprometido: ${payload.firmware_compromise_signals.join(', ')}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(' | '),
+      webhookUrl: app.config.alertWebhookUrl,
+    });
+  }
+
+  return {
+    snapshot_id: snapshotId,
+    summary: freshAnalysis,
+    payload,
+  };
+}
+
 export function registerDiagnosticsRoutes(router: MiniRouter, app: AppContext): void {
   // ===========================================================================
   // GET /api/v1/device/speedtest-chunk (auth por device token, cap 1 MB, 1x/60s)
@@ -450,235 +735,12 @@ export function registerDiagnosticsRoutes(router: MiniRouter, app: AppContext): 
       );
     }
 
-    const now = nowIso();
-    const payload = normalizeDiagnosticsReportPayload(ctx.body, now);
-
-    const hasExplicitQuarantinedPackages =
-      Object.prototype.hasOwnProperty.call(ctx.body, 'quarantined_packages') ||
-      (ctx.body.shield &&
-        typeof ctx.body.shield === 'object' &&
-        !Array.isArray(ctx.body.shield) &&
-        Object.prototype.hasOwnProperty.call(ctx.body.shield, 'quarantined_packages'));
-    const hasExplicitStorageTopApps =
-      Object.prototype.hasOwnProperty.call(ctx.body, 'storage_top_apps') ||
-      (ctx.body.hardware &&
-        typeof ctx.body.hardware === 'object' &&
-        !Array.isArray(ctx.body.hardware) &&
-        Object.prototype.hasOwnProperty.call(ctx.body.hardware, 'storage_top_apps')) ||
-      (ctx.body.system &&
-        typeof ctx.body.system === 'object' &&
-        !Array.isArray(ctx.body.system) &&
-        Object.prototype.hasOwnProperty.call(ctx.body.system, 'storage_top_apps'));
-
-    // 1. Atualiza campos de saúde e blindagem v5.0.0 em `devices`
-    await app.db.execute(
-      `UPDATE devices
-       SET tv_app_cert_sha256 = COALESCE(?, tv_app_cert_sha256),
-           is_default_home = COALESCE(?, is_default_home),
-           install_non_market_apps = COALESCE(?, install_non_market_apps),
-           local_ip = COALESCE(?, local_ip),
-           ram_mb = COALESCE(?, ram_mb),
-           storage_total_mb = COALESCE(?, storage_total_mb),
-           storage_free_mb = COALESCE(?, storage_free_mb),
-           tv_app_package = COALESCE(?, tv_app_package),
-           tv_app_version = COALESCE(?, tv_app_version),
-           launcher_version = COALESCE(?, launcher_version),
-           android_version = COALESCE(?, android_version),
-           api_level = COALESCE(?, api_level),
-           public_ip = COALESCE(?, public_ip),
-           accessibility_enabled = COALESCE(?, accessibility_enabled),
-           usage_stats_enabled = COALESCE(?, usage_stats_enabled),
-           quarantine_enabled = COALESCE(?, quarantine_enabled),
-           quarantined_packages_json = COALESCE(?, quarantined_packages_json),
-           quarantine_blocks_count = COALESCE(?, quarantine_blocks_count),
-           dns_shield_enabled = COALESCE(?, dns_shield_enabled),
-           storage_top_apps_json = COALESCE(?, storage_top_apps_json),
-           last_seen_at = ?,
-           updated_at = ?
-       WHERE id = ? AND tenant_id = ?`,
-      [
-        payload.tv_app_cert_sha256,
-        payload.is_default_home,
-        payload.install_non_market_apps,
-        payload.local_ip,
-        payload.ram_total_mb && payload.ram_total_mb > 0 ? payload.ram_total_mb : null,
-        payload.storage_total_mb && payload.storage_total_mb > 0 ? payload.storage_total_mb : null,
-        payload.storage_free_mb !== null && payload.storage_free_mb >= 0 ? payload.storage_free_mb : null,
-        payload.tv_app_package,
-        payload.tv_app_version,
-        payload.launcher_version,
-        payload.android_version,
-        payload.api_level,
-        ctx.ip || null,
-        payload.accessibility_enabled ?? null,
-        payload.usage_stats_enabled ?? null,
-        payload.quarantine_enabled ?? null,
-        hasExplicitQuarantinedPackages ? JSON.stringify(payload.quarantined_packages ?? []) : null,
-        payload.quarantine_blocks_count ?? null,
-        payload.dns_shield_enabled ?? null,
-        hasExplicitStorageTopApps ? JSON.stringify(payload.storage_top_apps ?? []) : null,
-        now,
-        now,
-        dev.deviceId,
-        dev.tenantId,
-      ],
-    );
-
-    if (payload.is_device_owner !== null) {
-      await app.db.execute(
-        `UPDATE device_capabilities SET is_device_owner = ?, updated_at = ?
-         WHERE device_id = ? AND tenant_id = ?`,
-        [payload.is_device_owner, now, dev.deviceId, dev.tenantId],
-      );
-    }
-
-    // 2. Alimenta `network_diagnostics` com dados reais de rede/latência/DNS
-    await app.db.execute(
-      `INSERT INTO network_diagnostics (
-        id, device_id, tenant_id, network_type, dns_ok, internet_ok, tv_endpoint_ok,
-        direct_latency_ms, vpn_latency_ms, diagnosis_code, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-      [
-        randomId(),
-        dev.deviceId,
-        dev.tenantId,
-        payload.network_type,
-        payload.dns_ok ?? false,
-        payload.internet_ok ?? (payload.dns_ok ?? false),
-        payload.tv_endpoint_ok ?? (payload.vpn_state === 'DIRECT_OK'),
-        payload.server_latency_ms,
-        payload.vpn_reason_code ?? payload.vpn_state ?? 'DIAGNOSTICS_SNAPSHOT',
-        now,
-      ],
-    );
-
-    // 3. Reconciliação segura de certificado do App de TV autorizado (caso Fátima 4.16.1 -> 4.22.0)
-    if (payload.tv_app_cert_sha256 && payload.tv_app_package) {
-      await reconcileObservedTvAppCertInVpnPolicy(app, app.db, {
-        tenantId: dev.tenantId,
-        deviceId: dev.deviceId,
-        packageName: payload.tv_app_package,
-        observedCertSha256: payload.tv_app_cert_sha256,
-        ipAddress: ctx.ip,
-      });
-    }
-
-    // 4. Roda analyzer.ts com o snapshot recém-recebido + histórico do aparelho
-    const deviceRow = await app.db.queryOne<Record<string, unknown>>(
-      'SELECT * FROM devices WHERE id = ? AND tenant_id = ?',
-      [dev.deviceId, dev.tenantId],
-    );
-    const fullDiag = deviceRow
-      ? await buildDeviceDiagnosticsResponse(app, deviceRow, dev.tenantId)
-      : null;
-
-    // Re-executa análise garantindo o payload recém-chegado mesmo antes do INSERT do snapshot
-    const freshAnalysis = deviceRow
-      ? analyzeDeviceDiagnostics({
-          device: {
-            id: dev.deviceId,
-            alias: (deviceRow.alias as string | null) ?? null,
-            model: (deviceRow.model as string | null) ?? null,
-            android_version: payload.android_version ?? ((deviceRow.android_version as string | null) ?? null),
-            api_level: payload.api_level ?? (deviceRow.api_level !== null && deviceRow.api_level !== undefined ? asNumber(deviceRow.api_level, 0) : null),
-            abi: (deviceRow.abi as string | null) ?? null,
-            ram_mb: payload.ram_total_mb ?? (deviceRow.ram_mb !== null && deviceRow.ram_mb !== undefined ? asNumber(deviceRow.ram_mb, 0) : null),
-            storage_total_mb: payload.storage_total_mb ?? (deviceRow.storage_total_mb !== null && deviceRow.storage_total_mb !== undefined ? asNumber(deviceRow.storage_total_mb, 0) : null),
-            storage_free_mb: payload.storage_free_mb ?? (deviceRow.storage_free_mb !== null && deviceRow.storage_free_mb !== undefined ? asNumber(deviceRow.storage_free_mb, 0) : null),
-            launcher_version: payload.launcher_version ?? ((deviceRow.launcher_version as string | null) ?? null),
-            tv_app_package: payload.tv_app_package ?? ((deviceRow.tv_app_package as string | null) ?? null),
-            tv_app_version: payload.tv_app_version ?? ((deviceRow.tv_app_version as string | null) ?? null),
-            tv_app_cert_sha256: payload.tv_app_cert_sha256 ?? ((deviceRow.tv_app_cert_sha256 as string | null) ?? null),
-            is_default_home: payload.is_default_home,
-            install_non_market_apps: payload.install_non_market_apps,
-            online_status: (deviceRow.online_status as string | null) ?? 'ONLINE',
-            vpn_status: (deviceRow.vpn_status as string | null) ?? 'OFF',
-            direct_ok: asBool(deviceRow.direct_ok),
-            launcher_locked: asBool(deviceRow.launcher_locked),
-            last_seen_at: now,
-            accessibility_enabled:
-              payload.accessibility_enabled ?? asBool(deviceRow.accessibility_enabled),
-            usage_stats_enabled:
-              payload.usage_stats_enabled ?? asBool(deviceRow.usage_stats_enabled),
-            quarantine_enabled: payload.quarantine_enabled ?? asBool(deviceRow.quarantine_enabled),
-            quarantined_packages: hasExplicitQuarantinedPackages
-              ? payload.quarantined_packages ?? []
-              : parseJsonSafe<string[]>(deviceRow.quarantined_packages_json, []),
-            quarantine_blocks_count:
-              payload.quarantine_blocks_count ?? asNumber(deviceRow.quarantine_blocks_count, 0),
-            dns_shield_enabled: payload.dns_shield_enabled ?? asBool(deviceRow.dns_shield_enabled),
-            storage_top_apps: hasExplicitStorageTopApps
-              ? payload.storage_top_apps ?? []
-              : parseJsonSafe<DeviceStorageTopApp[]>(deviceRow.storage_top_apps_json, []),
-          },
-          latestSnapshot: payload,
-          recentHeartbeats: (fullDiag?.recent_heartbeats as Array<Record<string, unknown>> | undefined) ?? [],
-          recentCommands: (fullDiag?.recent_commands as Array<{ command_type: string; status: string; result?: Record<string, unknown> | null; created_at?: string }> | undefined) ?? [],
-          recentConnectivityEvents: (fullDiag?.recent_connectivity_events as Array<Record<string, unknown>> | undefined) ?? [],
-          latestCleanReport: (fullDiag?.latest_clean_report as never) ?? null,
-        })
-      : analyzeDeviceDiagnostics({
-          device: { id: dev.deviceId, last_seen_at: now },
-          latestSnapshot: payload,
-        });
-
-    const snapshotId = randomId();
-    await app.db.execute(
-      `INSERT INTO device_diagnostic_snapshots (
-        id, tenant_id, device_id, triggered_by, payload_json, summary_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [
-        snapshotId,
-        dev.tenantId,
-        dev.deviceId,
-        payload.triggered_by,
-        JSON.stringify(payload),
-        JSON.stringify(freshAnalysis),
-        now,
-      ],
-    );
-
-    // Retenção automática: mantém os últimos 20 snapshots por aparelho
-    const oldSnapshots = await app.db.query<{ id: string }>(
-      `SELECT id FROM device_diagnostic_snapshots
-       WHERE tenant_id = ? AND device_id = ?
-       ORDER BY created_at DESC LIMIT 100 OFFSET ?`,
-      [dev.tenantId, dev.deviceId, MAX_SNAPSHOTS_PER_DEVICE],
-    );
-    for (const old of oldSnapshots) {
-      await app.db.execute(
-        'DELETE FROM device_diagnostic_snapshots WHERE id = ? AND tenant_id = ?',
-        [old.id, dev.tenantId],
-      );
-    }
-
-    // Alerta proativo se o Raio-X encontrou firmware comprometido ou parasitas
-    if (payload.firmware_compromise_signals.length > 0 || payload.active_parasites.length > 0) {
-      await upsertGroupedAlert(app.db, {
-        tenantId: dev.tenantId,
-        deviceId: dev.deviceId,
-        severity: 'CRITICAL',
-        category: 'DEVICE_DIAGNOSTICS_SECURITY',
-        fingerprint: `diag_security:${dev.deviceId}`,
-        title: 'Raio-X detectou parasitas ou sinais de firmware comprometido',
-        message: [
-          payload.active_parasites.length > 0
-            ? `Parasitas ativos: ${payload.active_parasites.join(', ')}`
-            : null,
-          payload.firmware_compromise_signals.length > 0
-            ? `Firmware comprometido: ${payload.firmware_compromise_signals.join(', ')}`
-            : null,
-        ]
-          .filter(Boolean)
-          .join(' | '),
-        webhookUrl: app.config.alertWebhookUrl,
-      });
-    }
+    const persisted = await persistDeviceDiagnosticsReport(app, dev, ctx.body, ctx.ip);
 
     sendJson(ctx.res, 201, {
       ok: true,
-      snapshot_id: snapshotId,
-      summary: freshAnalysis,
+      snapshot_id: persisted.snapshot_id,
+      summary: persisted.summary,
     });
   });
 

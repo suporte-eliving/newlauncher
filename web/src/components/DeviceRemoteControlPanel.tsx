@@ -432,7 +432,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       const refCode = res.nonce || res.command_id || res.id;
       const feedback =
         res.message ||
-        `Atualização do NewLauncher TV (v5.0.0) enviada para a TV Box com sucesso!${
+        `Atualização do NewLauncher TV (v5.1.0) enviada para a TV Box com sucesso!${
           refCode ? ` Protocolo: ${refCode}.` : ''
         }`;
       setPanelSuccess(feedback);
@@ -717,7 +717,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
           <div className="nl-row" style={{ gap: 8 }}>
             <ShieldCheck size={16} aria-hidden="true" style={{ color: '#7dd3fc', flexShrink: 0 }} />
             <strong style={{ fontSize: 14, color: '#e0f2fe' }}>
-              Blindagem v5.0.0 &amp; Acesso Remoto
+              Blindagem v5.1.0 &amp; Acesso Remoto
             </strong>
           </div>
           <div className="nl-row" style={{ gap: 6 }}>
@@ -969,7 +969,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
               onClick={() => void handleUpdateLauncherSelf()}
             >
               <RefreshCw size={15} aria-hidden="true" />
-              {updatingSelf ? 'Enviando atualização...' : 'Atualizar NewLauncher TV (v5.0.0)'}
+              {updatingSelf ? 'Enviando atualização...' : 'Atualizar NewLauncher TV (v5.1.0)'}
             </button>
           </div>
 

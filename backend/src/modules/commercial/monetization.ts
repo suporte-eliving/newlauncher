@@ -96,6 +96,7 @@ export interface PlatformMonetizationSettings {
   ai_api_key_enc: string | null;
   ai_api_key_mask: string | null;
   ai_estimated_brl_per_1k_tokens: number;
+  downloader_short_code: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -299,6 +300,10 @@ export async function getPlatformMonetizationSettings(
     ai_api_key_enc: typeof row?.ai_api_key_enc === 'string' && row.ai_api_key_enc ? row.ai_api_key_enc : null,
     ai_api_key_mask: typeof row?.ai_api_key_mask === 'string' && row.ai_api_key_mask ? row.ai_api_key_mask : null,
     ai_estimated_brl_per_1k_tokens: Math.max(0, asNumber(row?.ai_estimated_brl_per_1k_tokens, 0.02)),
+    downloader_short_code:
+      typeof row?.downloader_short_code === 'string' && row.downloader_short_code.trim()
+        ? row.downloader_short_code.trim()
+        : null,
     created_at: toIsoStringSafe(row?.created_at) || now,
     updated_at: toIsoStringSafe(row?.updated_at) || now,
   };
@@ -361,6 +366,7 @@ export function formatSettingsForMasterApi(
     ai_api_key_configured: Boolean(settings.ai_api_key_enc),
     ai_api_key_mask: settings.ai_api_key_mask,
     ai_estimated_brl_per_1k_tokens: settings.ai_estimated_brl_per_1k_tokens,
+    downloader_short_code: settings.downloader_short_code ?? app.config.downloaderShortCode ?? null,
     updated_at: settings.updated_at,
   };
 }

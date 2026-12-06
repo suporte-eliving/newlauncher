@@ -53,6 +53,9 @@ class NewLauncherAccessibilityService : AccessibilityService() {
         isConnected.set(false)
         activeInstance.compareAndSet(this, null)
         Log.i(TAG, "NewLauncherAccessibilityService desconectado.")
+        runCatching {
+            NewLauncherAppRuntime.getInstance(applicationContext).onAccessibilityServiceDisconnected()
+        }
         return super.onUnbind(intent)
     }
 
@@ -60,6 +63,9 @@ class NewLauncherAccessibilityService : AccessibilityService() {
         isConnected.set(false)
         activeInstance.compareAndSet(this, null)
         mainHandler.removeCallbacksAndMessages(null)
+        runCatching {
+            NewLauncherAppRuntime.getInstance(applicationContext).onAccessibilityServiceDisconnected()
+        }
         super.onDestroy()
     }
 

@@ -202,7 +202,8 @@ export async function findTenantResourceOr404<T extends Record<string, unknown>>
     | 'alerts'
     | 'pix_payments'
     | 'reseller_upgrade_orders'
-    | 'remote_assist_sessions',
+    | 'remote_assist_sessions'
+    | 'device_help_requests',
   resourceId: string,
   partner: AuthenticatedPartner,
   ipAddress: string,
@@ -242,17 +243,20 @@ export async function findTenantResourceOr404<T extends Record<string, unknown>>
   throw new NotFoundError(notFoundMessage);
 }
 
-export async function authenticateDevice(
+export async function authenticateDeviceToken(
   app: AppContext,
-  ctx: HttpRequestContext,
+  token: string,
 ): Promise<AuthenticatedDevice> {
-  const token = extractBearerToken(ctx);
-  const payload = verifyJwt(token, app.config.jwtSecret);
+  const cleanToken = token.trim();
+  if (!cleanToken) {
+    throw new UnauthorizedError('Token Bearer vazio.', 'INVALID_DEVICE_TOKEN');
+  }
+  const payload = verifyJwt(cleanToken, app.config.jwtSecret);
   if (!payload || payload.typ !== 'device' || !payload.device_id || !payload.tenant_id) {
     throw new UnauthorizedError('Token de dispositivo inválido ou expirado.', 'INVALID_DEVICE_TOKEN');
   }
 
-  const tokenHash = sha256Hex(token);
+  const tokenHash = sha256Hex(cleanToken);
   const cred = await app.db.queryOne<{
     id: string;
     device_id: string;
@@ -287,4 +291,12 @@ export async function authenticateDevice(
     tokenJti: cred.token_jti,
     wgPublicKey: cred.wg_public_key,
   };
+}
+
+export async function authenticateDevice(
+  app: AppContext,
+  ctx: HttpRequestContext,
+): Promise<AuthenticatedDevice> {
+  const token = extractBearerToken(ctx);
+  return authenticateDeviceToken(app, token);
 }

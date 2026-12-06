@@ -1,15 +1,15 @@
-# NewLauncher — Arquitetura de Banco de Dados (38 Entidades · PostgreSQL 16 + `FORCE RLS`)
+# NewLauncher — Arquitetura de Banco de Dados (39 Entidades · PostgreSQL 16 + `FORCE RLS`)
 
-> **Auditado contra `backend/migrations/001`..`009` e `backend/src/db/{sqlite-schema,migrate,adapter}.ts` (release `v5.0.0`).**
+> **Auditado contra `backend/migrations/001`..`010` e `backend/src/db/{sqlite-schema,migrate,adapter}.ts` (release `v5.1.0`).**
 
-SGBD de produção: **PostgreSQL 16** (migrations idempotentes `001_init_schema.sql` até `009_v500_shield_and_remote_assist.sql` em `backend/migrations/`).  
-Execução local/testes sem Docker: adaptador dual `SqliteAdapter` (`node:sqlite`, Node `>= 22`) mantendo exatamente as mesmas **38 tabelas**, chaves estrangeiras (`TEXT`), índices compostos liderados por `tenant_id` e transações atômicas.
+SGBD de produção: **PostgreSQL 16** (migrations idempotentes `001_init_schema.sql` até `010_v510_help_requests_and_downloader.sql` em `backend/migrations/`).  
+Execução local/testes sem Docker: adaptador dual `SqliteAdapter` (`node:sqlite`, Node `>= 22`) mantendo exatamente as mesmas **39 tabelas**, chaves estrangeiras (`TEXT`), índices compostos liderados por `tenant_id` e transações atômicas.
 
 ---
 
 ## Regra Multi-Tenant (Inviolável)
 - Toda tabela de negócio de revendedor possui `tenant_id TEXT NOT NULL REFERENCES tenants(id)` (ou `nullable` em tabelas híbridas controladas por política explícita).
-- No PostgreSQL 16, **31 das 38 tabelas** possuem **`ENABLE ROW LEVEL SECURITY`** e **`FORCE ROW LEVEL SECURITY`** (impedindo bypass inclusive pelo owner do schema), usando `nl_is_super_admin()` e `nl_current_tenant_id()` propagados por `AsyncLocalStorage` no `PostgresAdapter`.
+- No PostgreSQL 16, **32 das 39 tabelas** possuem **`ENABLE ROW LEVEL SECURITY`** e **`FORCE ROW LEVEL SECURITY`** (impedindo bypass inclusive pelo owner do schema), usando `nl_is_super_admin()` e `nl_current_tenant_id()` propagados por `AsyncLocalStorage` no `PostgresAdapter`.
 - Toda consulta de revendedor filtra `WHERE tenant_id = ?` extraído **exclusivamente do JWT validado** (nunca do body/query/header).
 - Acesso cross-tenant de revendedor retorna **HTTP `404`** (`findTenantResourceOr404`, nunca `403`) e registra `CROSS_TENANT_ACCESS_ATTEMPT` em `security_events`.
 - Acesso cross-tenant de `super_admin` é permitido somente em rotas `/api/v1/master/*` e sempre gera `audit_logs`.
@@ -26,10 +26,11 @@ Execução local/testes sem Docker: adaptador dual `SqliteAdapter` (`node:sqlite
 7. `007_device_ip_and_download_tracking_v41.sql` — `devices.public_ip`, `customers.last_download_ip` e `customers.last_download_at` para rastreamento de downloads `/b/:codigo`.
 8. `008_device_visual_override_and_diagnostics.sql` — adiciona 6 colunas em `devices` (`visual_override JSONB NOT NULL DEFAULT '{}'::jsonb`, `visual_override_updated_at`, `last_config_sync_at`, `tv_app_cert_sha256`, `is_default_home`, `install_non_market_apps`), índice parcial `idx_devices_tenant_visual_override` e a **37ª tabela `device_diagnostic_snapshots`** com **`ENABLE + FORCE ROW LEVEL SECURITY`**.
 9. `009_v500_shield_and_remote_assist.sql` — adiciona 7 colunas de blindagem/armazenamento em `devices` (`accessibility_enabled`, `usage_stats_enabled`, `quarantine_enabled`, `quarantined_packages_json`, `quarantine_blocks_count`, `dns_shield_enabled`, `storage_top_apps_json`) e a **38ª tabela `remote_assist_sessions`** (todas PKs/FKs `TEXT`) com **`ENABLE + FORCE ROW LEVEL SECURITY`**.
+10. `010_v510_help_requests_and_downloader.sql` — adiciona coluna `downloader_short_code TEXT` em `platform_monetization_settings` (tabela singleton global) e cria a **39ª tabela `device_help_requests`** (todas PKs/FKs `TEXT`, ZERO `UUID`) com índices liderados por `tenant_id` e **`ENABLE + FORCE ROW LEVEL SECURITY`** (**32ª tabela com `FORCE RLS`**).
 
 ---
 
-## Lista Completa das 38 Tabelas
+## Lista Completa das 39 Tabelas
 
 ### Bloco Base (`001_init_schema.sql` — 31 tabelas)
 1. `tenants` *(Global)* — id, slug, name, status (`PENDING|ACTIVE|SUSPENDED|ARCHIVED`), plan_type, billing_mode (`TRIAL|FIXED_PLAN|CREDITS`), plan_name, plan_price_brl, max_clients, plan_activated_at, plan_expires_at, pix_config_json, change_credits, cotas `free_{image,app,pix}_quota_{total,used}`, campos `ai_*`, created_at, updated_at
@@ -68,7 +69,7 @@ Execução local/testes sem Docker: adaptador dual `SqliteAdapter` (`node:sqlite
 32. `pix_payments` *(`FORCE RLS`)* — id, tenant_id, customer_id, device_id, txid, amount_brl, pix_key, brcode_payload, status (`PENDING|PAID|CANCELLED`), source (`DIRECT_KEY|WEBHOOK|MANUAL_CONFIRM`), payer_name, paid_at, created_at
 
 ### Bloco Monetização Sob Demanda & IA GPT-6 Luna v4 (`005_monetization_ai_v4.sql` — +4 tabelas)
-33. `platform_monetization_settings` *(Global Master — singleton `id = 'default'`)* — parâmetros de trial, preços de plano/créditos/expansão, chave PIX Master + webhook token, provedor/modelo IA (`openai`/`openrouter`, default `gpt-6-luna`), `ai_api_key_enc` (AES-256-GCM) e `ai_api_key_mask`
+33. `platform_monetization_settings` *(Global Master — singleton `id = 'default'`)* — parâmetros de trial, preços de plano/créditos/expansão, chave PIX Master + webhook token, provedor/modelo IA (`openai`/`openrouter`, default `gpt-6-luna`), `ai_api_key_enc` (AES-256-GCM), `ai_api_key_mask` e `downloader_short_code` (`TEXT` — v5.1.0, fallback `env.DOWNLOADER_SHORT_CODE`)
 34. `reseller_upgrade_orders` *(`FORCE RLS`)* — id, tenant_id, created_by_user_id, item_code (`ACTIVATE_PLAN_100|CHANGE_CREDITS_1|CHANGE_CREDITS_3|CHANGE_CREDITS_6|AI_30_DAYS|EXTRA_100_CLIENTS`), item_label, base_amount_brl, unique_cents (`1..99`), amount_brl, txid (unique), pix_key, brcode_payload, status (`PENDING|PAID|EXPIRED|CANCELLED`), payment_source (`WEBHOOK|MANUAL_MASTER`), payer_name, confirmed_by_user_id, expires_at, paid_at, created_at, updated_at
 35. `reseller_quota_ledger` *(`FORCE RLS`)* — id, tenant_id, actor_user_id, event_type, resource_type, delta_credits, credits_after, reference_order_id, notes, metadata_json, created_at
 36. `ai_usage_logs` *(`FORCE RLS`)* — id, tenant_id, actor_user_id, provider, model, input_mode (`PHOTO|VOICE_TEXT|AUDIO_TRANSCRIBE|TEST_CONNECTION`), extracted_count, prompt_tokens, completion_tokens, total_tokens, estimated_cost_brl, success, error_message, created_at
@@ -77,4 +78,7 @@ Execução local/testes sem Docker: adaptador dual `SqliteAdapter` (`node:sqlite
 37. `device_diagnostic_snapshots` *(`FORCE RLS`)* — id (UUID), tenant_id (FK `tenants`), device_id (FK `devices`, `ON DELETE CASCADE`), triggered_by (`REMOTE_COMMAND|...`), payload_json (JSONB com telemetria completa do Raio-X Remoto: rede, velocidade, RAM/disco reais/spoofed, apps de terceiros, parasitas, `firmware_compromise_signals` e ring buffer `recent_events`), summary_json (JSONB com `health_score`, `overall_status`, `whatsapp_summary_text` e `issues[]`), created_at (retenção de até 20 snapshots por dispositivo; índice `(tenant_id, device_id, created_at DESC)`)
 
 ### Bloco Blindagem v5.0.0 & Acesso Remoto Visual (`009_v500_shield_and_remote_assist.sql` — +1 tabela)
-38. `remote_assist_sessions` *(`FORCE RLS`)* — id (`TEXT`), tenant_id (`TEXT` FK `tenants`), device_id (`TEXT` FK `devices`, `ON DELETE CASCADE`), created_by_user_id (`TEXT` FK `users`), session_token_hash (`TEXT`, SHA-256 hex), status (`PENDING_CONSENT|ACTIVE|ENDED|EXPIRED|DENIED`), mode (`VIEW_AND_CONTROL|VIEW_ONLY`), control_capable (`BOOLEAN`), expires_at, last_device_ping_at, last_operator_ping_at, started_at, ended_at, end_reason, created_at (índices `(tenant_id, device_id, created_at DESC)` e `(status, expires_at)` — frames JPEG trafegam 100% em RAM, zero escrita em DB/disco)
+38. `remote_assist_sessions` *(`FORCE RLS`)* — id (`TEXT`), tenant_id (`TEXT` FK `tenants`), device_id (`TEXT` FK `devices`, `ON DELETE CASCADE`), created_by_user_id (`TEXT` FK `users`), session_token_hash (`TEXT`, SHA-256 hex), status (`PENDING_CONSENT|ACTIVE|ENDED|EXPIRED|DENIED`), mode (`VIEW_AND_CONTROL|VIEW_ONLY`), control_capable (`BOOLEAN`), expires_at, last_device_ping_at, last_operator_ping_at, started_at, ended_at, end_reason, created_at (índices `(tenant_id, device_id, created_at DESC)` e `(status, expires_at)` — frames JPEG trafegam 100% em RAM via WebSocket RFC 6455 ou fallback HTTPS, zero escrita em DB/disco)
+
+### Bloco Facilidade Máxima v5.1.0 (`010_v510_help_requests_and_downloader.sql` — +1 tabela)
+39. `device_help_requests` *(`FORCE RLS`)* — id (`TEXT`), tenant_id (`TEXT` FK `tenants` `ON DELETE RESTRICT`), device_id (`TEXT` FK `devices` `ON DELETE CASCADE`), customer_id (`TEXT` FK `customers` `ON DELETE SET NULL`), status (`OPEN|IN_PROGRESS|RESOLVED`), reason (`TEXT`), auto_repair_attempted (`BOOLEAN`), auto_repair_resolved (`BOOLEAN`), auto_repair_steps_json (`TEXT`), diagnostics_snapshot_id (`TEXT` FK `device_diagnostic_snapshots` `ON DELETE SET NULL`), resolved_by_user_id (`TEXT` FK `users` `ON DELETE SET NULL`), resolved_note (`TEXT`), created_at, updated_at, resolved_at (índices `(tenant_id, status, created_at DESC)` e `(tenant_id, device_id, created_at DESC)`)

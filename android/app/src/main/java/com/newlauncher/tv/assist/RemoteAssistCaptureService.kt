@@ -60,10 +60,7 @@ class RemoteAssistCaptureService : Service() {
     private var captureWidth: Int = 640
     private var captureHeight: Int = 360
     private var jpegQuality: Int = 55
-    private var baseMinIntervalMs: Long = 500L
 
-    @Volatile
-    private var adaptiveMinIntervalMs: Long = 500L
     private val lastFrameSentElapsedMs = AtomicLong(0L)
     private val lastFrameHash = AtomicLong(0L)
     private val frameSeq = AtomicLong(0L)
@@ -147,9 +144,6 @@ class RemoteAssistCaptureService : Service() {
         captureWidth = intent.getIntExtra(EXTRA_CAPTURE_WIDTH, 640).coerceIn(320, 854)
         captureHeight = intent.getIntExtra(EXTRA_CAPTURE_HEIGHT, 360).coerceIn(180, 480)
         jpegQuality = intent.getIntExtra(EXTRA_JPEG_QUALITY, 55).coerceIn(35, 65)
-        val fps = intent.getIntExtra(EXTRA_CAPTURE_FPS, 2).coerceIn(1, 3)
-        baseMinIntervalMs = (1_000L / fps).coerceAtLeast(333L)
-        adaptiveMinIntervalMs = baseMinIntervalMs
         frameSeq.set(0L)
         lastFrameSentElapsedMs.set(0L)
         lastFrameHash.set(0L)
@@ -241,7 +235,8 @@ class RemoteAssistCaptureService : Service() {
             val nowElapsed = SystemClock.elapsedRealtime()
             val lastSent = lastFrameSentElapsedMs.get()
             if (uploadInFlight.get()) return
-            if (lastSent > 0L && (nowElapsed - lastSent) < adaptiveMinIntervalMs) return
+            val minIntervalMs = runtime.remoteAssistManager.getCurrentCaptureIntervalMs(activeSessionId)
+            if (lastSent > 0L && (nowElapsed - lastSent) < minIntervalMs) return
 
             val plane = image.planes.firstOrNull() ?: return
             val buffer = plane.buffer ?: return
@@ -287,49 +282,20 @@ class RemoteAssistCaptureService : Service() {
                 lastFrameSentElapsedMs.set(nowElapsed)
                 val seq = frameSeq.incrementAndGet()
                 val sid = activeSessionId
-                val tok = activeSessionToken
-                val ep = activeFrameEndpoint
                 val fw = imgW
                 val fh = imgH
 
                 val exec = uploadExecutor ?: return
                 if (!uploadInFlight.compareAndSet(false, true)) return
                 exec.execute {
-                    val uploadStart = SystemClock.elapsedRealtime()
                     try {
-                        val res = runtime.apiClient.uploadRemoteAssistFrame(
+                        runtime.remoteAssistManager.dispatchCapturedFrame(
                             sessionId = sid,
-                            sessionToken = tok,
                             jpegBytes = jpegBytes,
                             frameSeq = seq,
                             frameWidth = fw,
-                            frameHeight = fh,
-                            customEndpoint = ep
+                            frameHeight = fh
                         )
-                        val rtt = (SystemClock.elapsedRealtime() - uploadStart).coerceAtLeast(0L)
-                        // Redução adaptativa de FPS se RTT > 450ms
-                        adaptiveMinIntervalMs = if (rtt > 450L) {
-                            maxOf(baseMinIntervalMs, 1_000L)
-                        } else {
-                            baseMinIntervalMs
-                        }
-
-                        val resp = res.getOrNull()
-                        if (resp == null) {
-                            runtime.remoteAssistManager.onFrameUploadNetworkResult(sid, ok = false, operatorActive = null)
-                        } else if (resp.statusCode == 403 || resp.statusCode == 404 || resp.statusCode == 410) {
-                            runtime.remoteAssistManager.stopActiveSession(
-                                reason = "SERVER_SESSION_CLOSED_HTTP_${resp.statusCode}",
-                                notifyServer = false
-                            )
-                        } else if (resp.statusCode in 200..299) {
-                            val opActive = runCatching {
-                                val root = org.json.JSONObject(resp.body)
-                                val data = root.optJSONObject("data") ?: root
-                                if (data.has("operator_active")) data.optBoolean("operator_active", true) else null
-                            }.getOrNull()
-                            runtime.remoteAssistManager.onFrameUploadNetworkResult(sid, ok = true, operatorActive = opActive)
-                        }
                     } catch (_: Throwable) {
                         runtime.remoteAssistManager.onFrameUploadNetworkResult(sid, ok = false, operatorActive = null)
                     } finally {

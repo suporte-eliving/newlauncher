@@ -119,3 +119,26 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * Normaliza telefone brasileiro para formato internacional usado em links `wa.me`.
+ */
+export function normalizeWhatsappDigits(phone?: string | null): string {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length >= 10 && digits.length <= 11 && !digits.startsWith('55')) {
+    return `55${digits}`;
+  }
+  return digits;
+}
+
+/**
+ * Monta link `https://wa.me/...` pronto para compartilhar mensagem no WhatsApp.
+ */
+export function buildWhatsappShareUrl(phone: string | null | undefined, message: string): string {
+  const cleanPhone = normalizeWhatsappDigits(phone);
+  const encoded = encodeURIComponent(message || '');
+  return cleanPhone
+    ? `https://wa.me/${cleanPhone}?text=${encoded}`
+    : `https://wa.me/?text=${encoded}`;
+}

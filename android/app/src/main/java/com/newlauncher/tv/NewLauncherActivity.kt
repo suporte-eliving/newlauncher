@@ -39,6 +39,7 @@ import com.newlauncher.smartvpn.tunnel.NewLauncherVpnService
 import com.newlauncher.tv.accessibility.AccessibilityOnboardingDialog
 import com.newlauncher.tv.accessibility.AutomationTaskType
 import com.newlauncher.tv.accessibility.NewLauncherAccessibilityService
+import com.newlauncher.tv.accessibility.TvVoiceGuide
 import com.newlauncher.tv.cleaner.CleanSummaryCache
 import com.newlauncher.tv.cleaner.CleanerHealthStatus
 import com.newlauncher.tv.cleaner.DetectedThreat
@@ -67,6 +68,7 @@ import com.newlauncher.tv.core.LauncherLockState
 import com.newlauncher.tv.core.PhoneAndQrHelper
 import com.newlauncher.tv.core.VpnConsentDecision
 import com.newlauncher.tv.core.VpnConsentUiPolicy
+import com.newlauncher.tv.core.WelcomeWizardPolicy
 import com.newlauncher.tv.core.WhiteLabelConfigParser
 import com.newlauncher.tv.core.WhiteLabelProfile
 import com.newlauncher.tv.databinding.ActivityNewLauncherBinding
@@ -84,10 +86,12 @@ import com.newlauncher.tv.ui.AppCredentialsDialog
 import com.newlauncher.tv.ui.CinemaFocusColors
 import com.newlauncher.tv.ui.DirectMessageDialog
 import com.newlauncher.tv.ui.FocusHelper
+import com.newlauncher.tv.ui.HelpSosDialog
 import com.newlauncher.tv.ui.MoreAppsDialog
 import com.newlauncher.tv.ui.SupportDialog
 import com.newlauncher.tv.ui.TechDiagnosticsDialog
 import com.newlauncher.tv.ui.UpdateAvailableDialog
+import com.newlauncher.tv.ui.WelcomeWizardDialog
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -110,6 +114,7 @@ class NewLauncherActivity : AppCompatActivity() {
     private lateinit var runtime: NewLauncherAppRuntime
     private lateinit var iconCache: AppIconCache
     private lateinit var imageLoader: DirectImageLoader
+    private lateinit var voiceGuide: TvVoiceGuide
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -288,6 +293,7 @@ class NewLauncherActivity : AppCompatActivity() {
         runtime = NewLauncherAppRuntime.getInstance(this)
         iconCache = AppIconCache(this)
         imageLoader = DirectImageLoader(this, runtime.directHttp)
+        voiceGuide = TvVoiceGuide(this, runtime.store)
 
         setupVisualChrome()
         setupListeners()
@@ -323,11 +329,17 @@ class NewLauncherActivity : AppCompatActivity() {
                     showActivateDeviceDialog(allowRebind = false)
                 }
             }, AUTO_PROMPT_ACTIVATION_DELAY_MS)
-        } else if (runtime.store.isEnrolled() &&
-            !currentCommercialV3.launcherLock.locked &&
-            !runtime.appsRepo.isDefaultHomeLauncher()
-        ) {
-            maybePromptSetDefaultHomeOnce(AUTO_PROMPT_DEFAULT_HOME_DELAY_MS)
+        } else if (runtime.store.isEnrolled() && !currentCommercialV3.launcherLock.locked) {
+            mainHandler.postDelayed({
+                if (isFinishing || isDestroyed || currentCommercialV3.launcherLock.locked) return@postDelayed
+                if (!maybeShowWelcomeWizardIfEligible()) {
+                    if (!runtime.appsRepo.isDefaultHomeLauncher()) {
+                        maybePromptSetDefaultHomeOnce(0L)
+                    } else {
+                        maybeStartAutoOpenTvCountdown()
+                    }
+                }
+            }, AUTO_PROMPT_DEFAULT_HOME_DELAY_MS)
         } else {
             mainHandler.postDelayed({ maybeStartAutoOpenTvCountdown() }, AUTO_OPEN_EVAL_DELAY_MS)
         }
@@ -516,6 +528,8 @@ class NewLauncherActivity : AppCompatActivity() {
             }
         }
         updateSetDefaultHomeButtonVisibility()
+        runtime.refreshAccessibilityState()
+        (activeDialog as? WelcomeWizardDialog)?.onHostActivityResumed()
         if (!currentCommercialV3.launcherLock.locked && !isFinishing && !isDestroyed) {
             val pendingRemoteConsentPkg = runtime.consumePendingRemoteVpnConsentPkg()
             if (!pendingRemoteConsentPkg.isNullOrBlank()) {
@@ -569,6 +583,9 @@ class NewLauncherActivity : AppCompatActivity() {
             !currentCommercialV3.launcherLock.locked &&
             activeDialog?.isShowing != true
         ) {
+            if (maybeShowWelcomeWizardIfEligible()) {
+                return
+            }
             if (runtime.store.isEnrolled() &&
                 !runtime.appsRepo.isDefaultHomeLauncher() &&
                 !hasPromptedDefaultHomeThisSession
@@ -599,6 +616,9 @@ class NewLauncherActivity : AppCompatActivity() {
         cancelAutoOpenTvCountdown()
         stopStatusDotPulse()
         dismissActiveDialog()
+        if (::voiceGuide.isInitialized) {
+            voiceGuide.shutdown()
+        }
         uiScope.cancel()
         iconCache.shutdown()
         imageLoader.shutdown()
@@ -753,6 +773,7 @@ class NewLauncherActivity : AppCompatActivity() {
         FocusHelper.attachFocusScale(binding.btnDockActivate, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnSetDefaultHome, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnDockVpnTurbo, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
+        FocusHelper.attachFocusScale(binding.btnDockHelpSos, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnDockSupport, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnDockWifi, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
         FocusHelper.attachFocusScale(binding.btnDockSettings, FocusHelper.DEFAULT_FOCUSED_SCALE, 10f)
@@ -760,6 +781,7 @@ class NewLauncherActivity : AppCompatActivity() {
         FocusHelper.attachPressFeedback(binding.btnDockActivate)
         FocusHelper.attachPressFeedback(binding.btnSetDefaultHome)
         FocusHelper.attachPressFeedback(binding.btnDockVpnTurbo)
+        FocusHelper.attachPressFeedback(binding.btnDockHelpSos)
         FocusHelper.attachPressFeedback(binding.btnDockSupport)
         FocusHelper.attachPressFeedback(binding.btnDockWifi)
         FocusHelper.attachPressFeedback(binding.btnDockSettings)
@@ -803,6 +825,10 @@ class NewLauncherActivity : AppCompatActivity() {
         }
         binding.btnDockVpnTurbo.setOnClickListener {
             onDockVpnTurboClicked()
+        }
+        binding.btnDockHelpSos.setOnClickListener {
+            cancelAutoOpenTvCountdown(markCancelledByUser = true)
+            showHelpSosDialog()
         }
         binding.btnDockSupport.setOnClickListener {
             cancelAutoOpenTvCountdown(markCancelledByUser = true)
@@ -866,6 +892,13 @@ class NewLauncherActivity : AppCompatActivity() {
             runtime.cleanSummaryFlow.collectLatest { summary ->
                 currentCleanSummary = summary
                 applyCleanerBadgeText(activeCleanerSubtitleView, summary)
+            }
+        }
+        uiScope.launch {
+            runtime.accessibilityEnabledFlow.collectLatest { enabled ->
+                if (enabled) {
+                    (activeDialog as? WelcomeWizardDialog)?.onHostActivityResumed()
+                }
             }
         }
     }
@@ -1001,6 +1034,15 @@ class NewLauncherActivity : AppCompatActivity() {
             baseFillArgb = CinemaFocusColors.CLEANER_SURFACE_ARGB,
             focusedFillArgb = CinemaFocusColors.CLEANER_FOCUSED_ARGB,
             unfocusedBorderArgb = CinemaFocusColors.withAlpha(currentFocusAccentArgb, 96),
+            focusStrokeDp = 2.5f
+        )
+        binding.btnDockHelpSos.background = FocusHelper.buildGlassSurfaceSelector(
+            context = this,
+            cornerRadiusPx = pillRadiusPx,
+            accentArgb = 0xFFFBBF24.toInt(),
+            baseFillArgb = 0xB82B1F0C.toInt(),
+            focusedFillArgb = 0xEB452A0A.toInt(),
+            unfocusedBorderArgb = 0x59FBBF24.toInt(),
             focusStrokeDp = 2.5f
         )
     }
@@ -1767,7 +1809,8 @@ class NewLauncherActivity : AppCompatActivity() {
         binding.btnDockActivate.nextFocusUpId = firstId
         binding.btnSetDefaultHome.nextFocusUpId = firstId
         binding.btnDockVpnTurbo.nextFocusUpId = firstId
-        binding.btnDockSupport.nextFocusUpId = firstId
+        binding.btnDockHelpSos.nextFocusUpId = middleId
+        binding.btnDockSupport.nextFocusUpId = middleId
         binding.btnDockWifi.nextFocusUpId = middleId
         binding.btnDockSettings.nextFocusUpId = lastId
         wireDockFocusLinks()
@@ -1779,6 +1822,7 @@ class NewLauncherActivity : AppCompatActivity() {
             binding.btnDockActivate,
             binding.btnSetDefaultHome,
             binding.btnDockVpnTurbo,
+            binding.btnDockHelpSos,
             binding.btnDockSupport,
             binding.btnDockWifi,
             binding.btnDockSettings
@@ -2476,6 +2520,9 @@ class NewLauncherActivity : AppCompatActivity() {
                     // Ativação Expressa: já baixa e instala o App de TV automaticamente assim que ativa!
                     mainHandler.postDelayed({
                         val openedDownload = triggerExpressSyncAndUpdateFlow(fromCleaner = false, removedTvApp = false)
+                        if (!openedDownload && maybeShowWelcomeWizardIfEligible(hasPendingDownloadFlow = false)) {
+                            return@postDelayed
+                        }
                         if (!openedDownload && !runtime.appsRepo.isDefaultHomeLauncher()) {
                             maybePromptSetDefaultHomeOnce(250L)
                         } else if (!openedDownload) {
@@ -2663,7 +2710,72 @@ class NewLauncherActivity : AppCompatActivity() {
         showDialog(
             AccessibilityOnboardingDialog(
                 context = this,
-                highlightFeatures = highlightFeatures
+                highlightFeatures = highlightFeatures,
+                voiceGuide = voiceGuide
+            )
+        )
+    }
+
+    private fun maybeShowWelcomeWizardIfEligible(hasPendingDownloadFlow: Boolean = false): Boolean {
+        if (isFinishing || isDestroyed) return false
+        val shouldShow = WelcomeWizardPolicy.shouldShowOnFirstActivation(
+            isEnrolled = runtime.store.isEnrolled(),
+            isLauncherLocked = currentCommercialV3.launcherLock.locked,
+            isWelcomeWizardCompleted = runtime.store.isWelcomeWizardCompleted(),
+            isDeviceOwner = NewLauncherDeviceAdminReceiver.isDeviceOwner(this),
+            isAccessibilityEnabled = runtime.refreshAccessibilityState(),
+            hasActiveDialog = activeDialog?.isShowing == true,
+            hasPendingDownloadFlow = hasPendingDownloadFlow
+        )
+        if (!shouldShow) return false
+        showWelcomeWizardDialog()
+        return true
+    }
+
+    private fun showWelcomeWizardDialog() {
+        if (isFinishing || isDestroyed || currentCommercialV3.launcherLock.locked) return
+        cancelAutoOpenTvCountdown()
+        showDialog(
+            WelcomeWizardDialog(
+                context = this,
+                runtime = runtime,
+                voiceGuide = voiceGuide,
+                onOpenTvNow = {
+                    if (!isFinishing && !isDestroyed) {
+                        onPrimaryTvClicked()
+                    }
+                },
+                onFinishedOrSkipped = {
+                    if (!isFinishing && !isDestroyed && !currentCommercialV3.launcherLock.locked) {
+                        if (!runtime.appsRepo.isDefaultHomeLauncher()) {
+                            maybePromptSetDefaultHomeOnce(250L)
+                        } else {
+                            binding.cardHeroTv.post { binding.cardHeroTv.requestFocus() }
+                        }
+                    }
+                }
+            )
+        )
+    }
+
+    private fun showHelpSosDialog() {
+        if (isFinishing || isDestroyed || currentCommercialV3.launcherLock.locked) return
+        cancelAutoOpenTvCountdown(markCancelledByUser = true)
+        showDialog(
+            HelpSosDialog(
+                context = this,
+                runtime = runtime,
+                voiceGuide = voiceGuide,
+                onOpenTvNow = {
+                    if (!isFinishing && !isDestroyed) {
+                        onPrimaryTvClicked()
+                    }
+                },
+                onRequestEnableVpnTurbo = { tvPkg ->
+                    if (!isFinishing && !isDestroyed && !currentCommercialV3.launcherLock.locked) {
+                        requestManualOrRemoteVpnConsent(tvPkg, autoOpenTv = true)
+                    }
+                }
             )
         )
     }

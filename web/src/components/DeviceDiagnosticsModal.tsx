@@ -398,7 +398,7 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
             auto_open: true,
           });
         }
-        setActionFeedback('Atualização do NewLauncher TV (v5.0.0) enviada para a TV Box!');
+        setActionFeedback('Atualização do NewLauncher TV (v5.1.0) enviada para a TV Box!');
       } else if (actionType === 'UNLOCK_LAUNCHER') {
         if (scope === 'master') {
           await apiClient.unlockMasterDevice(device.id);
@@ -1297,7 +1297,7 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                             : 'Sem Bloqueio Detectado'}
                         </StatusBadge>
                       ) : (
-                        <StatusBadge tone="neutral">Aguardando Raio-X v5.0.0</StatusBadge>
+                        <StatusBadge tone="neutral">Aguardando Raio-X v5.1.0</StatusBadge>
                       )}
                     </div>
 
@@ -1700,7 +1700,7 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
 
                     {storageTopApps.length === 0 ? (
                       <div className="nl-helper">
-                        Clique em <strong>Fazer Raio-X Agora</strong> (NewLauncher TV v5.0.0) para
+                        Clique em <strong>Fazer Raio-X Agora</strong> (NewLauncher TV v5.1.0) para
                         listar os 15 aplicativos que mais consomem espaço e cache nesta TV Box.
                       </div>
                     ) : (
@@ -1847,12 +1847,12 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                         <StatusBadge
                           tone={
                             (payload?.launcher_version || effectiveDevice?.launcher_version) ===
-                            (data.latest_launcher_version || '5.0.0')
+                            (data.latest_launcher_version || '5.1.0')
                               ? 'success'
                               : 'warning'
                           }
                         >
-                          Atual: v{data.latest_launcher_version || '5.0.0'}
+                          Atual: v{data.latest_launcher_version || '5.1.0'}
                         </StatusBadge>
                       </div>
                     </div>
@@ -2190,7 +2190,7 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                     {!payload?.recent_events || payload.recent_events.length === 0 ? (
                       <div className="nl-helper">
                         Clique em <strong>Fazer Raio-X Agora</strong> para coletar os últimos 30
-                        eventos internos registrados na TV Box (requer NewLauncher TV v5.0.0).
+                        eventos internos registrados na TV Box (requer NewLauncher TV v5.1.0).
                       </div>
                     ) : (
                       <div className="nl-table-wrap">

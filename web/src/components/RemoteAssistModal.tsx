@@ -26,6 +26,8 @@ import {
   Volume1,
   Volume2,
   VolumeX,
+  Wifi,
+  Zap,
 } from 'lucide-react';
 import { apiClient, ApiClientError } from '../api/client';
 import type {
@@ -107,7 +109,8 @@ export const RemoteAssistModal: React.FC<RemoteAssistModalProps> = ({
   const [sendingInput, setSendingInput] = useState(false);
   const [guidingA11y, setGuidingA11y] = useState(false);
 
-  // Tela ao vivo 16:9 + telemetria
+  // Tela ao vivo 16:9 + telemetria + transporte (WS Tempo Real com fallback automático HTTPS)
+  const [transportMode, setTransportMode] = useState<'CONNECTING' | 'WS' | 'HTTPS'>('CONNECTING');
   const [frameUrl, setFrameUrl] = useState<string | null>(null);
   const [resolution, setResolution] = useState<{ width: number; height: number } | null>(null);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
@@ -119,13 +122,16 @@ export const RemoteAssistModal: React.FC<RemoteAssistModalProps> = ({
   const [inputText, setInputText] = useState('');
   const [maskText, setMaskText] = useState(false);
 
-  // Refs para lifecycle sem stale closures e limpeza segura de ObjectURL
+  // Refs para lifecycle sem stale closures, WebSocket e limpeza segura de ObjectURL
   const activeSessionRef = useRef<{
     deviceId: string;
     sessionId: string;
     status: RemoteAssistSessionStatus;
   } | null>(null);
   const stoppedRef = useRef(false);
+  const wsRef = useRef<WebSocket | null>(null);
+  const wsPingTimerRef = useRef<number | null>(null);
+  const wsLastPingAtRef = useRef<number | null>(null);
   const frameUrlRef = useRef<string | null>(null);
   const etagRef = useRef<string | null>(null);
   const frameSeqRef = useRef<number>(0);
@@ -135,6 +141,79 @@ export const RemoteAssistModal: React.FC<RemoteAssistModalProps> = ({
   );
   const skipNextClickRef = useRef(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
+
+  const closeActiveWebSocket = useCallback((sendStopSignal = false) => {
+    if (wsPingTimerRef.current !== null) {
+      window.clearInterval(wsPingTimerRef.current);
+      wsPingTimerRef.current = null;
+    }
+    wsLastPingAtRef.current = null;
+    const currentWs = wsRef.current;
+    wsRef.current = null;
+    if (currentWs) {
+      try {
+        if (sendStopSignal && currentWs.readyState === WebSocket.OPEN) {
+          currentWs.send(JSON.stringify({ type: 'STOP' }));
+        }
+      } catch {
+        // ignora erro ao enviar STOP pelo socket durante encerramento
+      }
+      currentWs.onopen = null;
+      currentWs.onmessage = null;
+      currentWs.onerror = null;
+      currentWs.onclose = null;
+      try {
+        if (
+          currentWs.readyState === WebSocket.OPEN ||
+          currentWs.readyState === WebSocket.CONNECTING
+        ) {
+          currentWs.close();
+        }
+      } catch {
+        // ignora erro ao fechar WebSocket
+      }
+    }
+  }, []);
+
+  const applyIncomingFrameBlob = useCallback(
+    (
+      blob: Blob,
+      meta?: { width?: number | null; height?: number | null; frameSeq?: number; etag?: string | null },
+    ) => {
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        const nextUrl = URL.createObjectURL(blob);
+        const prevUrl = frameUrlRef.current;
+        frameUrlRef.current = nextUrl;
+        setFrameUrl(nextUrl);
+        if (prevUrl && typeof URL.revokeObjectURL === 'function') {
+          URL.revokeObjectURL(prevUrl);
+        }
+      }
+      if (meta?.etag) etagRef.current = meta.etag;
+      if (typeof meta?.frameSeq === 'number' && meta.frameSeq > 0) {
+        frameSeqRef.current = meta.frameSeq;
+      } else {
+        frameSeqRef.current += 1;
+      }
+      if (meta?.width && meta?.height) {
+        setResolution({ width: meta.width, height: meta.height });
+      }
+
+      const stamp = Date.now();
+      frameTimestampsRef.current = [
+        ...frameTimestampsRef.current.filter((t) => stamp - t <= 4000),
+        stamp,
+      ];
+      const count = frameTimestampsRef.current.length;
+      if (count >= 2) {
+        const spanSec = Math.max(0.5, (stamp - frameTimestampsRef.current[0]) / 1000);
+        setFps(Number(((count - 1) / spanSec).toFixed(1)));
+      } else {
+        setFps(1);
+      }
+    },
+    [],
+  );
 
   const revokeCurrentFrameUrl = useCallback(() => {
     if (frameUrlRef.current) {
@@ -148,12 +227,13 @@ export const RemoteAssistModal: React.FC<RemoteAssistModalProps> = ({
 
   const stopActiveSessionSilently = useCallback(() => {
     const active = activeSessionRef.current;
+    closeActiveWebSocket(Boolean(active && !stoppedRef.current && !isTerminalStatus(active.status)));
     if (!active || stoppedRef.current || isTerminalStatus(active.status)) {
       return;
     }
     stoppedRef.current = true;
     void apiClient.stopRemoteAssist(scope, active.deviceId, active.sessionId).catch(() => {});
-  }, [scope]);
+  }, [scope, closeActiveWebSocket]);
 
   const startNewSession = useCallback(
     async (targetDevice: DeviceItem) => {
@@ -169,6 +249,7 @@ export const RemoteAssistModal: React.FC<RemoteAssistModalProps> = ({
       setError(null);
       setNotice(null);
       setSession(null);
+      setTransportMode('CONNECTING');
       setResolution(null);
       setLatencyMs(null);
       setFps(0);
@@ -263,9 +344,211 @@ export const RemoteAssistModal: React.FC<RemoteAssistModalProps> = ({
     };
   }, [device, scope, session?.session_id, session?.status, statusPollIntervalMs]);
 
-  // Polling inteligente de frames JPEG em memória (ACTIVE) com If-None-Match + after_seq
+  // Upgrade automático para WebSocket Tempo Real (v5.1.0) com fallback transparente para HTTPS (v5.0.0)
   useEffect(() => {
-    if (!device || !session || session.status !== 'ACTIVE') return;
+    if (!device || !session || session.status !== 'ACTIVE') {
+      closeActiveWebSocket(false);
+      return;
+    }
+
+    if (typeof WebSocket === 'undefined') {
+      setTransportMode('HTTPS');
+      return;
+    }
+
+    let cancelled = false;
+    setTransportMode('CONNECTING');
+
+    const fallbackToHttps = () => {
+      if (cancelled) return;
+      closeActiveWebSocket(false);
+      setTransportMode('HTTPS');
+    };
+
+    const connectWebSocket = async () => {
+      let ticketInfo = null;
+      try {
+        ticketInfo = await apiClient.requestRemoteAssistWsTicket(
+          scope,
+          device.id,
+          session.session_id,
+        );
+      } catch {
+        fallbackToHttps();
+        return;
+      }
+
+      if (cancelled) return;
+      if (!ticketInfo?.ticket || !ticketInfo.ws_path) {
+        fallbackToHttps();
+        return;
+      }
+
+      let ws: WebSocket;
+      try {
+        const wsUrl = apiClient.buildWebSocketUrl(ticketInfo.ws_path);
+        ws = new WebSocket(wsUrl);
+        ws.binaryType = 'blob';
+      } catch {
+        fallbackToHttps();
+        return;
+      }
+
+      wsRef.current = ws;
+
+      const sendPing = () => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        wsLastPingAtRef.current =
+          typeof performance !== 'undefined' ? performance.now() : Date.now();
+        try {
+          ws.send(JSON.stringify({ type: 'PING' }));
+        } catch {
+          fallbackToHttps();
+        }
+      };
+
+      ws.onopen = () => {
+        if (cancelled) {
+          closeActiveWebSocket(false);
+          return;
+        }
+        setTransportMode('WS');
+        sendPing();
+        if (wsPingTimerRef.current !== null) {
+          window.clearInterval(wsPingTimerRef.current);
+        }
+        wsPingTimerRef.current = window.setInterval(sendPing, 20_000);
+      };
+
+      ws.onmessage = (event: MessageEvent) => {
+        if (cancelled) return;
+        const data = event.data;
+
+        if (typeof Blob !== 'undefined' && data instanceof Blob) {
+          applyIncomingFrameBlob(data);
+          return;
+        }
+
+        if (data instanceof ArrayBuffer) {
+          applyIncomingFrameBlob(new Blob([data], { type: 'image/jpeg' }));
+          return;
+        }
+
+        if (typeof data === 'string') {
+          try {
+            const parsed = JSON.parse(data) as Record<string, unknown>;
+            const msgType = String(parsed.type ?? '').toUpperCase();
+            if (msgType === 'PONG') {
+              if (wsLastPingAtRef.current !== null) {
+                const nowMs =
+                  typeof performance !== 'undefined' ? performance.now() : Date.now();
+                setLatencyMs(Math.max(1, Math.round(nowMs - wsLastPingAtRef.current)));
+                wsLastPingAtRef.current = null;
+              }
+              return;
+            }
+            if (msgType === 'STATUS') {
+              const nextStatusRaw = String(parsed.status ?? '').toUpperCase();
+              const nextStatus: RemoteAssistSessionStatus | undefined =
+                nextStatusRaw === 'ACTIVE' ||
+                nextStatusRaw === 'ENDED' ||
+                nextStatusRaw === 'EXPIRED' ||
+                nextStatusRaw === 'DENIED' ||
+                nextStatusRaw === 'PENDING_CONSENT'
+                  ? nextStatusRaw
+                  : undefined;
+              const width =
+                typeof parsed.frame_width === 'number' && parsed.frame_width > 0
+                  ? parsed.frame_width
+                  : null;
+              const height =
+                typeof parsed.frame_height === 'number' && parsed.frame_height > 0
+                  ? parsed.frame_height
+                  : null;
+              if (width && height) {
+                setResolution({ width, height });
+              }
+              if (typeof parsed.frame_seq === 'number' && parsed.frame_seq > 0) {
+                frameSeqRef.current = parsed.frame_seq;
+              }
+              setSession((prev) => {
+                if (!prev) return prev;
+                const resolvedStatus = nextStatus ?? prev.status;
+                if (activeSessionRef.current?.sessionId === prev.session_id) {
+                  activeSessionRef.current.status = resolvedStatus;
+                }
+                return {
+                  ...prev,
+                  status: resolvedStatus,
+                  control_capable:
+                    typeof parsed.control_capable === 'boolean'
+                      ? parsed.control_capable
+                      : prev.control_capable,
+                  mode:
+                    parsed.mode === 'VIEW_ONLY' || parsed.mode === 'VIEW_AND_CONTROL'
+                      ? parsed.mode
+                      : prev.mode,
+                  frame_width: width ?? prev.frame_width,
+                  frame_height: height ?? prev.frame_height,
+                };
+              });
+              if (nextStatus && isTerminalStatus(nextStatus)) {
+                closeActiveWebSocket(false);
+              }
+              return;
+            }
+            if (msgType === 'ENDED') {
+              const endReason =
+                typeof parsed.reason === 'string' ? parsed.reason : null;
+              if (activeSessionRef.current?.sessionId === session.session_id) {
+                activeSessionRef.current.status = 'ENDED';
+              }
+              setSession((prev) =>
+                prev ? { ...prev, status: 'ENDED', end_reason: endReason } : prev,
+              );
+              closeActiveWebSocket(false);
+            }
+          } catch {
+            // ignora mensagem textual malformada
+          }
+        }
+      };
+
+      ws.onerror = () => {
+        if (cancelled) return;
+        const active = activeSessionRef.current;
+        if (active && !isTerminalStatus(active.status)) {
+          fallbackToHttps();
+        }
+      };
+
+      ws.onclose = () => {
+        if (cancelled) return;
+        const active = activeSessionRef.current;
+        if (active && !stoppedRef.current && !isTerminalStatus(active.status)) {
+          fallbackToHttps();
+        }
+      };
+    };
+
+    void connectWebSocket();
+
+    return () => {
+      cancelled = true;
+      closeActiveWebSocket(false);
+    };
+  }, [
+    device,
+    scope,
+    session?.session_id,
+    session?.status,
+    applyIncomingFrameBlob,
+    closeActiveWebSocket,
+  ]);
+
+  // Polling inteligente de frames JPEG em memória (HTTPS fallback v5.0.0 — pausado quando WS está ativo)
+  useEffect(() => {
+    if (!device || !session || session.status !== 'ACTIVE' || transportMode !== 'HTTPS') return;
     let cancelled = false;
     let iteration = 0;
     let timeoutId: number | null = null;
@@ -287,40 +570,12 @@ export const RemoteAssistModal: React.FC<RemoteAssistModalProps> = ({
         setLatencyMs(Math.max(1, Math.round(nowMs - startedAt)));
 
         if (res.status === 'FRAME' && res.blob) {
-          if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-            const nextUrl = URL.createObjectURL(res.blob);
-            const prevUrl = frameUrlRef.current;
-            frameUrlRef.current = nextUrl;
-            setFrameUrl(nextUrl);
-            if (prevUrl && typeof URL.revokeObjectURL === 'function') {
-              URL.revokeObjectURL(prevUrl);
-            }
-          }
-          if (res.etag) etagRef.current = res.etag;
-          if (typeof res.frameSeq === 'number' && res.frameSeq > 0) {
-            frameSeqRef.current = res.frameSeq;
-          } else {
-            frameSeqRef.current += 1;
-          }
-          if (res.width && res.height) {
-            setResolution({ width: res.width, height: res.height });
-          }
-
-          const stamp = Date.now();
-          frameTimestampsRef.current = [
-            ...frameTimestampsRef.current.filter((t) => stamp - t <= 4000),
-            stamp,
-          ];
-          const count = frameTimestampsRef.current.length;
-          if (count >= 2) {
-            const spanSec = Math.max(
-              0.5,
-              (stamp - frameTimestampsRef.current[0]) / 1000,
-            );
-            setFps(Number(((count - 1) / spanSec).toFixed(1)));
-          } else {
-            setFps(1);
-          }
+          applyIncomingFrameBlob(res.blob, {
+            etag: res.etag,
+            frameSeq: res.frameSeq,
+            width: res.width,
+            height: res.height,
+          });
         } else if (res.status === 'ENDED' || isTerminalStatus(res.sessionStatus)) {
           const nextStatus: RemoteAssistSessionStatus =
             res.sessionStatus === 'EXPIRED'
@@ -370,7 +625,15 @@ export const RemoteAssistModal: React.FC<RemoteAssistModalProps> = ({
         window.clearTimeout(timeoutId);
       }
     };
-  }, [device, scope, session?.session_id, session?.status, framePollIntervalMs]);
+  }, [
+    device,
+    scope,
+    session?.session_id,
+    session?.status,
+    transportMode,
+    framePollIntervalMs,
+    applyIncomingFrameBlob,
+  ]);
 
   const canControl = Boolean(
     session &&
@@ -397,6 +660,22 @@ export const RemoteAssistModal: React.FC<RemoteAssistModalProps> = ({
       setSendingInput(true);
       setError(null);
       try {
+        const ws = wsRef.current;
+        if (
+          transportMode === 'WS' &&
+          ws &&
+          typeof WebSocket !== 'undefined' &&
+          ws.readyState === WebSocket.OPEN
+        ) {
+          try {
+            ws.send(JSON.stringify({ type: 'INPUT', payload }));
+            if (feedbackMsg) setNotice(feedbackMsg);
+            return;
+          } catch {
+            closeActiveWebSocket(false);
+            setTransportMode('HTTPS');
+          }
+        }
         await apiClient.sendRemoteAssistInput(scope, device.id, session.session_id, payload);
         if (feedbackMsg) setNotice(feedbackMsg);
       } catch (err) {
@@ -409,7 +688,7 @@ export const RemoteAssistModal: React.FC<RemoteAssistModalProps> = ({
         setSendingInput(false);
       }
     },
-    [device, session, canControl, scope],
+    [device, session, canControl, scope, transportMode, closeActiveWebSocket],
   );
 
   // Atalhos de teclado do operador (apenas fora de inputs/textarea/select)
@@ -567,6 +846,7 @@ export const RemoteAssistModal: React.FC<RemoteAssistModalProps> = ({
 
   const handleManualStop = async () => {
     const active = activeSessionRef.current;
+    closeActiveWebSocket(Boolean(active && !stoppedRef.current && !isTerminalStatus(active.status)));
     if (active && !stoppedRef.current && !isTerminalStatus(active.status)) {
       stoppedRef.current = true;
       try {
@@ -652,6 +932,25 @@ export const RemoteAssistModal: React.FC<RemoteAssistModalProps> = ({
                   <Monitor size={12} aria-hidden="true" /> Conectando...
                 </StatusBadge>
               )}
+
+              {session?.status === 'ACTIVE' ? (
+                transportMode === 'WS' ? (
+                  <StatusBadge tone="success">
+                    <Zap size={11} aria-hidden="true" />
+                    <span data-testid="remote-assist-transport-badge">Tempo Real (WS)</span>
+                  </StatusBadge>
+                ) : transportMode === 'HTTPS' ? (
+                  <StatusBadge tone="primary">
+                    <Wifi size={11} aria-hidden="true" />
+                    <span data-testid="remote-assist-transport-badge">HTTPS</span>
+                  </StatusBadge>
+                ) : (
+                  <StatusBadge tone="neutral">
+                    <RefreshCw size={11} aria-hidden="true" />
+                    <span data-testid="remote-assist-transport-badge">Conectando...</span>
+                  </StatusBadge>
+                )
+              ) : null}
 
               {resolution ? (
                 <span className="nl-ra-telemetry-chip nl-tabular" data-testid="remote-assist-res">

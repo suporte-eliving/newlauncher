@@ -618,7 +618,8 @@ describe('NewLauncher v4.4.0 — Personalização Individual & Raio-X Remoto Int
     const previewEl = screen.getByTestId('tv-launcher-preview-16x9');
     expect(previewEl).toHaveAttribute('data-hero-src', FATIMA_DEVICE.visual_override_banner_url);
 
-    // Abre Modal Gerenciar e valida exibição de cmd.result.message + rótulo amigável de COLLECT_DIAGNOSTICS
+    // Expande "Mais opções", abre Modal Gerenciar e valida exibição de cmd.result.message + rótulo amigável de COLLECT_DIAGNOSTICS
+    await user.click(screen.getByTestId('device-card-more-options-btn-dev-fatima-58b2'));
     await user.click(screen.getByRole('button', { name: /27 Comandos & Detalhes/i }));
     expect(await screen.findByTestId('recent-cmd-result-cmd-fail-1')).toHaveTextContent(
       /Falha de assinatura SHA-256 ao ativar VPN no app UniTV 4\.22\.0/i,
@@ -646,8 +647,9 @@ describe('NewLauncher v4.4.0 — Personalização Individual & Raio-X Remoto Int
     expect(masterChip).toHaveTextContent(/Precisam de atenção \(1\)/i);
     await user.click(masterChip);
     expect(screen.queryByText('Mi Box Sala Carlos')).not.toBeInTheDocument();
-    expect(screen.getByTestId('device-card-customize-btn-dev-fatima-58b2')).toBeInTheDocument();
     expect(screen.getByTestId('device-card-diagnostics-btn-dev-fatima-58b2')).toBeInTheDocument();
+    await user.click(screen.getByTestId('device-card-more-options-btn-dev-fatima-58b2'));
+    expect(screen.getByTestId('device-card-customize-btn-dev-fatima-58b2')).toBeInTheDocument();
     expect(EMOJI_REGEX.test(masterDevRender.container.textContent || '')).toBe(false);
     masterDevRender.unmount();
   }, 30_000);

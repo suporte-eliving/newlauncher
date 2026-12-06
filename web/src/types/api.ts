@@ -1716,6 +1716,7 @@ export interface MonetizationSettings {
   ai_api_key_configured: boolean;
   ai_api_key_mask?: string | null;
   ai_estimated_brl_per_1k_tokens: number;
+  downloader_short_code?: string | null;
   metrics?: MasterAiMetrics;
 }
 
@@ -1964,4 +1965,83 @@ export interface SlugAvailabilityResponse {
   available: boolean;
   reason?: string | null;
   message: string;
+}
+
+// ===================== NEWLAUNCHER v5.1.0 — FACILIDADE MÁXIMA (SOS, 1-CLIQUE, WS & DOWNLOADER) =====================
+
+export type HelpRequestStatus = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
+
+export type HelpRequestAutoRepairStep =
+  | {
+      step?: string;
+      label?: string;
+      ok?: boolean;
+      detail?: string;
+    }
+  | string;
+
+export interface HelpRequestItem {
+  id: string;
+  tenant_id: string;
+  tenant_name?: string | null;
+  device_id: string;
+  customer_id?: string | null;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  device_alias?: string | null;
+  device_model?: string | null;
+  online_status?: DeviceOnlineStatus | string | null;
+  accessibility_enabled?: boolean;
+  vpn_status?: DeviceVpnStatus | string | null;
+  launcher_version?: string | null;
+  status: HelpRequestStatus;
+  reason?: string | null;
+  auto_repair_attempted: boolean;
+  auto_repair_resolved: boolean;
+  auto_repair_steps: HelpRequestAutoRepairStep[];
+  diagnostics_snapshot_id?: string | null;
+  resolved_by_user_id?: string | null;
+  resolved_note?: string | null;
+  created_at: string;
+  updated_at?: string | null;
+  resolved_at?: string | null;
+}
+
+export interface OneClickFixCommandItem {
+  id: string;
+  command_type: string;
+  label: string;
+}
+
+export interface OneClickFixResponse {
+  ok: boolean;
+  device_id: string;
+  device_alias?: string | null;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  actions_summary: string[];
+  commands_issued: OneClickFixCommandItem[];
+  help_requests_moved_to_in_progress: number;
+  fast_poll_active: boolean;
+  device_version_outdated: boolean;
+  current_version?: string | null;
+  latest_version: string;
+  whatsapp_message: string;
+}
+
+export interface RemoteAssistWsTicketResponse {
+  ticket: string;
+  session_id: string;
+  ws_path: string;
+  expires_in_seconds: number;
+  expires_at?: string | null;
+}
+
+export interface InstallKitResponse {
+  apk_version: string;
+  short_url: string;
+  apk_download_url: string;
+  downloader_short_code: string | null;
+  downloader_short_code_source: 'DATABASE' | 'ENV' | 'NONE' | string;
+  whatsapp_template: string;
 }

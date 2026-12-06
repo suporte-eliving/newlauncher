@@ -231,9 +231,9 @@ describe('NewLauncher v5.0.0 — Blindagem (27 Comandos, Quarentena, Auto-Cura),
     if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('1) Contratos v5.0.0: 27 comandos sincronizados, contagens P0 preservadas, 38 tabelas e Migration 009 sem UUID com FORCE RLS', async () => {
-    assert.equal(LATEST_LAUNCHER_VERSION, '5.0.0');
-    assert.equal(LATEST_LAUNCHER_VERSION_CODE, 50000);
+  it('1) Contratos v5.0.0/v5.1.0: 27 comandos sincronizados, contagens P0 preservadas, 39 tabelas e Migration 009 sem UUID com FORCE RLS', async () => {
+    assert.equal(LATEST_LAUNCHER_VERSION, '5.1.0');
+    assert.equal(LATEST_LAUNCHER_VERSION_CODE, 50100);
     assert.equal(PREDEFINED_REMOTE_COMMANDS.length, 27);
     assert.deepEqual(PREDEFINED_REMOTE_COMMANDS.slice(21, 27), [
       'START_REMOTE_ASSIST',
@@ -293,8 +293,8 @@ describe('NewLauncher v5.0.0 — Blindagem (27 Comandos, Quarentena, Auto-Cura),
       '/api/v1/health',
     );
     assert.equal(health.status, 200);
-    assert.equal(health.json.data!.version, '5.0.0');
-    assert.equal(health.json.data!.tables_count, 38);
+    assert.equal(health.json.data!.version, '5.1.0');
+    assert.equal(health.json.data!.tables_count, 39);
     assert.equal(health.json.data!.protected_apps_count, 127);
   });
 
@@ -610,11 +610,11 @@ describe('NewLauncher v5.0.0 — Blindagem (27 Comandos, Quarentena, Auto-Cura),
     assert.equal(alphaDev.dns_shield_enabled, false);
     assert.ok(Array.isArray(alphaDev.storage_top_apps) && (alphaDev.storage_top_apps as unknown[]).length === 2);
 
-    // Teste unitário direto de analyzer.ts: TV Box 5.0.0 saudável com Device Owner não gera falsos positivos
+    // Teste unitário direto de analyzer.ts: TV Box 5.1.0 saudável com Device Owner não gera falsos positivos
     const cleanAnalysis = analyzeDeviceDiagnostics({
       device: {
         id: 'dev-clean-v5',
-        launcher_version: '5.0.0',
+        launcher_version: '5.1.0',
         tv_app_package: 'com.alpha.unitv5',
         online_status: 'ONLINE',
         direct_ok: true,
@@ -1161,7 +1161,7 @@ describe('NewLauncher v5.0.0 — Blindagem (27 Comandos, Quarentena, Auto-Cura),
     });
     assert.equal(qrRes.status, 200);
     const qr = qrRes.json.data!;
-    assert.equal(qr.apk_version, '5.0.0');
+    assert.equal(qr.apk_version, '5.1.0');
     assert.equal(qr.component_name, 'com.newlauncher.tv/.NewLauncherDeviceAdminReceiver');
     assert.equal(qr.signature_checksum_b64url, EXPECTED_CHECKSUM);
     assert.equal(

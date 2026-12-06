@@ -1,22 +1,89 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Download, ExternalLink, KeyRound, Laptop, Link2, Tv } from 'lucide-react';
-import type { CustomerItem, EnrollmentTokenResponse } from '../types/api';
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Hash,
+  KeyRound,
+  Laptop,
+  Link2,
+  MessageCircle,
+  Tv,
+} from 'lucide-react';
+import { apiClient } from '../api/client';
+import type { CustomerItem, EnrollmentTokenResponse, InstallKitResponse } from '../types/api';
 import { copyTextToClipboard, formatDateTime } from '../utils/format';
 import { Modal, StatusBadge } from './ui';
 
 export const DEFAULT_APK_DOWNLOAD_URL = 'https://nossacidade.site/tv';
 
+function buildEnrollmentWhatsappInstructions(params: {
+  template?: string | null;
+  downloaderCode?: string | null;
+  primaryCode: string;
+  shortUrl: string;
+}): string {
+  const { template, downloaderCode, primaryCode, shortUrl } = params;
+  const cleanShort = shortUrl.replace(/^https?:\/\//i, '');
+  if (template && template.trim()) {
+    return template.replace(/\[CODIGO_DO_CLIENTE\]/g, primaryCode);
+  }
+  if (downloaderCode) {
+    return [
+      'Ola! Para instalar sua TV em 2 minutos:',
+      '1. Abra o app Downloader na TV Box',
+      `2. Digite o codigo ${downloaderCode} (ou o endereco ${cleanShort}) e aperte Go`,
+      '3. Instale e abra o NewLauncher TV',
+      `4. Digite seu codigo de ativacao: ${primaryCode}`,
+    ].join('\n');
+  }
+  return [
+    'Ola! Para instalar sua TV em 2 minutos:',
+    '1. Abra o app Downloader na TV Box',
+    `2. Digite o endereco ${cleanShort} e aperte Go`,
+    '3. Instale e abra o NewLauncher TV',
+    `4. Digite seu codigo de ativacao: ${primaryCode}`,
+  ].join('\n');
+}
+
 interface EnrollmentTokenDetailsProps {
   tokenInfo: EnrollmentTokenResponse;
   customerName?: string | null;
+  installKit?: InstallKitResponse | null;
 }
 
 export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
   tokenInfo,
   customerName,
+  installKit: externalInstallKit,
 }) => {
-  const [copiedKey, setCopiedKey] = useState<'code' | 'apk' | 'token' | 'quick_url' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<
+    'code' | 'apk' | 'token' | 'quick_url' | 'downloader' | 'whatsapp' | null
+  >(null);
+  const [loadedInstallKit, setLoadedInstallKit] = useState<InstallKitResponse | null>(
+    externalInstallKit ?? null,
+  );
   const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (externalInstallKit !== undefined) {
+      setLoadedInstallKit(externalInstallKit);
+      return;
+    }
+    let active = true;
+    void apiClient
+      .getInstallKit('partner')
+      .then((kit) => {
+        if (active) setLoadedInstallKit(kit);
+      })
+      .catch(() => {
+        // fallback silencioso
+      });
+    return () => {
+      active = false;
+    };
+  }, [externalInstallKit]);
 
   useEffect(
     () => () => {
@@ -32,8 +99,18 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
   const apkUrl = (tokenInfo.download_apk_url || '').trim() || DEFAULT_APK_DOWNLOAD_URL;
   const quickInstallUrl = (tokenInfo.quick_install_url || '').trim();
   const quickInstallCode = (tokenInfo.quick_install_code || '').trim();
+  const downloaderShortCode = (loadedInstallKit?.downloader_short_code || '').trim() || null;
+  const whatsappInstructions = buildEnrollmentWhatsappInstructions({
+    template: loadedInstallKit?.whatsapp_template,
+    downloaderCode: downloaderShortCode,
+    primaryCode: quickInstallCode || primaryCode,
+    shortUrl: loadedInstallKit?.short_url || DEFAULT_APK_DOWNLOAD_URL,
+  });
 
-  const handleCopy = (value: string, key: 'code' | 'apk' | 'token' | 'quick_url') => {
+  const handleCopy = (
+    value: string,
+    key: 'code' | 'apk' | 'token' | 'quick_url' | 'downloader' | 'whatsapp',
+  ) => {
     void copyTextToClipboard(value);
     setCopiedKey(key);
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
@@ -191,6 +268,69 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
         </button>
       </div>
 
+      {/* Card Destaque Gigante v5.1.0: Código Numérico do Downloader */}
+      {downloaderShortCode ? (
+        <div className="nl-v51-downloader-card" data-testid="enrollment-downloader-card">
+          <div className="nl-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <div className="nl-row" style={{ gap: 8 }}>
+              <Hash size={17} aria-hidden="true" style={{ color: '#38bdf8', flexShrink: 0 }} />
+              <strong style={{ fontSize: 14.5, color: '#f0f9ff' }}>
+                Código Numérico do Downloader (instalação em 2 minutos)
+              </strong>
+            </div>
+            <StatusBadge tone="primary">Mais rápido na TV</StatusBadge>
+          </div>
+          <div className="nl-v51-downloader-code-row">
+            <div
+              data-testid="enrollment-downloader-code"
+              className="nl-mono nl-tabular nl-v51-downloader-code"
+            >
+              {downloaderShortCode}
+            </div>
+            <button
+              type="button"
+              className="nl-btn nl-btn-sm nl-btn-primary"
+              data-testid="enrollment-copy-downloader-btn"
+              onClick={() => handleCopy(downloaderShortCode, 'downloader')}
+            >
+              {copiedKey === 'downloader' ? (
+                <>
+                  <Check size={14} aria-hidden="true" /> Número Copiado!
+                </>
+              ) : (
+                <>
+                  <Copy size={14} aria-hidden="true" /> Copiar Número
+                </>
+              )}
+            </button>
+          </div>
+          <p className="nl-helper" style={{ margin: 0, color: '#bae6fd' }}>
+            No app Downloader da TV Box, basta digitar <strong>{downloaderShortCode}</strong> e
+            apertar Go para baixar o NewLauncher TV v{loadedInstallKit?.apk_version || '5.1.0'}.
+          </p>
+        </div>
+      ) : null}
+
+      {/* Botão 1-clique: Copiar instruções prontas pro WhatsApp */}
+      <button
+        type="button"
+        className="nl-btn nl-btn-whatsapp"
+        data-testid="enrollment-copy-whatsapp-btn"
+        onClick={() => handleCopy(whatsappInstructions, 'whatsapp')}
+      >
+        {copiedKey === 'whatsapp' ? (
+          <>
+            <Check size={18} aria-hidden="true" />
+            <span>Instruções copiadas para colar no WhatsApp!</span>
+          </>
+        ) : (
+          <>
+            <MessageCircle size={18} aria-hidden="true" />
+            <span>Copiar instruções pro WhatsApp</span>
+          </>
+        )}
+      </button>
+
       {/* Opção 1: Sem PC — direto na própria TV Box */}
       <div
         style={{
@@ -210,7 +350,13 @@ export const EnrollmentTokenDetails: React.FC<EnrollmentTokenDetailsProps> = ({
 
         <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, lineHeight: 1.45 }}>
           <li>
-            Instale o aplicativo oficial <strong>NewLauncher TV v5.0.0</strong> na TV Box ou Android TV usando o link abaixo.
+            Instale o aplicativo oficial <strong>NewLauncher TV v5.1.0</strong> na TV Box ou Android TV usando o link abaixo
+            {downloaderShortCode ? (
+              <>
+                {' '}ou digitando <strong className="nl-mono">{downloaderShortCode}</strong> no Downloader
+              </>
+            ) : null}
+            .
           </li>
           <li>
             Abra o app na TV e digite apenas os 6 números <strong className="nl-mono">{primaryCode}</strong> — ela ativa e já começa a baixar o app de TV automaticamente!
@@ -352,6 +498,38 @@ export const EnrollmentActivationModal: React.FC<EnrollmentActivationModalProps>
   generating,
   error,
 }) => {
+  const [installKit, setInstallKit] = useState<InstallKitResponse | null>(null);
+  const [copiedBeforeToken, setCopiedBeforeToken] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void apiClient
+      .getInstallKit('partner', selectedCustomerId || undefined)
+      .then((kit) => {
+        if (active) setInstallKit(kit);
+      })
+      .catch(() => {
+        // fallback silencioso
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, selectedCustomerId]);
+
+  const handleCopyBeforeToken = async () => {
+    const code = installKit?.downloader_short_code;
+    const text = buildEnrollmentWhatsappInstructions({
+      template: installKit?.whatsapp_template,
+      downloaderCode: code,
+      primaryCode: '[CODIGO_DO_CLIENTE]',
+      shortUrl: installKit?.short_url || DEFAULT_APK_DOWNLOAD_URL,
+    });
+    await copyTextToClipboard(text);
+    setCopiedBeforeToken(true);
+    window.setTimeout(() => setCopiedBeforeToken(false), 2200);
+  };
+
   return (
     <Modal
       open={open}
@@ -401,11 +579,55 @@ export const EnrollmentActivationModal: React.FC<EnrollmentActivationModalProps>
         ) : null}
 
         {tokenInfo ? (
-          <EnrollmentTokenDetails tokenInfo={tokenInfo} customerName={customerName} />
+          <EnrollmentTokenDetails
+            tokenInfo={tokenInfo}
+            customerName={customerName}
+            installKit={installKit}
+          />
         ) : (
-          <div className="nl-banner nl-banner-info">
-            Selecione o cliente acima e clique em <strong>Gerar Código de Ativação</strong> para obter o código rápido de 6 números sem letras (ex.: <code className="nl-mono">482915</code>) e o link do APK v5.0.0.
-          </div>
+          <>
+            {installKit?.downloader_short_code ? (
+              <div className="nl-v51-downloader-card" data-testid="enrollment-downloader-card">
+                <div className="nl-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <div className="nl-row" style={{ gap: 8 }}>
+                    <Hash size={17} aria-hidden="true" style={{ color: '#38bdf8', flexShrink: 0 }} />
+                    <strong style={{ fontSize: 14.5, color: '#f0f9ff' }}>
+                      Código Numérico do Downloader
+                    </strong>
+                  </div>
+                  <StatusBadge tone="primary">NewLauncher v{installKit.apk_version}</StatusBadge>
+                </div>
+                <div className="nl-v51-downloader-code-row">
+                  <div
+                    data-testid="enrollment-downloader-code"
+                    className="nl-mono nl-tabular nl-v51-downloader-code"
+                  >
+                    {installKit.downloader_short_code}
+                  </div>
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-sm nl-btn-whatsapp"
+                    style={{ width: 'auto', minHeight: 44 }}
+                    data-testid="enrollment-copy-whatsapp-btn"
+                    onClick={() => void handleCopyBeforeToken()}
+                  >
+                    {copiedBeforeToken ? (
+                      <>
+                        <Check size={15} aria-hidden="true" /> Copiado!
+                      </>
+                    ) : (
+                      <>
+                        <MessageCircle size={15} aria-hidden="true" /> Copiar instruções pro WhatsApp
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            <div className="nl-banner nl-banner-info">
+              Selecione o cliente acima e clique em <strong>Gerar Código de Ativação</strong> para obter o código rápido de 6 números sem letras (ex.: <code className="nl-mono">482915</code>) e o link do APK v5.1.0.
+            </div>
+          </>
         )}
 
         <div className="nl-modal-actions">

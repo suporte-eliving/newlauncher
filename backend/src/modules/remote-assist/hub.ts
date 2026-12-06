@@ -1,3 +1,4 @@
+import { randomToken } from '../../shared/crypto.js';
 import { BadRequestError } from '../../shared/errors.js';
 
 export const REMOTE_ASSIST_MAX_GLOBAL_SESSIONS = 20;
@@ -12,6 +13,14 @@ export const REMOTE_ASSIST_MAX_INPUT_QUEUE = 60;
 export const REMOTE_ASSIST_MAX_WAIT_MS = 1_500;
 export const REMOTE_ASSIST_SWEEP_INTERVAL_MS = 15_000;
 export const REMOTE_ASSIST_DB_PING_THROTTLE_MS = 10_000;
+
+// [v5.1.0] Constantes WebSocket RFC 6455 (ticket efêmero one-time + códigos de fechamento)
+export const REMOTE_ASSIST_WS_TICKET_TTL_SECONDS = 30;
+export const REMOTE_ASSIST_WS_TICKET_TTL_MS = REMOTE_ASSIST_WS_TICKET_TTL_SECONDS * 1000;
+export const REMOTE_ASSIST_WS_MAX_TICKETS = 500;
+export const REMOTE_ASSIST_WS_CLOSE_SESSION_ENDED = 4410;
+export const REMOTE_ASSIST_WS_CLOSE_UNAUTHORIZED = 4401;
+export const REMOTE_ASSIST_WS_CLOSE_FORBIDDEN = 4403;
 
 export const REMOTE_ASSIST_ALLOWED_KEYS = [
   'DPAD_UP',
@@ -70,9 +79,34 @@ export interface RemoteAssistRamSessionMeta {
   tenantId: string;
   deviceId: string;
   mode: RemoteAssistMode;
+  status?: RemoteAssistSessionStatus;
+  controlCapable?: boolean;
 }
 
-interface RemoteAssistRamSession extends RemoteAssistRamSessionMeta {
+export interface RemoteAssistWsPeer {
+  readonly id: string;
+  sendBinaryFrame(jpegBuffer: Buffer): boolean;
+  sendJson(payload: Record<string, unknown>): boolean;
+  close(code?: number, reason?: string): void;
+}
+
+export interface RemoteAssistWsTicketRecord {
+  ticket: string;
+  sessionId: string;
+  deviceId: string;
+  tenantId: string;
+  actorUserId: string;
+  role: 'super_admin' | 'reseller_owner' | 'reseller_tech';
+  expiresAtMs: number;
+}
+
+interface RemoteAssistRamSession {
+  sessionId: string;
+  tenantId: string;
+  deviceId: string;
+  mode: RemoteAssistMode;
+  status: RemoteAssistSessionStatus;
+  controlCapable: boolean;
   frameBuffer: Buffer | null;
   frameSeq: number;
   frameWidth: number | null;
@@ -81,6 +115,8 @@ interface RemoteAssistRamSession extends RemoteAssistRamSessionMeta {
   inputSeq: number;
   inputs: RemoteAssistQueuedInput[];
   waiters: Set<() => void>;
+  deviceWs: RemoteAssistWsPeer | null;
+  operatorWsClients: Set<RemoteAssistWsPeer>;
   lastOperatorPingMs: number;
   lastDevicePingMs: number;
   lastDbOperatorPingMs: number;
@@ -183,20 +219,27 @@ export function validateRemoteAssistInputPayload(
 }
 
 /**
- * Hub 100% em memória RAM para relay de frames JPEG e fila FIFO de inputs do Acesso Remoto Visual.
+ * Hub 100% em memória RAM para relay de frames JPEG, fila FIFO de inputs e conexões WebSocket RFC 6455
+ * do Acesso Remoto Visual, com interoperabilidade bidirecional transparente WS ↔ HTTPS.
  * REGRA P0: ZERO escrita de frames em disco, R2 ou banco de dados.
  */
 export class RemoteAssistHub {
   private readonly sessions = new Map<string, RemoteAssistRamSession>();
+  private readonly wsTickets = new Map<string, RemoteAssistWsTicketRecord>();
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
 
   public initSession(meta: RemoteAssistRamSessionMeta, nowMs = Date.now()): void {
     const existing = this.sessions.get(meta.sessionId);
     if (existing) {
-      this.closeSession(meta.sessionId);
+      this.closeSession(meta.sessionId, 'SUPERSEDED');
     }
     this.sessions.set(meta.sessionId, {
-      ...meta,
+      sessionId: meta.sessionId,
+      tenantId: meta.tenantId,
+      deviceId: meta.deviceId,
+      mode: meta.mode,
+      status: meta.status ?? 'PENDING_CONSENT',
+      controlCapable: meta.controlCapable ?? false,
       frameBuffer: null,
       frameSeq: 0,
       frameWidth: null,
@@ -205,6 +248,8 @@ export class RemoteAssistHub {
       inputSeq: 0,
       inputs: [],
       waiters: new Set(),
+      deviceWs: null,
+      operatorWsClients: new Set(),
       lastOperatorPingMs: nowMs,
       lastDevicePingMs: 0,
       lastDbOperatorPingMs: nowMs,
@@ -214,8 +259,213 @@ export class RemoteAssistHub {
   }
 
   public ensureSession(meta: RemoteAssistRamSessionMeta, nowMs = Date.now()): void {
-    if (!this.sessions.has(meta.sessionId)) {
+    const existing = this.sessions.get(meta.sessionId);
+    if (!existing) {
       this.initSession(meta, nowMs);
+      return;
+    }
+    if (meta.status !== undefined) existing.status = meta.status;
+    if (meta.controlCapable !== undefined) existing.controlCapable = meta.controlCapable;
+    existing.mode = meta.mode;
+  }
+
+  public updateSessionState(
+    sessionId: string,
+    patch: {
+      status?: RemoteAssistSessionStatus;
+      controlCapable?: boolean;
+      mode?: RemoteAssistMode;
+    },
+    broadcast = true,
+  ): void {
+    const sess = this.sessions.get(sessionId);
+    if (!sess || sess.closed) return;
+    if (patch.status !== undefined) sess.status = patch.status;
+    if (patch.controlCapable !== undefined) sess.controlCapable = patch.controlCapable;
+    if (patch.mode !== undefined) sess.mode = patch.mode;
+    if (broadcast) {
+      this.broadcastStatusToOperators(sessionId);
+    }
+  }
+
+  public updateFrameDimensions(
+    sessionId: string,
+    width: number | null,
+    height: number | null,
+    broadcast = true,
+  ): void {
+    const sess = this.sessions.get(sessionId);
+    if (!sess || sess.closed) return;
+    if (width !== null && Number.isFinite(width) && width > 0) {
+      sess.frameWidth = Math.round(width);
+    }
+    if (height !== null && Number.isFinite(height) && height > 0) {
+      sess.frameHeight = Math.round(height);
+    }
+    if (broadcast) {
+      this.broadcastStatusToOperators(sessionId);
+    }
+  }
+
+  public createWsTicket(
+    params: {
+      sessionId: string;
+      deviceId: string;
+      tenantId: string;
+      actorUserId: string;
+      role: 'super_admin' | 'reseller_owner' | 'reseller_tech';
+    },
+    nowMs = Date.now(),
+  ): { ticket: string; expiresAt: string; expiresInSeconds: number } {
+    this.pruneExpiredTickets(nowMs);
+
+    while (this.wsTickets.size >= REMOTE_ASSIST_WS_MAX_TICKETS) {
+      const oldestKey = this.wsTickets.keys().next().value;
+      if (!oldestKey) break;
+      this.wsTickets.delete(oldestKey);
+    }
+
+    const ticket = randomToken(32);
+    const expiresAtMs = nowMs + REMOTE_ASSIST_WS_TICKET_TTL_MS;
+    this.wsTickets.set(ticket, {
+      ticket,
+      sessionId: params.sessionId,
+      deviceId: params.deviceId,
+      tenantId: params.tenantId,
+      actorUserId: params.actorUserId,
+      role: params.role,
+      expiresAtMs,
+    });
+
+    return {
+      ticket,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      expiresInSeconds: REMOTE_ASSIST_WS_TICKET_TTL_SECONDS,
+    };
+  }
+
+  public consumeWsTicket(
+    ticket: string,
+    expectedSessionId: string,
+    nowMs = Date.now(),
+  ): RemoteAssistWsTicketRecord | null {
+    const clean = ticket.trim();
+    if (!clean) return null;
+    const record = this.wsTickets.get(clean);
+    if (!record) return null;
+    // Uso único: remove imediatamente independente do resultado da checagem
+    this.wsTickets.delete(clean);
+    if (record.expiresAtMs <= nowMs) return null;
+    if (record.sessionId !== expectedSessionId) return null;
+    return record;
+  }
+
+  public pruneExpiredTickets(nowMs = Date.now()): void {
+    for (const [key, rec] of this.wsTickets.entries()) {
+      if (rec.expiresAtMs <= nowMs) {
+        this.wsTickets.delete(key);
+      }
+    }
+  }
+
+  public registerDeviceWs(
+    sessionId: string,
+    peer: RemoteAssistWsPeer,
+    nowMs = Date.now(),
+  ): RemoteAssistQueuedInput[] {
+    const sess = this.sessions.get(sessionId);
+    if (!sess || sess.closed) return [];
+    if (sess.deviceWs && sess.deviceWs.id !== peer.id) {
+      try {
+        sess.deviceWs.close(1000, 'REPLACED_BY_NEW_DEVICE_SOCKET');
+      } catch {
+        // Ignora erro ao encerrar socket substituído
+      }
+    }
+    sess.deviceWs = peer;
+    sess.lastDevicePingMs = nowMs;
+    this.broadcastStatusToOperators(sessionId);
+    // Drena inputs pendentes da fila HTTP para entrega imediata via WS (zero perda!)
+    return this.drainInputs(sessionId);
+  }
+
+  public unregisterDeviceWs(sessionId: string, peer: RemoteAssistWsPeer): void {
+    const sess = this.sessions.get(sessionId);
+    if (!sess || sess.deviceWs?.id !== peer.id) return;
+    sess.deviceWs = null;
+    if (!sess.closed) {
+      this.broadcastStatusToOperators(sessionId);
+    }
+  }
+
+  public registerOperatorWs(
+    sessionId: string,
+    peer: RemoteAssistWsPeer,
+    nowMs = Date.now(),
+  ): void {
+    const sess = this.sessions.get(sessionId);
+    if (!sess || sess.closed) return;
+    sess.operatorWsClients.add(peer);
+    sess.lastOperatorPingMs = nowMs;
+  }
+
+  public unregisterOperatorWs(sessionId: string, peer: RemoteAssistWsPeer): void {
+    const sess = this.sessions.get(sessionId);
+    if (!sess) return;
+    sess.operatorWsClients.delete(peer);
+  }
+
+  public isDeviceWsConnected(sessionId: string): boolean {
+    const sess = this.sessions.get(sessionId);
+    return Boolean(sess && !sess.closed && sess.deviceWs);
+  }
+
+  public getOperatorWsCount(sessionId: string): number {
+    const sess = this.sessions.get(sessionId);
+    return sess && !sess.closed ? sess.operatorWsClients.size : 0;
+  }
+
+  public buildStatusMessage(
+    sessionId: string,
+    overrides: {
+      status?: RemoteAssistSessionStatus;
+      controlCapable?: boolean;
+      mode?: RemoteAssistMode;
+    } = {},
+  ): Record<string, unknown> | null {
+    const sess = this.sessions.get(sessionId);
+    if (!sess) return null;
+    return {
+      type: 'STATUS',
+      session_id: sess.sessionId,
+      status: overrides.status ?? sess.status,
+      control_capable: overrides.controlCapable ?? sess.controlCapable,
+      mode: overrides.mode ?? sess.mode,
+      frame_seq: sess.frameSeq,
+      frame_width: sess.frameWidth,
+      frame_height: sess.frameHeight,
+      transport_device: sess.deviceWs ? 'WS' : 'HTTPS',
+    };
+  }
+
+  public broadcastStatusToOperators(
+    sessionId: string,
+    overrides: {
+      status?: RemoteAssistSessionStatus;
+      controlCapable?: boolean;
+      mode?: RemoteAssistMode;
+    } = {},
+  ): void {
+    const sess = this.sessions.get(sessionId);
+    if (!sess || sess.closed || sess.operatorWsClients.size === 0) return;
+    const msg = this.buildStatusMessage(sessionId, overrides);
+    if (!msg) return;
+    for (const op of Array.from(sess.operatorWsClients)) {
+      try {
+        op.sendJson(msg);
+      } catch {
+        // Ignora socket quebrado; cleanup ocorre no evento close/error
+      }
     }
   }
 
@@ -230,7 +480,8 @@ export class RemoteAssistHub {
     if (!sess || sess.closed) return null;
 
     // Sobrescreve o único Buffer de frame em RAM (sem histórico, teto <= 512 KB/sessão)
-    sess.frameBuffer = Buffer.from(jpegBuffer);
+    const frameCopy = Buffer.from(jpegBuffer);
+    sess.frameBuffer = frameCopy;
     sess.frameSeq += 1;
     if (width !== null && Number.isFinite(width) && width > 0) {
       sess.frameWidth = Math.round(width);
@@ -241,8 +492,20 @@ export class RemoteAssistHub {
     sess.frameUpdatedAt = new Date(nowMs).toISOString();
     sess.lastDevicePingMs = nowMs;
 
+    // Push imediato em tempo real (Binary 0x2) para todos os operadores WS conectados (interop HTTPS->WS e WS->WS!)
+    if (sess.operatorWsClients.size > 0) {
+      for (const op of Array.from(sess.operatorWsClients)) {
+        try {
+          op.sendBinaryFrame(frameCopy);
+        } catch {
+          // Ignora falha individual; backpressure é gerenciado pelo peer
+        }
+      }
+    }
+
     const operatorActive =
-      sess.lastOperatorPingMs > 0 && nowMs - sess.lastOperatorPingMs <= 30_000;
+      sess.operatorWsClients.size > 0 ||
+      (sess.lastOperatorPingMs > 0 && nowMs - sess.lastOperatorPingMs <= 30_000);
 
     return {
       seq: sess.frameSeq,
@@ -271,6 +534,8 @@ export class RemoteAssistHub {
     frame_updated_at: string | null;
     last_device_ping_ms: number;
     last_operator_ping_ms: number;
+    transport_device: 'WS' | 'HTTPS';
+    operator_ws_count: number;
     closed: boolean;
   } | null {
     const sess = this.sessions.get(sessionId);
@@ -283,6 +548,8 @@ export class RemoteAssistHub {
       frame_updated_at: sess.frameUpdatedAt,
       last_device_ping_ms: sess.lastDevicePingMs,
       last_operator_ping_ms: sess.lastOperatorPingMs,
+      transport_device: sess.deviceWs ? 'WS' : 'HTTPS',
+      operator_ws_count: sess.operatorWsClients.size,
       closed: sess.closed,
     };
   }
@@ -309,32 +576,66 @@ export class RemoteAssistHub {
     return false;
   }
 
-  public enqueueInput(
+  /**
+   * Interoperabilidade WS ↔ HTTPS:
+   * - Se a TV Box estiver conectada por WebSocket, entrega o input instantaneamente via Text `0x1`
+   *   SEM duplicar na fila HTTP.
+   * - Se a TV Box estiver usando polling HTTPS, enfileira na fila FIFO em RAM e acorda long-poll.
+   */
+  public dispatchOrEnqueueInput(
     sessionId: string,
     action: RemoteAssistInputAction,
     nowMs = Date.now(),
-  ): { seq: number; queueDepth: number } | null {
+  ): { seq: number; queueDepth: number; deliveredViaWs: boolean; item: RemoteAssistQueuedInput } | null {
     const sess = this.sessions.get(sessionId);
     if (!sess || sess.closed) return null;
 
-    while (sess.inputs.length >= REMOTE_ASSIST_MAX_INPUT_QUEUE) {
-      sess.inputs.shift();
-    }
     sess.inputSeq += 1;
     const item: RemoteAssistQueuedInput = {
       ...action,
       seq: sess.inputSeq,
       queued_at: new Date(nowMs).toISOString(),
     };
-    sess.inputs.push(item);
     sess.lastOperatorPingMs = nowMs;
 
+    if (sess.deviceWs) {
+      try {
+        const sent = sess.deviceWs.sendJson({ type: 'INPUT', input: item });
+        if (sent) {
+          return {
+            seq: item.seq,
+            queueDepth: sess.inputs.length,
+            deliveredViaWs: true,
+            item,
+          };
+        }
+      } catch {
+        // Fallback automático para a fila HTTP se o socket da TV falhou ao escrever
+      }
+    }
+
+    while (sess.inputs.length >= REMOTE_ASSIST_MAX_INPUT_QUEUE) {
+      sess.inputs.shift();
+    }
+    sess.inputs.push(item);
     this.wakeWaiters(sess);
 
     return {
       seq: item.seq,
       queueDepth: sess.inputs.length,
+      deliveredViaWs: false,
+      item,
     };
+  }
+
+  public enqueueInput(
+    sessionId: string,
+    action: RemoteAssistInputAction,
+    nowMs = Date.now(),
+  ): { seq: number; queueDepth: number } | null {
+    const res = this.dispatchOrEnqueueInput(sessionId, action, nowMs);
+    if (!res) return null;
+    return { seq: res.seq, queueDepth: res.queueDepth };
   }
 
   public drainInputs(sessionId: string, afterSeq?: number | null): RemoteAssistQueuedInput[] {
@@ -395,12 +696,43 @@ export class RemoteAssistHub {
     };
   }
 
-  public closeSession(sessionId: string): void {
+  public closeSession(sessionId: string, endReason = 'SESSION_ENDED'): void {
+    // Invalida qualquer ticket WS pendente para esta sessão
+    for (const [key, rec] of this.wsTickets.entries()) {
+      if (rec.sessionId === sessionId) {
+        this.wsTickets.delete(key);
+      }
+    }
+
     const sess = this.sessions.get(sessionId);
     if (!sess) return;
     sess.closed = true;
     sess.frameBuffer = null;
     sess.inputs = [];
+
+    const endedPayload = { type: 'ENDED', session_id: sessionId, reason: endReason };
+    const devWs = sess.deviceWs;
+    sess.deviceWs = null;
+    if (devWs) {
+      try {
+        devWs.sendJson(endedPayload);
+        devWs.close(REMOTE_ASSIST_WS_CLOSE_SESSION_ENDED, endReason);
+      } catch {
+        // Ignora erro ao encerrar socket da TV
+      }
+    }
+
+    const ops = Array.from(sess.operatorWsClients);
+    sess.operatorWsClients.clear();
+    for (const op of ops) {
+      try {
+        op.sendJson(endedPayload);
+        op.close(REMOTE_ASSIST_WS_CLOSE_SESSION_ENDED, endReason);
+      } catch {
+        // Ignora erro ao encerrar socket do operador
+      }
+    }
+
     this.wakeWaiters(sess);
     this.sessions.delete(sessionId);
   }
@@ -422,6 +754,7 @@ export class RemoteAssistHub {
       clearInterval(this.sweepTimer);
     }
     this.sweepTimer = setInterval(() => {
+      this.pruneExpiredTickets();
       void Promise.resolve(sweepFn()).catch(() => {
         // Sweeper em background nunca derruba o processo
       });
@@ -435,8 +768,9 @@ export class RemoteAssistHub {
       this.sweepTimer = null;
     }
     for (const sessionId of Array.from(this.sessions.keys())) {
-      this.closeSession(sessionId);
+      this.closeSession(sessionId, 'SERVER_SHUTDOWN');
     }
+    this.wsTickets.clear();
   }
 
   private wakeWaiters(sess: RemoteAssistRamSession): void {

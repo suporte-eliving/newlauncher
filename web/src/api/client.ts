@@ -44,8 +44,12 @@ import type {
   EndpointProbeTestResponse,
   EnrollmentTokenResponse,
   FrontShortcutItem,
+  HelpRequestAutoRepairStep,
+  HelpRequestItem,
+  HelpRequestStatus,
   HeroBannerItem,
   InstallDeviceApkRemotePayload,
+  InstallKitResponse,
   InstallationJobItem,
   IspBlockProbeResult,
   LauncherLayoutConfig,
@@ -61,6 +65,8 @@ import type {
   MasterQuotaActionPayload,
   MfaSetupResponse,
   MonetizationSettings,
+  OneClickFixCommandItem,
+  OneClickFixResponse,
   PartnerAiQuotaStatus,
   PartnerOnboardingChecklist,
   PartnerOverview,
@@ -88,6 +94,7 @@ import type {
   RemoteAssistMode,
   RemoteAssistSession,
   RemoteAssistSessionStatus,
+  RemoteAssistWsTicketResponse,
   RemoteCommandRecord,
   ResellerItem,
   ResellerUpgradeOrder,
@@ -977,8 +984,8 @@ function normalizeDeviceDiagnosticsResponse(rawInput: unknown): DeviceDiagnostic
     device: normalizedDevice,
     support_fast_poll_active: raw.support_fast_poll_active === true,
     latest_launcher_version:
-      typeof raw.latest_launcher_version === 'string' ? raw.latest_launcher_version : '5.0.0',
-    latest_launcher_version_code: asNum(raw.latest_launcher_version_code, 50000),
+      typeof raw.latest_launcher_version === 'string' ? raw.latest_launcher_version : '5.1.0',
+    latest_launcher_version_code: asNum(raw.latest_launcher_version_code, 50100),
     latest_snapshot: latestSnapshot,
     recent_heartbeats: recentHeartbeats,
     recent_commands: recentCommands,
@@ -1339,6 +1346,10 @@ export function normalizeMonetizationSettings(rawInput: unknown): MonetizationSe
       settings.ai_api_key_configured === true || Boolean(settings.ai_api_key_mask),
     ai_api_key_mask: typeof settings.ai_api_key_mask === 'string' ? settings.ai_api_key_mask : null,
     ai_estimated_brl_per_1k_tokens: asNum(settings.ai_estimated_brl_per_1k_tokens, 0.02),
+    downloader_short_code:
+      typeof settings.downloader_short_code === 'string' && settings.downloader_short_code.trim()
+        ? settings.downloader_short_code.trim()
+        : null,
     metrics:
       raw.ai_metrics || raw.metrics
         ? normalizeMasterAiMetrics(raw.ai_metrics ?? raw.metrics)
@@ -2834,6 +2845,244 @@ class NewLauncherApiClient {
     );
   }
 
+  // ===================== NEWLAUNCHER v5.1.0 — SOS, CONSERTAR 1-CLIQUE, WS & DOWNLOADER =====================
+  public async requestRemoteAssistWsTicket(
+    scope: DeviceScope,
+    deviceId: string,
+    sessionId: string,
+  ): Promise<RemoteAssistWsTicketResponse | null> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>(
+        `/api/v1/${prefix}/devices/${encodeURIComponent(deviceId)}/remote-assist/${encodeURIComponent(sessionId)}/ws-ticket`,
+        {
+          method: 'POST',
+          body: {},
+        },
+      ),
+    );
+    const ticket = typeof raw.ticket === 'string' ? raw.ticket.trim() : '';
+    const wsPath = typeof raw.ws_path === 'string' ? raw.ws_path.trim() : '';
+    if (!ticket || !wsPath) {
+      return null;
+    }
+    return {
+      ticket,
+      session_id: String(raw.session_id ?? sessionId),
+      ws_path: wsPath,
+      expires_in_seconds: asNum(raw.expires_in_seconds, 30),
+      expires_at: typeof raw.expires_at === 'string' ? raw.expires_at : null,
+    };
+  }
+
+  public buildWebSocketUrl(wsPath: string): string {
+    const trimmed = wsPath.trim();
+    if (/^wss?:\/\//i.test(trimmed)) return trimmed;
+    const pathPart = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+    const apiBase = resolveApiBaseUrl();
+    if (apiBase && /^https?:\/\//i.test(apiBase)) {
+      return `${apiBase.replace(/^http/i, 'ws')}${pathPart}`;
+    }
+    if (typeof window !== 'undefined' && window.location?.host) {
+      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${wsProto}//${window.location.host}${pathPart}`;
+    }
+    return `wss://nossacidade.site${pathPart}`;
+  }
+
+  private normalizeHelpRequest(rawInput: unknown): HelpRequestItem {
+    const raw = asRecord(rawInput);
+    const rawStatus = String(raw.status ?? 'OPEN').toUpperCase();
+    const status: HelpRequestStatus =
+      rawStatus === 'IN_PROGRESS' || rawStatus === 'RESOLVED' ? rawStatus : 'OPEN';
+    const rawSteps = Array.isArray(raw.auto_repair_steps)
+      ? raw.auto_repair_steps
+      : parseJsonSafe<unknown[]>(
+          (raw.auto_repair_steps_json ?? raw.auto_repair_steps) as string | unknown[] | undefined,
+          [],
+        );
+    const steps: HelpRequestAutoRepairStep[] = Array.isArray(rawSteps)
+      ? rawSteps
+          .map((item) => {
+            if (typeof item === 'string') return item.trim();
+            if (item && typeof item === 'object') {
+              const rec = item as Record<string, unknown>;
+              return {
+                step: typeof rec.step === 'string' ? rec.step : undefined,
+                label: typeof rec.label === 'string' ? rec.label : undefined,
+                ok: typeof rec.ok === 'boolean' ? rec.ok : undefined,
+                detail: typeof rec.detail === 'string' ? rec.detail : undefined,
+              };
+            }
+            return '';
+          })
+          .filter((entry) => (typeof entry === 'string' ? entry.length > 0 : Boolean(entry.label || entry.step || entry.detail)))
+      : [];
+
+    return {
+      id: String(raw.id ?? ''),
+      tenant_id: String(raw.tenant_id ?? ''),
+      tenant_name: typeof raw.tenant_name === 'string' ? raw.tenant_name : null,
+      device_id: String(raw.device_id ?? ''),
+      customer_id: typeof raw.customer_id === 'string' ? raw.customer_id : null,
+      customer_name: typeof raw.customer_name === 'string' ? raw.customer_name : null,
+      customer_phone: typeof raw.customer_phone === 'string' ? raw.customer_phone : null,
+      device_alias: typeof raw.device_alias === 'string' ? raw.device_alias : null,
+      device_model: typeof raw.device_model === 'string' ? raw.device_model : null,
+      online_status: typeof raw.online_status === 'string' ? raw.online_status : null,
+      accessibility_enabled: raw.accessibility_enabled === true || raw.accessibility_enabled === 1,
+      vpn_status: typeof raw.vpn_status === 'string' ? raw.vpn_status : null,
+      launcher_version: typeof raw.launcher_version === 'string' ? raw.launcher_version : null,
+      status,
+      reason: typeof raw.reason === 'string' ? raw.reason : null,
+      auto_repair_attempted: raw.auto_repair_attempted === true || raw.auto_repair_attempted === 1,
+      auto_repair_resolved: raw.auto_repair_resolved === true || raw.auto_repair_resolved === 1,
+      auto_repair_steps: steps,
+      diagnostics_snapshot_id:
+        typeof raw.diagnostics_snapshot_id === 'string' ? raw.diagnostics_snapshot_id : null,
+      resolved_by_user_id:
+        typeof raw.resolved_by_user_id === 'string' ? raw.resolved_by_user_id : null,
+      resolved_note: typeof raw.resolved_note === 'string' ? raw.resolved_note : null,
+      created_at: String(raw.created_at ?? new Date().toISOString()),
+      updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : null,
+      resolved_at: typeof raw.resolved_at === 'string' ? raw.resolved_at : null,
+    };
+  }
+
+  public async getHelpRequests(
+    scope: DeviceScope,
+    status?: HelpRequestStatus | 'ALL',
+    tenantId?: string,
+  ): Promise<HelpRequestItem[]> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    const query: Record<string, string | undefined> = {};
+    if (status) query.status = status;
+    if (scope === 'master' && tenantId?.trim()) query.tenant_id = tenantId.trim();
+    const res = await this.request<unknown>(`/api/v1/${prefix}/help-requests`, {
+      query: Object.keys(query).length > 0 ? query : undefined,
+    });
+    return extractList<unknown>(res, ['help_requests', 'items', 'data']).map((item) =>
+      this.normalizeHelpRequest(item),
+    );
+  }
+
+  public async resolveHelpRequest(
+    scope: DeviceScope,
+    id: string,
+    resolvedNote?: string,
+  ): Promise<HelpRequestItem> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    const raw = await this.request<unknown>(
+      `/api/v1/${prefix}/help-requests/${encodeURIComponent(id)}/resolve`,
+      {
+        method: 'POST',
+        body: resolvedNote?.trim() ? { resolved_note: resolvedNote.trim() } : {},
+      },
+    );
+    const rec = asRecord(raw);
+    return this.normalizeHelpRequest(rec.help_request ?? rec);
+  }
+
+  public async oneClickFixDevice(
+    scope: DeviceScope,
+    deviceId: string,
+    payload: { include_launcher_update?: boolean; force_vpn?: boolean } = {},
+  ): Promise<OneClickFixResponse> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>(
+        `/api/v1/${prefix}/devices/${encodeURIComponent(deviceId)}/one-click-fix`,
+        {
+          method: 'POST',
+          body: payload,
+        },
+      ),
+    );
+    const rawCommands = Array.isArray(raw.commands_issued) ? raw.commands_issued : [];
+    const commandsIssued: OneClickFixCommandItem[] = rawCommands
+      .filter((item) => item && typeof item === 'object')
+      .map((item) => {
+        const c = item as Record<string, unknown>;
+        return {
+          id: String(c.id ?? ''),
+          command_type: String(c.command_type ?? ''),
+          label: String(c.label ?? c.command_type ?? ''),
+        };
+      });
+
+    return {
+      ok: raw.ok !== false,
+      device_id: String(raw.device_id ?? deviceId),
+      device_alias: typeof raw.device_alias === 'string' ? raw.device_alias : null,
+      customer_name: typeof raw.customer_name === 'string' ? raw.customer_name : null,
+      customer_phone: typeof raw.customer_phone === 'string' ? raw.customer_phone : null,
+      actions_summary: normalizeStringArray(raw.actions_summary),
+      commands_issued: commandsIssued,
+      help_requests_moved_to_in_progress: asNum(raw.help_requests_moved_to_in_progress, 0),
+      fast_poll_active: raw.fast_poll_active !== false,
+      device_version_outdated: raw.device_version_outdated === true,
+      current_version: typeof raw.current_version === 'string' ? raw.current_version : null,
+      latest_version:
+        typeof raw.latest_version === 'string' && raw.latest_version.trim()
+          ? raw.latest_version.trim()
+          : '5.1.0',
+      whatsapp_message: String(raw.whatsapp_message ?? ''),
+    };
+  }
+
+  private normalizeInstallKit(rawInput: unknown): InstallKitResponse {
+    const raw = asRecord(rawInput);
+    const shortCode =
+      typeof raw.downloader_short_code === 'string' && raw.downloader_short_code.trim()
+        ? raw.downloader_short_code.trim()
+        : null;
+    const shortUrl =
+      typeof raw.short_url === 'string' && raw.short_url.trim()
+        ? raw.short_url.trim()
+        : 'https://nossacidade.site/tv';
+    return {
+      apk_version:
+        typeof raw.apk_version === 'string' && raw.apk_version.trim()
+          ? raw.apk_version.trim()
+          : '5.1.0',
+      short_url: shortUrl,
+      apk_download_url:
+        typeof raw.apk_download_url === 'string' && raw.apk_download_url.trim()
+          ? raw.apk_download_url.trim()
+          : shortUrl,
+      downloader_short_code: shortCode,
+      downloader_short_code_source:
+        typeof raw.downloader_short_code_source === 'string'
+          ? raw.downloader_short_code_source
+          : shortCode
+            ? 'DATABASE'
+            : 'NONE',
+      whatsapp_template: typeof raw.whatsapp_template === 'string' ? raw.whatsapp_template : '',
+    };
+  }
+
+  public async getInstallKit(scope: DeviceScope, customerId?: string): Promise<InstallKitResponse> {
+    const prefix = scope === 'master' ? 'master' : 'partner';
+    const query =
+      scope === 'partner' && customerId?.trim() ? { customer_id: customerId.trim() } : undefined;
+    const raw = await this.request<unknown>(`/api/v1/${prefix}/install-kit`, { query });
+    return this.normalizeInstallKit(raw);
+  }
+
+  public async updateMasterInstallKit(
+    downloaderShortCode: string | null,
+  ): Promise<InstallKitResponse> {
+    const cleaned =
+      typeof downloaderShortCode === 'string' && downloaderShortCode.trim()
+        ? downloaderShortCode.trim()
+        : null;
+    const raw = await this.request<unknown>('/api/v1/master/install-kit', {
+      method: 'PATCH',
+      body: { downloader_short_code: cleaned },
+    });
+    return this.normalizeInstallKit(raw);
+  }
+
   public getProvisioningQr(
     scope: DeviceScope,
     query?: { customer_id?: string; tenant_id?: string },
@@ -3610,7 +3859,7 @@ class NewLauncherApiClient {
           ? raw.whatsapp_url.trim()
           : null,
       download_apk_url: String(
-        raw.download_apk_url ?? '/downloads/newlauncher-tv-v5.0.0-release.apk',
+        raw.download_apk_url ?? '/downloads/newlauncher-tv-v5.1.0-release.apk',
       ),
       direct_apk_url:
         typeof raw.direct_apk_url === 'string' && raw.direct_apk_url.trim()
@@ -3620,7 +3869,7 @@ class NewLauncherApiClient {
         typeof raw.short_apk_url === 'string' && raw.short_apk_url.trim()
           ? raw.short_apk_url.trim()
           : undefined,
-      apk_version_name: String(raw.apk_version_name ?? '5.0.0'),
+      apk_version_name: String(raw.apk_version_name ?? '5.1.0'),
       tv_app_name:
         typeof raw.tv_app_name === 'string' && raw.tv_app_name.trim()
           ? raw.tv_app_name.trim()
@@ -3672,7 +3921,7 @@ class NewLauncherApiClient {
       show_hero_text: showHeroText,
       hero_banners: heroBanners,
       carousel_slides: carouselSlides,
-      download_apk_url: String(raw.download_apk_url ?? '/downloads/newlauncher-tv-v5.0.0-release.apk'),
+      download_apk_url: String(raw.download_apk_url ?? '/downloads/newlauncher-tv-v5.1.0-release.apk'),
       logo_url: resolveSignedUrl(raw.logo_url),
       banner_image_url: resolveSignedUrl(raw.banner_image_url),
       background_url: resolveSignedUrl(raw.background_url),

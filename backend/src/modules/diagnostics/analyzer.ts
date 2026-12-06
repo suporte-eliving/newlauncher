@@ -2,8 +2,8 @@ import { asBool, asNumber, parseJsonSafe } from '../../db/types.js';
 import { normalizeAndroidCertSha256, toEpochMsSafe } from '../../shared/crypto.js';
 import type { CleanReportRecord } from '../cleaner/service.js';
 
-export const LATEST_LAUNCHER_VERSION = '5.0.0';
-export const LATEST_LAUNCHER_VERSION_CODE = 50000;
+export const LATEST_LAUNCHER_VERSION = '5.1.0';
+export const LATEST_LAUNCHER_VERSION_CODE = 50100;
 
 export type DiagnosticSeverity = 'CRITICAL' | 'WARNING' | 'INFO' | 'OK';
 export type DiagnosticOverallStatus = 'OK' | 'WARNING' | 'CRITICAL';

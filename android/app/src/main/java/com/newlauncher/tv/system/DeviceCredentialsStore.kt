@@ -483,6 +483,68 @@ class DeviceCredentialsStore(context: Context) : NonceReplayStore {
         return next
     }
 
+    // =========================================================================
+    // [v5.1.0] Facilidade Máxima: Guia por Voz, Boas-Vindas 3 Passos, SOS
+    // =========================================================================
+
+    fun isVoiceGuideEnabled(): Boolean {
+        val p = prefs()
+        if (p != null && p.contains(KEY_VOICE_GUIDE_ENABLED)) {
+            return p.getBoolean(KEY_VOICE_GUIDE_ENABLED, true)
+        }
+        val dp = deviceProtectedPrefs()
+        if (dp != null && dp.contains(KEY_VOICE_GUIDE_ENABLED)) {
+            return dp.getBoolean(KEY_VOICE_GUIDE_ENABLED, true)
+        }
+        return true
+    }
+
+    fun setVoiceGuideEnabled(enabled: Boolean) {
+        prefs()?.edit()?.putBoolean(KEY_VOICE_GUIDE_ENABLED, enabled)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.putBoolean(KEY_VOICE_GUIDE_ENABLED, enabled)?.apply()
+        }
+    }
+
+    fun isWelcomeWizardCompleted(): Boolean {
+        val p = prefs()
+        if (p != null && p.contains(KEY_WELCOME_WIZARD_COMPLETED)) {
+            return p.getBoolean(KEY_WELCOME_WIZARD_COMPLETED, false)
+        }
+        val dp = deviceProtectedPrefs()
+        if (dp != null && dp.contains(KEY_WELCOME_WIZARD_COMPLETED)) {
+            return dp.getBoolean(KEY_WELCOME_WIZARD_COMPLETED, false)
+        }
+        return false
+    }
+
+    fun setWelcomeWizardCompleted(completed: Boolean) {
+        prefs()?.edit()?.putBoolean(KEY_WELCOME_WIZARD_COMPLETED, completed)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.putBoolean(KEY_WELCOME_WIZARD_COMPLETED, completed)?.apply()
+        }
+    }
+
+    fun getLastHelpRequestAtMs(): Long {
+        val p = prefs()
+        if (p != null && p.contains(KEY_LAST_HELP_REQUEST_AT_MS)) {
+            return p.getLong(KEY_LAST_HELP_REQUEST_AT_MS, 0L).coerceAtLeast(0L)
+        }
+        val dp = deviceProtectedPrefs()
+        if (dp != null && dp.contains(KEY_LAST_HELP_REQUEST_AT_MS)) {
+            return dp.getLong(KEY_LAST_HELP_REQUEST_AT_MS, 0L).coerceAtLeast(0L)
+        }
+        return 0L
+    }
+
+    fun setLastHelpRequestAtMs(epochMs: Long) {
+        val safe = epochMs.coerceAtLeast(0L)
+        prefs()?.edit()?.putLong(KEY_LAST_HELP_REQUEST_AT_MS, safe)?.apply()
+        if (isUserUnlocked()) {
+            deviceProtectedPrefs()?.edit()?.putLong(KEY_LAST_HELP_REQUEST_AT_MS, safe)?.apply()
+        }
+    }
+
     private fun parseStringListJson(raw: String): List<String> {
         return try {
             val arr = JSONArray(raw)
@@ -562,5 +624,8 @@ class DeviceCredentialsStore(context: Context) : NonceReplayStore {
         private const val KEY_TENANT_SLUG = "tenant_slug"
         private const val KEY_PENDING_ACCESSIBILITY_GUIDE = "pending_accessibility_guide"
         private const val KEY_TV_APP_SELF_HEAL_EVENTS_COUNT = "tv_app_self_heal_events_count"
+        private const val KEY_VOICE_GUIDE_ENABLED = "voice_guide_enabled"
+        private const val KEY_WELCOME_WIZARD_COMPLETED = "welcome_wizard_completed"
+        private const val KEY_LAST_HELP_REQUEST_AT_MS = "last_help_request_at_ms"
     }
 }

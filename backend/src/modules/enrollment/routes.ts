@@ -33,6 +33,7 @@ import {
   optionalString,
   requireString,
   sendJson,
+  type HttpRequestContext,
   type MiniRouter,
 } from '../../shared/http.js';
 import { pickRealWhatsapp } from '../../shared/pix-brcode.js';
@@ -47,7 +48,15 @@ import { ensureCustomerQuickInstallCode } from '../partner/routes.js';
 import {
   computeStorageDropPercent7d,
   detectHardwareSpoofing,
+  LATEST_FIREVPN_VERSION,
+  LATEST_FIREVPN_VERSION_CODE,
+  normalizeDeviceType,
+  normalizeVpnOperationMode,
   normalizeStorageTopApps,
+  VALID_DEVICE_TYPES,
+  VALID_VPN_OPERATION_MODES,
+  type DeviceType,
+  type VpnOperationMode,
 } from '../diagnostics/analyzer.js';
 import {
   getRecommendedHeartbeatIntervalSeconds,
@@ -97,6 +106,33 @@ import {
 
 const DEVICE_TOKEN_TTL_SEC = 365 * 24 * 60 * 60;
 const VALID_PLANS: LicensePlanType[] = ['MONTHLY', 'ANNUAL', 'LIFETIME', 'TRIAL'];
+
+function buildFireVpnConfigBlock(
+  app: AppContext,
+  deviceType: DeviceType,
+  vpnOperationMode: VpnOperationMode,
+): {
+  device_type: DeviceType;
+  vpn_operation_mode: VpnOperationMode;
+  auto_start_on_boot: true;
+  protected_apps_excluded: true;
+  firevpn_latest_version: string;
+  firevpn_latest_version_code: number;
+  firevpn_apk_url: string;
+  firevpn_direct_apk_url: string;
+} {
+  const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+  return {
+    device_type: deviceType,
+    vpn_operation_mode: vpnOperationMode,
+    auto_start_on_boot: true,
+    protected_apps_excluded: true,
+    firevpn_latest_version: LATEST_FIREVPN_VERSION,
+    firevpn_latest_version_code: LATEST_FIREVPN_VERSION_CODE,
+    firevpn_apk_url: `${basePublicUrl}/firevpn-apk`,
+    firevpn_direct_apk_url: app.config.fireVpnApkDownloadUrl,
+  };
+}
 
 interface PrimaryTvAppDownloadRow {
   application_id: string;
@@ -423,19 +459,58 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     });
   });
 
-  // POST /api/v1/device/enroll (aceita enrollment_token longo, short_code XXXX-XXXX OU quick_install_code 6 dígitos)
-  router.post('/api/v1/device/enroll', async (ctx) => {
+  // Handler compartilhado para POST /api/v1/device/enroll (canônica) + aliases
+  // POST /api/v1/enrollment/activate-code e POST /api/v1/enrollment/enroll.
+  // REGRA P0: JAMAIS ativa sem código/token válido (401 INVALID_ENROLLMENT_TOKEN / 409 ENROLLMENT_TOKEN_USED).
+  const handleDeviceEnroll = async (
+    ctx: HttpRequestContext,
+    opts: { allowDeterministicDevicePublicKey?: boolean } = {},
+  ) => {
     app.rateLimiter.check(`enroll:${ctx.ip}`, 15, 60_000);
 
     const rawToken =
       optionalString(ctx.body, 'enrollment_token') ??
       optionalString(ctx.body, 'short_code') ??
-      optionalString(ctx.body, 'activation_code');
+      optionalString(ctx.body, 'activation_code') ??
+      optionalString(ctx.body, 'code');
     if (!rawToken) {
-      throw new BadRequestError('Campo enrollment_token (ou short_code / activation_code) é obrigatório.');
+      throw new UnauthorizedError(
+        'Código de ativação ou token de provisionamento é obrigatório.',
+        'INVALID_ENROLLMENT_TOKEN',
+      );
     }
-    const devicePublicKey = requireString(ctx.body, 'device_public_key', 'device_public_key');
+
+    const rawDeviceType = optionalString(ctx.body, 'device_type');
+    let deviceType: DeviceType = 'TV_BOX_LAUNCHER';
+    if (ctx.body.device_type !== undefined && ctx.body.device_type !== null) {
+      const upperType = rawDeviceType ? rawDeviceType.toUpperCase() : '';
+      if (!VALID_DEVICE_TYPES.includes(upperType as DeviceType)) {
+        throw new BadRequestError(
+          `device_type inválido. Use: ${VALID_DEVICE_TYPES.join(', ')}.`,
+          'VALIDATION_ERROR',
+        );
+      }
+      deviceType = upperType as DeviceType;
+    }
+
+    const rawVpnMode = optionalString(ctx.body, 'vpn_operation_mode');
+    let vpnOperationMode: VpnOperationMode = 'AUTO_ON_BLOCK';
+    if (ctx.body.vpn_operation_mode !== undefined && ctx.body.vpn_operation_mode !== null) {
+      const upperMode = rawVpnMode ? rawVpnMode.toUpperCase() : '';
+      if (!VALID_VPN_OPERATION_MODES.includes(upperMode as VpnOperationMode)) {
+        throw new BadRequestError(
+          `vpn_operation_mode inválido. Use: ${VALID_VPN_OPERATION_MODES.join(', ')}.`,
+          'VALIDATION_ERROR',
+        );
+      }
+      vpnOperationMode = upperMode as VpnOperationMode;
+    }
+
     const wgPublicKey = requireString(ctx.body, 'wg_public_key', 'wg_public_key');
+    const providedDevicePublicKey = optionalString(ctx.body, 'device_public_key');
+    const devicePublicKey = opts.allowDeterministicDevicePublicKey
+      ? providedDevicePublicKey ?? sha256Hex(`firevpn-ed25519:${wgPublicKey}`)
+      : requireString(ctx.body, 'device_public_key', 'device_public_key');
     const hardware = (ctx.body.hardware && typeof ctx.body.hardware === 'object'
       ? ctx.body.hardware
       : {}) as Record<string, unknown>;
@@ -734,9 +809,11 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       const now = nowIso();
       const deviceId = randomId();
 
+      const defaultManufacturerLabel = deviceType === 'FIRESTICK_VPN_ONLY' ? 'Amazon' : 'TV';
+      const defaultModelLabel = deviceType === 'FIRESTICK_VPN_ONLY' ? 'Fire TV Stick' : 'Box';
       const alias =
         optionalString(ctx.body, 'alias') ??
-        `${optionalString(hardware, 'manufacturer') ?? 'TV'} ${optionalString(hardware, 'model') ?? 'Box'}`.trim();
+        `${optionalString(hardware, 'manufacturer') ?? defaultManufacturerLabel} ${optionalString(hardware, 'model') ?? defaultModelLabel}`.trim();
 
       const hasVpnService = optionalBoolean(capabilities, 'has_vpn_service') ?? true;
       const supportsPerAppVpn = optionalBoolean(capabilities, 'supports_per_app_vpn') ?? true;
@@ -754,6 +831,15 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       const resolvedTvAppPackage =
         tvApp?.package_name ?? fallbackTvAppPackage ?? reportedTvAppPackage ?? null;
       const resolvedPublicIp = ctx.ip || null;
+      const resolvedCurrentLauncher =
+        optionalString(hardware, 'current_launcher') ??
+        (deviceType === 'FIRESTICK_VPN_ONLY' ? 'com.newlauncher.firevpn' : null);
+      const resolvedLauncherVersion =
+        deviceType === 'FIRESTICK_VPN_ONLY'
+          ? optionalString(hardware, 'app_version') ??
+            optionalString(hardware, 'launcher_version') ??
+            LATEST_FIREVPN_VERSION
+          : optionalString(hardware, 'launcher_version') ?? '2.0.0';
 
       // 1. Cria dispositivo com NewLauncher Device ID UUID e grava vínculo imediato + IP público da instalação
       await tx.execute(
@@ -761,8 +847,9 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           id, tenant_id, customer_id, alias, model, manufacturer, android_version, api_level,
           firmware_build, abi, cpu_info, ram_mb, storage_total_mb, storage_free_mb, resolution,
           local_ip, public_ip, current_launcher, launcher_version, tv_app_package, tv_app_version,
-          online_status, vpn_status, direct_ok, last_seen_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?, ?, ?, ?)`,
+          online_status, vpn_status, direct_ok, device_type, vpn_operation_mode,
+          last_seen_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ONLINE', ?, ?, ?, ?, ?, ?, ?)`,
         [
           deviceId,
           tenantId,
@@ -781,12 +868,14 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           optionalString(hardware, 'resolution'),
           optionalString(hardware, 'local_ip'),
           resolvedPublicIp,
-          optionalString(hardware, 'current_launcher'),
-          optionalString(hardware, 'launcher_version') ?? '2.0.0',
+          resolvedCurrentLauncher,
+          resolvedLauncherVersion,
           resolvedTvAppPackage,
           tvAppLatestVer?.version_name ?? null,
           initialVpnStatus,
           true,
+          deviceType,
+          vpnOperationMode,
           now,
           now,
           now,
@@ -994,6 +1083,8 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         customerId,
         profileId,
         deviceId,
+        deviceType,
+        vpnOperationMode,
         tvAppPackage: resolvedTvAppPackage,
         publicIp: resolvedPublicIp,
         deviceToken: signedDeviceJwt.token,
@@ -1042,6 +1133,9 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       device_id: result.deviceId,
       tenant_id: result.tenantId,
       customer_id: result.customerId,
+      device_type: result.deviceType,
+      vpn_operation_mode: result.vpnOperationMode,
+      fire_vpn_config: buildFireVpnConfigBlock(app, result.deviceType, result.vpnOperationMode),
       server_time: new Date(enrollServerNowMs).toISOString(),
       server_time_epoch_ms: enrollServerNowMs,
       tv_app_package: primaryTvAppDownload?.package_name ?? result.tvAppPackage,
@@ -1054,7 +1148,17 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       primary_tv_app_download: primaryTvAppDownload,
       license: result.license,
     });
-  });
+  };
+
+  router.post('/api/v1/device/enroll', (ctx) =>
+    handleDeviceEnroll(ctx, { allowDeterministicDevicePublicKey: false }),
+  );
+  router.post('/api/v1/enrollment/activate-code', (ctx) =>
+    handleDeviceEnroll(ctx, { allowDeterministicDevicePublicKey: true }),
+  );
+  router.post('/api/v1/enrollment/enroll', (ctx) =>
+    handleDeviceEnroll(ctx, { allowDeterministicDevicePublicKey: false }),
+  );
 
   // GET /api/v1/device/config
   router.get('/api/v1/device/config', async (ctx) => {
@@ -1071,9 +1175,11 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       quarantine_enabled: unknown;
       quarantined_packages_json: string | null;
       dns_shield_enabled: unknown;
+      device_type: string | null;
+      vpn_operation_mode: string | null;
     }>(
       `SELECT tv_app_package, customer_id, launcher_locked, lock_message, locked_at, direct_message_json, visual_override,
-              quarantine_enabled, quarantined_packages_json, dns_shield_enabled
+              quarantine_enabled, quarantined_packages_json, dns_shield_enabled, device_type, vpn_operation_mode
        FROM devices WHERE id = ? AND tenant_id = ?`,
       [dev.deviceId, dev.tenantId],
     );
@@ -1420,9 +1526,15 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       command_hmac_secret: deriveDeviceCommandHmacSecret(app.config.commandHmacSecret, dev.deviceId),
     };
 
+    const deviceType = normalizeDeviceType(deviceRow?.device_type);
+    const vpnOperationMode = normalizeVpnOperationMode(deviceRow?.vpn_operation_mode);
+
     sendJson(ctx.res, 200, {
       device_id: dev.deviceId,
       tenant_id: dev.tenantId,
+      device_type: deviceType,
+      vpn_operation_mode: vpnOperationMode,
+      fire_vpn_config: buildFireVpnConfigBlock(app, deviceType, vpnOperationMode),
       server_time: new Date(configServerNowMs).toISOString(),
       server_time_epoch_ms: configServerNowMs,
       signing_keys: deviceSigningKeys,
@@ -1512,6 +1624,18 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
     const dnsShieldEnabled =
       optionalBoolean(ctx.body, 'dns_shield_enabled') ??
       optionalBoolean(ctx.body, 'dns_shield_active');
+    let reportedVpnOperationMode: VpnOperationMode | null = null;
+    if (ctx.body.vpn_operation_mode !== undefined && ctx.body.vpn_operation_mode !== null) {
+      const rawHbMode = optionalString(ctx.body, 'vpn_operation_mode');
+      const upperHbMode = rawHbMode ? rawHbMode.toUpperCase() : '';
+      if (!VALID_VPN_OPERATION_MODES.includes(upperHbMode as VpnOperationMode)) {
+        throw new BadRequestError(
+          `vpn_operation_mode inválido. Use: ${VALID_VPN_OPERATION_MODES.join(', ')}.`,
+          'VALIDATION_ERROR',
+        );
+      }
+      reportedVpnOperationMode = upperHbMode as VpnOperationMode;
+    }
     const tvAppCrashRestarts24h = optionalInt(ctx.body, 'tv_app_crash_restarts_24h', { min: 0 });
     const hasStorageTopApps =
       Object.prototype.hasOwnProperty.call(ctx.body, 'storage_top_apps') &&
@@ -1593,6 +1717,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
            quarantine_enabled = COALESCE(?, quarantine_enabled),
            quarantine_blocks_count = COALESCE(?, quarantine_blocks_count),
            dns_shield_enabled = COALESCE(?, dns_shield_enabled),
+           vpn_operation_mode = COALESCE(?, vpn_operation_mode),
            storage_top_apps_json = COALESCE(?, storage_top_apps_json),
            last_seen_at = ?, updated_at = ?
        WHERE id = ? AND tenant_id = ?`,
@@ -1616,6 +1741,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         quarantineEnabled,
         quarantineBlocksCount,
         dnsShieldEnabled,
+        reportedVpnOperationMode,
         storageTopAppsJson,
         now,
         now,
@@ -1911,10 +2037,19 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       nowMs,
     );
     const supportFastPollActive = isSupportFastPollActive(dev.deviceId, nowMs);
+    const hbDeviceModeRow = await app.db.queryOne<{
+      device_type: string | null;
+      vpn_operation_mode: string | null;
+    }>(
+      'SELECT device_type, vpn_operation_mode FROM devices WHERE id = ? AND tenant_id = ?',
+      [dev.deviceId, dev.tenantId],
+    );
 
     sendJson(ctx.res, 200, {
       ack: true,
       tenant_id: dev.tenantId,
+      device_type: normalizeDeviceType(hbDeviceModeRow?.device_type),
+      vpn_operation_mode: normalizeVpnOperationMode(hbDeviceModeRow?.vpn_operation_mode),
       server_time: now,
       server_time_epoch_ms: nowMs,
       online_status: onlineStatus,
@@ -2088,6 +2223,19 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       );
     }
 
+    // 1b. Defesa em profundidade P0: bloqueia imediatamente (422) qualquer tentativa explícita de
+    // rotear app protegido (127 pacotes + 8 prefixos incl. YouTube, Netflix, Prime, com.amazon.* e com.newlauncher.*)
+    if (requestedPackage) {
+      await enforceVpnPackageAllowed(app, app.db, {
+        packageName: requestedPackage,
+        tenantId: dev.tenantId,
+        actorUserId: null,
+        deviceId: dev.deviceId,
+        ipAddress: ctx.ip,
+        contextAction: 'VPN_SESSION_START',
+      });
+    }
+
     // 2. Valida política VPN ativa e assinatura íntegra (payload canônico 100% compatível com PolicySignatureVerifier.kt)
     const policy = await app.db.queryOne<VpnPolicyDbRow>(
       `SELECT * FROM vpn_app_policies
@@ -2237,8 +2385,12 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       }
     }
 
-    const deviceShieldRow = await app.db.queryOne<{ dns_shield_enabled: unknown }>(
-      'SELECT dns_shield_enabled FROM devices WHERE id = ? AND tenant_id = ?',
+    const deviceShieldRow = await app.db.queryOne<{
+      dns_shield_enabled: unknown;
+      device_type: string | null;
+      vpn_operation_mode: string | null;
+    }>(
+      'SELECT dns_shield_enabled, device_type, vpn_operation_mode FROM devices WHERE id = ? AND tenant_id = ?',
       [dev.deviceId, dev.tenantId],
     );
     const dnsShieldActive =
@@ -2246,6 +2398,8 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
 
     sendJson(ctx.res, 201, {
       session_id: sessionData.sessionId,
+      device_type: normalizeDeviceType(deviceShieldRow?.device_type),
+      vpn_operation_mode: normalizeVpnOperationMode(deviceShieldRow?.vpn_operation_mode),
       authorized_package: policy.package_name,
       policy_signature: policy.policy_signature,
       server: {

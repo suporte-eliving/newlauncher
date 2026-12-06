@@ -20,10 +20,11 @@ const PG_MIGRATION_FILES = [
   '008_device_visual_override_and_diagnostics.sql',
   '009_v500_shield_and_remote_assist.sql',
   '010_v510_help_requests_and_downloader.sql',
+  '011_firevpn_device_type.sql',
 ] as const;
 
 /**
- * Executa todas as migrations oficiais PostgreSQL 16 (001..010) de forma 100% idempotente,
+ * Executa todas as migrations oficiais PostgreSQL 16 (001..011) de forma 100% idempotente,
  * garantindo compatibilidade tanto com bancos novos quanto com bancos PG16 já em produção.
  */
 export async function runPostgresMigrations(
@@ -415,5 +416,36 @@ export function runSqliteV510HelpRequestsAndDownloaderMigration(db: SqliteRawDb)
 
     CREATE INDEX IF NOT EXISTS idx_device_help_requests_tenant_device
       ON device_help_requests (tenant_id, device_id, created_at DESC);
+  `);
+}
+
+/**
+ * Aplica a Migration 011 (NewLauncher Fire VPN v1.0.0 — device_type, vpn_operation_mode e
+ * firevpn_downloader_code) de forma 100% idempotente em bancos SQLite novos ou existentes,
+ * espelhando 1:1 PG16 sem criar novas tabelas (mantém exatamente 39 tabelas).
+ */
+export function runSqliteFireVpnV1Migration(db: SqliteRawDb): void {
+  addSqliteColumnIfMissing(
+    db,
+    'devices',
+    'device_type',
+    "TEXT NOT NULL DEFAULT 'TV_BOX_LAUNCHER'",
+  );
+  addSqliteColumnIfMissing(
+    db,
+    'devices',
+    'vpn_operation_mode',
+    "TEXT NOT NULL DEFAULT 'AUTO_ON_BLOCK'",
+  );
+  addSqliteColumnIfMissing(
+    db,
+    'platform_monetization_settings',
+    'firevpn_downloader_code',
+    'TEXT',
+  );
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_devices_tenant_device_type
+      ON devices (tenant_id, device_type);
   `);
 }

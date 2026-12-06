@@ -306,7 +306,7 @@ html::-webkit-scrollbar-thumb:hover {
 .nl-site-nav-links {
   display: flex;
   align-items: center;
-  gap: 26px;
+  gap: 20px;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -322,9 +322,15 @@ html::-webkit-scrollbar-thumb:hover {
   font-size: 0.875rem;
   font-weight: 500;
   padding-block: 6px;
+  white-space: nowrap;
   transition:
     color 160ms var(--nls-ease-out),
     transform 140ms var(--nls-ease-out);
+}
+
+.nl-site-nav-link-firevpn {
+  color: #6ee7b7;
+  font-weight: 600;
 }
 
 .nl-site-nav-link:active {
@@ -1875,6 +1881,101 @@ html::-webkit-scrollbar-thumb:hover {
 }
 
 /* ============================================================================
+ * BANNER DEDICADO NEWLAUNCHER FIRE VPN (#fire-vpn)
+ * ============================================================================ */
+.nl-site-firevpn-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
+  align-items: center;
+  gap: clamp(24px, 4vw, 48px);
+  padding: clamp(24px, 4vw, 42px);
+  border-radius: 20px;
+  background:
+    radial-gradient(ellipse 64% 80% at 92% 18%, rgba(16, 185, 129, 0.14), transparent 65%),
+    radial-gradient(ellipse 56% 70% at 12% 90%, rgba(56, 189, 248, 0.1), transparent 62%),
+    var(--nls-surface);
+  border: 1px solid var(--nls-accent-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 24px 56px -28px rgba(2, 4, 9, 0.86);
+}
+
+.nl-site-firevpn-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.nl-site-firevpn-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nl-site-firevpn-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: var(--nls-text-body);
+  line-height: 1.52;
+  color: #dbe3ee;
+}
+
+.nl-site-firevpn-check {
+  color: var(--nls-accent);
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.nl-site-firevpn-action {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px;
+  border-radius: 16px;
+  background-color: rgba(5, 7, 11, 0.72);
+  border: 1px solid var(--nls-border-strong);
+  min-width: 0;
+}
+
+.nl-site-firevpn-spec {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.nl-site-firevpn-shield {
+  color: #34d399;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.nl-site-firevpn-spec-title {
+  display: block;
+  font-family: var(--nls-font-display);
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--nls-text);
+  line-height: 1.25;
+}
+
+.nl-site-firevpn-spec-sub {
+  display: block;
+  margin-top: 4px;
+  font-size: var(--nls-text-sm);
+  color: var(--nls-text-muted);
+  line-height: 1.48;
+}
+
+.nl-site-firevpn-cta {
+  width: 100%;
+}
+
+/* ============================================================================
  * PÁGINA 404, MENU MOBILE DRAWER & STICKY CTA MOBILE
  * ============================================================================ */
 .nl-site-notfound {
@@ -2071,6 +2172,14 @@ html::-webkit-scrollbar-thumb:hover {
  * RESPONSIVO TABLET & MOBILE-FIRST (393x852 SEM OVERFLOW HORIZONTAL)
  * ============================================================================ */
 @media (max-width: 1080px) {
+  .nl-site-nav-links {
+    gap: 14px;
+  }
+
+  .nl-site-firevpn-card {
+    grid-template-columns: 1fr;
+  }
+
   .nl-site-hero-grid {
     grid-template-columns: 1fr;
   }

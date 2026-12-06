@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Superfícies Obsidian Cinema (alto contraste a 3 metros no Fire TV) -->
+    <color name="bg_deep">#050811</color>
+    <color name="bg_card">#D90C1322</color>
+    <color name="bg_card_elevated">#E6111B30</color>
+    <color name="bg_card_focused">#F0172540</color>
+    <color name="bg_dialog">#F509101E</color>
+    <color name="bg_input">#E6070C17</color>
+
+    <!-- Bordas sutis de vidro -->
+    <color name="glass_border">#24FFFFFF</color>
+    <color name="glass_border_strong">#42FFFFFF</color>
+    <color name="pill_bg">#C80B1323</color>
+
+    <!-- Semântica Esmeralda (Ativa / Protegida / Foco D-Pad) -->
+    <color name="emerald_primary">#10B981</color>
+    <color name="emerald_bright">#34D399</color>
+    <color name="emerald_cta">#10DF86</color>
+    <color name="emerald_surface">#2610B981</color>
+    <color name="emerald_border">#6634D399</color>
+
+    <!-- Semântica Ciano / Azul (De Guarda / Conexão Direta) -->
+    <color name="cyan_primary">#06B6D4</color>
+    <color name="cyan_bright">#38BDF8</color>
+    <color name="cyan_surface">#2638BDF8</color>
+    <color name="cyan_border">#6638BDF8</color>
+
+    <!-- Semântica Âmbar (Bloqueio Detectado / Permissão / Pausada) -->
+    <color name="amber_primary">#F59E0B</color>
+    <color name="amber_bright">#FBBF24</color>
+    <color name="amber_surface">#29F59E0B</color>
+    <color name="amber_border">#70FBBF24</color>
+
+    <!-- Semântica Vermelho (Licença Vencida / Sem Internet / Erro) -->
+    <color name="red_primary">#EF4444</color>
+    <color name="red_bright">#F87171</color>
+    <color name="red_surface">#2EEf4444</color>
+    <color name="red_border">#73F87171</color>
+
+    <!-- Tipografia WCAG AAA -->
+    <color name="text_primary">#F8FAFC</color>
+    <color name="text_secondary">#CBD5E1</color>
+    <color name="text_muted">#94A3B8</color>
+    <color name="text_on_emerald">#031C12</color>
+
+    <!-- QR Code branco puro -->
+    <color name="qr_pure_white">#FFFFFF</color>
+</resources>

@@ -236,6 +236,8 @@ export interface CustomerDeviceSummary {
   online_status: DeviceOnlineStatus;
   launcher_locked?: boolean;
   lock_message?: string | null;
+  device_type?: DeviceType;
+  vpn_operation_mode?: VpnOperationMode;
 }
 
 export type CustomerDueStatus = 'OK' | 'DUE_SOON' | 'OVERDUE';
@@ -416,6 +418,8 @@ export interface DirectMessagePayload {
 
 export type DeviceOnlineStatus = 'ONLINE' | 'PLAYING' | 'OFFLINE' | 'PENDING' | 'BLOCKED';
 export type DeviceVpnStatus = 'OFF' | 'CONNECTING' | 'ACTIVE' | 'FAILED' | 'RESTRICTED' | 'UNSUPPORTED';
+export type DeviceType = 'TV_BOX_LAUNCHER' | 'FIRESTICK_VPN_ONLY';
+export type VpnOperationMode = 'AUTO_ON_BLOCK' | 'FIXED_24H';
 
 export type CleanExecutionMode =
   | 'DEVICE_OWNER_SILENT'
@@ -662,6 +666,9 @@ export interface DeviceItem {
   storage_top_apps?: DeviceStorageTopApp[];
   isp_block_probe?: IspBlockProbeResult | null;
   tv_app_self_heal_events?: number;
+  // Fire VPN v1.0.0 — Tipo do aparelho e modo de operação da VPN seletiva
+  device_type?: DeviceType;
+  vpn_operation_mode?: VpnOperationMode;
 }
 
 export type DeviceScope = 'partner' | 'master';
@@ -1610,6 +1617,7 @@ export interface UpdateDeviceShieldPayload {
   dns_shield_enabled?: boolean;
   quarantine_enabled?: boolean;
   quarantined_packages?: string[];
+  vpn_operation_mode?: VpnOperationMode;
   sync_now?: boolean;
 }
 
@@ -1618,6 +1626,8 @@ export interface UpdateDeviceShieldResponse {
   dns_shield_enabled?: boolean;
   quarantine_enabled?: boolean;
   quarantined_packages?: string[];
+  vpn_operation_mode?: VpnOperationMode;
+  device_type?: DeviceType;
   commands?: RemoteCommandRecord[];
   message?: string;
   [key: string]: unknown;
@@ -1717,6 +1727,7 @@ export interface MonetizationSettings {
   ai_api_key_mask?: string | null;
   ai_estimated_brl_per_1k_tokens: number;
   downloader_short_code?: string | null;
+  firevpn_downloader_code?: string | null;
   metrics?: MasterAiMetrics;
 }
 
@@ -2044,4 +2055,34 @@ export interface InstallKitResponse {
   downloader_short_code: string | null;
   downloader_short_code_source: 'DATABASE' | 'ENV' | 'NONE' | string;
   whatsapp_template: string;
+  firevpn_version?: string;
+  firevpn_page_url?: string;
+  firevpn_apk_url?: string;
+  firevpn_downloader_code?: string | null;
+  firevpn_downloader_code_source?: 'DATABASE' | 'ENV' | 'NONE' | string;
+  firevpn_whatsapp_template?: string;
+}
+
+export interface PublicFireVpnCompatibleModel {
+  name: string;
+  fire_os: string;
+  compatible: boolean;
+  notes?: string;
+}
+
+export interface PublicFireVpnInfo {
+  app_name: string;
+  version: string;
+  version_code: number;
+  package_name: string;
+  apk_download_url: string;
+  direct_r2_url?: string;
+  page_url: string;
+  downloader_short_code: string | null;
+  downloader_short_code_source: 'DATABASE' | 'ENV' | 'NONE' | string;
+  requires_activation_code: boolean;
+  protected_apps_count: number;
+  never_route_prefixes_count: number;
+  default_operation_mode: VpnOperationMode;
+  compatible_models: PublicFireVpnCompatibleModel[];
 }

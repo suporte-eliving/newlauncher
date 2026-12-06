@@ -97,6 +97,7 @@ export interface PlatformMonetizationSettings {
   ai_api_key_mask: string | null;
   ai_estimated_brl_per_1k_tokens: number;
   downloader_short_code: string | null;
+  firevpn_downloader_code: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -304,6 +305,10 @@ export async function getPlatformMonetizationSettings(
       typeof row?.downloader_short_code === 'string' && row.downloader_short_code.trim()
         ? row.downloader_short_code.trim()
         : null,
+    firevpn_downloader_code:
+      typeof row?.firevpn_downloader_code === 'string' && row.firevpn_downloader_code.trim()
+        ? row.firevpn_downloader_code.trim()
+        : null,
     created_at: toIsoStringSafe(row?.created_at) || now,
     updated_at: toIsoStringSafe(row?.updated_at) || now,
   };
@@ -367,6 +372,8 @@ export function formatSettingsForMasterApi(
     ai_api_key_mask: settings.ai_api_key_mask,
     ai_estimated_brl_per_1k_tokens: settings.ai_estimated_brl_per_1k_tokens,
     downloader_short_code: settings.downloader_short_code ?? app.config.downloaderShortCode ?? null,
+    firevpn_downloader_code:
+      settings.firevpn_downloader_code ?? app.config.fireVpnDownloaderCode ?? null,
     updated_at: settings.updated_at,
   };
 }

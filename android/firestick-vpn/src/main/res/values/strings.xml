@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NewLauncher Fire VPN</string>
+    <string name="firevpn_subtitle">Proteção Inteligente para Fire TV</string>
+
+    <!-- Tela de Ativação -->
+    <string name="activation_badge">ATIVAÇÃO OBRIGATÓRIA</string>
+    <string name="activation_title">Ative sua Proteção no Fire Stick</string>
+    <string name="activation_subtitle">Digite o código de 6 dígitos enviado pelo seu revendedor para liberar a VPN seletiva exclusiva do seu aplicativo de TV.</string>
+    <string name="activation_code_label">CÓDIGO DE ATIVAÇÃO (6 DÍGITOS)</string>
+    <string name="activation_code_hint">000000</string>
+    <string name="activation_btn">ATIVAR PROTEÇÃO</string>
+    <string name="activation_loading">Validando código no servidor…</string>
+    <string name="activation_qr_title">Precisa do código ou ajuda?</string>
+    <string name="activation_qr_url">nossacidade.site/firevpn</string>
+    <string name="activation_pillar_1">Mantém a tela original do seu Amazon Fire TV Stick intacta.</string>
+    <string name="activation_pillar_2">Fica sempre de guarda 24h e ativa a VPN só quando a operadora bloquear.</string>
+    <string name="activation_pillar_3">YouTube, Netflix e Prime Video ficam 100% fora da VPN em velocidade máxima.</string>
+
+    <!-- Dashboard -->
+    <string name="btn_activate_protection">ATIVAR PROTEÇÃO</string>
+    <string name="btn_pause_protection">PAUSAR PROTEÇÃO</string>
+    <string name="btn_grant_vpn_permission">PERMITIR CONEXÃO VPN</string>
+    <string name="btn_sync_license">SINCRONIZAR LICENÇA AGORA</string>
+
+    <string name="mode_section_title">MODO DE PROTEÇÃO</string>
+    <string name="mode_auto_title">Automática (só quando bloquear — Recomendado)</string>
+    <string name="mode_auto_desc">Monitora sua internet 24h em conexão direta e liga a VPN seletiva apenas se a operadora bloquear.</string>
+    <string name="mode_fixed_title">Fixa 24h (Modo Turbo)</string>
+    <string name="mode_fixed_desc">Mantém o túnel exclusivo do App de TV sempre conectado em segundo plano.</string>
+
+    <string name="tv_card_title">APP DE TV PROTEGIDO</string>
+    <string name="tv_card_exclusion_badge">YouTube, Netflix e Prime Video ficam 100% fora da VPN</string>
+    <string name="switch_boot_title">Iniciar automaticamente ao ligar o Fire Stick</string>
+    <string name="switch_dns_title">Escudo DNS Anti-Anúncio</string>
+
+    <string name="btn_open_tv_app">Abrir App de TV</string>
+    <string name="btn_install_tv_app">Instalar App de TV</string>
+    <string name="btn_test_block">Testar Bloqueio Agora</string>
+    <string name="btn_details_unlink">Ver detalhes / Desvincular</string>
+
+    <!-- Modal Detalhes -->
+    <string name="details_title">Detalhes da Proteção Fire VPN</string>
+    <string name="details_btn_sync">Sincronizar Agora</string>
+    <string name="details_btn_update">Verificar Atualização</string>
+    <string name="details_btn_unlink">Desvincular Dispositivo</string>
+    <string name="details_btn_close">Fechar</string>
+
+    <!-- Notificação Foreground Service -->
+    <string name="guardian_channel_name">Proteção Fire VPN 24h</string>
+    <string name="guardian_channel_desc">Mantém o monitoramento de bloqueios de operadora e a VPN seletiva do App de TV em segundo plano.</string>
+</resources>

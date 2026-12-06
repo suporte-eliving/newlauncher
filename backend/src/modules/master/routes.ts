@@ -669,6 +669,7 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
     const tenantFilter = ctx.query.get('tenant_id');
     const statusFilter = ctx.query.get('online_status');
     const vpnFilter = ctx.query.get('vpn_status');
+    const deviceTypeFilter = ctx.query.get('device_type');
     const modelFilter = ctx.query.get('model');
 
     const clauses: string[] = [];
@@ -684,6 +685,10 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
     if (vpnFilter) {
       clauses.push('d.vpn_status = ?');
       params.push(vpnFilter);
+    }
+    if (deviceTypeFilter) {
+      clauses.push('d.device_type = ?');
+      params.push(deviceTypeFilter.trim().toUpperCase());
     }
     if (modelFilter) {
       clauses.push('LOWER(d.model) LIKE ?');

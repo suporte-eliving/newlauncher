@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootContainer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_screen_radial">
+
+    <ViewFlipper
+        android:id="@+id/viewFlipper"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <include
+            android:id="@+id/viewActivation"
+            layout="@layout/view_firevpn_activation" />
+
+        <include
+            android:id="@+id/viewDashboard"
+            layout="@layout/view_firevpn_dashboard" />
+
+    </ViewFlipper>
+</FrameLayout>

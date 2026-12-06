@@ -2,6 +2,7 @@
 
 **Público-Alvo:** Técnicos de campo e revendedores que preparam TV Boxes / Android TV para clientes finais.  
 **Download Direto do APK TV `v5.1.0` (Cloudflare R2):** **`https://nossacidade.site/tv`** (ou `https://nossacidade.site/apk`, `7,19 MB`, `7.541.335 B`, `versionCode 50100`, SHA-256 `7da915a51c149016e02be75fdb7aebdff3fcf4ba09b2598555032a48405b1c76`) · Link curto por cliente: `https://nossacidade.site/b/<CODIGO>` · Código Numérico do **Downloader** (`install-kit`, configurado no Painel Master).  
+**App Oficial NewLauncher Fire VPN `v1.0.0` (Amazon Fire TV Stick — Fire OS 6, 7 e 8):** **`https://nossacidade.site/firevpn`** (página pública + guia Downloader) · APK direto: **`https://nossacidade.site/firevpn-apk`** (`15.094.770 B`, `versionCode 10000`, SHA-256 `4ed8166be9c68a3f42298e766f88a7627a2d15c6ddfdde5315d20a77dfea5150`) · Código Numérico Downloader Fire VPN (`install-kit`).  
 **App Companheiro NewLauncher PIX `v1.0.1` (para o celular do revendedor):** **`https://nossacidade.site/pix`** (APK direto: `https://nossacidade.site/pix-apk`).  
 **Instalador Windows (Com PC):** `d:\dev-2027\vpn\newlauncher\installer\run_installer.bat` (recomendado) ou `dist\NewLauncherInstaller.exe` (`v3.0.1`).
 
@@ -26,6 +27,26 @@ Ideal em bancada para preparar TV Boxes novas ou recém-restauradas de fábrica 
 1. **No Painel Partner/Master**, abra **`QR Code de Bancada`** (`QrProvisioningModal`), selecione o cliente (opcional) e preencha o Wi-Fi da bancada *(os dados de Wi-Fi são mesclados 100% localmente no seu navegador — a senha nunca é enviada ao servidor!)*.
 2. **Na TV Box recém-resetada** (tela inicial de boas-vindas), toque ou clique **6 vezes** no mesmo ponto para abrir o leitor QR Android Enterprise e aponte para o QR gerado (checksum oficial `-JQaB1yCeWdvUsM-xyAIBiB9dYi88dLinPm5GnHWOoc`).
 3. A TV Box baixa o APK **`newlauncher-tv-v5.1.0-release.apk`** diretamente do Cloudflare R2, valida a assinatura oficial, ativa **Device Owner seguro** (regra P0: **nunca** bloqueia fontes desconhecidas nem atualizações de apps de TV) e já vincula automaticamente à sua revenda!
+
+---
+
+## Opção A3 — Instalação no **Amazon Fire TV Stick** pelo Downloader (**NewLauncher Fire VPN `v1.0.0`** — Sem PC)
+
+Exclusiva para **Amazon Fire TV Stick (Fire OS 6, 7 e 8)** — Lite, 3ª Gen, 4K, 4K Max (1ª e 2ª Gen) e Fire TV Cube. O **NewLauncher Fire VPN** **não altera a tela inicial da Amazon** (zero launcher) e ativa a proteção **Smart VPN Seletiva** apenas para o app de TV autorizado:
+
+1. **No Painel Partner** (`https://nossacidade.site/login`), abra **Clientes** ou **Dispositivos**, clique em **`Vincular Nova TV`** / **`Link Rápido`** e selecione a aba **`Fire TV Stick (Só VPN)`** para obter o **Código Downloader Fire VPN** (quando configurado pelo Master), o link **`https://nossacidade.site/firevpn-apk`**, o **código de 6 dígitos** do cliente e o botão **`Copiar instruções Fire Stick pro WhatsApp`**.
+2. **No Fire TV Stick, libere o Downloader:**
+   - Acesse **Configurações → Meu Fire TV → Opções para desenvolvedores → Instalar aplicativos desconhecidos** e ative para o aplicativo **Downloader** *(by AFTVnews, disponível gratuitamente na loja Amazon)*.
+   - *(Se **Opções para desenvolvedores** estiver oculto: entre em **Configurações → Meu Fire TV → Sobre**, destaque o nome do seu Fire TV Stick e aperte **OK 7 vezes seguidas** até aparecer a mensagem de desenvolvedor.)*
+3. **Baixe e instale o APK oficial:**
+   - Abra o **Downloader**, digite **`nossacidade.site/firevpn-apk`** (ou o **Código Numérico Downloader Fire VPN** informado pelo revendedor), aguarde o download (`newlauncher-firevpn-v1.0.0-release.apk`) e clique em **Instalar**.
+4. **Ative com o código de 6 dígitos (obrigatório):**
+   - Abra o **NewLauncher Fire VPN** na lista de aplicativos do Fire TV Stick (ícone com banner oficial), digite o **código de 6 dígitos** no controle remoto e aperte **Ativar**.
+   - Quando o sistema Amazon/Android exibir a caixa única de solicitação de conexão VPN (`VpnService`), clique em **OK**.
+5. **Pronto — Proteção 24h sem atrapalhar os apps oficiais:**
+   - O guardião inicia silenciosamente a cada reinicialização no modo padrão **`Automática (Só no Bloqueio)`** (`AUTO_ON_BLOCK`) — ou pode ser alternado para **`Fixa 24h`** (`FIXED_24H`) direto na tela do Fire VPN ou pelo Painel Partner/Master.
+   - **Isolamento P0 garantido:** YouTube, Netflix, Prime Video, Disney+, Globoplay, bancos brasileiros, serviços da Amazon (`com.amazon.*`) e todos os **127 apps oficiais + 8 prefixos** ficam **100% fora da VPN**, na internet direta.
+   - **Compatibilidade transparente:** funciona em **Fire OS 6, 7 e 8** (`minSdk 23`, `targetSdk 35`); **não compatível** com **Fire OS 5 (2016 / API 22)** nem aparelhos com **Vega OS (Linux)**. Para consultar a página pública de download e compatibilidade a qualquer momento, acesse **`https://nossacidade.site/firevpn`**.
 
 ---
 

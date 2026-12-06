@@ -187,11 +187,14 @@ export const MasterMonetizationAiPage: React.FC = () => {
   const [freeRemoteLock, setFreeRemoteLock] = useState(true);
   const [freeCleaner, setFreeCleaner] = useState(true);
 
-  // Código Numérico do Downloader (Instalação Rápida v5.1.0)
+  // Código Numérico do Downloader (Instalação Rápida v5.1.0 + Fire VPN v1.0.0)
   const [installKit, setInstallKit] = useState<InstallKitResponse | null>(null);
   const [downloaderCodeInput, setDownloaderCodeInput] = useState('');
   const [savingDownloaderCode, setSavingDownloaderCode] = useState(false);
   const [downloaderCodeError, setDownloaderCodeError] = useState<string | null>(null);
+  const [fireVpnDownloaderCodeInput, setFireVpnDownloaderCodeInput] = useState('');
+  const [savingFireVpnCode, setSavingFireVpnCode] = useState(false);
+  const [fireVpnCodeError, setFireVpnCodeError] = useState<string | null>(null);
 
   const hydrateForm = useCallback((s: MonetizationSettings) => {
     setAiProvider(s.ai_provider);
@@ -244,6 +247,10 @@ export const MasterMonetizationAiPage: React.FC = () => {
       setInstallKit(kit);
       setDownloaderCodeInput(kit?.downloader_short_code ?? cfg.downloader_short_code ?? '');
       setDownloaderCodeError(null);
+      setFireVpnDownloaderCodeInput(
+        kit?.firevpn_downloader_code ?? cfg.firevpn_downloader_code ?? '',
+      );
+      setFireVpnCodeError(null);
       setMetrics(aiMetrics ?? cfg.metrics ?? null);
       setOrders(orderList);
       if (orderStatusFilter === 'PENDING' || orderStatusFilter === 'ALL') {
@@ -399,6 +406,7 @@ export const MasterMonetizationAiPage: React.FC = () => {
     event.preventDefault();
     const cleaned = downloaderCodeInput.trim();
     if (cleaned && !/^\d{4,10}$/.test(cleaned)) {
+      setFireVpnCodeError(null);
       setDownloaderCodeError(
         'Digite entre 4 e 10 números (ex.: 738492) ou deixe em branco para usar apenas o link curto.',
       );
@@ -428,6 +436,42 @@ export const MasterMonetizationAiPage: React.FC = () => {
     }
   };
 
+  const handleSaveFireVpnDownloaderCode = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const cleaned = fireVpnDownloaderCodeInput.trim();
+    if (cleaned && !/^\d{4,10}$/.test(cleaned)) {
+      setDownloaderCodeError(null);
+      setFireVpnCodeError(
+        'Digite entre 4 e 10 números para o Fire VPN (ex.: 592814) ou deixe em branco para usar apenas o link direto.',
+      );
+      return;
+    }
+    setSavingFireVpnCode(true);
+    setFireVpnCodeError(null);
+    setError(null);
+    setFeedback(null);
+    try {
+      const updated = await apiClient.updateMasterInstallKit({
+        firevpn_downloader_code: cleaned || null,
+      });
+      setInstallKit(updated);
+      setFireVpnDownloaderCodeInput(updated.firevpn_downloader_code ?? '');
+      setFeedback(
+        updated.firevpn_downloader_code
+          ? `Código Downloader do Fire VPN (${updated.firevpn_downloader_code}) salvo com sucesso!`
+          : 'Código Downloader do Fire VPN limpo com sucesso.',
+      );
+    } catch (err) {
+      setFireVpnCodeError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Erro ao salvar código Downloader do Fire VPN.',
+      );
+    } finally {
+      setSavingFireVpnCode(false);
+    }
+  };
+
   const webhookLink = buildMasterWebhookLink(settings);
   const masterPairingUri = buildMasterPixAppPairingUri(settings, masterPixMerchantName);
   const previewDownloaderCode = downloaderCodeInput.trim();
@@ -448,6 +492,26 @@ export const MasterMonetizationAiPage: React.FC = () => {
         '1. Abra o app Downloader na TV Box',
         `2. Digite o endereco ${downloaderShortUrlClean} e aperte Go`,
         '3. Instale e abra o NewLauncher TV',
+        '4. Digite seu codigo de ativacao: [CODIGO_DO_CLIENTE]',
+      ].join('\n');
+
+  const previewFireVpnCode = fireVpnDownloaderCodeInput.trim();
+  const fireVpnApkUrlClean = (
+    installKit?.firevpn_apk_url || 'https://nossacidade.site/firevpn-apk'
+  ).replace(/^https?:\/\//i, '');
+  const liveFireVpnWhatsappPreview = previewFireVpnCode
+    ? [
+        'Ola! Para instalar o NewLauncher Fire VPN no Amazon Fire TV Stick:',
+        '1. Abra o app Downloader no Fire TV Stick',
+        `2. Digite o codigo ${previewFireVpnCode} (ou o endereco ${fireVpnApkUrlClean}) e aperte Go`,
+        '3. Instale e abra o NewLauncher Fire VPN',
+        '4. Digite seu codigo de ativacao: [CODIGO_DO_CLIENTE]',
+      ].join('\n')
+    : [
+        'Ola! Para instalar o NewLauncher Fire VPN no Amazon Fire TV Stick:',
+        '1. Abra o app Downloader no Fire TV Stick',
+        `2. Digite o endereco ${fireVpnApkUrlClean} e aperte Go`,
+        '3. Instale e abra o NewLauncher Fire VPN',
         '4. Digite seu codigo de ativacao: [CODIGO_DO_CLIENTE]',
       ].join('\n');
 
@@ -1287,6 +1351,115 @@ export const MasterMonetizationAiPage: React.FC = () => {
             </pre>
           </div>
         </form>
+
+        {/* Sub-bloco isolado: Código Downloader do Fire VPN (Amazon Fire TV Stick v1.0.0) */}
+        <div
+          data-testid="master-firevpn-downloader-section"
+          style={{
+            marginTop: 8,
+            paddingTop: 18,
+            borderTop: '1px solid var(--nl-border)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 14,
+          }}
+        >
+          <div className="nl-between" style={{ gap: 10, flexWrap: 'wrap' }}>
+            <div>
+              <h3
+                style={{
+                  margin: 0,
+                  fontSize: 15,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <ShieldCheck size={16} aria-hidden="true" style={{ color: '#34d399' }} />
+                Código Downloader do Fire VPN (Amazon Fire TV Stick v{installKit?.firevpn_version || '1.0.0'})
+              </h3>
+              <p className="nl-page-subtitle" style={{ marginTop: 4 }}>
+                Código numérico exclusivo para o APK Fire VPN (Sem Launcher), exibido na página{' '}
+                <code className="nl-mono">nossacidade.site/firevpn</code> e na aba Fire TV Stick dos
+                modais.
+              </p>
+            </div>
+            <StatusBadge tone={installKit?.firevpn_downloader_code ? 'success' : 'neutral'}>
+              {installKit?.firevpn_downloader_code
+                ? `Ativo (${installKit.firevpn_downloader_code_source || 'DATABASE'})`
+                : 'Não configurado'}
+            </StatusBadge>
+          </div>
+
+          <form
+            onSubmit={handleSaveFireVpnDownloaderCode}
+            className="nl-grid-2"
+            style={{ alignItems: 'start' }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="nl-field">
+                <label htmlFor="m-firevpn-downloader-code" className="nl-label">
+                  Código Downloader do Fire VPN (4 a 10 dígitos ou vazio)
+                </label>
+                <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
+                  <input
+                    id="m-firevpn-downloader-code"
+                    type="text"
+                    inputMode="numeric"
+                    className="nl-input nl-mono nl-tabular"
+                    data-testid="master-firevpn-downloader-code-input"
+                    aria-invalid={Boolean(fireVpnCodeError)}
+                    aria-describedby={
+                      fireVpnCodeError
+                        ? 'm-firevpn-downloader-code-err'
+                        : 'm-firevpn-downloader-code-help'
+                    }
+                    placeholder="Ex.: 592814 (deixe vazio para usar apenas o link)"
+                    value={fireVpnDownloaderCodeInput}
+                    onChange={(e) => {
+                      setFireVpnDownloaderCodeInput(e.target.value);
+                      if (fireVpnCodeError) setFireVpnCodeError(null);
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    className="nl-btn nl-btn-primary"
+                    disabled={savingFireVpnCode}
+                    aria-busy={savingFireVpnCode}
+                    data-testid="master-firevpn-downloader-code-save-btn"
+                  >
+                    <Save size={15} aria-hidden="true" />
+                    {savingFireVpnCode ? 'Salvando...' : 'Salvar Código Fire VPN'}
+                  </button>
+                </div>
+                {fireVpnCodeError ? (
+                  <span id="m-firevpn-downloader-code-err" className="nl-error-text" role="alert">
+                    {fireVpnCodeError}
+                  </span>
+                ) : (
+                  <span id="m-firevpn-downloader-code-help" className="nl-helper">
+                    Aponte o encurtador do Downloader para{' '}
+                    <code className="nl-mono">
+                      {installKit?.firevpn_apk_url || 'https://nossacidade.site/firevpn-apk'}
+                    </code>{' '}
+                    (Fire VPN v{installKit?.firevpn_version || '1.0.0'}).
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span className="nl-label">Prévia ao vivo da mensagem WhatsApp (Fire Stick)</span>
+              <pre
+                className="nl-v51-whatsapp-preview"
+                data-testid="master-firevpn-whatsapp-preview"
+                style={{ margin: 0, fontFamily: 'inherit' }}
+              >
+                {liveFireVpnWhatsappPreview}
+              </pre>
+            </div>
+          </form>
+        </div>
       </section>
 
       {/* Bloco 4: Pedidos PIX de Revendedores */}

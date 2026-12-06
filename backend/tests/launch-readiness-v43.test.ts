@@ -814,7 +814,7 @@ describe('Auditoria Final v4.3 — Prontidão de Lançamento ("Pronto para Vende
     assert.equal(devCfg.json.data!.launcher_profile.auto_open_tv_on_boot, true);
     assert.equal(devCfg.json.data!.launcher_profile.auto_open_tv_delay_sec, 3);
 
-    // 2. Confirma todas as 10 migrations SQL PG16 presentes e idempotentes
+    // 2. Confirma todas as 11 migrations SQL PG16 presentes e idempotentes
     const migFiles = fs
       .readdirSync(app.config.migrationsDir)
       .filter((f) => f.endsWith('.sql'))
@@ -830,6 +830,7 @@ describe('Auditoria Final v4.3 — Prontidão de Lançamento ("Pronto para Vende
       '008_device_visual_override_and_diagnostics.sql',
       '009_v500_shield_and_remote_assist.sql',
       '010_v510_help_requests_and_downloader.sql',
+      '011_firevpn_device_type.sql',
     ]);
     for (const file of migFiles) {
       const sql = fs.readFileSync(path.join(app.config.migrationsDir, file), 'utf8');

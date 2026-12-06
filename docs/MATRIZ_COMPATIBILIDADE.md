@@ -1,6 +1,6 @@
 # Matriz de Compatibilidade — NewLauncher v5.1.0
 
-**Versão de referência:** NewLauncher TV **`v5.1.0`** (`versionCode = 50100`) · NewLauncher PIX **`v1.0.1`** (`versionCode = 10001`) · Installer **`v3.0.1`**  
+**Versão de referência:** NewLauncher TV **`v5.1.0`** (`versionCode = 50100`) · **NewLauncher Fire VPN `v1.0.0`** (`versionCode = 10000`) · NewLauncher PIX **`v1.0.1`** (`versionCode = 10001`) · Installer **`v3.0.1`**  
 **Política de Transparência:** Esta matriz distingue explicitamente o que está **validado em hardware físico real**, o que está **suportado por configuração/build e testes automatizados**, e **limitações conhecidas de ambiente ou firmware**.
 
 ---
@@ -21,8 +21,8 @@ Configuração real de compilação (`android/app/build.gradle.kts` e `android/s
 | **Android 11 – 12L (API 30–32)** | **Suportado** | Pareamento oficial `adb pair IP:PORTA CODIGO` + `adb mdns services`, visibilidade de pacotes declarada em `<queries>`, telemetria real `rxBytes`/`txBytes` via `GoBackend` (sem depender de `TrafficStats`), ordem estrita `startForeground(MEDIA_PROJECTION)` → `getMediaProjection` → `registerCallback` → `createVirtualDisplay` | Coberto por build SDK 35 + testes unitários do instalador e Android |
 | **Android 13 (API 33)** | **Suportado** | Permissão `POST_NOTIFICATIONS` declarada em `smart-vpn-core/AndroidManifest.xml` para notificação discreta apenas quando o túnel estiver ativo + guia opt-in com dica de *Configurações Restritas* para Acessibilidade (`v5.0.0`) | Coberto por build SDK 35 + manifesto |
 | **Android 14 – 15 (API 34–35)** | **Suportado** | `FOREGROUND_SERVICE_SPECIAL_USE`, `FOREGROUND_SERVICE_MEDIA_PROJECTION` e `<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" ... />` com promoção Foreground imediata na 1ª linha de `onStartCommand` (`stopWithTask="false"`) + onboarding Acessibilidade com Guia Falado PT-BR para restrição sideload API 33–35 (`v5.0.0`–`v5.1.0`) | Coberto por build `targetSdk = 35` + testes `VpnResilienceV432Test`, `ShieldAndRemoteAssistV500Test` e `EasyUxAndWsV510Test` |
-| **Fire OS 6, 7 e 8 (Fire TV Stick)** | **Suportado (Launcher + Smart VPN)** | Sonda multi-endpoint sem dependência exclusiva do Google (`gstatic` → `1.1.1.1` → `nossacidade.site`), detecção ISP DNS vs DoH (`v5.0.0`), anti-brick `com.amazon.tv.*` / `com.amazon.device.*` / `com.amazon.webview.*`, D-Pad para confirmação `VpnService` | Coberto por políticas multi-marca `v4.3.2`–`v5.1.0` e testes JVM |
-| **Android 5.0 – 5.1 / Fire OS 5 (API 21–22)** | **Launcher + Limpador OK · VPN Incompatível** | Compila com `minSdk = 21` + desugaring, porém `libwg-go.so` (`1.0.20260102`) exige `__register_atfork` (API 23+) e Fire OS 5 tem `VpnService` quebrado; o motor **aborta sem VPN global** e sinaliza `UNSUPPORTED_DEVICE` | Coberto por guarda `supportsPerAppVpn = API 23+` (sem validação em hardware físico Android 5) |
+| **Fire OS 6, 7 e 8 (Fire TV Stick)** | **Suportado (Recomendado: `NewLauncher Fire VPN v1.0.0`)** | No Fire TV Stick, utilize preferencialmente o app dedicado **`NewLauncher Fire VPN v1.0.0`** (`com.newlauncher.firevpn`, seção 3 abaixo), que não tenta substituir a Home da Amazon e reutiliza integralmente `:smart-vpn-core` (`127` apps + `8` prefixos fora da VPN, modos `AUTO_ON_BLOCK` e `FIXED_24H`, detecção ISP DNS vs DoH, D-Pad 100% controle remoto) | Coberto por build SDK 35 + suítes `FireVpnCoreTest` (`8/8`) e `PersistentFixedModeFireVpnTest` (`6/6`) |
+| **Android 5.0 – 5.1 / Fire OS 5 (API 21–22) & Vega OS** | **TV Box Android 5: Launcher OK · VPN Incompatível / Fire OS 5 & Vega OS: Incompatíveis com Fire VPN** | `libwg-go.so` (`1.0.20260102`) exige `__register_atfork` (API 23+); Fire OS 5 (2016 / API 22) tem `VpnService` quebrado e **Vega OS** é Linux (não executa `.apk`). O motor **aborta sem VPN global** e sinaliza `UNSUPPORTED_DEVICE` | Coberto por guarda `minSdk = 23` (Fire VPN) e `supportsPerAppVpn = API 23+` |
 
 ---
 
@@ -36,7 +36,21 @@ No modo opcional de **Device Owner** (`com.newlauncher.tv/.NewLauncherDeviceAdmi
 
 ---
 
-## 3. Compatibilidade do App Companheiro **NewLauncher PIX** (`android/pix-app`)
+## 3. Compatibilidade do App Dedicado **NewLauncher Fire VPN** (`android/firestick-vpn`)
+
+| Atributo | Especificação Real (`android/firestick-vpn/build.gradle.kts` & `AndroidManifest.xml`) |
+|---|---|
+| **Package / Versão** | `com.newlauncher.firevpn` · **`v1.0.0`** (`versionCode = 10000`), **`15.094.770 bytes`** (`~14,40 MB`), APK SHA-256 `4ed8166be9c68a3f42298e766f88a7627a2d15c6ddfdde5315d20a77dfea5150`, assinatura `v1+v2+v3` cert `f8941a075c8279676f52c33ec7200806207d7588bcf1d2e29cf9b91a71d63a87` |
+| **SDK Android** | **`minSdk = 23`** (Fire OS 6+ / Android 6.0+) · **`compileSdk / targetSdk = 35`** (`FOREGROUND_SERVICE_SPECIAL_USE`, banner Leanback 320×180) |
+| **Download Oficial** | `https://nossacidade.site/firevpn` (página pública + guia Downloader) · `https://nossacidade.site/firevpn-apk` (`302`, `Cache-Control: no-store` → Cloudflare R2 `newlauncher-firevpn-v1.0.0-release.apk`) |
+| **Postura Zero-Launcher (P0)** | **ZERO** `CATEGORY_HOME`, `BIND_DEVICE_ADMIN`, `BIND_ACCESSIBILITY_SERVICE`, `SYSTEM_ALERT_WINDOW` e `PACKAGE_USAGE_STATS` — mantém 100% intacta a tela inicial da Amazon |
+| **Ativação, Modos e Isolamento** | Exige código de 6 dígitos (`FIRESTICK_VPN_ONLY`) e licença `ACTIVE`. Reutiliza `:smart-vpn-core` (`STRICT_POSITIVE_ALLOWLIST_ONLY`): **`127` apps oficiais + `8` prefixos** (YouTube, Netflix, Prime Video, Disney+, bancos BR, `com.amazon.*`) ficam **100% fora da VPN**. Modos **`AUTO_ON_BLOCK`** (padrão) e **`FIXED_24H`** (opcional, cortando imediatamente se licença vencer/suspender) |
+| **Modelos Compatíveis** | **Fire TV Stick Lite, 3ª Gen, 4K, 4K Max (1ª e 2ª Gen) e Fire TV Cube** rodando **Fire OS 6, 7 ou 8** (instalação direta via Downloader by AFTVnews em 1 minuto) |
+| **Modelos Não Compatíveis** | **Fire TV Stick Fire OS 5 (2016 / API 22)** — `VpnService` quebrado / `minSdk 23` — e novos dispositivos Amazon rodando **Vega OS (Linux)**, que não executam `.apk` Android |
+
+---
+
+## 4. Compatibilidade do App Companheiro **NewLauncher PIX** (`android/pix-app`)
 
 | Atributo | Especificação Real (`android/pix-app/build.gradle.kts`) |
 |---|---|
@@ -48,7 +62,7 @@ No modo opcional de **Device Owner** (`com.newlauncher.tv/.NewLauncherDeviceAdmi
 
 ---
 
-## 4. Arquiteturas de CPU (ABIs)
+## 5. Arquiteturas de CPU (ABIs)
 
 | ABI | Arquitetura | Suporte no APK / `libwg-go.so` | Observação |
 |---|---|---|---|
@@ -60,7 +74,7 @@ No modo opcional de **Device Owner** (`com.newlauncher.tv/.NewLauncherDeviceAdmi
 
 ---
 
-## 5. Hardware Real de Referência Auditado — TV Box MXQ (`rk322x_box`)
+## 6. Hardware Real de Referência Auditado — TV Box MXQ (`rk322x_box`)
 
 Dados reais coletados via ADB na unidade física de bancada (`192.168.15.7:5555`):
 
@@ -76,7 +90,7 @@ Dados reais coletados via ADB na unidade física de bancada (`192.168.15.7:5555`
 
 ---
 
-## 6. Resoluções de TV, Orientação e Entrada
+## 7. Resoluções de TV, Orientação e Entrada
 
 | Característica | Especificação Real no Código | Compatibilidade |
 |---|---|---|
@@ -86,9 +100,9 @@ Dados reais coletados via ADB na unidade física de bancada (`192.168.15.7:5555`
 
 ---
 
-## 7. Critérios Obrigatórios de Firmware para Smart VPN Seletiva
+## 8. Critérios Obrigatórios de Firmware para Smart VPN Seletiva
 
-Um aparelho Android **só** é considerado compatível com a Smart VPN Seletiva quando atende **todas** as condições abaixo (`SelectiveVpnGuard.kt` — **8 Guardiões**):
+Um aparelho Android ou Fire TV Stick **só** é considerado compatível com a Smart VPN Seletiva (tanto no **NewLauncher TV `v5.1.0`** quanto no **NewLauncher Fire VPN `v1.0.0`**) quando atende **todas** as condições abaixo (`SelectiveVpnGuard.kt` — **8 Guardiões**):
 1. **API 23+ (Android 6.0+ / Fire OS 6–8)** com `android.net.VpnService` funcional (`VpnService.prepare()` + `resolveActivity`).
 2. Firmware aceita `VpnService.Builder.addAllowedApplication(packageName)` sem erro para o pacote comercial autorizado.
 3. O pacote autorizado **não** está nos **127 apps protegidos / 8 prefixos** e **não** compartilha `sharedUserId` com pacotes não autorizados.
@@ -98,7 +112,7 @@ Um aparelho Android **só** é considerado compatível com a Smart VPN Seletiva 
 
 ---
 
-## 8. Compatibilidade Desktop — NewLauncher Installer (`v3.0.1`, Windows 10 / 11)
+## 9. Compatibilidade Desktop — NewLauncher Installer (`v3.0.1`, Windows 10 / 11)
 
 | Ambiente | Status | Observações Técnicas Reais |
 |---|---|---|
@@ -107,11 +121,11 @@ Um aparelho Android **só** é considerado compatível com a Smart VPN Seletiva 
 
 ---
 
-## 9. Compatibilidade de Servidores, Nuvem e Navegadores Web
+## 10. Compatibilidade de Servidores, Nuvem e Navegadores Web
 
 | Componente | Versões Homologadas / Configuradas no Código |
 |---|---|
-| **Stack Central / Hostinger Coexist (Docker)** | Docker Engine 24+, Docker Compose v2, `postgres:16-alpine` / `16.6-alpine` (`39` tabelas + `32` `FORCE RLS`), `node:26-alpine` (backend, `engines >= 22`), `node:22-alpine` build + `nginx:1.27.3-alpine` (web/gateway com suporte WebSocket RFC 6455 `/api/v1/ws/`), `node:22-alpine` (`wg-agent`), `alpine:3.21` + `dnsmasq` (`newlauncher-dns-shield`, `read_only`, `cap_drop: [ALL]`), `prom/prometheus:v2.55.1` |
+| **Stack Central / Hostinger Coexist (Docker)** | Docker Engine 24+, Docker Compose v2, `postgres:16-alpine` / `16.6-alpine` (`39` tabelas + `32` `FORCE RLS`, migrations `001`–`011`), `node:26-alpine` (backend, `engines >= 22`), `node:22-alpine` build + `nginx:1.27.3-alpine` (web/gateway com suporte WebSocket RFC 6455 `/api/v1/ws/` e redirects `/tv`, `/apk`, `/pix-apk`, `/firevpn-apk`), `node:22-alpine` (`wg-agent`), `alpine:3.21` + `dnsmasq` (`newlauncher-dns-shield`, `read_only`, `cap_drop: [ALL]`), `prom/prometheus:v2.55.1` |
 | **Storage / CDN de Mídia e APKs** | **Cloudflare R2** (`STORAGE_DRIVER=r2`, `https://media.nossacidade.site`, egress zero) com fallback local `/var/lib/newlauncher/storage` |
 | **VPS WireGuard Brasil** | Ubuntu `22.04 LTS` ou `24.04 LTS`, kernel Linux com `wireguard` + `nftables` + `tcp_bbr`, `wireguard-tools`, Node.js `>= 22.18` |
-| **Painéis Web (React 19 + Vite 6)** | Google Chrome, Microsoft Edge e Mozilla Firefox atuais (desktop e mobile responsivo); site comercial (`/`), vitrine (`/:slug`), Master (`/master`, 19 módulos) e Partner (`/partner`, 11 módulos) |
+| **Painéis Web (React 19 + Vite 6)** | Google Chrome, Microsoft Edge e Mozilla Firefox atuais (desktop e mobile responsivo); site comercial (`/`), página Fire VPN (`/firevpn`), vitrine (`/:slug`), Master (`/master`, 19 módulos) e Partner (`/partner`, 11 módulos) |

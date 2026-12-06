@@ -106,6 +106,10 @@ CREATE TABLE IF NOT EXISTS devices (
     quarantine_blocks_count INTEGER NOT NULL DEFAULT 0,
     dns_shield_enabled  INTEGER NOT NULL DEFAULT 0,
     storage_top_apps_json TEXT NOT NULL DEFAULT '[]',
+    device_type         TEXT NOT NULL DEFAULT 'TV_BOX_LAUNCHER'
+                        CHECK (device_type IN ('TV_BOX_LAUNCHER', 'FIRESTICK_VPN_ONLY')),
+    vpn_operation_mode  TEXT NOT NULL DEFAULT 'AUTO_ON_BLOCK'
+                        CHECK (vpn_operation_mode IN ('AUTO_ON_BLOCK', 'FIXED_24H')),
     created_at          TEXT NOT NULL,
     updated_at          TEXT NOT NULL
 );
@@ -617,4 +621,5 @@ CREATE INDEX IF NOT EXISTS idx_remote_assist_sessions_tenant_device ON remote_as
 CREATE INDEX IF NOT EXISTS idx_remote_assist_sessions_status_expires ON remote_assist_sessions (status, expires_at);
 CREATE INDEX IF NOT EXISTS idx_device_help_requests_tenant_status ON device_help_requests (tenant_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_device_help_requests_tenant_device ON device_help_requests (tenant_id, device_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_devices_tenant_device_type ON devices (tenant_id, device_type);
 `;

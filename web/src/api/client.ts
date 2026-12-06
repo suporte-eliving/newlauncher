@@ -33,6 +33,7 @@ import type {
   DeviceLastHeartbeatSummary,
   DeviceScope,
   DeviceStorageTopApp,
+  DeviceType,
   DeviceVisualOverridePayload,
   DeviceVisualOverrideResponse,
   DeviceVisualOverrideState,
@@ -82,6 +83,8 @@ import type {
   ProtectedApplicationItem,
   ProvisioningQrResponse,
   PublicCustomerInstallInfo,
+  PublicFireVpnCompatibleModel,
+  PublicFireVpnInfo,
   PublicResellerPortal,
   PurgeDeviceAppsPayload,
   QuotaLedgerEntry,
@@ -107,6 +110,7 @@ import type {
   UpdateMonetizationSettingsPayload,
   UpdateResellerPayload,
   UpgradeItemCode,
+  VpnOperationMode,
   VpnServerItem,
   WhiteLabelPreviewCostResponse,
 } from '../types/api';
@@ -455,6 +459,16 @@ function normalizeAttentionLevel(value: unknown): DeviceAttentionLevel {
   return 'OK';
 }
 
+function normalizeDeviceType(value: unknown): DeviceType {
+  return String(value ?? '').toUpperCase() === 'FIRESTICK_VPN_ONLY'
+    ? 'FIRESTICK_VPN_ONLY'
+    : 'TV_BOX_LAUNCHER';
+}
+
+function normalizeVpnOperationMode(value: unknown): VpnOperationMode {
+  return String(value ?? '').toUpperCase() === 'FIXED_24H' ? 'FIXED_24H' : 'AUTO_ON_BLOCK';
+}
+
 function normalizeRemoteCommandRecord(rawInput: unknown): RemoteCommandRecord {
   const raw = asRecord(rawInput);
   const parsedResult =
@@ -728,6 +742,8 @@ export function normalizeDevice(rawInput: unknown): DeviceItem {
     storage_top_apps: normalizeStorageTopApps(raw.storage_top_apps ?? raw.storage_top_apps_json),
     isp_block_probe: normalizeIspBlockProbe(raw.isp_block_probe),
     tv_app_self_heal_events: asNum(raw.tv_app_self_heal_events, 0),
+    device_type: normalizeDeviceType(raw.device_type),
+    vpn_operation_mode: normalizeVpnOperationMode(raw.vpn_operation_mode),
   };
 }
 
@@ -1349,6 +1365,11 @@ export function normalizeMonetizationSettings(rawInput: unknown): MonetizationSe
     downloader_short_code:
       typeof settings.downloader_short_code === 'string' && settings.downloader_short_code.trim()
         ? settings.downloader_short_code.trim()
+        : null,
+    firevpn_downloader_code:
+      typeof settings.firevpn_downloader_code === 'string' &&
+      settings.firevpn_downloader_code.trim()
+        ? settings.firevpn_downloader_code.trim()
         : null,
     metrics:
       raw.ai_metrics || raw.metrics
@@ -3040,6 +3061,18 @@ class NewLauncherApiClient {
       typeof raw.short_url === 'string' && raw.short_url.trim()
         ? raw.short_url.trim()
         : 'https://nossacidade.site/tv';
+    const fireVpnCode =
+      typeof raw.firevpn_downloader_code === 'string' && raw.firevpn_downloader_code.trim()
+        ? raw.firevpn_downloader_code.trim()
+        : null;
+    const fireVpnPageUrl =
+      typeof raw.firevpn_page_url === 'string' && raw.firevpn_page_url.trim()
+        ? raw.firevpn_page_url.trim()
+        : 'https://nossacidade.site/firevpn';
+    const fireVpnApkUrl =
+      typeof raw.firevpn_apk_url === 'string' && raw.firevpn_apk_url.trim()
+        ? raw.firevpn_apk_url.trim()
+        : 'https://nossacidade.site/firevpn-apk';
     return {
       apk_version:
         typeof raw.apk_version === 'string' && raw.apk_version.trim()
@@ -3058,6 +3091,21 @@ class NewLauncherApiClient {
             ? 'DATABASE'
             : 'NONE',
       whatsapp_template: typeof raw.whatsapp_template === 'string' ? raw.whatsapp_template : '',
+      firevpn_version:
+        typeof raw.firevpn_version === 'string' && raw.firevpn_version.trim()
+          ? raw.firevpn_version.trim()
+          : '1.0.0',
+      firevpn_page_url: fireVpnPageUrl,
+      firevpn_apk_url: fireVpnApkUrl,
+      firevpn_downloader_code: fireVpnCode,
+      firevpn_downloader_code_source:
+        typeof raw.firevpn_downloader_code_source === 'string'
+          ? raw.firevpn_downloader_code_source
+          : fireVpnCode
+            ? 'DATABASE'
+            : 'NONE',
+      firevpn_whatsapp_template:
+        typeof raw.firevpn_whatsapp_template === 'string' ? raw.firevpn_whatsapp_template : '',
     };
   }
 
@@ -3070,15 +3118,33 @@ class NewLauncherApiClient {
   }
 
   public async updateMasterInstallKit(
-    downloaderShortCode: string | null,
+    payloadOrCode:
+      | string
+      | null
+      | {
+          downloader_short_code?: string | null;
+          firevpn_downloader_code?: string | null;
+        },
   ): Promise<InstallKitResponse> {
-    const cleaned =
-      typeof downloaderShortCode === 'string' && downloaderShortCode.trim()
-        ? downloaderShortCode.trim()
-        : null;
+    const cleanOpt = (value: string | null | undefined): string | null =>
+      typeof value === 'string' && value.trim() ? value.trim() : null;
+
+    let body: Record<string, string | null>;
+    if (payloadOrCode === null || typeof payloadOrCode === 'string') {
+      body = { downloader_short_code: cleanOpt(payloadOrCode) };
+    } else {
+      body = {};
+      if (Object.prototype.hasOwnProperty.call(payloadOrCode, 'downloader_short_code')) {
+        body.downloader_short_code = cleanOpt(payloadOrCode.downloader_short_code);
+      }
+      if (Object.prototype.hasOwnProperty.call(payloadOrCode, 'firevpn_downloader_code')) {
+        body.firevpn_downloader_code = cleanOpt(payloadOrCode.firevpn_downloader_code);
+      }
+    }
+
     const raw = await this.request<unknown>('/api/v1/master/install-kit', {
       method: 'PATCH',
-      body: { downloader_short_code: cleaned },
+      body,
     });
     return this.normalizeInstallKit(raw);
   }
@@ -3122,6 +3188,12 @@ class NewLauncherApiClient {
         raw.quarantined_packages !== undefined
           ? normalizeStringArray(raw.quarantined_packages)
           : undefined,
+      vpn_operation_mode:
+        raw.vpn_operation_mode !== undefined
+          ? normalizeVpnOperationMode(raw.vpn_operation_mode)
+          : undefined,
+      device_type:
+        raw.device_type !== undefined ? normalizeDeviceType(raw.device_type) : undefined,
       commands: Array.isArray(raw.commands)
         ? raw.commands.map(normalizeRemoteCommandRecord)
         : undefined,
@@ -3832,7 +3904,82 @@ class NewLauncherApiClient {
     };
   }
 
-  // ===================== PORTAL PÚBLICO `nossacidade.site/:slug` =====================
+  // ===================== PORTAL PÚBLICO `nossacidade.site/:slug` & `/firevpn` =====================
+  public async getPublicFireVpnInfo(): Promise<PublicFireVpnInfo> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/public/firevpn-info', {
+        skipAuth: true,
+      }),
+    );
+    const shortCode =
+      typeof raw.downloader_short_code === 'string' && raw.downloader_short_code.trim()
+        ? raw.downloader_short_code.trim()
+        : null;
+
+    const rawModels = Array.isArray(raw.compatible_models) ? raw.compatible_models : [];
+    const compatibleModels: PublicFireVpnCompatibleModel[] = rawModels
+      .map((item): PublicFireVpnCompatibleModel | null => {
+        if (typeof item === 'string' && item.trim()) {
+          return {
+            name: item.trim(),
+            fire_os: 'Fire OS 6 / 7 / 8',
+            compatible: true,
+          };
+        }
+        if (item && typeof item === 'object') {
+          const rec = item as Record<string, unknown>;
+          const name = String(rec.name ?? rec.model ?? '').trim();
+          if (!name) return null;
+          return {
+            name,
+            fire_os: String(rec.fire_os ?? rec.os ?? 'Fire OS 6 / 7 / 8').trim(),
+            compatible: rec.compatible !== false,
+            notes: typeof rec.notes === 'string' ? rec.notes : undefined,
+          };
+        }
+        return null;
+      })
+      .filter((item): item is PublicFireVpnCompatibleModel => Boolean(item));
+
+    return {
+      app_name:
+        typeof raw.app_name === 'string' && raw.app_name.trim()
+          ? raw.app_name.trim()
+          : 'NewLauncher Fire VPN',
+      version:
+        typeof raw.version === 'string' && raw.version.trim() ? raw.version.trim() : '1.0.0',
+      version_code: asNum(raw.version_code, 10000),
+      package_name:
+        typeof raw.package_name === 'string' && raw.package_name.trim()
+          ? raw.package_name.trim()
+          : 'com.newlauncher.firevpn',
+      apk_download_url:
+        typeof raw.apk_download_url === 'string' && raw.apk_download_url.trim()
+          ? raw.apk_download_url.trim()
+          : '/firevpn-apk',
+      direct_r2_url:
+        typeof raw.direct_r2_url === 'string' && raw.direct_r2_url.trim()
+          ? raw.direct_r2_url.trim()
+          : undefined,
+      page_url:
+        typeof raw.page_url === 'string' && raw.page_url.trim()
+          ? raw.page_url.trim()
+          : 'https://nossacidade.site/firevpn',
+      downloader_short_code: shortCode,
+      downloader_short_code_source:
+        typeof raw.downloader_short_code_source === 'string'
+          ? raw.downloader_short_code_source
+          : shortCode
+            ? 'DATABASE'
+            : 'NONE',
+      requires_activation_code: raw.requires_activation_code !== false,
+      protected_apps_count: asNum(raw.protected_apps_count, 127),
+      never_route_prefixes_count: asNum(raw.never_route_prefixes_count, 8),
+      default_operation_mode: normalizeVpnOperationMode(raw.default_operation_mode),
+      compatible_models: compatibleModels,
+    };
+  }
+
   public async getPublicCustomerInstall(code: string): Promise<PublicCustomerInstallInfo> {
     const cleanCode = code.trim();
     const raw = asRecord(

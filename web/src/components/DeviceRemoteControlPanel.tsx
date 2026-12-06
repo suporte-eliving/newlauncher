@@ -28,6 +28,7 @@ import type {
   DeviceItem,
   DeviceScope,
   RemoteActionResponse,
+  VpnOperationMode,
 } from '../types/api';
 import { StatusBadge } from './ui';
 
@@ -92,6 +93,10 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
 
   // Modo Turbo VPN (Somente App de TV — 1 clique)
   const [vpnBusy, setVpnBusy] = useState<'enable' | 'disable' | null>(null);
+  const [vpnModeBusy, setVpnModeBusy] = useState<VpnOperationMode | null>(null);
+  const [localVpnMode, setLocalVpnMode] = useState<VpnOperationMode>(
+    device.vpn_operation_mode === 'FIXED_24H' ? 'FIXED_24H' : 'AUTO_ON_BLOCK',
+  );
   // Blindagem v5.0.0 (Escudo DNS, Quarentena, Cache só do App TV, Acessibilidade)
   const [shieldBusy, setShieldBusy] = useState<string | null>(null);
 
@@ -132,6 +137,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
   // Sincroniza quando troca de aparelho
   useEffect(() => {
     setSelectedCustomerId(device.customer_id || '');
+    setLocalVpnMode(device.vpn_operation_mode === 'FIXED_24H' ? 'FIXED_24H' : 'AUTO_ON_BLOCK');
     setPanelSuccess(null);
     setPanelError(null);
     setKeepYoutube(true);
@@ -142,7 +148,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
     setCredAutoOpen(true);
     setShowCredPassword(false);
     setCredNotes('');
-  }, [device.id, device.customer_id]);
+  }, [device.id, device.customer_id, device.vpn_operation_mode]);
 
   // Atualiza modo e seleção padrão de app quando lista `apps` carrega
   useEffect(() => {
@@ -284,6 +290,39 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       );
     } finally {
       setVpnBusy(null);
+    }
+  };
+
+  const handleSelectVpnMode = async (mode: VpnOperationMode) => {
+    setVpnModeBusy(mode);
+    setPanelError(null);
+    setPanelSuccess(null);
+    try {
+      const res = await apiClient.updateDeviceShield(scope, device.id, {
+        vpn_operation_mode: mode,
+        sync_now: true,
+      });
+      const resolvedMode: VpnOperationMode = res.vpn_operation_mode ?? mode;
+      setLocalVpnMode(resolvedMode);
+      const feedback =
+        res.message ||
+        (resolvedMode === 'FIXED_24H'
+          ? 'Modo Fixa 24h aplicado! A VPN Própria ficará conectada continuamente apenas para o App de TV.'
+          : 'Modo Automática (Só no Bloqueio) aplicado! A VPN Própria liga apenas quando a operadora bloquear.');
+      setPanelSuccess(feedback);
+      await onCommandSent?.({
+        commandType: 'SYNC_CONFIG',
+        feedback,
+      });
+      await onDeviceUpdated?.(res.device ?? { ...device, vpn_operation_mode: resolvedMode });
+    } catch (err) {
+      setPanelError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Erro ao alterar o modo de operação da VPN Própria.',
+      );
+    } finally {
+      setVpnModeBusy(null);
     }
   };
 
@@ -669,6 +708,9 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
             <strong style={{ fontSize: 14, color: '#ecfdf5' }}>
               VPN Própria (Modo Turbo)
             </strong>
+            {device.device_type === 'FIRESTICK_VPN_ONLY' ? (
+              <StatusBadge tone="primary">Fire Stick (Só VPN)</StatusBadge>
+            ) : null}
           </div>
           {device.vpn_status === 'ACTIVE' ? (
             <StatusBadge tone="success">
@@ -684,6 +726,59 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
         <p className="nl-helper" style={{ margin: 0, color: '#d1fae5' }}>
           Deixa seu App de TV livre de bloqueio de qualquer operadora com nossa VPN Própria dedicada.
         </p>
+
+        {/* Seletor rápido de modo VPN (Fire VPN / VPN Própria) */}
+        <div
+          data-testid="firevpn-mode-selector"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            padding: '10px 12px',
+            borderRadius: 10,
+            background: 'rgba(9, 9, 11, 0.48)',
+            border: '1px solid rgba(52, 211, 153, 0.28)',
+          }}
+        >
+          <div className="nl-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: '#ecfdf5' }}>
+              Modo de Operação da VPN Própria
+            </span>
+            <StatusBadge tone={localVpnMode === 'FIXED_24H' ? 'warning' : 'success'}>
+              {localVpnMode === 'FIXED_24H' ? 'Fixa 24h' : 'Auto no Bloqueio'}
+            </StatusBadge>
+          </div>
+          <div className="nl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`nl-btn nl-btn-sm ${localVpnMode === 'AUTO_ON_BLOCK' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+              aria-pressed={localVpnMode === 'AUTO_ON_BLOCK'}
+              disabled={vpnModeBusy !== null}
+              aria-busy={vpnModeBusy === 'AUTO_ON_BLOCK'}
+              data-testid="vpn-mode-auto-btn"
+              onClick={() => void handleSelectVpnMode('AUTO_ON_BLOCK')}
+            >
+              {vpnModeBusy === 'AUTO_ON_BLOCK'
+                ? 'Aplicando...'
+                : 'Automática (Só no Bloqueio)'}
+            </button>
+            <button
+              type="button"
+              className={`nl-btn nl-btn-sm ${localVpnMode === 'FIXED_24H' ? 'nl-btn-warning' : 'nl-btn-secondary'}`}
+              aria-pressed={localVpnMode === 'FIXED_24H'}
+              disabled={vpnModeBusy !== null}
+              aria-busy={vpnModeBusy === 'FIXED_24H'}
+              data-testid="vpn-mode-fixed-btn"
+              onClick={() => void handleSelectVpnMode('FIXED_24H')}
+            >
+              {vpnModeBusy === 'FIXED_24H' ? 'Aplicando...' : 'Fixa 24h'}
+            </button>
+          </div>
+          <span className="nl-helper" style={{ fontSize: 12, color: '#a7f3d0' }}>
+            Automática fica de guarda e ativa só no bloqueio da operadora. Fixa 24h mantém o túnel
+            ativo continuamente apenas para o App de TV.
+          </span>
+        </div>
 
         <div className="nl-remote-vpn-actions">
           <button

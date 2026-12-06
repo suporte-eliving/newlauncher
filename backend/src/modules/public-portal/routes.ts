@@ -25,6 +25,7 @@ import {
   isRealPixKey,
   pickRealWhatsapp,
 } from '../../shared/pix-brcode.js';
+import { getPlatformMonetizationSettings } from '../commercial/monetization.js';
 import {
   buildWhatsAppUrl,
   parseTenantPixConfig,
@@ -35,6 +36,10 @@ import {
   signCarouselSlidesAssets,
   signHeroBannersAssets,
 } from '../commercial/service.js';
+import {
+  LATEST_FIREVPN_VERSION,
+  LATEST_FIREVPN_VERSION_CODE,
+} from '../diagnostics/analyzer.js';
 
 export function buildPublicPortalUrl(publicBaseUrl: string, slug: string): string {
   return `${publicBaseUrl.replace(/\/+$/, '')}/${encodeURIComponent(slug)}`;
@@ -682,6 +687,68 @@ export function registerPublicPortalRoutes(router: MiniRouter, app: AppContext):
       short_url: `${basePublicUrl}/pix`,
       banks_count: SUPPORTED_PIX_BANKS_COUNT,
       featured_banks: [...FEATURED_PIX_BANKS],
+    });
+  });
+
+  // ===========================================================================
+  // [Fire VPN v1.0.0] DOWNLOAD & METADADOS PÚBLICOS DO "NewLauncher Fire VPN"
+  // ===========================================================================
+  const fireVpnDownloadRedirectHandler = async (ctx: HttpRequestContext) => {
+    app.rateLimiter.check(`public-firevpn-dl:${ctx.ip}`, 240, 60_000);
+    const target = app.config.fireVpnApkDownloadUrl;
+    ctx.res.writeHead(302, {
+      Location: target,
+      'Cache-Control': 'no-store',
+    });
+    ctx.res.end();
+  };
+
+  router.get('/api/v1/public/firevpn/download', fireVpnDownloadRedirectHandler);
+  router.add('HEAD', '/api/v1/public/firevpn/download', fireVpnDownloadRedirectHandler);
+
+  router.get('/api/v1/public/firevpn-info', async (ctx) => {
+    app.rateLimiter.check(`public-firevpn-info:${ctx.ip}`, 240, 60_000);
+    const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+
+    const settings = await runWithRlsContext({ role: 'super_admin', tenantId: null }, () =>
+      getPlatformMonetizationSettings(app.db),
+    );
+
+    let downloaderShortCode: string | null = null;
+    let downloaderShortCodeSource: 'DATABASE' | 'ENV' | 'NONE' = 'NONE';
+    if (settings.firevpn_downloader_code && settings.firevpn_downloader_code.trim()) {
+      downloaderShortCode = settings.firevpn_downloader_code.trim();
+      downloaderShortCodeSource = 'DATABASE';
+    } else if (app.config.fireVpnDownloaderCode && app.config.fireVpnDownloaderCode.trim()) {
+      downloaderShortCode = app.config.fireVpnDownloaderCode.trim();
+      downloaderShortCodeSource = 'ENV';
+    }
+
+    sendJson(ctx.res, 200, {
+      app_name: 'NewLauncher Fire VPN',
+      version: LATEST_FIREVPN_VERSION,
+      version_code: LATEST_FIREVPN_VERSION_CODE,
+      package_name: 'com.newlauncher.firevpn',
+      apk_download_url: `${basePublicUrl}/firevpn-apk`,
+      direct_r2_url: app.config.fireVpnApkDownloadUrl,
+      page_url: `${basePublicUrl}/firevpn`,
+      downloader_short_code: downloaderShortCode,
+      downloader_short_code_source: downloaderShortCodeSource,
+      requires_activation_code: true,
+      protected_apps_count: app.policy.never_route_through_vpn_packages.length,
+      never_route_prefixes_count: app.policy.never_route_prefixes.length,
+      default_operation_mode: 'AUTO_ON_BLOCK',
+      compatible_models: [
+        'Fire TV Stick Lite (Fire OS 7)',
+        'Fire TV Stick 3ª Geração (Fire OS 7)',
+        'Fire TV Stick 4K 1ª e 2ª Geração (Fire OS 6 / 8)',
+        'Fire TV Stick 4K Max 1ª e 2ª Geração (Fire OS 7 / 8)',
+        'Fire TV Cube 2ª e 3ª Geração (Fire OS 7)',
+      ],
+      incompatible_models: [
+        'Fire TV Stick 1ª e 2ª Geração / 2016 (Fire OS 5)',
+        'Fire TV Stick 4K Select (Vega OS)',
+      ],
     });
   });
 

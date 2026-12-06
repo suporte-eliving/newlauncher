@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
-import { isPackageAntiBrickProtected } from '../../config/security-policy.js';
+import {
+  isPackageAntiBrickProtected,
+  isPackageBlockedByPolicy,
+} from '../../config/security-policy.js';
 import { runWithRlsContext } from '../../db/adapter.js';
 import { asBool, asNumber, nowIso, parseJsonSafe, type DbExecutor } from '../../db/types.js';
 import { recordAuditLog } from '../../shared/audit.js';
@@ -28,7 +31,13 @@ import {
 import { findTenantResourceOr404, requirePartner } from '../auth/guard.js';
 import { getCleanSummaryMapForDevices } from '../cleaner/service.js';
 import { issueSignedRemoteCommand } from '../commands/routes.js';
-import type { DeviceStorageTopApp } from '../diagnostics/analyzer.js';
+import {
+  normalizeDeviceType,
+  normalizeVpnOperationMode,
+  VALID_VPN_OPERATION_MODES,
+  type DeviceStorageTopApp,
+  type VpnOperationMode,
+} from '../diagnostics/analyzer.js';
 import { enrichDeviceRowsBatch } from '../diagnostics/batch-enrichment.js';
 import {
   assertAiAccessAllowed,
@@ -52,6 +61,7 @@ import {
   setDeviceLauncherLock,
 } from '../commercial/service.js';
 import { validateRemoteApkUrl } from '../vpn/isp-intelligence.js';
+import { enforceVpnPackageAllowed } from '../vpn/policy.js';
 
 const DEFAULT_LAUNCHER_APK_PATH = '/downloads/newlauncher-tv-v5.1.0-release.apk';
 const ANDROID_PACKAGE_NAME_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
@@ -76,6 +86,7 @@ export async function applyDeviceShieldUpdate(
   },
 ): Promise<Record<string, unknown>> {
   const deviceId = String(params.device.id);
+  const deviceType = normalizeDeviceType(params.device.device_type);
   const hasDnsShield = Object.prototype.hasOwnProperty.call(params.body, 'dns_shield_enabled');
   const hasQuarantineEnabled = Object.prototype.hasOwnProperty.call(
     params.body,
@@ -85,12 +96,36 @@ export async function applyDeviceShieldUpdate(
     params.body,
     'quarantined_packages',
   );
+  const hasVpnOperationMode = Object.prototype.hasOwnProperty.call(
+    params.body,
+    'vpn_operation_mode',
+  );
 
-  if (!hasDnsShield && !hasQuarantineEnabled && !hasQuarantinedPackages) {
+  if (
+    !hasDnsShield &&
+    !hasQuarantineEnabled &&
+    !hasQuarantinedPackages &&
+    !hasVpnOperationMode
+  ) {
     throw new BadRequestError(
-      'Informe ao menos um campo de blindagem: dns_shield_enabled, quarantine_enabled ou quarantined_packages.',
+      'Informe ao menos um campo de blindagem: dns_shield_enabled, quarantine_enabled, quarantined_packages ou vpn_operation_mode.',
       'VALIDATION_ERROR',
     );
+  }
+
+  let nextVpnOperationMode: VpnOperationMode = normalizeVpnOperationMode(
+    params.device.vpn_operation_mode,
+  );
+  if (hasVpnOperationMode) {
+    const rawMode = optionalString(params.body, 'vpn_operation_mode');
+    const upperMode = rawMode ? rawMode.toUpperCase() : '';
+    if (!VALID_VPN_OPERATION_MODES.includes(upperMode as VpnOperationMode)) {
+      throw new BadRequestError(
+        `O campo 'vpn_operation_mode' deve ser um de: ${VALID_VPN_OPERATION_MODES.join(', ')}.`,
+        'VALIDATION_ERROR',
+      );
+    }
+    nextVpnOperationMode = upperMode as VpnOperationMode;
   }
 
   let nextDnsShield = asBool(params.device.dns_shield_enabled);
@@ -150,12 +185,14 @@ export async function applyDeviceShieldUpdate(
      SET dns_shield_enabled = ?,
          quarantine_enabled = ?,
          quarantined_packages_json = ?,
+         vpn_operation_mode = ?,
          updated_at = ?
      WHERE id = ? AND tenant_id = ?`,
     [
       nextDnsShield,
       nextQuarantineEnabled,
       JSON.stringify(nextQuarantinedPackages),
+      nextVpnOperationMode,
       now,
       deviceId,
       params.tenantId,
@@ -202,6 +239,60 @@ export async function applyDeviceShieldUpdate(
       });
       issuedCommands.push(qCmd);
     }
+    if (hasVpnOperationMode) {
+      const syncCmd = await issueSignedRemoteCommand(app, {
+        tenantId: params.tenantId,
+        deviceId,
+        actorUserId: params.actorUserId,
+        ipAddress: params.ipAddress,
+        body: {
+          command_type: 'SYNC_CONFIG',
+          payload: {
+            reason: 'VPN_OPERATION_MODE_CHANGED',
+            vpn_operation_mode: nextVpnOperationMode,
+          },
+        },
+      });
+      issuedCommands.push(syncCmd);
+
+      const tvPkg =
+        typeof params.device.tv_app_package === 'string' && params.device.tv_app_package.trim()
+          ? params.device.tv_app_package.trim()
+          : null;
+      if (
+        nextVpnOperationMode === 'FIXED_24H' &&
+        tvPkg &&
+        !isPackageBlockedByPolicy(tvPkg, app.policy).blocked
+      ) {
+        try {
+          await enforceVpnPackageAllowed(app, app.db, {
+            packageName: tvPkg,
+            tenantId: params.tenantId,
+            actorUserId: params.actorUserId,
+            deviceId,
+            ipAddress: params.ipAddress,
+            contextAction: 'SHIELD_FIXED_24H_ENABLE_TV_VPN',
+          });
+          const enableVpnCmd = await issueSignedRemoteCommand(app, {
+            tenantId: params.tenantId,
+            deviceId,
+            actorUserId: params.actorUserId,
+            ipAddress: params.ipAddress,
+            body: {
+              command_type: 'ENABLE_TV_VPN',
+              payload: {
+                package_name: tvPkg,
+                reason: 'FIREVPN_FIXED_24H_MODE',
+                vpn_operation_mode: 'FIXED_24H',
+              },
+            },
+          });
+          issuedCommands.push(enableVpnCmd);
+        } catch {
+          // Respeita regra P0 caso o pacote tenha sido adicionado a protected_applications no banco
+        }
+      }
+    }
   }
 
   await recordAuditLog(app.db, {
@@ -217,11 +308,13 @@ export async function applyDeviceShieldUpdate(
       dns_shield_enabled: asBool(params.device.dns_shield_enabled),
       quarantine_enabled: asBool(params.device.quarantine_enabled),
       quarantined_packages: parseJsonSafe<string[]>(params.device.quarantined_packages_json, []),
+      vpn_operation_mode: normalizeVpnOperationMode(params.device.vpn_operation_mode),
     },
     after: {
       dns_shield_enabled: nextDnsShield,
       quarantine_enabled: nextQuarantineEnabled,
       quarantined_packages: nextQuarantinedPackages,
+      vpn_operation_mode: nextVpnOperationMode,
       sync_now: syncNow,
       issued_command_ids: issuedCommands.map((c) => c.id),
     },
@@ -229,6 +322,8 @@ export async function applyDeviceShieldUpdate(
 
   return {
     device_id: deviceId,
+    device_type: deviceType,
+    vpn_operation_mode: nextVpnOperationMode,
     dns_shield_enabled: nextDnsShield,
     dns_shield_server_ready: app.config.dnsShieldEnabled,
     dns_shield_ipv4: app.config.dnsShieldServerIpv4,
@@ -419,6 +514,8 @@ function formatCustomerForPartner(
       id: d.id,
       alias: d.alias,
       model: d.model,
+      device_type: normalizeDeviceType(d.device_type),
+      vpn_operation_mode: normalizeVpnOperationMode(d.vpn_operation_mode),
       local_ip: (d.local_ip as string | null) ?? null,
       public_ip: (d.public_ip as string | null) ?? null,
       online_status: d.online_status,
@@ -458,7 +555,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
     );
 
     const allDevices = await app.db.query<Record<string, unknown>>(
-      `SELECT id, customer_id, alias, model, local_ip, public_ip, online_status, vpn_status, launcher_locked, lock_message
+      `SELECT id, customer_id, alias, model, device_type, vpn_operation_mode, local_ip, public_ip, online_status, vpn_status, launcher_locked, lock_message
        FROM devices
        WHERE tenant_id = ? AND customer_id IS NOT NULL`,
       [partner.tenantId],
@@ -532,7 +629,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       customer.quick_install_code,
     );
     const linked = await app.db.query<Record<string, unknown>>(
-      `SELECT id, alias, model, local_ip, public_ip, online_status, vpn_status, launcher_locked, lock_message
+      `SELECT id, alias, model, device_type, vpn_operation_mode, local_ip, public_ip, online_status, vpn_status, launcher_locked, lock_message
        FROM devices WHERE tenant_id = ? AND customer_id = ?`,
       [partner.tenantId, String(customer.id)],
     );
@@ -1029,7 +1126,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
     const pixOpts = await loadTenantPixOpts(partner.tenantId);
     const linkOpts = resolvePartnerQuickLinkOptions(app);
     const linked = await app.db.query<Record<string, unknown>>(
-      `SELECT id, alias, model, local_ip, public_ip, online_status, vpn_status, launcher_locked, lock_message
+      `SELECT id, alias, model, device_type, vpn_operation_mode, local_ip, public_ip, online_status, vpn_status, launcher_locked, lock_message
        FROM devices WHERE tenant_id = ? AND customer_id = ?`,
       [partner.tenantId, id],
     );
@@ -1151,6 +1248,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
     const customerId = ctx.query.get('customer_id');
     const onlineStatus = ctx.query.get('online_status');
     const vpnStatus = ctx.query.get('vpn_status');
+    const deviceTypeFilter = ctx.query.get('device_type');
     const model = ctx.query.get('model');
 
     const clauses = ['d.tenant_id = ?'];
@@ -1166,6 +1264,10 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
     if (vpnStatus) {
       clauses.push('d.vpn_status = ?');
       params.push(vpnStatus);
+    }
+    if (deviceTypeFilter) {
+      clauses.push('d.device_type = ?');
+      params.push(deviceTypeFilter.trim().toUpperCase());
     }
     if (model) {
       clauses.push('LOWER(d.model) LIKE ?');
@@ -1239,6 +1341,8 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
 
     sendJson(ctx.res, 200, {
       ...device,
+      device_type: normalizeDeviceType(device.device_type),
+      vpn_operation_mode: normalizeVpnOperationMode(device.vpn_operation_mode),
       direct_ok: asBool(device.direct_ok),
       launcher_locked: asBool(device.launcher_locked),
       device_owner_active: asBool(capabilities?.is_device_owner),
@@ -1464,7 +1568,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
   router.post('/api/v1/partner/devices/:id/install-apk', async (ctx) => {
     const partner = await requirePartner(app, ctx);
     const deviceId = ctx.params.id!;
-    await findTenantResourceOr404(
+    const device = await findTenantResourceOr404<Record<string, unknown>>(
       app.db,
       'devices',
       deviceId,
@@ -1474,6 +1578,9 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
     );
 
     const updateLauncherSelf = optionalBoolean(ctx.body, 'update_launcher_self') === true;
+    const updateFireVpnSelf = optionalBoolean(ctx.body, 'update_firevpn_self') === true;
+    const isSelfUpdate = updateLauncherSelf || updateFireVpnSelf;
+    const isFireStickDevice = normalizeDeviceType(device.device_type) === 'FIRESTICK_VPN_ONLY';
     const applicationId = optionalString(ctx.body, 'application_id');
     const versionId =
       optionalString(ctx.body, 'version_id') ?? optionalString(ctx.body, 'application_version_id');
@@ -1490,11 +1597,17 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
     let autoOpen = optionalBoolean(ctx.body, 'auto_open') ?? false;
     let resolvedVersionId: string | null = null;
 
-    if (updateLauncherSelf) {
-      const linkOpts = resolvePartnerQuickLinkOptions(app);
-      apkUrl = app.config.launcherApkDownloadUrl ?? `${linkOpts.publicBaseUrl}/tv`;
-      packageName = 'com.newlauncher.tv';
-      appName = 'NewLauncher TV';
+    if (isSelfUpdate) {
+      if (isFireStickDevice || updateFireVpnSelf) {
+        apkUrl = app.config.fireVpnApkDownloadUrl;
+        packageName = 'com.newlauncher.firevpn';
+        appName = 'NewLauncher Fire VPN';
+      } else {
+        const linkOpts = resolvePartnerQuickLinkOptions(app);
+        apkUrl = app.config.launcherApkDownloadUrl ?? `${linkOpts.publicBaseUrl}/tv`;
+        packageName = 'com.newlauncher.tv';
+        appName = 'NewLauncher TV';
+      }
       setAsPrimary = false;
       autoOpen = false;
       sha256 = null;
@@ -1581,7 +1694,8 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       setAsPrimary &&
       Boolean(packageName) &&
       ANDROID_PACKAGE_NAME_REGEX.test(packageName!) &&
-      packageName!.toLowerCase() !== 'com.newlauncher.tv';
+      packageName!.toLowerCase() !== 'com.newlauncher.tv' &&
+      packageName!.toLowerCase() !== 'com.newlauncher.firevpn';
 
     if (canSetAsPrimary) {
       await app.db.execute(
@@ -1606,7 +1720,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       deviceId,
       actorUserId: partner.id,
       ipAddress: ctx.ip,
-      skipApkUrlSsrfCheck: updateLauncherSelf || Boolean(applicationId),
+      skipApkUrlSsrfCheck: isSelfUpdate || Boolean(applicationId),
       body: {
         command_type: 'INSTALL_APK_REMOTE',
         payload: commandPayload,
@@ -1621,14 +1735,17 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       action: 'PARTNER_REMOTE_INSTALL_APK',
       entityType: 'device',
       entityId: deviceId,
-      justification: updateLauncherSelf
-        ? 'Atualização remota do próprio NewLauncher TV solicitada pelo revendedor'
+      justification: isSelfUpdate
+        ? isFireStickDevice || updateFireVpnSelf
+          ? 'Atualização remota do próprio NewLauncher Fire VPN solicitada pelo revendedor'
+          : 'Atualização remota do próprio NewLauncher TV solicitada pelo revendedor'
         : `Instalação remota de APK (${packageName ?? appName ?? 'URL externa'}) solicitada pelo revendedor`,
       ipAddress: ctx.ip,
       after: {
         command_id: command.id,
         command_type: 'INSTALL_APK_REMOTE',
         update_launcher_self: updateLauncherSelf,
+        update_firevpn_self: updateFireVpnSelf,
         application_id: applicationId,
         version_id: resolvedVersionId,
         package_name: packageName,
@@ -1648,6 +1765,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       expires_at: command.expires_at,
       device_id: deviceId,
       update_launcher_self: updateLauncherSelf,
+      update_firevpn_self: updateFireVpnSelf,
       ...commandPayload,
       command,
     });

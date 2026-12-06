@@ -94,6 +94,8 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
     storageTotal > 0
       ? Math.min(100, Math.max(0, Math.round(((storageTotal - storageFree) / storageTotal) * 100)))
       : 0;
+  const isFireStick = device.device_type === 'FIRESTICK_VPN_ONLY';
+  const vpnOperationMode = device.vpn_operation_mode === 'FIXED_24H' ? 'FIXED_24H' : 'AUTO_ON_BLOCK';
 
   const showRemoteBlock = Boolean(onQuickRemoteAction);
   const safeDomId = device.id.replace(/[^a-zA-Z0-9_-]/g, '');
@@ -162,6 +164,30 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
       </div>
 
       <div className="nl-row" style={{ gap: 6 }}>
+        {isFireStick ? (
+          <>
+            <StatusBadge
+              tone="primary"
+              title="Amazon Fire TV Stick usando apenas o app NewLauncher Fire VPN (sem launcher)"
+            >
+              <span data-testid={`device-card-firestick-badge-${device.id}`}>
+                Fire Stick (Só VPN)
+              </span>
+            </StatusBadge>
+            <StatusBadge
+              tone={vpnOperationMode === 'FIXED_24H' ? 'warning' : 'success'}
+              title={
+                vpnOperationMode === 'FIXED_24H'
+                  ? 'VPN Própria mantida fixa 24h apenas para o App de TV'
+                  : 'VPN Própria de guarda, ativando automaticamente quando a operadora bloqueia'
+              }
+            >
+              <span data-testid={`device-card-vpn-mode-badge-${device.id}`}>
+                {vpnOperationMode === 'FIXED_24H' ? 'Fixa 24h' : 'Auto no Bloqueio'}
+              </span>
+            </StatusBadge>
+          </>
+        ) : null}
         {device.has_visual_override ? (
           <StatusBadge
             tone="primary"
@@ -264,7 +290,9 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
           </dd>
         </div>
         <div>
-          <dt style={{ color: 'var(--nl-text-muted)' }}>Launcher / App TV</dt>
+          <dt style={{ color: 'var(--nl-text-muted)' }}>
+            {isFireStick ? 'Fire VPN / App TV' : 'Launcher / App TV'}
+          </dt>
           <dd
             className="nl-tabular"
             style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 4 }}

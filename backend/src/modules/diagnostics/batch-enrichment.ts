@@ -10,7 +10,12 @@ import {
   parseStoredDeviceVisualOverride,
   resolveEffectiveDeviceProfile,
 } from '../whitelabel/override.js';
-import { computeDeviceQuickAttention, type DeviceStorageTopApp } from './analyzer.js';
+import {
+  computeDeviceQuickAttention,
+  normalizeDeviceType,
+  normalizeVpnOperationMode,
+  type DeviceStorageTopApp,
+} from './analyzer.js';
 
 export interface DeviceLastHeartbeatSummary {
   network_type: string;
@@ -189,6 +194,8 @@ export async function enrichDeviceRowsBatch(
       const openAlertsCount = asNumber(r.open_alerts_count, 0);
       const directOk = asBool(r.direct_ok);
       const launcherLocked = asBool(r.launcher_locked);
+      const deviceType = normalizeDeviceType(r.device_type);
+      const vpnOperationMode = normalizeVpnOperationMode(r.vpn_operation_mode);
 
       const attention = computeDeviceQuickAttention({
         onlineStatus: String(r.online_status ?? 'PENDING'),
@@ -205,6 +212,7 @@ export async function enrichDeviceRowsBatch(
         lastHeartbeat,
         abi: typeof r.abi === 'string' ? r.abi : null,
         apiLevel: r.api_level !== null && r.api_level !== undefined ? asNumber(r.api_level, 0) : null,
+        deviceType,
       });
 
       const effectiveProfile = resolvedVisual.effective_profile;
@@ -248,6 +256,8 @@ export async function enrichDeviceRowsBatch(
 
       return {
         ...r,
+        device_type: deviceType,
+        vpn_operation_mode: vpnOperationMode,
         direct_ok: directOk,
         launcher_locked: launcherLocked,
         device_owner_active:

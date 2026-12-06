@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="screen_pad_h">28dp</dimen>
+    <dimen name="screen_pad_v">20dp</dimen>
+    <dimen name="card_radius">18dp</dimen>
+    <dimen name="btn_radius">14dp</dimen>
+    <dimen name="pill_radius">999dp</dimen>
+    <dimen name="focus_stroke">3dp</dimen>
+</resources>

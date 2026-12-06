@@ -6,6 +6,7 @@ import pg from 'pg';
 import {
   runPostgresMigrations,
   runSqliteCommercialV3Migration,
+  runSqliteFireVpnV1Migration,
   runSqliteMonetizationV4Migration,
   runSqliteQuickLinkV41Migration,
   runSqliteV500ShieldAndRemoteAssistMigration,
@@ -117,6 +118,7 @@ export class SqliteAdapter implements DbAdapter {
     runSqliteVisualOverrideAndDiagnosticsV44Migration(this.db);
     runSqliteV500ShieldAndRemoteAssistMigration(this.db);
     runSqliteV510HelpRequestsAndDownloaderMigration(this.db);
+    runSqliteFireVpnV1Migration(this.db);
   }
 
   private getDb(): NodeSqliteDatabase {

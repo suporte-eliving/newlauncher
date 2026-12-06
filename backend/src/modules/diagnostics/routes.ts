@@ -17,9 +17,13 @@ import { reconcileStaleDevicesOffline } from '../commercial/service.js';
 import { formatSignedVpnPolicyForApi, reconcileObservedTvAppCertInVpnPolicy, type VpnPolicyDbRow } from '../vpn/policy.js';
 import {
   analyzeDeviceDiagnostics,
+  LATEST_FIREVPN_VERSION,
+  LATEST_FIREVPN_VERSION_CODE,
   LATEST_LAUNCHER_VERSION,
   LATEST_LAUNCHER_VERSION_CODE,
+  normalizeDeviceType,
   normalizeDiagnosticsReportPayload,
+  normalizeVpnOperationMode,
   parseVpnPolicyMetaForDiagnostics,
   type DeviceDiagnosticsAnalysis,
   type DeviceStorageTopApp,
@@ -251,9 +255,14 @@ async function buildDeviceDiagnosticsResponse(
   const parsedQuarantinedPackages = parseJsonSafe<string[]>(device.quarantined_packages_json, []);
   const parsedStorageTopApps = parseJsonSafe<DeviceStorageTopApp[]>(device.storage_top_apps_json, []);
 
+  const deviceType = normalizeDeviceType(device.device_type);
+  const vpnOperationMode = normalizeVpnOperationMode(device.vpn_operation_mode);
+
   const analysis = analyzeDeviceDiagnostics({
     device: {
       id: deviceId,
+      device_type: deviceType,
+      vpn_operation_mode: vpnOperationMode,
       alias: (device.alias as string | null) ?? null,
       customer_name: linkedCustomer?.name ?? null,
       model: (device.model as string | null) ?? null,
@@ -344,6 +353,8 @@ async function buildDeviceDiagnosticsResponse(
   return {
     device: {
       ...device,
+      device_type: deviceType,
+      vpn_operation_mode: vpnOperationMode,
       direct_ok: asBool(device.direct_ok),
       launcher_locked: asBool(device.launcher_locked),
       device_owner_active: asBool(capabilities?.is_device_owner),
@@ -388,6 +399,8 @@ async function buildDeviceDiagnosticsResponse(
     support_fast_poll_active: isSupportFastPollActive(deviceId),
     latest_launcher_version: LATEST_LAUNCHER_VERSION,
     latest_launcher_version_code: LATEST_LAUNCHER_VERSION_CODE,
+    latest_firevpn_version: LATEST_FIREVPN_VERSION,
+    latest_firevpn_version_code: LATEST_FIREVPN_VERSION_CODE,
     latest_snapshot: latestSnapshot,
     recent_heartbeats: formattedHeartbeats,
     recent_commands: formattedCommands,
@@ -559,6 +572,8 @@ export async function persistDeviceDiagnosticsReport(
     ? analyzeDeviceDiagnostics({
         device: {
           id: dev.deviceId,
+          device_type: normalizeDeviceType(deviceRow.device_type),
+          vpn_operation_mode: normalizeVpnOperationMode(deviceRow.vpn_operation_mode),
           alias: (deviceRow.alias as string | null) ?? null,
           model: (deviceRow.model as string | null) ?? null,
           android_version: payload.android_version ?? ((deviceRow.android_version as string | null) ?? null),

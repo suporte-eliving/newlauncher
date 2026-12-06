@@ -55,7 +55,9 @@ export interface AppConfig {
   r2RedirectDownloads: boolean;
   launcherApkDownloadUrl: string | null;
   pixAppApkDownloadUrl: string;
+  fireVpnApkDownloadUrl: string;
   downloaderShortCode: string | null;
+  fireVpnDownloaderCode: string | null;
   dnsShieldEnabled: boolean;
   dnsShieldServerIpv4: string;
   launcherSigningCertSha256: string;
@@ -155,7 +157,11 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const pixAppApkDownloadUrl =
     env.PIX_APP_APK_DOWNLOAD_URL?.trim() ||
     'https://media.nossacidade.site/releases/newlauncher-pix-v1.0.1-release.apk';
+  const fireVpnApkDownloadUrl =
+    env.FIRE_VPN_APK_DOWNLOAD_URL?.trim() ||
+    'https://media.nossacidade.site/releases/newlauncher-firevpn-v1.0.0-release.apk';
   const downloaderShortCode = env.DOWNLOADER_SHORT_CODE?.trim() || null;
+  const fireVpnDownloaderCode = env.FIRE_VPN_DOWNLOADER_CODE?.trim() || null;
   const dnsShieldEnabled = env.DNS_SHIELD_ENABLED?.trim().toLowerCase() === 'true';
   const dnsShieldServerIpv4 = env.DNS_SHIELD_SERVER_IPV4?.trim() || '10.90.1.1';
   const launcherSigningCertSha256 =
@@ -211,7 +217,9 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     r2RedirectDownloads,
     launcherApkDownloadUrl,
     pixAppApkDownloadUrl,
+    fireVpnApkDownloadUrl,
     downloaderShortCode,
+    fireVpnDownloaderCode,
     dnsShieldEnabled,
     dnsShieldServerIpv4,
     launcherSigningCertSha256,

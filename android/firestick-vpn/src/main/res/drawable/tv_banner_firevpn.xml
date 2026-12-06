@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <size android:width="320dp" android:height="180dp" />
+            <gradient
+                android:angle="135"
+                android:endColor="#050B18"
+                android:startColor="#0D2736"
+                android:type="linear" />
+            <stroke android:width="2dp" android:color="#34D399" />
+        </shape>
+    </item>
+    <item
+        android:width="76dp"
+        android:height="76dp"
+        android:drawable="@drawable/ic_firevpn_logo"
+        android:gravity="center" />
+</layer-list>

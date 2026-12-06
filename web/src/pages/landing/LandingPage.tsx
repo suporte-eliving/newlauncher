@@ -4,6 +4,7 @@ import { motion, useReducedMotion, useScroll, useSpring } from 'motion/react';
 import {
   ArrowRight,
   Bank,
+  CheckCircle,
   Cpu,
   DownloadSimple,
   List,
@@ -153,6 +154,15 @@ export const LandingPage: React.FC = () => {
                   </li>
                 );
               })}
+              <li>
+                <Link
+                  to="/firevpn"
+                  className="nl-site-nav-link nl-site-nav-link-firevpn"
+                  data-testid="landing-nav-firevpn"
+                >
+                  Fire VPN
+                </Link>
+              </li>
             </ul>
           </nav>
 
@@ -212,6 +222,15 @@ export const LandingPage: React.FC = () => {
               {item.label}
             </a>
           ))}
+          <Link
+            to="/firevpn"
+            className="nl-site-btn nl-site-btn-secondary nl-site-mobile-drawer-link"
+            data-testid="landing-mobile-nav-firevpn"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <ShieldCheck size={16} weight="bold" aria-hidden="true" />
+            Fire VPN
+          </Link>
           <div className="nl-site-mobile-drawer-actions">
             {user ? (
               <Link
@@ -304,6 +323,65 @@ export const LandingPage: React.FC = () => {
 
         {/* 4. Bento Grid 2.0 + Cadastros por IA (#recursos / #smart-vpn) */}
         <BentoShowcase />
+
+        {/* 4.5. Banner dedicado NewLauncher Fire VPN para Amazon Fire TV Stick */}
+        <section
+          id="fire-vpn"
+          className="nl-site-section nl-site-section-alt nl-site-firevpn-section"
+          aria-labelledby="fire-vpn-titulo"
+          data-testid="landing-firevpn-banner"
+        >
+          <div className="nl-site-container">
+            <div className="nl-site-firevpn-card">
+              <div className="nl-site-firevpn-copy">
+                <h2 id="fire-vpn-titulo" className="nl-site-h2">
+                  NewLauncher Fire VPN para Amazon Fire TV Stick
+                </h2>
+                <p className="nl-site-sub">
+                  Para clientes com Amazon Fire TV Stick que preferem manter a tela original da
+                  Amazon: um aplicativo leve sem launcher, com VPN Própria exclusiva para o app de
+                  TV, mantendo YouTube, Netflix e Prime Video em conexão direta.
+                </p>
+
+                <ul className="nl-site-firevpn-list">
+                  <li>
+                    <CheckCircle size={17} weight="bold" aria-hidden="true" className="nl-site-firevpn-check" />
+                    <span>Preserva intacta a tela original do Amazon Fire TV Stick (sem launcher).</span>
+                  </li>
+                  <li>
+                    <CheckCircle size={17} weight="bold" aria-hidden="true" className="nl-site-firevpn-check" />
+                    <span>Fica de guarda em segundo plano e ativa a VPN Própria só quando a operadora bloqueia.</span>
+                  </li>
+                  <li>
+                    <CheckCircle size={17} weight="bold" aria-hidden="true" className="nl-site-firevpn-check" />
+                    <span>Ativação rápida pelo mesmo código numérico de 6 dígitos gerado no seu painel.</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="nl-site-firevpn-action">
+                <div className="nl-site-firevpn-spec">
+                  <ShieldCheck size={24} weight="duotone" aria-hidden="true" className="nl-site-firevpn-shield" />
+                  <div>
+                    <strong className="nl-site-firevpn-spec-title">NewLauncher Fire VPN v1.0.0</strong>
+                    <span className="nl-site-firevpn-spec-sub">
+                      Compatível com Fire TV Stick Lite, 3ª Gen, 4K, 4K Max e Cube (Fire OS 6, 7 e 8)
+                    </span>
+                  </div>
+                </div>
+
+                <Link
+                  to="/firevpn"
+                  className="nl-site-btn nl-site-btn-primary nl-site-btn-lg nl-site-firevpn-cta"
+                  data-testid="landing-firevpn-cta"
+                >
+                  Conhecer e Baixar Fire VPN
+                  <ArrowRight size={17} weight="bold" aria-hidden="true" />
+                </Link>
+              </div>
+            </div>
+          </div>
+        </section>
 
         {/* 5. Tour Interativo do Painel do Revendedor (#painel) */}
         <InteractivePanelTour />

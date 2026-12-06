@@ -14,6 +14,8 @@ Instalador profissional Windows (Python `>= 3.12`, zero dependências externas d
 ## Execução rápida
 
 > **Dica para produção atual (`v5.1.0` / `https://nossacidade.site`):** os defaults internos do código (`workflow.py`) ainda apontam para o domínio coexistente legado e candidatos até `v4.3.2`, portanto informe `--api-url https://nossacidade.site` e `--newlauncher-apk ..\releases\newlauncher-tv-v5.1.0-release.apk` na linha de comando quando instalar a versão atual. *(Alternativamente, você também pode usar o **Código Numérico do Downloader** pelo `install-kit` da `v5.1.0` ou o **Provisionamento QR Code Android Enterprise** diretamente pelo Painel Partner/Master em TV Boxes recém-resetadas Android 7–15 sem precisar conectar o PC!)*
+>
+> **Para Amazon Fire TV Stick (Fire OS 6, 7 e 8):** não é necessário usar o instalador Windows via ADB nem substituir o launcher da Amazon. Instale diretamente o 3º aplicativo oficial **`NewLauncher Fire VPN v1.0.0`** (`com.newlauncher.firevpn`, zero launcher, só Smart VPN seletiva com os `127` apps + `8` prefixos fora da VPN) pelo app **Downloader** usando **`https://nossacidade.site/firevpn-apk`** (ou consulte o guia completo em **`https://nossacidade.site/firevpn`**).
 
 ```powershell
 # Interface gráfica (Windows)

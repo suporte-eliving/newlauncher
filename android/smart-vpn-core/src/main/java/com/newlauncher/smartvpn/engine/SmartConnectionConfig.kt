@@ -32,7 +32,8 @@ data class SmartConnectionConfig(
     val idleTrafficThresholdBytesPerSec: Long = 40_960L,
     val idleTrafficShutdownMs: Long = 180_000L,
     val manualIdleTrafficThresholdBytesPerSec: Long = 5_120L,
-    val manualIdleTrafficShutdownMs: Long = 600_000L
+    val manualIdleTrafficShutdownMs: Long = 600_000L,
+    val persistentFixedMode: Boolean = false
 )
 
 /**

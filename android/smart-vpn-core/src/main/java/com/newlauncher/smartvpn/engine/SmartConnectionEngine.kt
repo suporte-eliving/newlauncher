@@ -82,6 +82,8 @@ class SmartConnectionEngine(
     private var lastReasonCode: String = "ENGINE_INITIALIZED_DIRECT"
     @Volatile
     private var manualVpnSessionActive: Boolean = false
+    @Volatile
+    private var persistentFixedModeEnabled: Boolean = config.persistentFixedMode
 
     // Controles de estabilidade (debounce, histerese, backoff, cache, anti-loop, cancelamento)
     private var consecutiveRouteFailures: Int = 0
@@ -115,6 +117,13 @@ class SmartConnectionEngine(
     val state: SmartConnectionState get() = currentState
     val isPendingSafeRecoveryDisconnect: Boolean get() = pendingSafeRecoveryDisconnect
     val isManualVpnSessionActive: Boolean get() = manualVpnSessionActive
+    val isPersistentFixedModeEnabled: Boolean get() = persistentFixedModeEnabled
+
+    @Synchronized
+    fun setPersistentFixedMode(enabled: Boolean) {
+        persistentFixedModeEnabled = enabled
+        publishSnapshot()
+    }
     val currentReconnectAttempts: Int get() = reconnectAttempts
     val currentBackoffUntilEpochMs: Long get() = nextAllowedConnectEpochMs
     val currentDirectRecoveryCheckIntervalMs: Long get() = currentDirectRecoveryIntervalMs
@@ -323,6 +332,12 @@ class SmartConnectionEngine(
             return
         }
         if (tunnelAdapter.isTunnelActive()) {
+            // Modo Fixo 24h (Fire VPN): mantém o túnel seletivo exclusivamente no app de TV autorizado
+            // mesmo ao navegar na Home da Amazon ou abrir YouTube/Netflix/Prime (100% fora do túnel por UID).
+            if (persistentFixedModeEnabled && manualVpnSessionActive) {
+                publishSnapshot()
+                return
+            }
             manualVpnSessionActive = false
             isActivelyPlaying = false
             lastSafeTransitionPoint = true
@@ -843,6 +858,12 @@ class SmartConnectionEngine(
         lastObservedTrafficBytes = currentTotalBytes
         lastTrafficCheckEpochMs = now
 
+        if (persistentFixedModeEnabled && manualVpnSessionActive) {
+            lowTrafficSinceEpochMs = null
+            lastActivityEpochMs = now
+            return currentState
+        }
+
         val effectiveThresholdBps = if (manualVpnSessionActive) {
             config.manualIdleTrafficThresholdBytesPerSec
         } else {
@@ -879,6 +900,11 @@ class SmartConnectionEngine(
      */
     @Synchronized
     fun onScreenOff(): SmartConnectionState {
+        if (persistentFixedModeEnabled && manualVpnSessionActive && tunnelAdapter.isTunnelActive()) {
+            cancelPendingProbes()
+            publishSnapshot()
+            return currentState
+        }
         cancelPendingProbes()
         consecutiveRouteFailures = 0
         manualVpnSessionActive = false
@@ -979,6 +1005,9 @@ class SmartConnectionEngine(
 
     @Synchronized
     fun checkInactivityTimeout(): SmartConnectionState {
+        if (persistentFixedModeEnabled && manualVpnSessionActive) {
+            return currentState
+        }
         val now = clock.nowEpochMs()
         if (tunnelAdapter.isTunnelActive() && (now - lastActivityEpochMs) >= config.inactivityShutdownMs) {
             isActivelyPlaying = false

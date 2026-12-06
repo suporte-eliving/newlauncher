@@ -4,6 +4,31 @@ import type { CleanReportRecord } from '../cleaner/service.js';
 
 export const LATEST_LAUNCHER_VERSION = '5.1.0';
 export const LATEST_LAUNCHER_VERSION_CODE = 50100;
+export const LATEST_FIREVPN_VERSION = '1.0.0';
+export const LATEST_FIREVPN_VERSION_CODE = 10000;
+
+export type DeviceType = 'TV_BOX_LAUNCHER' | 'FIRESTICK_VPN_ONLY';
+export type VpnOperationMode = 'AUTO_ON_BLOCK' | 'FIXED_24H';
+
+export const VALID_DEVICE_TYPES: readonly DeviceType[] = [
+  'TV_BOX_LAUNCHER',
+  'FIRESTICK_VPN_ONLY',
+] as const;
+
+export const VALID_VPN_OPERATION_MODES: readonly VpnOperationMode[] = [
+  'AUTO_ON_BLOCK',
+  'FIXED_24H',
+] as const;
+
+export function normalizeDeviceType(raw: unknown): DeviceType {
+  const upper = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+  return upper === 'FIRESTICK_VPN_ONLY' ? 'FIRESTICK_VPN_ONLY' : 'TV_BOX_LAUNCHER';
+}
+
+export function normalizeVpnOperationMode(raw: unknown): VpnOperationMode {
+  const upper = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+  return upper === 'FIXED_24H' ? 'FIXED_24H' : 'AUTO_ON_BLOCK';
+}
 
 export type DiagnosticSeverity = 'CRITICAL' | 'WARNING' | 'INFO' | 'OK';
 export type DiagnosticOverallStatus = 'OK' | 'WARNING' | 'CRITICAL';
@@ -151,6 +176,8 @@ export interface DeviceDiagnosticsAnalysis {
 export interface DiagnosticsAnalyzerInput {
   device: {
     id: string;
+    device_type?: string | null;
+    vpn_operation_mode?: string | null;
     alias?: string | null;
     customer_name?: string | null;
     model?: string | null;
@@ -344,6 +371,8 @@ export function computeStorageDropPercent7d(
 const ESSENTIAL_STORAGE_PACKAGES = new Set<string>([
   'com.newlauncher.tv',
   'com.newlauncher.tv.debug',
+  'com.newlauncher.firevpn',
+  'com.newlauncher.firevpn.debug',
   'com.tvguard.launcher',
   'com.tvguard.vpn',
   'com.global.unitviptv',
@@ -669,6 +698,7 @@ export function normalizeDiagnosticsReportPayload(
 export function analyzeDeviceDiagnostics(input: DiagnosticsAnalyzerInput): DeviceDiagnosticsAnalysis {
   const nowMs = input.nowMs ?? Date.now();
   const dev = input.device;
+  const isFireStickVpnOnly = normalizeDeviceType(dev.device_type) === 'FIRESTICK_VPN_ONLY';
   const snap = input.latestSnapshot ?? null;
   const heartbeats = input.recentHeartbeats ?? [];
   const latestHb = heartbeats[0] ?? null;
@@ -1049,8 +1079,23 @@ export function analyzeDeviceDiagnostics(input: DiagnosticsAnalyzerInput): Devic
     }
   }
 
-  // 10. NewLauncher desatualizado (< 5.0.0)
-  if (launcherVersion && compareSemver(launcherVersion, LATEST_LAUNCHER_VERSION) < 0) {
+  // 10. NewLauncher / Fire VPN desatualizado
+  if (isFireStickVpnOnly) {
+    if (launcherVersion && compareSemver(launcherVersion, LATEST_FIREVPN_VERSION) < 0) {
+      addIssue(
+        {
+          code: 'OUTDATED_LAUNCHER',
+          severity: 'WARNING',
+          title: `NewLauncher Fire VPN desatualizado (v${launcherVersion} → v${LATEST_FIREVPN_VERSION})`,
+          description: 'Uma versão mais recente do NewLauncher Fire VPN está disponível para este Amazon Fire TV Stick.',
+          recommendation: `Clique abaixo para atualizar o NewLauncher Fire VPN remotamente para a versão ${LATEST_FIREVPN_VERSION}.`,
+          action_type: 'UPDATE_LAUNCHER',
+          action_label: `Atualizar Fire VPN p/ v${LATEST_FIREVPN_VERSION}`,
+        },
+        10,
+      );
+    }
+  } else if (launcherVersion && compareSemver(launcherVersion, LATEST_LAUNCHER_VERSION) < 0) {
     addIssue(
       {
         code: 'OUTDATED_LAUNCHER',
@@ -1166,7 +1211,7 @@ export function analyzeDeviceDiagnostics(input: DiagnosticsAnalyzerInput): Devic
     );
   }
 
-  if (isDefaultHome === false) {
+  if (!isFireStickVpnOnly && isDefaultHome === false) {
     addIssue(
       {
         code: 'NOT_DEFAULT_HOME',
@@ -1269,7 +1314,7 @@ export function analyzeDeviceDiagnostics(input: DiagnosticsAnalyzerInput): Devic
       : dev.accessibility_enabled !== undefined && dev.accessibility_enabled !== null
         ? asBool(dev.accessibility_enabled)
         : null;
-  if (!isDeviceOwner && accessibilityEnabled === false) {
+  if (!isFireStickVpnOnly && !isDeviceOwner && accessibilityEnabled === false) {
     addIssue(
       {
         code: 'ACCESSIBILITY_NOT_ENABLED',
@@ -1409,6 +1454,7 @@ export function computeDeviceQuickAttention(params: {
   } | null;
   abi?: string | null;
   apiLevel?: number | null;
+  deviceType?: string | null;
 }): { attention_level: DiagnosticOverallStatus; attention_reason: string | null } {
   const licStatus = (params.licenseStatus ?? '').toUpperCase();
   if (params.launcherLocked) {
@@ -1461,7 +1507,15 @@ export function computeDeviceQuickAttention(params: {
   if (params.openAlertsCount > 0) {
     return { attention_level: 'WARNING', attention_reason: `${params.openAlertsCount} alerta(s) aberto(s)` };
   }
-  if (params.launcherVersion && compareSemver(params.launcherVersion, LATEST_LAUNCHER_VERSION) < 0) {
+  const isFireStick = normalizeDeviceType(params.deviceType) === 'FIRESTICK_VPN_ONLY';
+  if (isFireStick) {
+    if (params.launcherVersion && compareSemver(params.launcherVersion, LATEST_FIREVPN_VERSION) < 0) {
+      return {
+        attention_level: 'WARNING',
+        attention_reason: `Fire VPN v${params.launcherVersion} (atualizar p/ v${LATEST_FIREVPN_VERSION})`,
+      };
+    }
+  } else if (params.launcherVersion && compareSemver(params.launcherVersion, LATEST_LAUNCHER_VERSION) < 0) {
     return {
       attention_level: 'WARNING',
       attention_reason: `Launcher v${params.launcherVersion} (atualizar p/ v${LATEST_LAUNCHER_VERSION})`,

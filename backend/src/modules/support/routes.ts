@@ -28,7 +28,9 @@ import { getPlatformMonetizationSettings } from '../commercial/monetization.js';
 import {
   compareSemver,
   detectHardwareSpoofing,
+  LATEST_FIREVPN_VERSION,
   LATEST_LAUNCHER_VERSION,
+  normalizeDeviceType,
   type DeviceStorageTopApp,
   type NormalizedDiagnosticsSnapshotPayload,
 } from '../diagnostics/analyzer.js';
@@ -178,15 +180,44 @@ function buildOneClickFixWhatsappMessage(params: {
   );
 }
 
+function parseOptionalDownloaderCode(rawVal: unknown, fieldName: string): string | null {
+  if (rawVal === null || rawVal === undefined) {
+    return null;
+  }
+  if (typeof rawVal === 'string') {
+    const trimmed = rawVal.trim();
+    if (trimmed === '') {
+      return null;
+    }
+    if (!DOWNLOADER_CODE_REGEX.test(trimmed)) {
+      throw new BadRequestError(
+        `O campo '${fieldName}' deve conter apenas entre 4 e 10 dígitos numéricos (ou vazio para remover).`,
+        'VALIDATION_ERROR',
+      );
+    }
+    return trimmed;
+  }
+  throw new BadRequestError(
+    `O campo '${fieldName}' deve ser uma string numérica de 4 a 10 dígitos ou null.`,
+    'VALIDATION_ERROR',
+  );
+}
+
 function buildInstallKitPayload(params: {
   basePublicUrl: string;
   dbCode: string | null;
   envCode: string | null;
+  fireVpnDbCode?: string | null;
+  fireVpnEnvCode?: string | null;
   customerActivationCode?: string | null;
 }): Record<string, unknown> {
   const normalizedBase = params.basePublicUrl.replace(/\/+$/, '');
   const shortUrl = `${normalizedBase}/tv`;
   const displayShortAddress = shortUrl.replace(/^https?:\/\//i, '');
+
+  const fireVpnPageUrl = `${normalizedBase}/firevpn`;
+  const fireVpnApkUrl = `${normalizedBase}/firevpn-apk`;
+  const displayFireVpnApkAddress = fireVpnApkUrl.replace(/^https?:\/\//i, '');
 
   let effectiveCode: string | null = null;
   let source: 'DATABASE' | 'ENV' | 'NONE' = 'NONE';
@@ -196,6 +227,16 @@ function buildInstallKitPayload(params: {
   } else if (params.envCode && params.envCode.trim()) {
     effectiveCode = params.envCode.trim();
     source = 'ENV';
+  }
+
+  let effectiveFireVpnCode: string | null = null;
+  let fireVpnSource: 'DATABASE' | 'ENV' | 'NONE' = 'NONE';
+  if (params.fireVpnDbCode && params.fireVpnDbCode.trim()) {
+    effectiveFireVpnCode = params.fireVpnDbCode.trim();
+    fireVpnSource = 'DATABASE';
+  } else if (params.fireVpnEnvCode && params.fireVpnEnvCode.trim()) {
+    effectiveFireVpnCode = params.fireVpnEnvCode.trim();
+    fireVpnSource = 'ENV';
   }
 
   const activationCodeSlot =
@@ -215,6 +256,19 @@ function buildInstallKitPayload(params: {
     `4. Digite seu código de ativação: ${activationCodeSlot}`,
   ].join('\n');
 
+  const fireVpnStep2 = effectiveFireVpnCode
+    ? `2. Digite o código ${effectiveFireVpnCode} (ou o endereço ${displayFireVpnApkAddress}) e aperte Go`
+    : `2. Digite o endereço ${displayFireVpnApkAddress} e aperte Go`;
+
+  const fireVpnWhatsappTemplate = [
+    'Olá! Para instalar o NewLauncher Fire VPN no seu Amazon Fire TV Stick em 2 minutos:',
+    '1. Abra o app Downloader no Fire TV Stick',
+    fireVpnStep2,
+    '3. Instale e abra o NewLauncher Fire VPN',
+    `4. Digite seu código de ativação: ${activationCodeSlot}`,
+    '5. Aceite a permissão de proteção na primeira abertura — YouTube, Netflix e Prime Video continuam na conexão normal.',
+  ].join('\n');
+
   return {
     apk_version: LATEST_LAUNCHER_VERSION,
     short_url: shortUrl,
@@ -222,6 +276,12 @@ function buildInstallKitPayload(params: {
     downloader_short_code: effectiveCode,
     downloader_short_code_source: source,
     whatsapp_template: whatsappTemplate,
+    firevpn_version: LATEST_FIREVPN_VERSION,
+    firevpn_page_url: fireVpnPageUrl,
+    firevpn_apk_url: fireVpnApkUrl,
+    firevpn_downloader_code: effectiveFireVpnCode,
+    firevpn_downloader_code_source: fireVpnSource,
+    firevpn_whatsapp_template: fireVpnWhatsappTemplate,
   };
 }
 
@@ -695,13 +755,17 @@ export function registerSupportRoutes(router: MiniRouter, app: AppContext): void
         asBool(device.direct_ok) === false,
     );
 
+    const isFireStickDevice = normalizeDeviceType(device.device_type) === 'FIRESTICK_VPN_ONLY';
+    const targetLatestVersion = isFireStickDevice
+      ? LATEST_FIREVPN_VERSION
+      : LATEST_LAUNCHER_VERSION;
     const currentVersion =
       latestSnap?.launcher_version ??
       (typeof device.launcher_version === 'string' && device.launcher_version.trim()
         ? device.launcher_version.trim()
         : null);
     const deviceVersionOutdated = Boolean(
-      currentVersion && compareSemver(currentVersion, LATEST_LAUNCHER_VERSION) < 0,
+      currentVersion && compareSemver(currentVersion, targetLatestVersion) < 0,
     );
 
     const actionsSummary: string[] = [];
@@ -841,15 +905,16 @@ export function registerSupportRoutes(router: MiniRouter, app: AppContext): void
       }
     }
 
-    // 6. INSTALL_APK_REMOTE (atualização do launcher, somente se solicitada e desatualizada)
+    // 6. INSTALL_APK_REMOTE (atualização do launcher ou Fire VPN, somente se solicitada e desatualizada)
     let includedUpdate = false;
     if (includeLauncherUpdate && deviceVersionOutdated) {
       const issued = await enqueueIfNotPending(
         'INSTALL_APK_REMOTE',
-        `Atualizar sistema da TV para v${LATEST_LAUNCHER_VERSION}`,
-        `Atualização do aplicativo principal para a versão ${LATEST_LAUNCHER_VERSION} enviada`,
+        `Atualizar sistema da TV para v${targetLatestVersion}`,
+        `Atualização do aplicativo principal para a versão ${targetLatestVersion} enviada`,
         {
           update_launcher_self: true,
+          ...(isFireStickDevice ? { update_firevpn_self: true } : {}),
           auto_open: true,
         },
       );
@@ -922,7 +987,7 @@ export function registerSupportRoutes(router: MiniRouter, app: AppContext): void
       fast_poll_active: true,
       device_version_outdated: deviceVersionOutdated,
       current_version: currentVersion,
-      latest_version: LATEST_LAUNCHER_VERSION,
+      latest_version: targetLatestVersion,
       whatsapp_message: whatsappMessage,
     });
   };
@@ -970,6 +1035,8 @@ export function registerSupportRoutes(router: MiniRouter, app: AppContext): void
         basePublicUrl: app.config.publicApiBaseUrl,
         dbCode: settings.downloader_short_code,
         envCode: app.config.downloaderShortCode,
+        fireVpnDbCode: settings.firevpn_downloader_code,
+        fireVpnEnvCode: app.config.fireVpnDownloaderCode,
         customerActivationCode,
       }),
     );
@@ -986,6 +1053,8 @@ export function registerSupportRoutes(router: MiniRouter, app: AppContext): void
         basePublicUrl: app.config.publicApiBaseUrl,
         dbCode: settings.downloader_short_code,
         envCode: app.config.downloaderShortCode,
+        fireVpnDbCode: settings.firevpn_downloader_code,
+        fireVpnEnvCode: app.config.fireVpnDownloaderCode,
       }),
     );
   });
@@ -994,36 +1063,37 @@ export function registerSupportRoutes(router: MiniRouter, app: AppContext): void
     const master = await requireMaster(app, ctx);
     const current = await getPlatformMonetizationSettings(app.db);
 
-    const rawVal = ctx.body.downloader_short_code;
-    let nextCode: string | null = null;
+    const hasLauncherCode = Object.prototype.hasOwnProperty.call(
+      ctx.body,
+      'downloader_short_code',
+    );
+    const hasFireVpnCode = Object.prototype.hasOwnProperty.call(
+      ctx.body,
+      'firevpn_downloader_code',
+    );
 
-    if (rawVal === null || rawVal === undefined) {
-      nextCode = null;
-    } else if (typeof rawVal === 'string') {
-      const trimmed = rawVal.trim();
-      if (trimmed === '') {
-        nextCode = null;
-      } else if (!DOWNLOADER_CODE_REGEX.test(trimmed)) {
-        throw new BadRequestError(
-          "O campo 'downloader_short_code' deve conter apenas entre 4 e 10 dígitos numéricos (ou vazio para remover).",
-          'VALIDATION_ERROR',
-        );
-      } else {
-        nextCode = trimmed;
-      }
-    } else {
+    if (!hasLauncherCode && !hasFireVpnCode) {
       throw new BadRequestError(
-        "O campo 'downloader_short_code' deve ser uma string numérica de 4 a 10 dígitos ou null.",
+        "Informe 'downloader_short_code' e/ou 'firevpn_downloader_code' para atualizar o Kit de Instalação.",
         'VALIDATION_ERROR',
       );
     }
 
+    const nextCode = hasLauncherCode
+      ? parseOptionalDownloaderCode(ctx.body.downloader_short_code, 'downloader_short_code')
+      : current.downloader_short_code;
+    const nextFireVpnCode = hasFireVpnCode
+      ? parseOptionalDownloaderCode(ctx.body.firevpn_downloader_code, 'firevpn_downloader_code')
+      : current.firevpn_downloader_code;
+
     const now = nowIso();
     await app.db.execute(
       `UPDATE platform_monetization_settings
-       SET downloader_short_code = ?, updated_at = ?
+       SET downloader_short_code = ?,
+           firevpn_downloader_code = ?,
+           updated_at = ?
        WHERE id = 'default'`,
-      [nextCode, now],
+      [nextCode, nextFireVpnCode, now],
     );
 
     await recordAuditLog(app.db, {
@@ -1037,11 +1107,17 @@ export function registerSupportRoutes(router: MiniRouter, app: AppContext): void
         optionalString(ctx.body, 'justification') ??
         String(
           ctx.headers['x-audit-justification'] ??
-            'Atualização do código numérico curto do Downloader (v5.1.0)',
+            'Atualização do código numérico curto do Downloader (TV Box / Fire VPN)',
         ),
       ipAddress: ctx.ip,
-      before: { downloader_short_code: current.downloader_short_code },
-      after: { downloader_short_code: nextCode },
+      before: {
+        downloader_short_code: current.downloader_short_code,
+        firevpn_downloader_code: current.firevpn_downloader_code,
+      },
+      after: {
+        downloader_short_code: nextCode,
+        firevpn_downloader_code: nextFireVpnCode,
+      },
     });
 
     sendJson(
@@ -1051,6 +1127,8 @@ export function registerSupportRoutes(router: MiniRouter, app: AppContext): void
         basePublicUrl: app.config.publicApiBaseUrl,
         dbCode: nextCode,
         envCode: app.config.downloaderShortCode,
+        fireVpnDbCode: nextFireVpnCode,
+        fireVpnEnvCode: app.config.fireVpnDownloaderCode,
       }),
     );
   });

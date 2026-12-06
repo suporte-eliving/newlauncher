@@ -9,6 +9,7 @@ import {
   Link2,
   MessageCircle,
   ShieldCheck,
+  Tv,
 } from 'lucide-react';
 import { apiClient } from '../api/client';
 import type { InstallKitResponse } from '../types/api';
@@ -42,14 +43,27 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
   isNewlyCreated = false,
   onOpenAdvancedToken,
 }) => {
+  const [deviceTab, setDeviceTab] = useState<'tvbox' | 'firestick'>('tvbox');
   const [copiedField, setCopiedField] = useState<
-    'url' | 'direct' | 'code' | 'downloader' | 'whatsapp' | null
+    | 'url'
+    | 'direct'
+    | 'code'
+    | 'downloader'
+    | 'whatsapp'
+    | 'firevpn_page'
+    | 'firevpn_apk'
+    | 'firevpn_downloader'
+    | 'firevpn_whatsapp'
+    | null
   >(null);
   const [installKit, setInstallKit] = useState<InstallKitResponse | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setDeviceTab('tvbox');
+      return;
+    }
     let active = true;
     void apiClient
       .getInstallKit('partner', customerId || undefined)
@@ -80,6 +94,12 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
   const resolvedPendriveApkUrl = (shortApkUrl || '').trim() || 'https://nossacidade.site/tv';
   const displayShortDirect = resolvedDirectApkUrl.replace(/^https?:\/\//i, '');
   const downloaderShortCode = (installKit?.downloader_short_code || '').trim() || null;
+  const fireVpnDownloaderCode = (installKit?.firevpn_downloader_code || '').trim() || null;
+  const fireVpnPageUrl =
+    (installKit?.firevpn_page_url || '').trim() || 'https://nossacidade.site/firevpn';
+  const fireVpnApkUrl =
+    (installKit?.firevpn_apk_url || '').trim() || 'https://nossacidade.site/firevpn-apk';
+  const fireVpnVersion = (installKit?.firevpn_version || '').trim() || '1.0.0';
 
   const whatsappMessage = [
     `Olá, ${firstName}! Sua TV já está pronta para instalar.`,
@@ -94,11 +114,37 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
     'Depois é só clicar em TV para baixar e abrir seus canais sozinho, ou em Limpar TV para deixar a TV Box rápida.',
   ].join('\n');
 
+  const fireStickWhatsappMessage =
+    installKit?.firevpn_whatsapp_template && installKit.firevpn_whatsapp_template.trim()
+      ? installKit.firevpn_whatsapp_template.replace(/\[CODIGO_DO_CLIENTE\]/g, quickInstallCode)
+      : [
+          `Olá, ${firstName}! Para instalar o NewLauncher Fire VPN no seu Amazon Fire TV Stick (sem mudar a tela da Amazon):`,
+          '',
+          '1. Abra o app Downloader no Fire TV Stick',
+          fireVpnDownloaderCode
+            ? `2. Digite o código ${fireVpnDownloaderCode} (ou o endereço ${fireVpnApkUrl.replace(/^https?:\/\//i, '')}) e aperte Go`
+            : `2. Digite o endereço ${fireVpnApkUrl.replace(/^https?:\/\//i, '')} e aperte Go`,
+          '3. Instale e abra o NewLauncher Fire VPN',
+          `4. Digite seu código de ativação: ${quickInstallCode}`,
+          '',
+          `Guia completo: ${fireVpnPageUrl}`,
+        ].join('\n');
+
   const whatsappHref = buildWhatsappShareUrl(customerPhone, whatsappMessage);
+  const fireStickWhatsappHref = buildWhatsappShareUrl(customerPhone, fireStickWhatsappMessage);
 
   const handleCopy = (
     value: string,
-    field: 'url' | 'direct' | 'code' | 'downloader' | 'whatsapp',
+    field:
+      | 'url'
+      | 'direct'
+      | 'code'
+      | 'downloader'
+      | 'whatsapp'
+      | 'firevpn_page'
+      | 'firevpn_apk'
+      | 'firevpn_downloader'
+      | 'firevpn_whatsapp',
   ) => {
     void copyTextToClipboard(value);
     setCopiedField(field);
@@ -128,6 +174,281 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
         data-testid="customer-quick-link-modal"
         style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
       >
+        {/* Abas TV Box (Com Launcher) vs Fire TV Stick (Só VPN) */}
+        <div
+          role="tablist"
+          aria-label="Escolha o tipo de aparelho do cliente"
+          className="nl-row"
+          style={{
+            gap: 8,
+            padding: 4,
+            borderRadius: 12,
+            background: 'rgba(255, 255, 255, 0.04)',
+            border: '1px solid var(--nl-border)',
+          }}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={deviceTab === 'tvbox'}
+            data-testid="install-tab-tvbox"
+            className={`nl-btn nl-btn-sm ${deviceTab === 'tvbox' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+            style={{ flex: 1, minHeight: 44 }}
+            onClick={() => setDeviceTab('tvbox')}
+          >
+            <Tv size={15} aria-hidden="true" /> TV Box (Com Launcher)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={deviceTab === 'firestick'}
+            data-testid="install-tab-firestick"
+            className={`nl-btn nl-btn-sm ${deviceTab === 'firestick' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+            style={{ flex: 1, minHeight: 44 }}
+            onClick={() => setDeviceTab('firestick')}
+          >
+            <ShieldCheck size={15} aria-hidden="true" /> Fire TV Stick (Só VPN)
+          </button>
+        </div>
+
+        {deviceTab === 'firestick' ? (
+          <div
+            role="tabpanel"
+            aria-label="Instruções rápidas para Amazon Fire TV Stick"
+            data-testid="customer-firestick-panel"
+            style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+          >
+            <div
+              style={{
+                padding: '14px 16px',
+                borderRadius: 12,
+                background:
+                  'linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(14, 165, 233, 0.16))',
+                border: '1px solid rgba(52, 211, 153, 0.42)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div className="nl-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 14, color: '#ecfdf5' }}>
+                  NewLauncher Fire VPN v{fireVpnVersion} (Fire TV Stick)
+                </strong>
+                <StatusBadge tone="success">Sem Launcher</StatusBadge>
+              </div>
+              <span style={{ fontSize: 12.5, lineHeight: 1.5, color: '#d1fae5' }}>
+                Mantém a tela original da Amazon intacta e ativa a VPN Própria somente para o App
+                de TV, mantendo YouTube, Netflix e Prime Video em conexão direta.
+              </span>
+            </div>
+
+            {fireVpnDownloaderCode ? (
+              <div className="nl-v51-downloader-card" data-testid="firestick-downloader-card">
+                <div className="nl-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <div className="nl-row" style={{ gap: 6 }}>
+                    <Hash size={15} aria-hidden="true" style={{ color: '#38bdf8' }} />
+                    <strong style={{ fontSize: 13.5, color: '#f0f9ff' }}>
+                      Código Numérico Downloader (Fire VPN)
+                    </strong>
+                  </div>
+                  <StatusBadge tone="primary">Mais fácil no Fire Stick</StatusBadge>
+                </div>
+                <div className="nl-v51-downloader-code-row">
+                  <span
+                    data-testid="firestick-downloader-code"
+                    className="nl-mono nl-tabular nl-v51-downloader-code"
+                  >
+                    {fireVpnDownloaderCode}
+                  </span>
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-sm nl-btn-primary"
+                    onClick={() => handleCopy(fireVpnDownloaderCode, 'firevpn_downloader')}
+                  >
+                    {copiedField === 'firevpn_downloader' ? (
+                      <>
+                        <Check size={13} aria-hidden="true" /> Número Copiado!
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={13} aria-hidden="true" /> Copiar Número
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="nl-subcard" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="nl-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span style={{ fontSize: 12, color: 'var(--nl-text-muted)' }}>
+                    Endereço direto no Downloader (APK)
+                  </span>
+                  <strong
+                    data-testid="firestick-apk-url"
+                    className="nl-mono"
+                    style={{ fontSize: 14, color: '#7dd3fc', wordBreak: 'break-all' }}
+                  >
+                    {fireVpnApkUrl.replace(/^https?:\/\//i, '')}
+                  </strong>
+                </div>
+                <div className="nl-row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-sm nl-btn-secondary"
+                    onClick={() => handleCopy(fireVpnApkUrl, 'firevpn_apk')}
+                  >
+                    {copiedField === 'firevpn_apk' ? (
+                      <>
+                        <Check size={13} aria-hidden="true" /> Copiado!
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={13} aria-hidden="true" /> Copiar APK
+                      </>
+                    )}
+                  </button>
+                  <a
+                    href={fireVpnApkUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="nl-btn nl-btn-sm nl-btn-success"
+                  >
+                    <Download size={13} aria-hidden="true" /> Baixar
+                  </a>
+                </div>
+              </div>
+
+              <div
+                className="nl-between"
+                style={{
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  paddingTop: 10,
+                  borderTop: '1px solid var(--nl-border)',
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span style={{ fontSize: 12, color: 'var(--nl-text-muted)' }}>
+                    Página oficial Fire VPN
+                  </span>
+                  <strong
+                    data-testid="firestick-page-url"
+                    className="nl-mono"
+                    style={{ fontSize: 13.5, color: '#6ee7b7', wordBreak: 'break-all' }}
+                  >
+                    {fireVpnPageUrl.replace(/^https?:\/\//i, '')}
+                  </strong>
+                </div>
+                <div className="nl-row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-sm nl-btn-secondary"
+                    onClick={() => handleCopy(fireVpnPageUrl, 'firevpn_page')}
+                  >
+                    {copiedField === 'firevpn_page' ? (
+                      <>
+                        <Check size={13} aria-hidden="true" /> Copiado!
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={13} aria-hidden="true" /> Copiar Link
+                      </>
+                    )}
+                  </button>
+                  <a
+                    href={fireVpnPageUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="nl-btn nl-btn-sm nl-btn-secondary"
+                  >
+                    <ExternalLink size={13} aria-hidden="true" /> Abrir
+                  </a>
+                </div>
+              </div>
+            </div>
+
+            <div
+              className="nl-subcard"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <span style={{ fontSize: 12.5, color: 'var(--nl-text-muted)', fontWeight: 600 }}>
+                  Código de Ativação do Cliente (6 dígitos)
+                </span>
+                <span
+                  data-testid="firestick-activation-code"
+                  className="nl-mono nl-tabular"
+                  style={{
+                    fontSize: 'clamp(1.5rem, 6.5vw, 1.75rem)',
+                    fontWeight: 800,
+                    letterSpacing: '0.16em',
+                    color: 'var(--nl-text)',
+                    userSelect: 'all',
+                  }}
+                >
+                  {quickInstallCode}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="nl-btn nl-btn-secondary nl-btn-sm"
+                onClick={() => handleCopy(quickInstallCode, 'code')}
+              >
+                {copiedField === 'code' ? (
+                  <>
+                    <Check size={14} aria-hidden="true" /> Código Copiado!
+                  </>
+                ) : (
+                  <>
+                    <Copy size={14} aria-hidden="true" /> Copiar Código
+                  </>
+                )}
+              </button>
+            </div>
+
+            <a
+              href={fireStickWhatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="firestick-whatsapp-link-btn"
+              className="nl-btn nl-btn-whatsapp"
+            >
+              <MessageCircle size={19} aria-hidden="true" />
+              <span>Enviar Fire Stick no WhatsApp do Cliente</span>
+            </a>
+
+            <button
+              type="button"
+              className="nl-btn nl-btn-secondary"
+              style={{ width: '100%' }}
+              data-testid="firestick-copy-whatsapp-btn"
+              onClick={() => handleCopy(fireStickWhatsappMessage, 'firevpn_whatsapp')}
+            >
+              {copiedField === 'firevpn_whatsapp' ? (
+                <>
+                  <Check size={15} aria-hidden="true" /> Instruções Fire Stick copiadas!
+                </>
+              ) : (
+                <>
+                  <Copy size={15} aria-hidden="true" /> Copiar instruções Fire Stick pro WhatsApp
+                </>
+              )}
+            </button>
+
+            <span className="sr-only" aria-live="polite">
+              {copiedField ? 'Copiado para a área de transferência.' : ''}
+            </span>
+          </div>
+        ) : (
+          <>
         {/* Guia visual compacto */}
         <div
           style={{
@@ -448,6 +769,8 @@ export const CustomerQuickLinkModal: React.FC<CustomerQuickLinkModalProps> = ({
             </>
           )}
         </button>
+          </>
+        )}
 
         {/* Ações secundárias */}
         <div

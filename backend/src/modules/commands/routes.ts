@@ -21,6 +21,7 @@ import {
   type MiniRouter,
 } from '../../shared/http.js';
 import { findTenantResourceOr404, requireMaster, requirePartner } from '../auth/guard.js';
+import { normalizeDeviceType } from '../diagnostics/analyzer.js';
 import { activateSupportFastPoll } from '../diagnostics/fast-poll.js';
 import { validateRemoteApkUrl } from '../vpn/isp-intelligence.js';
 import {
@@ -66,16 +67,31 @@ export async function issueSignedRemoteCommand(
       ? { ...(params.body.payload as Record<string, unknown>) }
       : {};
 
-  // [v4.4.0] Resolve update_launcher_self=true diretamente em issueSignedRemoteCommand
-  // (suporta atualização 1-clique tanto no Painel Master quanto no Partner via /commands!)
+  // [v4.4.0 / Fire VPN v1.0.0] Resolve update_launcher_self=true ou update_firevpn_self=true
+  // diretamente em issueSignedRemoteCommand (suporta atualização 1-clique tanto no Painel Master
+  // quanto no Partner via /commands, protegendo Fire Stick contra sobrescrita com APK de Launcher!)
   if (commandType === 'INSTALL_APK_REMOTE') {
     const isUpdateLauncherSelf =
       payloadObj.update_launcher_self === true || payloadObj.update_launcher_self === 'true';
-    if (isUpdateLauncherSelf) {
-      const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
-      payloadObj.apk_url = app.config.launcherApkDownloadUrl ?? `${basePublicUrl}/tv`;
-      payloadObj.package_name = 'com.newlauncher.tv';
-      payloadObj.app_name = 'NewLauncher TV';
+    const isUpdateFireVpnSelf =
+      payloadObj.update_firevpn_self === true || payloadObj.update_firevpn_self === 'true';
+    if (isUpdateLauncherSelf || isUpdateFireVpnSelf) {
+      const devTypeRow = await app.db.queryOne<{ device_type: string | null }>(
+        'SELECT device_type FROM devices WHERE id = ? AND tenant_id = ?',
+        [params.deviceId, params.tenantId],
+      );
+      const isFireStickDevice =
+        isUpdateFireVpnSelf || normalizeDeviceType(devTypeRow?.device_type) === 'FIRESTICK_VPN_ONLY';
+      if (isFireStickDevice) {
+        payloadObj.apk_url = app.config.fireVpnApkDownloadUrl;
+        payloadObj.package_name = 'com.newlauncher.firevpn';
+        payloadObj.app_name = 'NewLauncher Fire VPN';
+      } else {
+        const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+        payloadObj.apk_url = app.config.launcherApkDownloadUrl ?? `${basePublicUrl}/tv`;
+        payloadObj.package_name = 'com.newlauncher.tv';
+        payloadObj.app_name = 'NewLauncher TV';
+      }
       payloadObj.set_as_primary = false;
       payloadObj.auto_open = false;
       payloadObj.sha256 = null;

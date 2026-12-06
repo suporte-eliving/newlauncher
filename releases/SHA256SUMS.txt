@@ -18,3 +18,4 @@ f31005051c403e3762fa19f47d31a92d28b1ea2ec5e2b7fe836eaf579bc44ca7  newlauncher-tv
 a47e2b7c9ea09e5958d5d4a936fa1dc6da5c490e22ccbb0ba1650dee669c4690  newlauncher-tv-v4.4.0-release.apk
 fc92d252ae9c23b00a12dd8bf3e5b8c240f87264fc71cd5072970e3083869f5e  newlauncher-tv-v5.0.0-release.apk
 7da915a51c149016e02be75fdb7aebdff3fcf4ba09b2598555032a48405b1c76  newlauncher-tv-v5.1.0-release.apk
+4ed8166be9c68a3f42298e766f88a7627a2d15c6ddfdde5315d20a77dfea5150  newlauncher-firevpn-v1.0.0-release.apk

@@ -34,6 +34,7 @@ import {
   type DiagnosticActionType,
   type DiagnosticIssueItem,
   type DiagnosticIssueSeverity,
+  type VpnOperationMode,
 } from '../types/api';
 import { copyTextToClipboard, formatDateTime, formatRelativeSeen } from '../utils/format';
 import {
@@ -472,6 +473,46 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
     }
   };
 
+  const handleSelectVpnMode = async (mode: VpnOperationMode) => {
+    if (!device) return;
+    setShieldBusy(`vpn-mode-${mode}`);
+    setActionError(null);
+    setActionFeedback(null);
+    try {
+      const res = await apiClient.updateDeviceShield(scope, device.id, {
+        vpn_operation_mode: mode,
+        sync_now: true,
+      });
+      const resolvedMode: VpnOperationMode = res.vpn_operation_mode ?? mode;
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              device: {
+                ...prev.device,
+                vpn_operation_mode: resolvedMode,
+              },
+            }
+          : prev,
+      );
+      setActionFeedback(
+        res.message ||
+          (resolvedMode === 'FIXED_24H'
+            ? 'Modo Fixa 24h salvo e sincronizado com o aparelho!'
+            : 'Modo Automática (Só no Bloqueio) salvo e sincronizado com o aparelho!'),
+      );
+      await onActionCompleted?.();
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Não foi possível alterar o modo de operação da VPN Própria agora.',
+      );
+    } finally {
+      setShieldBusy(null);
+    }
+  };
+
   const handleToggleDnsShield = async () => {
     if (!device) return;
     const nextEnabled = !dnsShieldEnabled;
@@ -706,6 +747,9 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
   };
 
   const effectiveDevice = data?.device ?? device;
+  const isFireStick = effectiveDevice?.device_type === 'FIRESTICK_VPN_ONLY';
+  const currentVpnMode: VpnOperationMode =
+    effectiveDevice?.vpn_operation_mode === 'FIXED_24H' ? 'FIXED_24H' : 'AUTO_ON_BLOCK';
   const snapshot = data?.latest_snapshot ?? null;
   const payload = snapshot?.payload ?? null;
   const analysis = data?.analysis ?? null;
@@ -916,6 +960,54 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
     ? `Raio-X da TV — ${effectiveDevice.customer_name}`
     : `Raio-X da TV — ${effectiveDevice?.alias || effectiveDevice?.model || ''}`;
 
+  const renderVpnModeSelector = () => (
+    <div
+      className="nl-v44-switch-row"
+      data-testid="firevpn-mode-selector"
+      style={{ flexWrap: 'wrap', gap: 12 }}
+    >
+      <div style={{ minWidth: 0, flex: '1 1 240px' }}>
+        <div className="nl-row" style={{ gap: 8 }}>
+          <Zap size={16} aria-hidden="true" style={{ color: '#34d399' }} />
+          <strong style={{ fontSize: 14 }}>Modo de Operação da VPN Própria</strong>
+          <StatusBadge tone={currentVpnMode === 'FIXED_24H' ? 'warning' : 'success'}>
+            {currentVpnMode === 'FIXED_24H' ? 'Fixa 24h' : 'Auto no Bloqueio'}
+          </StatusBadge>
+        </div>
+        <div className="nl-helper" style={{ marginTop: 2 }}>
+          Escolha se a VPN Própria liga somente quando a operadora bloqueia ou permanece fixa 24h
+          apenas para o App de TV.
+        </div>
+      </div>
+      <div className="nl-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className={`nl-btn nl-btn-sm ${currentVpnMode === 'AUTO_ON_BLOCK' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+          aria-pressed={currentVpnMode === 'AUTO_ON_BLOCK'}
+          disabled={shieldBusy !== null}
+          aria-busy={shieldBusy === 'vpn-mode-AUTO_ON_BLOCK'}
+          data-testid="vpn-mode-auto-btn"
+          onClick={() => void handleSelectVpnMode('AUTO_ON_BLOCK')}
+        >
+          {shieldBusy === 'vpn-mode-AUTO_ON_BLOCK'
+            ? 'Salvando...'
+            : 'Automática (Só no Bloqueio)'}
+        </button>
+        <button
+          type="button"
+          className={`nl-btn nl-btn-sm ${currentVpnMode === 'FIXED_24H' ? 'nl-btn-warning' : 'nl-btn-secondary'}`}
+          aria-pressed={currentVpnMode === 'FIXED_24H'}
+          disabled={shieldBusy !== null}
+          aria-busy={shieldBusy === 'vpn-mode-FIXED_24H'}
+          data-testid="vpn-mode-fixed-btn"
+          onClick={() => void handleSelectVpnMode('FIXED_24H')}
+        >
+          {shieldBusy === 'vpn-mode-FIXED_24H' ? 'Salvando...' : 'Fixa 24h'}
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <Modal
       open={Boolean(device)}
@@ -951,6 +1043,14 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                   {effectiveDevice?.model} • {androidInfo.label}
                 </div>
                 <div className="nl-row" style={{ gap: 6 }}>
+                  {isFireStick ? (
+                    <>
+                      <StatusBadge tone="primary">Fire Stick (Só VPN)</StatusBadge>
+                      <StatusBadge tone={currentVpnMode === 'FIXED_24H' ? 'warning' : 'success'}>
+                        {currentVpnMode === 'FIXED_24H' ? 'Fixa 24h' : 'Auto no Bloqueio'}
+                      </StatusBadge>
+                    </>
+                  ) : null}
                   <StatusBadge tone={onlineBadge.tone}>{onlineBadge.label}</StatusBadge>
                   <StatusBadge tone={vpnBadge.tone}>
                     <Shield size={11} aria-hidden="true" /> {vpnBadge.label}
@@ -1039,6 +1139,8 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
 
           {error ? <ErrorBanner message={error} onRetry={() => void loadDiagnostics(false)} /> : null}
           {loading && !data ? <LoadingBlock label="Analisando saúde completa da TV Box..." /> : null}
+
+          {data && isFireStick ? renderVpnModeSelector() : null}
 
           {data && analysis ? (
             <>
@@ -1414,6 +1516,8 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                       <span className="nl-v44-switch-thumb" aria-hidden="true" />
                     </button>
                   </div>
+
+                  {!isFireStick ? renderVpnModeSelector() : null}
 
                   <section aria-label="Últimos eventos de conectividade">
                     <h3 style={{ margin: '0 0 8px', fontSize: 14.5 }}>
@@ -1839,7 +1943,9 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                 >
                   <div className="nl-diag-metric-grid">
                     <div className="nl-diag-metric-box">
-                      <span className="nl-diag-metric-label">Versão do NewLauncher</span>
+                      <span className="nl-diag-metric-label">
+                        {isFireStick ? 'Versão do Fire VPN' : 'Versão do NewLauncher'}
+                      </span>
                       <div className="nl-row" style={{ gap: 8 }}>
                         <span className="nl-diag-metric-value">
                           v{payload?.launcher_version || effectiveDevice?.launcher_version || '—'}
@@ -1847,12 +1953,12 @@ export const DeviceDiagnosticsModal: React.FC<DeviceDiagnosticsModalProps> = ({
                         <StatusBadge
                           tone={
                             (payload?.launcher_version || effectiveDevice?.launcher_version) ===
-                            (data.latest_launcher_version || '5.1.0')
+                            (isFireStick ? '1.0.0' : data.latest_launcher_version || '5.1.0')
                               ? 'success'
                               : 'warning'
                           }
                         >
-                          Atual: v{data.latest_launcher_version || '5.1.0'}
+                          Atual: v{isFireStick ? '1.0.0' : data.latest_launcher_version || '5.1.0'}
                         </StatusBadge>
                       </div>
                     </div>

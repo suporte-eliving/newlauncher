@@ -6,6 +6,7 @@ import {
   CheckCircle,
   DownloadSimple,
   Prohibit,
+  ShieldCheck,
   SignIn,
   X,
 } from './icons';
@@ -261,6 +262,10 @@ export const LandingFooter: React.FC = () => {
           </div>
 
           <div className="nl-conv-footer-links">
+            <Link to="/firevpn" className="nl-conv-footer-link" data-testid="landing-footer-firevpn">
+              <ShieldCheck size={15} weight="bold" aria-hidden="true" />
+              Fire VPN (Amazon Fire Stick)
+            </Link>
             <a
               href={APK_RELEASE_URL}
               target="_blank"

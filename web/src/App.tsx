@@ -44,6 +44,7 @@ import {
 import { PartnerPixPage } from './pages/partner/PartnerPixPage';
 import { PartnerWhiteLabelPage } from './pages/partner/PartnerWhiteLabelPage';
 import { PixAppDownloadPage } from './pages/PixAppDownloadPage';
+import { FireVpnDownloadPage } from './pages/public/FireVpnDownloadPage';
 import { ProtectedRoute } from './routes/ProtectedRoute';
 
 const LandingPage = React.lazy(() => import('./pages/landing/LandingPage'));
@@ -128,6 +129,7 @@ export const AppRoutes: React.FC = () => (
     </Route>
 
     <Route path="/pix" element={<PixAppDownloadPage />} />
+    <Route path="/firevpn" element={<FireVpnDownloadPage />} />
     <Route path="/:slug" element={<ResellerPublicRoute />} />
     <Route path="*" element={<NotFoundRoute />} />
   </Routes>

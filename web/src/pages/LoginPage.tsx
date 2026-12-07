@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, KeyRound, Lock, Mail, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, Mail, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
 import { ApiClientError } from '../api/client';
 import { getHomePathForRole, useAuth } from '../auth/AuthContext';
 import { StatusBadge } from '../components/ui';
@@ -41,9 +41,21 @@ export const LoginPage: React.FC = () => {
     }
   }, [authLoading, user, fromPath, navigate]);
 
+  useEffect(() => {
+    const previousTitle = document.title;
+    document.title =
+      mode === 'register'
+        ? 'Testar Grátis 2h — NewLauncher'
+        : 'Entrar no Painel — NewLauncher';
+    return () => {
+      document.title = previousTitle;
+    };
+  }, [mode]);
+
   // Campos de Login
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [mfaStepRequired, setMfaStepRequired] = useState(false);
 
@@ -54,6 +66,7 @@ export const LoginPage: React.FC = () => {
   const [regEmail, setRegEmail] = useState('');
   const [regWhatsapp, setRegWhatsapp] = useState('');
   const [regPassword, setRegPassword] = useState('');
+  const [showRegPassword, setShowRegPassword] = useState(false);
 
   const contextSlug = searchParams.get('slug')?.trim().toLowerCase() || '';
 
@@ -177,14 +190,15 @@ export const LoginPage: React.FC = () => {
   return (
     <div className="nl-login-page">
       <main className="nl-card nl-login-card">
-        <div style={{ marginBottom: 14 }}>
+        <div style={{ marginBottom: 8 }}>
           <Link
             to="/"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: 6,
-              fontSize: 13,
+              minHeight: 44,
+              fontSize: 13.5,
               color: 'var(--nl-text-muted)',
               textDecoration: 'none',
             }}
@@ -278,7 +292,7 @@ export const LoginPage: React.FC = () => {
                   />
                 </div>
                 <span id="login-email-help" className="nl-helper">
-                  Redirecionamento automático para <code>/master</code> ou <code>/partner</code> conforme perfil.
+                  Você entra automaticamente no seu painel de controle conforme o seu perfil.
                 </span>
               </div>
 
@@ -286,42 +300,84 @@ export const LoginPage: React.FC = () => {
                 <label htmlFor="login-password" className="nl-label">
                   Senha
                 </label>
-                <input
-                  id="login-password"
-                  type="password"
-                  autoComplete="current-password"
-                  required
-                  className="nl-input"
-                  placeholder="••••••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  aria-invalid={Boolean(errorMessage && !password)}
-                />
+                <div className="nl-password-wrap">
+                  <input
+                    id="login-password"
+                    type={showLoginPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    required
+                    className="nl-input nl-input-with-toggle"
+                    placeholder="Digite sua senha"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    aria-invalid={Boolean(errorMessage && !password)}
+                  />
+                  <button
+                    type="button"
+                    className="nl-password-toggle"
+                    aria-label={showLoginPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    aria-pressed={showLoginPassword}
+                    onClick={() => setShowLoginPassword((prev) => !prev)}
+                  >
+                    {showLoginPassword ? (
+                      <EyeOff size={16} aria-hidden="true" />
+                    ) : (
+                      <Eye size={16} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
               </div>
 
-              <div className="nl-field">
-                <label htmlFor="login-totp" className="nl-label">
-                  Código MFA TOTP {mfaStepRequired ? '(Obrigatório)' : '(Opcional — Master)'}
-                </label>
-                <input
-                  id="login-totp"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  className="nl-input nl-mono"
-                  placeholder="000000"
-                  value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  aria-required={mfaStepRequired}
-                  aria-describedby="login-totp-help"
-                />
-                <span id="login-totp-help" className="nl-helper">
-                  {mfaStepRequired
-                    ? 'Sua conta exige autenticação em duas etapas. Digite os 6 dígitos do autenticador.'
-                    : 'Se sua conta Master já estiver com MFA ativo, informe os 6 dígitos agora ou após validar a senha.'}
-                </span>
-              </div>
+              {mfaStepRequired ? (
+                <div className="nl-field">
+                  <label htmlFor="login-totp" className="nl-label">
+                    Código MFA TOTP (Obrigatório)
+                  </label>
+                  <input
+                    id="login-totp"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    maxLength={6}
+                    className="nl-input nl-mono"
+                    placeholder="000000"
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    aria-required="true"
+                    aria-describedby="login-totp-help"
+                  />
+                  <span id="login-totp-help" className="nl-helper">
+                    Sua conta exige autenticação em duas etapas. Digite os 6 dígitos do autenticador.
+                  </span>
+                </div>
+              ) : (
+                <details className="nl-login-mfa-details">
+                  <summary className="nl-details-summary nl-login-mfa-summary">
+                    Conta Master com código MFA? Informar agora (opcional)
+                  </summary>
+                  <div className="nl-field" style={{ marginTop: 10 }}>
+                    <label htmlFor="login-totp" className="nl-label">
+                      Código MFA TOTP (Opcional — Master)
+                    </label>
+                    <input
+                      id="login-totp"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      className="nl-input nl-mono"
+                      placeholder="000000"
+                      value={totpCode}
+                      onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      aria-describedby="login-totp-help"
+                    />
+                    <span id="login-totp-help" className="nl-helper">
+                      Se sua conta Master estiver com MFA ativo, informe os 6 dígitos agora ou após validar a senha.
+                    </span>
+                  </div>
+                </details>
+              )}
 
               {errorMessage ? (
                 <div className="nl-banner nl-banner-danger" role="alert" aria-live="assertive">
@@ -449,17 +505,33 @@ export const LoginPage: React.FC = () => {
                 <label htmlFor="reg-password" className="nl-label">
                   Crie sua senha (mín. 8 caracteres)
                 </label>
-                <input
-                  id="reg-password"
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  minLength={8}
-                  className="nl-input"
-                  placeholder="Mínimo 8 caracteres"
-                  value={regPassword}
-                  onChange={(e) => setRegPassword(e.target.value)}
-                />
+                <div className="nl-password-wrap">
+                  <input
+                    id="reg-password"
+                    type={showRegPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    required
+                    minLength={8}
+                    className="nl-input nl-input-with-toggle"
+                    placeholder="Mínimo 8 caracteres"
+                    value={regPassword}
+                    onChange={(e) => setRegPassword(e.target.value)}
+                    aria-invalid={Boolean(errorMessage && regPassword.length < 8)}
+                  />
+                  <button
+                    type="button"
+                    className="nl-password-toggle"
+                    aria-label={showRegPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    aria-pressed={showRegPassword}
+                    onClick={() => setShowRegPassword((prev) => !prev)}
+                  >
+                    {showRegPassword ? (
+                      <EyeOff size={16} aria-hidden="true" />
+                    ) : (
+                      <Eye size={16} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
               </div>
 
               {errorMessage ? (
@@ -481,7 +553,7 @@ export const LoginPage: React.FC = () => {
             </form>
 
             <p className="nl-helper" style={{ marginTop: 14, textAlign: 'center' }}>
-              Depois do teste, ative o <strong>Plano Revendedor (R$ 100 pagamento único · até 100 clientes)</strong> com o administrador.
+              Depois do teste, ative o <strong>Plano Revendedor (R$ 100 pagamento único · até 100 clientes)</strong> direto no painel via PIX.
             </p>
           </>
         )}

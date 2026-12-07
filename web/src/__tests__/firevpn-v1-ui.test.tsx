@@ -123,6 +123,14 @@ describe('NewLauncher Fire VPN v1.0.0 — UI, Site Oficial, /firevpn e Painéis'
     const page = await screen.findByTestId('firevpn-download-page');
     expect(page).toBeInTheDocument();
 
+    // Header compacto com links válidos
+    const header = screen.getByTestId('firevpn-header');
+    expect(within(header).getByRole('link', { name: /Site Oficial/i })).toHaveAttribute('href', '/');
+    expect(within(header).getByRole('link', { name: /Acessar Painel/i })).toHaveAttribute(
+      'href',
+      '/login',
+    );
+
     // Hero, CTA e aviso de ativação
     expect(
       screen.getByRole('heading', {
@@ -530,6 +538,12 @@ describe('NewLauncher Fire VPN v1.0.0 — UI, Site Oficial, /firevpn e Painéis'
       );
       expect(css, `scale(0) encontrado em ${path.basename(cssPath)}`).not.toMatch(/scale\(0\)/i);
     }
+
+    const fireVpnCss = fs.readFileSync(path.resolve(__dirname, '../styles/firevpn.css'), 'utf8');
+    expect(fireVpnCss).toContain('@media (max-width: 640px)');
+    expect(fireVpnCss).toContain('.nl-fv-brand-sub');
+    expect(fireVpnCss).toContain('flex-wrap: nowrap');
+    expect(fireVpnCss).toContain('min-height: 44px');
 
     const tsxFiles = [
       path.resolve(__dirname, '../pages/public/FireVpnDownloadPage.tsx'),

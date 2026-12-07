@@ -98,7 +98,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--newlauncher-apk",
         default=None,
-        help="Caminho local do APK NewLauncher TV (padrão: procura releases/newlauncher-tv-v3.0.1-release.apk com fallback v3.0.0/v2.1.1).",
+        help=(
+            "Caminho local do APK NewLauncher TV "
+            "(padrão: procura releases/newlauncher-tv-v5.1.0-release.apk com fallback v5.0.0/v4.4.0/v4.3.5 e anteriores)."
+        ),
     )
     parser.add_argument("--tv-app-apk", default="", help="Caminho local do APK de TV comercial.")
     parser.add_argument("--tv-app-package", default="", help="Package name do app de TV comercial.")

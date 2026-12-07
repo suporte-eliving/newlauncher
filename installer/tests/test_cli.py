@@ -9,6 +9,7 @@ from pathlib import Path
 from newlauncher_installer.cli import build_parser
 from newlauncher_installer.workflow import (
     DEFAULT_API_BASE_URL,
+    DEFAULT_NEWLAUNCHER_APK_CANDIDATES,
     InstallationConfig,
     locate_default_newlauncher_apk,
 )
@@ -43,7 +44,7 @@ class TestCliParser(unittest.TestCase):
         self.assertEqual(a4.install, "192.168.15.7")
         self.assertTrue(a4.approve_clean)
         self.assertTrue(a4.close_adb_on_finish)
-        self.assertEqual(a4.api_url, "https://newlauncher.d9v63q.easypanel.host")
+        self.assertEqual(a4.api_url, "https://nossacidade.site")
 
         a4_custom = parser.parse_args(["--install", "192.168.15.7", "--api-url", "https://vps2.exemplo.com"])
         self.assertEqual(a4_custom.api_url, "https://vps2.exemplo.com")
@@ -54,10 +55,26 @@ class TestCliParser(unittest.TestCase):
         a6 = parser.parse_args(["--pair", "192.168.15.7:37123", "482910"])
         self.assertEqual(a6.pair, ["192.168.15.7:37123", "482910"])
 
-    def test_v301_production_default_url_and_apk_fallback_precedence(self) -> None:
-        self.assertEqual(DEFAULT_API_BASE_URL, "https://newlauncher.d9v63q.easypanel.host")
+    def test_v510_production_default_url_and_apk_fallback_precedence(self) -> None:
+        self.assertEqual(DEFAULT_API_BASE_URL, "https://nossacidade.site")
         cfg = InstallationConfig(target_address="192.168.15.7")
-        self.assertEqual(cfg.api_base_url, "https://newlauncher.d9v63q.easypanel.host")
+        self.assertEqual(cfg.api_base_url, "https://nossacidade.site")
+
+        self.assertEqual(
+            DEFAULT_NEWLAUNCHER_APK_CANDIDATES[:5],
+            (
+                "releases/newlauncher-tv-v5.1.0-release.apk",
+                "releases/newlauncher-tv-v5.0.0-release.apk",
+                "releases/newlauncher-tv-v4.4.0-release.apk",
+                "releases/newlauncher-tv-v4.3.5-release.apk",
+                "releases/newlauncher-tv-v4.3.2-release.apk",
+            ),
+        )
+
+        help_text = build_parser().format_help()
+        self.assertIn("https://nossacidade.site", help_text)
+        self.assertIn("newlauncher-tv-v5.1.0-release.apk", help_text)
+        self.assertNotIn("easypanel.host", help_text)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -67,20 +84,21 @@ class TestCliParser(unittest.TestCase):
             # Nenhum APK presente
             self.assertEqual(locate_default_newlauncher_apk([root]), "")
 
-            # Apenas v2.1.1 -> fallback para v2.1.1
-            apk_211 = rel / "newlauncher-tv-v2.1.1-release.apk"
-            apk_211.write_bytes(b"apk-211")
-            self.assertEqual(Path(locate_default_newlauncher_apk([root])), apk_211)
-
-            # v3.0.0 + v2.1.1 -> prioriza v3.0.0
-            apk_300 = rel / "newlauncher-tv-v3.0.0-release.apk"
-            apk_300.write_bytes(b"apk-300")
-            self.assertEqual(Path(locate_default_newlauncher_apk([root])), apk_300)
-
-            # v3.0.1 + v3.0.0 + v2.1.1 -> prioriza v3.0.1
-            apk_301 = rel / "newlauncher-tv-v3.0.1-release.apk"
-            apk_301.write_bytes(b"apk-301")
-            self.assertEqual(Path(locate_default_newlauncher_apk([root])), apk_301)
+            # Precedência crescente garantindo fallback retrocompatível até v5.1.0
+            ordered_versions = [
+                "v2.1.1",
+                "v3.0.0",
+                "v3.0.1",
+                "v4.3.2",
+                "v4.3.5",
+                "v4.4.0",
+                "v5.0.0",
+                "v5.1.0",
+            ]
+            for ver in ordered_versions:
+                apk = rel / f"newlauncher-tv-{ver}-release.apk"
+                apk.write_bytes(f"apk-{ver}".encode("utf-8"))
+                self.assertEqual(Path(locate_default_newlauncher_apk([root])), apk)
 
 
 if __name__ == "__main__":

@@ -112,6 +112,9 @@ export const FireVpnDownloadPage: React.FC = () => {
     }, 2400);
   };
 
+  const appName = info.app_name || 'NewLauncher Fire VPN';
+  const brandPrefix = appName.startsWith('NewLauncher ') ? 'NewLauncher ' : '';
+  const brandMain = brandPrefix ? appName.slice(brandPrefix.length) : appName;
   const versionLabel = info.version || '1.0.0';
   const downloadHref = info.apk_download_url || '/firevpn-apk';
   const shortDownloaderUrl = 'nossacidade.site/firevpn-apk';
@@ -163,27 +166,45 @@ export const FireVpnDownloadPage: React.FC = () => {
       </a>
 
       {/* Header sticky */}
-      <header className="nl-fv-header">
+      <header className="nl-fv-header" data-testid="firevpn-header">
         <div className="nl-fv-container nl-fv-header-inner">
           <div className="nl-fv-brand">
             <div className="nl-fv-brand-icon" aria-hidden="true">
-              <Shield size={20} aria-hidden="true" />
+              <Shield size={19} aria-hidden="true" />
             </div>
-            <div style={{ minWidth: 0 }}>
-              <div className="nl-fv-brand-title">{info.app_name}</div>
+            <div className="nl-fv-brand-text">
+              <div className="nl-fv-brand-title-row">
+                <div className="nl-fv-brand-title">
+                  {brandPrefix ? (
+                    <>
+                      <span className="nl-fv-brand-prefix">{brandPrefix}</span>
+                      {brandMain}
+                    </>
+                  ) : (
+                    appName
+                  )}
+                </div>
+                <span className="nl-fv-version-pill">
+                  v{versionLabel}
+                  <span className="nl-fv-version-suffix"> · FIRE TV</span>
+                </span>
+              </div>
               <div className="nl-fv-brand-sub">nossacidade.site/firevpn</div>
             </div>
           </div>
 
           <nav className="nl-fv-header-actions" aria-label="Atalhos da página Fire VPN">
-            <span className="nl-fv-version-pill">v{versionLabel} · FIRE TV</span>
             <Link to="/" className="nl-fv-nav-btn">
               <Home size={15} aria-hidden="true" />
-              Site Oficial
+              <span>
+                Site<span className="nl-fv-nav-extra"> Oficial</span>
+              </span>
             </Link>
             <Link to="/login" className="nl-fv-nav-btn">
               <LogIn size={15} aria-hidden="true" />
-              Acessar Painel
+              <span>
+                <span className="nl-fv-nav-extra">Acessar </span>Painel
+              </span>
             </Link>
           </nav>
         </div>

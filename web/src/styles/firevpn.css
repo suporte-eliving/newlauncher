@@ -66,8 +66,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
-  padding-block: 12px;
+  flex-wrap: nowrap;
+  padding-block: 11px;
 }
 
 .nl-fv-brand {
@@ -75,8 +75,24 @@
   align-items: center;
   gap: 11px;
   min-width: 0;
+  flex: 1 1 auto;
   text-decoration: none;
   color: inherit;
+}
+
+.nl-fv-brand-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nl-fv-brand-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .nl-fv-brand-icon {
@@ -98,34 +114,39 @@
   letter-spacing: -0.02em;
   color: #ffffff;
   line-height: 1.2;
+  white-space: nowrap;
 }
 
 .nl-fv-brand-sub {
   font-size: 0.8125rem;
   color: #94a3b8;
   font-variant-numeric: tabular-nums;
+  line-height: 1.25;
 }
 
 .nl-fv-header-actions {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .nl-fv-version-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 11px;
+  gap: 4px;
+  padding: 3px 9px;
   border-radius: 999px;
   font-size: 0.8125rem;
   font-weight: 700;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
   background-color: rgba(56, 189, 248, 0.12);
   border: 1px solid rgba(56, 189, 248, 0.34);
   color: #7dd3fc;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .nl-fv-nav-btn {
@@ -603,13 +624,115 @@
     grid-template-columns: 1fr;
   }
 
-  .nl-fv-header-actions {
-    width: 100%;
-    justify-content: flex-start;
-  }
-
   .nl-fv-copy-btn {
     width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .nl-fv-container {
+    padding-inline: 14px;
+  }
+
+  .nl-fv-header-inner {
+    padding-block: 8px;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+
+  .nl-fv-brand {
+    gap: 8px;
+  }
+
+  .nl-fv-brand-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+  }
+
+  .nl-fv-brand-title-row {
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .nl-fv-brand-title {
+    font-size: 0.9375rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .nl-fv-brand-prefix,
+  .nl-fv-brand-sub,
+  .nl-fv-version-suffix,
+  .nl-fv-nav-extra {
+    display: none;
+  }
+
+  .nl-fv-version-pill {
+    padding: 2px 7px;
+    font-size: 0.8125rem;
+  }
+
+  .nl-fv-header-actions {
+    width: auto;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .nl-fv-nav-btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 10px;
+    gap: 5px;
+    font-size: 0.875rem;
+  }
+
+  .nl-fv-main {
+    padding-block: 16px 48px;
+    gap: 18px;
+  }
+
+  .nl-fv-hero {
+    padding: 18px 16px;
+    gap: 14px;
+    border-radius: 16px;
+  }
+
+  .nl-fv-h1 {
+    font-size: clamp(1.42rem, 6vw, 1.85rem);
+    line-height: 1.12;
+  }
+
+  .nl-fv-lead {
+    font-size: 0.9375rem;
+    line-height: 1.52;
+  }
+
+  .nl-fv-cta-block {
+    gap: 12px;
+  }
+
+  .nl-fv-activation-notice {
+    padding: 11px 13px;
+    font-size: 0.875rem;
+  }
+
+  .nl-fv-meta-line {
+    gap: 6px 14px;
+    font-size: 0.8125rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .nl-fv-compat-item {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+}
+
+@media (max-width: 355px) {
+  .nl-fv-version-pill {
+    display: none;
   }
 }
 

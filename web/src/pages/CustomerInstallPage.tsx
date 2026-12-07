@@ -80,7 +80,7 @@ export const CustomerInstallPage: React.FC<{ info: PublicCustomerInstallInfo }> 
     <div
       data-testid="customer-install-page"
       style={{
-        minHeight: '100vh',
+        minHeight: '100dvh',
         background: `radial-gradient(circle at 20% 0%, ${primary}38 0%, #09090b 48%, #050507 100%)`,
         color: '#fafafa',
         overflowX: 'clip',

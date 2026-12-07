@@ -266,6 +266,10 @@ export const LandingFooter: React.FC = () => {
               <ShieldCheck size={15} weight="bold" aria-hidden="true" />
               Fire VPN (Amazon Fire Stick)
             </Link>
+            <Link to="/pix" className="nl-conv-footer-link" data-testid="landing-footer-pix">
+              <DownloadSimple size={15} weight="bold" aria-hidden="true" />
+              App NewLauncher PIX
+            </Link>
             <a
               href={APK_RELEASE_URL}
               target="_blank"
@@ -317,6 +321,7 @@ export const LandingFooter: React.FC = () => {
               <button
                 type="button"
                 aria-label="Fechar janela"
+                autoFocus
                 className="nl-conv-modal-close"
                 onClick={() => setLegalModal(null)}
               >

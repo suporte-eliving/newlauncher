@@ -183,7 +183,7 @@ python -m pytest -v
 # Ou com unittest nativo (funciona inclusive dentro de .venv sem pytest):
 python -m unittest discover -s tests -v
 ```
-> **Nota técnica sobre `installer/src/newlauncher_installer/workflow.py`:** `DEFAULT_NEWLAUNCHER_APK_CANDIDATES` e `DEFAULT_API_BASE_URL` ainda contêm defaults anteriores (`v4.3.2` / `easypanel.host`); ao operar em campo com a v5.1.0, passe explicitamente `--api-url https://nossacidade.site --newlauncher-apk .\releases\newlauncher-tv-v5.1.0-release.apk`.
+> **Defaults canônicos em `installer/src/newlauncher_installer/workflow.py`:** `DEFAULT_API_BASE_URL = "https://nossacidade.site"` e `DEFAULT_NEWLAUNCHER_APK_CANDIDATES` prioriza `releases/newlauncher-tv-v5.1.0-release.apk` (com fallback retrocompatível para `v5.0.0`, `v4.4.0`, `v4.3.5` e versões anteriores); `--api-url` e `--newlauncher-apk` continuam disponíveis para sobrescrita em campo.
 
 ### 4.5. Agente WireGuard (`infra/wireguard-vps/wg-agent/`)
 Requer Node.js `>= 22.18.0` (executa TypeScript nativamente via type stripping):

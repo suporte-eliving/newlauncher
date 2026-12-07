@@ -3829,3 +3829,109 @@ details[open] > .nl-details-summary .nl-details-chevron {
     transition: none !important;
   }
 }
+
+/* ===================== POLIMENTO PRÉ-VENDAS: LOGIN & /PIX ===================== */
+.nl-password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.nl-input-with-toggle {
+  padding-right: 48px;
+}
+
+.nl-password-toggle {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--nl-radius-sm);
+  background: transparent;
+  color: var(--nl-text-muted);
+  cursor: pointer;
+  transition:
+    color var(--nl-dur-fast) var(--nl-ease-out),
+    background-color var(--nl-dur-fast) var(--nl-ease-out);
+}
+
+.nl-password-toggle:active {
+  transform: translateY(-50%) scale(0.97);
+}
+
+.nl-login-mfa-details {
+  border-radius: var(--nl-radius-md);
+  border: 1px solid var(--nl-border);
+  background: rgba(255, 255, 255, 0.025);
+  padding: 6px 12px;
+}
+
+.nl-login-mfa-summary {
+  display: flex;
+  align-items: center;
+  font-size: 12.5px;
+  color: var(--nl-text-muted);
+  cursor: pointer;
+  list-style: none;
+  min-height: 36px;
+}
+
+.nl-login-mfa-summary::-webkit-details-marker {
+  display: none;
+}
+
+.nl-pix-header-inner {
+  max-width: 1040px;
+  margin-inline: auto;
+  padding: 10px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nl-password-toggle:hover {
+    color: var(--nl-text);
+    background-color: rgba(255, 255, 255, 0.06);
+  }
+}
+
+@media (max-width: 640px) {
+  .nl-pix-header-inner {
+    padding: 8px 14px;
+    gap: 8px;
+  }
+
+  .nl-pix-brand-icon {
+    width: 34px !important;
+    height: 34px !important;
+    border-radius: 9px !important;
+  }
+
+  .nl-pix-brand-prefix,
+  .nl-pix-brand-sub,
+  .nl-pix-version-suffix,
+  .nl-pix-nav-extra {
+    display: none;
+  }
+
+  .nl-pix-nav-btn {
+    padding: 0 11px !important;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 355px) {
+  .nl-pix-version-pill {
+    display: none !important;
+  }
+}

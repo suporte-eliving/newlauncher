@@ -169,6 +169,8 @@ const RESERVED_CLIENT_SLUGS = new Set([
   'health',
   'metrics',
   'pix',
+  'firevpn',
+  'firevpn-apk',
   'tv',
   'b',
 ]);
@@ -278,7 +280,7 @@ export const ResellerPublicPage: React.FC = () => {
       <div
         className="nl-reseller-portal-shell"
         style={{
-          minHeight: '100vh',
+          minHeight: '100dvh',
           display: 'grid',
           placeItems: 'center',
           background: '#09090b',
@@ -336,7 +338,7 @@ export const ResellerPublicPage: React.FC = () => {
     <div
       data-testid="reseller-public-portal"
       style={{
-        minHeight: '100vh',
+        minHeight: '100dvh',
         background: `radial-gradient(circle at 18% 0%, ${primary}2b 0%, rgba(9,9,11,0.96) 46%, #050507 100%)`,
         color: '#f4f4f5',
         overflowX: 'clip',

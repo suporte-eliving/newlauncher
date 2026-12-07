@@ -56,7 +56,7 @@ WORKFLOW_STEP_DEFINITIONS: list[tuple[str, str]] = [
 NEWLAUNCHER_TV_PACKAGE = "com.newlauncher.tv"
 NEWLAUNCHER_TV_HOME_ACTIVITY = "com.newlauncher.tv/.NewLauncherActivity"
 NEWLAUNCHER_TV_ENROLL_ACTION = "com.newlauncher.tv.action.ENROLL"
-DEFAULT_API_BASE_URL = "https://newlauncher.d9v63q.easypanel.host"
+DEFAULT_API_BASE_URL = "https://nossacidade.site"
 FACTORY_PARASITE_PACKAGES_V433: tuple[str, ...] = (
     "com.uv.droid.uota",
     "com.uv.droid.uotaback",
@@ -70,6 +70,10 @@ FACTORY_PARASITE_PACKAGES_V433: tuple[str, ...] = (
 )
 SAFE_BRAZIL_TIMEZONE = "America/Bahia"
 DEFAULT_NEWLAUNCHER_APK_CANDIDATES: tuple[str, ...] = (
+    "releases/newlauncher-tv-v5.1.0-release.apk",
+    "releases/newlauncher-tv-v5.0.0-release.apk",
+    "releases/newlauncher-tv-v4.4.0-release.apk",
+    "releases/newlauncher-tv-v4.3.5-release.apk",
     "releases/newlauncher-tv-v4.3.2-release.apk",
     "releases/newlauncher-tv-v4.3.1-release.apk",
     "releases/newlauncher-tv-v4.3.0-release.apk",
@@ -83,7 +87,7 @@ DEFAULT_NEWLAUNCHER_APK_CANDIDATES: tuple[str, ...] = (
 
 
 def locate_default_newlauncher_apk(search_roots: list[Path] | tuple[Path, ...] | None = None) -> str:
-    """Procura o APK padrão do NewLauncher TV priorizando v4.3.2 com fallback para versões anteriores."""
+    """Procura o APK padrão do NewLauncher TV priorizando v5.1.0 com fallback para versões anteriores."""
     roots: list[Path] = []
     if search_roots is not None:
         roots.extend(Path(r) for r in search_roots)

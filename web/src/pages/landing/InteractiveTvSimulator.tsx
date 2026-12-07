@@ -1152,7 +1152,7 @@ export const InteractiveTvSimulator: React.FC = memo(() => {
         </div>
 
         <span className="nl-site-mono nl-site-sim-meta">
-          OLED 4K v5.1.0 · Android 5–15
+          OLED 4K v5.1.0 · Android 5–14
         </span>
       </div>
 

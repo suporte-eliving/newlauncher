@@ -122,7 +122,7 @@ export const PixAppDownloadPage: React.FC = () => {
     <div
       data-testid="pix-app-download-page"
       style={{
-        minHeight: '100vh',
+        minHeight: '100dvh',
         backgroundColor: '#06070B',
         backgroundImage:
           'radial-gradient(circle at 18% 0%, rgba(16, 185, 129, 0.14) 0%, transparent 42%), radial-gradient(circle at 86% 6%, rgba(12, 92, 171, 0.22) 0%, transparent 40%)',
@@ -142,21 +142,11 @@ export const PixAppDownloadPage: React.FC = () => {
           borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
         }}
       >
-        <div
-          style={{
-            maxWidth: 1040,
-            marginInline: 'auto',
-            padding: '12px 18px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            flexWrap: 'wrap',
-          }}
-        >
+        <div className="nl-pix-header-inner">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
             <div
               aria-hidden="true"
+              className="nl-pix-brand-icon"
               style={{
                 width: 40,
                 height: 40,
@@ -174,45 +164,72 @@ export const PixAppDownloadPage: React.FC = () => {
             <div style={{ minWidth: 0 }}>
               <div
                 style={{
-                  fontWeight: 700,
-                  fontSize: 15.5,
-                  letterSpacing: '-0.015em',
-                  color: '#FFFFFF',
-                  lineHeight: 1.2,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
                 }}
               >
-                NewLauncher PIX
+                <div
+                  style={{
+                    fontWeight: 700,
+                    fontSize: 15.5,
+                    letterSpacing: '-0.015em',
+                    color: '#FFFFFF',
+                    lineHeight: 1.2,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <span className="nl-pix-brand-prefix">NewLauncher </span>PIX
+                </div>
+                <span
+                  className="nl-pix-version-pill"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '3px 9px',
+                    borderRadius: 999,
+                    fontSize: '0.8125rem',
+                    fontWeight: 700,
+                    letterSpacing: '0.02em',
+                    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                    border: '1px solid rgba(16, 185, 129, 0.36)',
+                    color: '#6EE7B7',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  v1.0.1<span className="nl-pix-version-suffix"> · ANDROID</span>
+                </span>
               </div>
-              <div style={{ fontSize: 12, color: '#9CA3AF' }}>nossacidade.site/pix</div>
+              <div className="nl-pix-brand-sub" style={{ fontSize: '0.8125rem', color: '#9CA3AF' }}>
+                nossacidade.site/pix
+              </div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '5px 10px',
-                borderRadius: 999,
-                fontSize: 11.5,
-                fontWeight: 700,
-                letterSpacing: '0.03em',
-                backgroundColor: 'rgba(16, 185, 129, 0.14)',
-                border: '1px solid rgba(16, 185, 129, 0.36)',
-                color: '#6EE7B7',
-              }}
-            >
-              v1.0.1 · ANDROID
-            </span>
+          <nav
+            aria-label="Atalhos da página NewLauncher PIX"
+            style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}
+          >
             <Link
-              to="/login"
-              className="nl-btn nl-btn-secondary"
+              to="/"
+              className="nl-btn nl-btn-secondary nl-pix-nav-btn"
               style={{ minHeight: 44, textDecoration: 'none' }}
             >
-              <LogIn size={15} aria-hidden="true" /> Acessar Painel
+              Site<span className="nl-pix-nav-extra"> Oficial</span>
             </Link>
-          </div>
+            <Link
+              to="/login"
+              className="nl-btn nl-btn-secondary nl-pix-nav-btn"
+              style={{ minHeight: 44, textDecoration: 'none' }}
+            >
+              <LogIn size={15} aria-hidden="true" />
+              <span>
+                <span className="nl-pix-nav-extra">Acessar </span>Painel
+              </span>
+            </Link>
+          </nav>
         </div>
       </header>
 
@@ -343,6 +360,7 @@ export const PixAppDownloadPage: React.FC = () => {
                 boxShadow: '0 10px 28px rgba(16, 185, 129, 0.3)',
                 whiteSpace: 'normal',
                 textAlign: 'center',
+                textDecoration: 'none',
               }}
             >
               <Download size={20} aria-hidden="true" style={{ flexShrink: 0 }} />
@@ -621,6 +639,7 @@ export const PixAppDownloadPage: React.FC = () => {
                 borderColor: 'rgba(110, 231, 183, 0.45)',
                 color: '#04120C',
                 fontWeight: 700,
+                textDecoration: 'none',
               }}
             >
               <Download size={16} aria-hidden="true" /> Baixar APK v1.0.1
@@ -639,22 +658,54 @@ export const PixAppDownloadPage: React.FC = () => {
       <footer
         style={{
           borderTop: '1px solid rgba(255, 255, 255, 0.08)',
-          padding: '18px 18px 28px',
+          padding: '20px 18px 28px',
           textAlign: 'center',
-          fontSize: 12.5,
-          color: '#71717A',
+          fontSize: '0.875rem',
+          color: '#9CA3AF',
         }}
       >
-        <span>
-          NewLauncher PIX v1.0.1 · Download oficial em{' '}
-          <code className="nl-mono" style={{ color: '#A1A1AA' }}>
-            nossacidade.site/pix
-          </code>{' '}
-          ·{' '}
-          <Link to="/" style={{ color: '#A1A1AA' }}>
+        <div
+          style={{
+            maxWidth: 1040,
+            marginInline: 'auto',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '6px 16px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <span>
+            NewLauncher PIX v1.0.1 · Download oficial em{' '}
+            <code className="nl-mono" style={{ color: '#D1D5DB' }}>
+              nossacidade.site/pix
+            </code>
+          </span>
+          <Link
+            to="/"
+            style={{
+              color: '#D1D5DB',
+              minHeight: 44,
+              display: 'inline-flex',
+              alignItems: 'center',
+              textDecoration: 'none',
+            }}
+          >
             Página Inicial
           </Link>
-        </span>
+          <Link
+            to="/firevpn"
+            style={{
+              color: '#D1D5DB',
+              minHeight: 44,
+              display: 'inline-flex',
+              alignItems: 'center',
+              textDecoration: 'none',
+            }}
+          >
+            Fire VPN (Amazon Fire Stick)
+          </Link>
+        </div>
       </footer>
     </div>
   );

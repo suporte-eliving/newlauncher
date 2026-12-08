@@ -70,6 +70,9 @@ data class LicenseSnapshot(
 
 /**
  * Aplicativo comercial de TV autorizado explicitamente para o dispositivo.
+ * Mantém [expectedCertSha256] como certificado principal (usado na assinatura canônica HMAC)
+ * e [trustedCertSha256s] como lista retrocompatível de certificados confiáveis adicionais
+ * ("Caso Fátima" — rotação/atualização externa do app de TV autorizado).
  */
 data class AuthorizedTvApp(
     val packageName: String,
@@ -77,7 +80,8 @@ data class AuthorizedTvApp(
     val displayName: String = packageName,
     val vpnAuthorized: Boolean = true,
     val isPrimaryTv: Boolean = true,
-    val diagnosticEndpoints: List<String> = emptyList()
+    val diagnosticEndpoints: List<String> = emptyList(),
+    val trustedCertSha256s: List<String> = emptyList()
 )
 
 /**

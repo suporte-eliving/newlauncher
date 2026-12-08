@@ -168,4 +168,98 @@ class DiagnosticsAndStandbyV440Test {
         assertFalse(h.tunnelAdapter.isTunnelActive())
         assertEquals("SCREEN_ON_DIRECT_RECONCILED", h.engine.snapshotFlow.value.lastReasonCode)
     }
+
+    @Test
+    fun selectiveVpnGuard_acceptsAnyCertificateListedInTrustedCertSha256s_casoFatima() {
+        val h = SmartVpnTestHarness()
+        h.setupStandardHealthyContext()
+        val unitvPkg = "com.global.unitviptv"
+        val oldCert = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        val rotatedCert = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        val evilCert = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+
+        // Aparelho da Fátima atualizou o UniTV externamente -> certificado instalado agora é rotatedCert
+        h.packageInspector.install(unitvPkg, rotatedCert)
+
+        val now = h.clock.nowEpochMs()
+        val draftPolicy = SignedVpnPolicy(
+            policyId = "pol-fatima-trusted-certs",
+            policyVersion = 5,
+            deviceId = "dev-fatima-001",
+            tenantId = "tenant-topflix",
+            mode = SignedVpnPolicy.REQUIRED_POLICY_MODE,
+            allowedApps = listOf(
+                AuthorizedTvApp(
+                    packageName = unitvPkg,
+                    expectedCertSha256 = oldCert,
+                    displayName = "UniTV",
+                    vpnAuthorized = true,
+                    isPrimaryTv = true,
+                    diagnosticEndpoints = listOf("https://nossacidade.site/api/v1/health"),
+                    trustedCertSha256s = listOf(oldCert.lowercase(), rotatedCert.lowercase())
+                )
+            ),
+            allowedEndpoints = listOf("https://nossacidade.site/api/v1/health"),
+            issuedAtEpochMs = now - 60_000L,
+            validUntilEpochMs = now + 86_400_000L,
+            policySignature = "",
+            revoked = false
+        )
+        val signedPolicy = draftPolicy.copy(
+            policySignature = HmacPolicySignatureVerifier.sign(draftPolicy, h.policySecret)
+        )
+
+        // Assinatura canônica HMAC permanece válida com trustedCertSha256s populado
+        assertTrue(h.policyVerifier.verify(signedPolicy, now).isValid)
+
+        val caps = com.newlauncher.smartvpn.model.DeviceCapabilities(apiLevel = 25)
+
+        // Guardião 3 aceita rotatedCert presente em trustedCertSha256s
+        val approved = h.guard.evaluatePreConditions(
+            policy = signedPolicy,
+            license = h.createValidLicense(),
+            capabilities = caps,
+            builderGateway = h.gateway,
+            targetPackagesFilter = setOf(unitvPkg),
+            nowEpochMs = now
+        )
+        assertTrue("Deveria aprovar certificado listado em trustedCertSha256s: $approved", approved is com.newlauncher.smartvpn.policy.GuardEvaluationResult.Approved)
+        assertEquals(setOf(unitvPkg), (approved as com.newlauncher.smartvpn.policy.GuardEvaluationResult.Approved).approvedPackages)
+
+        // Certificado fora de expectedCertSha256 e trustedCertSha256s continua bloqueado!
+        h.packageInspector.install(unitvPkg, evilCert)
+        val deniedEvil = h.guard.evaluatePreConditions(
+            policy = signedPolicy,
+            license = h.createValidLicense(),
+            capabilities = caps,
+            builderGateway = h.gateway,
+            targetPackagesFilter = setOf(unitvPkg),
+            nowEpochMs = now
+        )
+        assertTrue(deniedEvil is com.newlauncher.smartvpn.policy.GuardEvaluationResult.Denied)
+        assertTrue((deniedEvil as com.newlauncher.smartvpn.policy.GuardEvaluationResult.Denied).violations.any { it.code == "SIGNING_CERTIFICATE_MISMATCH" })
+
+        // PENDING_APK_CERT nunca é aceito como certificado real
+        val pendingDraft = draftPolicy.copy(
+            allowedApps = listOf(
+                AuthorizedTvApp(
+                    packageName = unitvPkg,
+                    expectedCertSha256 = "PENDING_APK_CERT",
+                    trustedCertSha256s = listOf("PENDING_APK_CERT")
+                )
+            )
+        )
+        val pendingSigned = pendingDraft.copy(
+            policySignature = HmacPolicySignatureVerifier.sign(pendingDraft, h.policySecret)
+        )
+        val deniedPending = h.guard.evaluatePreConditions(
+            policy = pendingSigned,
+            license = h.createValidLicense(),
+            capabilities = caps,
+            builderGateway = h.gateway,
+            targetPackagesFilter = setOf(unitvPkg),
+            nowEpochMs = now
+        )
+        assertTrue(deniedPending is com.newlauncher.smartvpn.policy.GuardEvaluationResult.Denied)
+    }
 }

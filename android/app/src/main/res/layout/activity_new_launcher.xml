@@ -211,12 +211,67 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- ==================== FAIXA DISCRETA DE AVISO FIXO (layout.announcement) ==================== -->
+        <LinearLayout
+            android:id="@+id/boxAnnouncementBanner"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/announcement_margin_top"
+            android:background="@drawable/bg_hud_glass_pill"
+            android:clickable="false"
+            android:focusable="false"
+            android:focusableInTouchMode="false"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingTop="@dimen/announcement_padding_v"
+            android:paddingEnd="16dp"
+            android:paddingBottom="@dimen/announcement_padding_v"
+            android:visibility="gone"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/headerLeft"
+            tools:visibility="visible">
+
+            <TextView
+                android:id="@+id/tvAnnouncementBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/bg_ad_tag_pill"
+                android:fontFamily="sans-serif-medium"
+                android:includeFontPadding="false"
+                android:letterSpacing="0.07"
+                android:maxLines="1"
+                android:paddingStart="9dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="9dp"
+                android:paddingBottom="3dp"
+                android:text="@string/announcement_badge"
+                android:textColor="@color/gold_tag_text"
+                android:textSize="@dimen/ad_tag_text_size"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvAnnouncementText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/announcement_text_size"
+                tools:text="Atendimento no WhatsApp todos os dias das 8h às 22h" />
+        </LinearLayout>
+
         <!-- ==================== PALCO PRINCIPAL ASSIMÉTRICO (62% ESQUERDA / 38% DIREITA) ==================== -->
         <LinearLayout
             android:id="@+id/bannersContainer"
             android:layout_width="0dp"
             android:layout_height="0dp"
-            android:layout_marginTop="@dimen/section_gap_top"
+            android:layout_marginTop="@dimen/announcement_gap_bottom"
             android:layout_marginBottom="@dimen/section_gap_mid"
             android:baselineAligned="false"
             android:clipChildren="false"
@@ -226,7 +281,8 @@
             app:layout_constraintBottom_toTopOf="@id/frontAppsContainer"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/headerLeft">
+            app:layout_constraintTop_toBottomOf="@id/boxAnnouncementBanner"
+            app:layout_goneMarginTop="@dimen/section_gap_top">
 
             <!-- HERO PRINCIPAL (62%): CARTÃO CINEMATOGRÁFICO ASSISTIR TV (FOCADO POR PADRÃO) -->
             <FrameLayout

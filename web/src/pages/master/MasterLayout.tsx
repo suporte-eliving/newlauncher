@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -64,6 +64,7 @@ export const MASTER_NAV_ITEMS: NavItemConfig[] = [
 
 export const MasterLayout: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [monetization, setMonetization] = useState<MonetizationSettings | null>(null);
 
   useEffect(() => {
@@ -100,7 +101,8 @@ export const MasterLayout: React.FC = () => {
 
   const pixPending = monetization ? isMasterPixKeyPending(monetization.master_pix_key) : false;
   const aiPending = monetization ? !monetization.ai_api_key_configured : false;
-  const hasPendingSetup = pixPending || aiPending;
+  const isMonetizationRoute = location.pathname.startsWith('/master/monetization');
+  const hasPendingSetup = (pixPending || aiPending) && !isMonetizationRoute;
 
   const pendingDescription =
     pixPending && aiPending
@@ -144,7 +146,7 @@ export const MasterLayout: React.FC = () => {
     <AppShell
       panelTitle="NewLauncher Master"
       panelSubtitle="Operação Global • Super Admin"
-      badgeText="Ambiente Master (Auditoria Obrigatória)"
+      badgeText="Painel Master"
       navItems={MASTER_NAV_ITEMS}
       topBanner={topBanner}
     />

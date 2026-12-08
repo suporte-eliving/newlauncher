@@ -21,10 +21,11 @@ const PG_MIGRATION_FILES = [
   '009_v500_shield_and_remote_assist.sql',
   '010_v510_help_requests_and_downloader.sql',
   '011_firevpn_device_type.sql',
+  '012_crm_sync_integration.sql',
 ] as const;
 
 /**
- * Executa todas as migrations oficiais PostgreSQL 16 (001..011) de forma 100% idempotente,
+ * Executa todas as migrations oficiais PostgreSQL 16 (001..012) de forma 100% idempotente,
  * garantindo compatibilidade tanto com bancos novos quanto com bancos PG16 já em produção.
  */
 export async function runPostgresMigrations(
@@ -447,5 +448,30 @@ export function runSqliteFireVpnV1Migration(db: SqliteRawDb): void {
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_devices_tenant_device_type
       ON devices (tenant_id, device_type);
+  `);
+}
+
+/**
+ * Aplica a Migration 012 (Integração Bidirecional CRM Sync) de forma 100% idempotente
+ * em bancos SQLite novos ou existentes, espelhando 1:1 PG16 sem criar novas tabelas
+ * (mantém exatamente 39 tabelas).
+ */
+export function runSqliteCrmSyncMigration(db: SqliteRawDb): void {
+  addSqliteColumnIfMissing(
+    db,
+    'tenants',
+    'crm_sync_config_json',
+    "TEXT NOT NULL DEFAULT '{}'",
+  );
+  addSqliteColumnIfMissing(db, 'customers', 'crm_lead_id', 'TEXT');
+  addSqliteColumnIfMissing(db, 'customers', 'crm_contact_id', 'TEXT');
+  addSqliteColumnIfMissing(db, 'customers', 'crm_last_synced_at', 'TEXT');
+  addSqliteColumnIfMissing(db, 'customers', 'crm_last_sync_hash', 'TEXT');
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_customers_tenant_crm_lead
+      ON customers (tenant_id, crm_lead_id);
+    CREATE INDEX IF NOT EXISTS idx_customers_tenant_tv_username
+      ON customers (tenant_id, tv_username);
   `);
 }

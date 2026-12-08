@@ -22,6 +22,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.newlauncher.firevpn.FireVpnActivity
 import com.newlauncher.firevpn.R
+import com.newlauncher.firevpn.core.FireVpnGuardianRunMode
 import com.newlauncher.firevpn.core.FireVpnMode
 import com.newlauncher.firevpn.core.FireVpnStatusKind
 import com.newlauncher.smartvpn.model.VpnEndReason
@@ -40,7 +41,9 @@ import java.util.concurrent.atomic.AtomicLong
  * - Em `AUTO_ON_BLOCK` (padrão): checa rota direta (`DNS vs DoH` + HTTP/TLS) a cada `25s` com tela ligada,
  *   ativa WireGuard seletivo SÓ para o app de TV quando detectar bloqueio da operadora e desliga ao recuperar;
  * - Em `FIXED_24H`: mantém túnel seletivo 24h (reconectando após queda de Wi-Fi/reboot);
- * - Corta imediatamente o túnel e encerra o guardião se a licença vencer/suspender ou dispositivo for bloqueado.
+ * - Quando a licença vencer ou o dispositivo for bloqueado (`LOCK_LAUNCHER`), corta o túnel VPN
+ *   imediatamente, MAS mantém o loop leve de heartbeat/polling ativo (sem VPN!) para receber
+ *   `UNLOCK_LAUNCHER` e `REFRESH_LICENSE` assim que o pagamento PIX for confirmado.
  */
 class FireVpnGuardianService : Service() {
 
@@ -119,24 +122,48 @@ class FireVpnGuardianService : Service() {
             return START_NOT_STICKY
         }
 
-        // Gate P0: sem código ativado ou sem permissão/proteção -> recusa manter serviço ativo!
-        if (!runtime.store.isEnrolled() || !runtime.store.isProtectionEnabled() || !runtime.hasVpnPermission()) {
+        // Gate P0: sem código ativado, incompatível ou proteção pausada pelo usuário -> encerra serviço.
+        // Quando bloqueado/licença vencida (STANDBY_POLL_ONLY), mantém serviço em polling leve SEM VPN!
+        val initialMode = runtime.resolveGuardianRunMode()
+        if (initialMode == FireVpnGuardianRunMode.STOP_SERVICE) {
+            runtime.vpnControlExecutor.execute {
+                if (runtime.engine.snapshotFlow.value.vpnActive) {
+                    runtime.engine.disconnectVpn(VpnEndReason.MANUAL_STOP)
+                }
+            }
             stopForegroundCompat()
             stopSelf()
             return START_NOT_STICKY
         }
 
-        // Sincroniza e reconcilia imediatamente
+        // Sincroniza e reconcilia imediatamente conforme o modo atual (FULL_GUARDIAN ou STANDBY_POLL_ONLY)
         runtime.telemetryExecutor.execute {
             runtime.syncConfigBlocking(applyRemoteMode = true)
-            if (!runtime.canRunGuardian()) {
-                stopForegroundCompat()
-                stopSelf()
-                return@execute
-            }
-            runtime.vpnControlExecutor.execute {
-                runtime.reconcileProtectionState(isScreenOn = isScreenOn.get(), trigger = intent?.getStringExtra(EXTRA_REASON) ?: "GUARDIAN_START")
-                updateNotification()
+            when (runtime.resolveGuardianRunMode()) {
+                FireVpnGuardianRunMode.STOP_SERVICE -> {
+                    runtime.vpnControlExecutor.execute {
+                        if (runtime.engine.snapshotFlow.value.vpnActive) {
+                            runtime.engine.disconnectVpn(VpnEndReason.MANUAL_STOP)
+                        }
+                    }
+                    stopForegroundCompat()
+                    stopSelf()
+                }
+                FireVpnGuardianRunMode.STANDBY_POLL_ONLY -> {
+                    runtime.vpnControlExecutor.execute {
+                        disconnectVpnIfActiveForStandby()
+                        updateNotification()
+                    }
+                }
+                FireVpnGuardianRunMode.FULL_GUARDIAN -> {
+                    runtime.vpnControlExecutor.execute {
+                        runtime.reconcileProtectionState(
+                            isScreenOn = isScreenOn.get(),
+                            trigger = intent?.getStringExtra(EXTRA_REASON) ?: "GUARDIAN_START"
+                        )
+                        updateNotification()
+                    }
+                }
             }
         }
         updateNotification()
@@ -163,24 +190,37 @@ class FireVpnGuardianService : Service() {
         // Loop principal de guarda 24h a cada 25s
         guardianTickTask = exec.scheduleWithFixedDelay({
             runCatching {
-                if (!runtime.canRunGuardian()) {
-                    if (runtime.engine.snapshotFlow.value.vpnActive) {
-                        runtime.engine.disconnectVpn(VpnEndReason.LICENSE_EXPIRED)
+                when (runtime.resolveGuardianRunMode()) {
+                    FireVpnGuardianRunMode.STOP_SERVICE -> {
+                        runtime.vpnControlExecutor.execute {
+                            if (runtime.engine.snapshotFlow.value.vpnActive) {
+                                runtime.engine.disconnectVpn(VpnEndReason.MANUAL_STOP)
+                            }
+                        }
+                        stopForegroundCompat()
+                        stopSelf()
                     }
-                    stopForegroundCompat()
-                    stopSelf()
-                    return@runCatching
-                }
-                runtime.vpnControlExecutor.execute {
-                    runtime.reconcileProtectionState(isScreenOn = isScreenOn.get(), trigger = "GUARDIAN_TICK")
-                    updateNotification()
+                    FireVpnGuardianRunMode.STANDBY_POLL_ONLY -> {
+                        // Mantém serviço vivo em modo polling leve (sem VPN!) para receber UNLOCK_LAUNCHER / REFRESH_LICENSE
+                        runtime.vpnControlExecutor.execute {
+                            disconnectVpnIfActiveForStandby()
+                            updateNotification()
+                        }
+                    }
+                    FireVpnGuardianRunMode.FULL_GUARDIAN -> {
+                        runtime.vpnControlExecutor.execute {
+                            runtime.reconcileProtectionState(isScreenOn = isScreenOn.get(), trigger = "GUARDIAN_TICK")
+                            updateNotification()
+                        }
+                    }
                 }
             }
         }, 5L, GUARDIAN_TICK_SECONDS, TimeUnit.SECONDS)
 
-        // Heartbeat adaptativo (60s normal / 5s em Fast-Poll)
+        // Heartbeat adaptativo (60s normal / 5s em Fast-Poll) — permanece ativo em STANDBY_POLL_ONLY (sem VPN!)
         heartbeatTask = exec.scheduleWithFixedDelay({
             runCatching {
+                if (!runtime.store.isEnrolled()) return@runCatching
                 val now = System.currentTimeMillis()
                 val intervalMs = runtime.getRecommendedHeartbeatSeconds() * 1_000L
                 if ((now - lastHeartbeatEpochMs.get()) >= intervalMs) {
@@ -192,6 +232,17 @@ class FireVpnGuardianService : Service() {
                 }
             }
         }, 5L, 5L, TimeUnit.SECONDS)
+    }
+
+    private fun disconnectVpnIfActiveForStandby() {
+        if (!runtime.engine.snapshotFlow.value.vpnActive) return
+        val reason = when {
+            runtime.store.isLocked() || runtime.uiState.value.locked -> VpnEndReason.LICENSE_REVOKED
+            !runtime.isLicenseCurrentlyValid() -> VpnEndReason.LICENSE_EXPIRED
+            else -> VpnEndReason.PERMISSION_REVOKED
+        }
+        runtime.engine.disconnectVpn(reason)
+        runtime.publishUiState()
     }
 
     private fun registerReceiversAndNetworkCallback() {
@@ -259,17 +310,23 @@ class FireVpnGuardianService : Service() {
 
     private fun buildNotification(): Notification {
         val state = runtime.uiState.value
-        val title = when (state.statusPresentation.kind) {
-            FireVpnStatusKind.FIXED_24H_ACTIVE -> "Fire VPN Fixa 24h Ativa"
-            FireVpnStatusKind.BLOCK_DETECTED_VPN_ACTIVE -> "Bloqueio Contornado — VPN Ativa"
-            FireVpnStatusKind.GUARDING_DIRECT -> "Fire VPN de Guarda (Conexão Direta)"
-            FireVpnStatusKind.LICENSE_EXPIRED -> "Fire VPN — Licença Vencida"
+        val title = when {
+            state.locked -> "Fire VPN — Acesso Bloqueado"
+            state.statusPresentation.kind == FireVpnStatusKind.FIXED_24H_ACTIVE -> "Fire VPN Fixa 24h Ativa"
+            state.statusPresentation.kind == FireVpnStatusKind.BLOCK_DETECTED_VPN_ACTIVE -> "Bloqueio Contornado — VPN Ativa"
+            state.statusPresentation.kind == FireVpnStatusKind.GUARDING_DIRECT -> "Fire VPN de Guarda (Conexão Direta)"
+            state.statusPresentation.kind == FireVpnStatusKind.LICENSE_EXPIRED -> "Fire VPN — Licença Vencida"
+            state.statusPresentation.kind == FireVpnStatusKind.PERMISSION_REQUIRED -> "Fire VPN — Permissão Pendente"
             else -> "NewLauncher Fire VPN"
         }
-        val text = if (state.mode == FireVpnMode.FIXED_24H) {
-            "Protegendo apenas ${state.tvAppDisplayName}. YouTube/Netflix fora da VPN."
-        } else {
-            "Monitorando bloqueios 24h apenas para ${state.tvAppDisplayName}."
+        val text = when {
+            state.locked -> "Proteção VPN parada. Aguardando liberação automática..."
+            !state.licenseValid -> "Proteção VPN parada. Aguardando renovação automática..."
+            !state.hasVpnPermission -> "Abra o Fire VPN para autorizar a proteção do App de TV."
+            state.mode == FireVpnMode.FIXED_24H ->
+                "Protegendo apenas ${state.tvAppDisplayName}. YouTube/Netflix fora da VPN."
+            else ->
+                "Monitorando bloqueios 24h apenas para ${state.tvAppDisplayName}."
         }
         val openIntent = PendingIntent.getActivity(
             this,
@@ -331,7 +388,7 @@ class FireVpnGuardianService : Service() {
         fun startIfEligible(context: Context, reason: String = "APP"): Boolean {
             val appCtx = context.applicationContext
             val runtime = FireVpnRuntime.getInstance(appCtx)
-            if (!runtime.canRunGuardian()) return false
+            if (!runtime.canKeepGuardianServiceAlive()) return false
             val intent = Intent(appCtx, FireVpnGuardianService::class.java).apply {
                 action = ACTION_START_GUARDIAN
                 putExtra(EXTRA_REASON, reason)

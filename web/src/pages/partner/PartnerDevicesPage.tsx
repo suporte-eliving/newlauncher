@@ -3,9 +3,11 @@ import {
   Activity,
   AlertTriangle,
   Clock,
+  Download,
   KeyRound,
   LayoutGrid,
   List,
+  MessageSquare,
   Monitor,
   Palette,
   QrCode,
@@ -13,10 +15,12 @@ import {
   Repeat,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Terminal,
   Trash2,
   Wrench,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -41,15 +45,20 @@ import { QrProvisioningModal } from '../../components/QrProvisioningModal';
 import { RemoteAssistModal } from '../../components/RemoteAssistModal';
 import { UpgradePixModal } from '../../components/UpgradePixModal';
 import {
+  ActionMenu,
   EmptyState,
   ErrorBanner,
   LoadingBlock,
   Modal,
   PageHeader,
+  SectionTabs,
   StatusBadge,
+  type ActionMenuItem,
   type BadgeTone,
+  type SectionTabItem,
   getCleanHealthBadge,
   getOnlineStatusBadge,
+  getStatusLabelPt,
   getVpnStatusBadge,
 } from '../../components/ui';
 import { validatePackageForVpn } from '../../security/protectedApps';
@@ -68,6 +77,8 @@ import {
   type UpgradeItemCode,
 } from '../../types/api';
 import { formatRelativeSeen } from '../../utils/format';
+
+type ManageModalTab = 'quick' | 'commands' | 'replace';
 
 function getCommandFriendlyName(commandType: string): string {
   const found = REMOTE_COMMANDS_27.find((c) => c.type === commandType);
@@ -104,7 +115,7 @@ export const PartnerDevicesPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'gallery' | 'table'>('gallery');
 
-  // Filtros obrigatórios: cliente, status, modelo, versão, licença, VPN, saúde limpeza
+  // Filtros principais + filtros avançados recolhíveis
   const [search, setSearch] = useState('');
   const [customerFilter, setCustomerFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -114,8 +125,9 @@ export const PartnerDevicesPage: React.FC = () => {
   const [vpnFilter, setVpnFilter] = useState('');
   const [cleanFilter, setCleanFilter] = useState('');
   const [onlyAttention, setOnlyAttention] = useState(false);
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
-  // Modais v4.4.0 / v5.1.0 — Personalização Individual, Raio-X, Acesso Remoto Visual, QR Bancada, SOS & 1-Clique
+  // Modais de suporte, visualização, QR bancada e reparo 1-clique
   const [overrideDevice, setOverrideDevice] = useState<DeviceItem | null>(null);
   const [diagnosticsDevice, setDiagnosticsDevice] = useState<DeviceItem | null>(null);
   const [remoteAssistDevice, setRemoteAssistDevice] = useState<DeviceItem | null>(null);
@@ -128,7 +140,17 @@ export const PartnerDevicesPage: React.FC = () => {
   const [oneClickFixLoading, setOneClickFixLoading] = useState(false);
   const [oneClickFixError, setOneClickFixError] = useState<string | null>(null);
 
-  // Ação rápida Limpar TV + Modal Histórico de Limpeza + Modal Vincular TV v3.0.1 + Vínculo 1-clique
+  // Modal de mensagem em massa para todas as TVs
+  const [broadcastModalOpen, setBroadcastModalOpen] = useState(false);
+  const [broadcastTitle, setBroadcastTitle] = useState('Aviso importante do suporte');
+  const [broadcastBody, setBroadcastBody] = useState(
+    'Qualquer dúvida ou lentidão, fale com nosso atendimento pelo WhatsApp.',
+  );
+  const [broadcastQrMode, setBroadcastQrMode] = useState<'WHATSAPP' | 'PIX' | 'NONE'>('WHATSAPP');
+  const [broadcastSending, setBroadcastSending] = useState(false);
+  const [broadcastError, setBroadcastError] = useState<string | null>(null);
+
+  // Ação rápida Limpar TV + Modal Histórico de Limpeza + Modal Vincular TV + Vínculo 1-clique
   const [quickCleanDeviceId, setQuickCleanDeviceId] = useState<string | null>(null);
   const [linkingDeviceId, setLinkingDeviceId] = useState<string | null>(null);
   const [quickCleanNotice, setQuickCleanNotice] = useState<string | null>(null);
@@ -141,8 +163,9 @@ export const PartnerDevicesPage: React.FC = () => {
   const [removeTarget, setRemoveTarget] = useState<DeviceItem | null>(null);
   const [removingDevice, setRemovingDevice] = useState(false);
 
-  // Modal do dispositivo (Controle Total à Distância v4.2 + Comandos Recentes + 19 Comandos + Substituir App de TV)
+  // Modal do dispositivo organizado por abas (Controle Rápido | 27 Comandos | Trocar App de TV)
   const [selectedDevice, setSelectedDevice] = useState<DeviceItem | null>(null);
+  const [manageTab, setManageTab] = useState<ManageModalTab>('quick');
   const [selectedRemoteAction, setSelectedRemoteAction] = useState<RemoteControlAction | null>(null);
   const [recentCommands, setRecentCommands] = useState<RemoteCommandRecord[]>([]);
   const [loadingCommands, setLoadingCommands] = useState(false);
@@ -251,6 +274,7 @@ export const PartnerDevicesPage: React.FC = () => {
   const openDeviceModal = (device: DeviceItem, action: RemoteControlAction | null = null) => {
     setSelectedDevice(device);
     setSelectedRemoteAction(action);
+    setManageTab(action ? 'quick' : 'commands');
     setCmdFeedback(null);
     setCmdError(null);
     setReplaceAppId('');
@@ -270,7 +294,10 @@ export const PartnerDevicesPage: React.FC = () => {
     [devices],
   );
   const versions = useMemo(
-    () => Array.from(new Set(devices.map((d) => d.launcher_version).filter(Boolean) as string[])).sort(),
+    () =>
+      Array.from(
+        new Set(devices.map((d) => d.launcher_version).filter(Boolean) as string[]),
+      ).sort(),
     [devices],
   );
 
@@ -282,6 +309,20 @@ export const PartnerDevicesPage: React.FC = () => {
     () => attentionDevices.some((d) => d.attention_level === 'CRITICAL'),
     [attentionDevices],
   );
+
+  const activeAdvancedFiltersCount = useMemo(
+    () =>
+      [modelFilter, versionFilter, licenseFilter, vpnFilter, cleanFilter].filter(Boolean).length,
+    [modelFilter, versionFilter, licenseFilter, vpnFilter, cleanFilter],
+  );
+
+  const clearAdvancedFilters = () => {
+    setModelFilter('');
+    setVersionFilter('');
+    setLicenseFilter('');
+    setVpnFilter('');
+    setCleanFilter('');
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -444,6 +485,37 @@ export const PartnerDevicesPage: React.FC = () => {
     }
   };
 
+  const handleSendBroadcast = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!broadcastTitle.trim() || !broadcastBody.trim()) return;
+    setBroadcastSending(true);
+    setBroadcastError(null);
+    setQuickCleanNotice(null);
+    try {
+      const res = await apiClient.broadcastPartnerMessage({
+        title: broadcastTitle.trim(),
+        body: broadcastBody.trim(),
+        show_qr: broadcastQrMode !== 'NONE',
+        qr_mode: broadcastQrMode,
+      });
+      const total = res.sent_devices_count ?? res.sent_count ?? res.devices_count;
+      setQuickCleanNotice(
+        typeof total === 'number'
+          ? `Mensagem enviada para ${total} TV${total === 1 ? '' : 's'} com sucesso!`
+          : 'Mensagem enviada para todas as TVs com sucesso!',
+      );
+      setBroadcastModalOpen(false);
+    } catch (err) {
+      setBroadcastError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Não foi possível enviar a mensagem para as TVs.',
+      );
+    } finally {
+      setBroadcastSending(false);
+    }
+  };
+
   const handleRemotePanelCommandSent = async (info: {
     commandType: string;
     feedback: string;
@@ -476,6 +548,7 @@ export const PartnerDevicesPage: React.FC = () => {
     const def = REMOTE_COMMANDS_27.find((c) => c.type === commandType);
     if (def?.interactiveAction) {
       setSelectedRemoteAction(def.interactiveAction);
+      setManageTab('quick');
       setCmdFeedback(null);
       setCmdError(null);
       return;
@@ -503,31 +576,31 @@ export const PartnerDevicesPage: React.FC = () => {
                   reason: 'OPERATOR_STOPPED',
                 }
               : commandType === 'CLEAR_TV_APP_CACHE'
-              ? {
-                  package_name: selectedDevice.tv_app_package || undefined,
-                  reason: 'PARTNER_PANEL_GRID',
-                  relaunch_after: true,
-                }
-              : commandType === 'QUARANTINE_APPS'
                 ? {
-                    enabled: !selectedDevice.quarantine_enabled,
-                    packages: selectedDevice.quarantined_packages ?? [],
-                    mode: 'REPLACE',
-                    auto_block_known_risk: true,
+                    package_name: selectedDevice.tv_app_package || undefined,
+                    reason: 'PARTNER_PANEL_GRID',
+                    relaunch_after: true,
                   }
-                : commandType === 'SET_DNS_SHIELD'
+                : commandType === 'QUARANTINE_APPS'
                   ? {
-                      enabled: !selectedDevice.dns_shield_enabled,
-                      dns_v4: '10.90.1.1',
-                      dns_v4_fallback: '1.1.1.1',
-                      apply_immediately: true,
+                      enabled: !selectedDevice.quarantine_enabled,
+                      packages: selectedDevice.quarantined_packages ?? [],
+                      mode: 'REPLACE',
+                      auto_block_known_risk: true,
                     }
-                  : commandType === 'OPEN_ACCESSIBILITY_GUIDE'
+                  : commandType === 'SET_DNS_SHIELD'
                     ? {
-                        reason: 'OPERATOR_GUIDED_SETUP',
-                        highlight_features: ['AUTO_CLEAN', 'QUARANTINE', 'REMOTE_ASSIST_CONTROL'],
+                        enabled: !selectedDevice.dns_shield_enabled,
+                        dns_v4: '10.90.1.1',
+                        dns_v4_fallback: '1.1.1.1',
+                        apply_immediately: true,
                       }
-                    : {};
+                    : commandType === 'OPEN_ACCESSIBILITY_GUIDE'
+                      ? {
+                          reason: 'OPERATOR_GUIDED_SETUP',
+                          highlight_features: ['AUTO_CLEAN', 'QUARANTINE', 'REMOTE_ASSIST_CONTROL'],
+                        }
+                      : {};
       const res = await apiClient.sendPartnerDeviceCommand(selectedDevice.id, {
         command_type: commandType,
         payload,
@@ -656,21 +729,176 @@ export const PartnerDevicesPage: React.FC = () => {
     }
   };
 
+  const headerMenuItems: ActionMenuItem[] = [
+    {
+      key: 'refresh',
+      label: 'Atualizar',
+      icon: <RefreshCw size={14} />,
+      onClick: () => void load(),
+    },
+    {
+      key: 'qr-provisioning',
+      label: 'QR Bancada',
+      icon: <QrCode size={14} />,
+      testId: 'partner-open-qr-provisioning-btn',
+      onClick: () => setQrModalOpen(true),
+    },
+    {
+      key: 'broadcast-message',
+      label: 'Enviar Mensagem para Todas as TVs',
+      icon: <MessageSquare size={14} />,
+      onClick: () => {
+        setBroadcastError(null);
+        setBroadcastModalOpen(true);
+      },
+    },
+    {
+      key: 'downloads',
+      label: 'Central de Downloads',
+      icon: <Download size={14} />,
+      href: '/partner/downloads',
+      dividerBefore: true,
+    },
+  ];
+
+  const manageModalTabs: SectionTabItem<ManageModalTab>[] = [
+    {
+      id: 'quick',
+      label: 'Controle Rápido',
+      icon: <Zap size={14} />,
+      testId: 'manage-modal-tab-quick',
+    },
+    {
+      id: 'commands',
+      label: '27 Comandos',
+      icon: <Terminal size={14} />,
+      badge: REMOTE_COMMANDS_27.length,
+      testId: 'manage-modal-tab-commands',
+    },
+    {
+      id: 'replace',
+      label: 'Trocar App de TV',
+      icon: <Repeat size={14} />,
+      testId: 'manage-modal-tab-replace',
+    },
+  ];
+
+  const renderRecentCommandsSection = (device: DeviceItem) => (
+    <section
+      style={{
+        borderTop: '1px solid var(--nl-border)',
+        paddingTop: 14,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10,
+      }}
+      data-testid="device-recent-commands-section"
+    >
+      <div className="nl-between">
+        <h3 style={{ margin: 0, fontSize: 15 }}>Comandos Recentes Enviados para esta TV Box</h3>
+        <button
+          type="button"
+          className="nl-btn nl-btn-sm nl-btn-secondary"
+          disabled={loadingCommands}
+          onClick={() => void refreshRecentCommands(device.id)}
+        >
+          <RefreshCw size={13} aria-hidden="true" />
+          {loadingCommands ? 'Atualizando...' : 'Atualizar Lista'}
+        </button>
+      </div>
+
+      {recentCommands.length === 0 ? (
+        <div className="nl-helper">Nenhum comando recente registrado ainda para esta TV Box.</div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {recentCommands.slice(0, 8).map((cmd) => {
+            const st = getCommandStatusBadge(cmd.status);
+            const resultMessage =
+              typeof cmd.result?.message === 'string' && cmd.result.message.trim()
+                ? cmd.result.message.trim()
+                : typeof cmd.result?.reason_code === 'string' && cmd.result.reason_code.trim()
+                  ? cmd.result.reason_code.trim()
+                  : null;
+            return (
+              <div
+                key={cmd.id}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 10,
+                  border: '1px solid var(--nl-border)',
+                  background: 'var(--nl-surface-nested)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                <div className="nl-between" style={{ gap: 8 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>
+                      {getCommandFriendlyName(cmd.command_type)}
+                    </div>
+                    <div className="nl-helper nl-mono" style={{ fontSize: 11.5 }}>
+                      {cmd.command_type}
+                      {cmd.nonce ? ` • Protocolo ${cmd.nonce.slice(0, 12)}` : ''}
+                    </div>
+                  </div>
+                  <div className="nl-row" style={{ gap: 8 }}>
+                    <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
+                    {cmd.created_at ? (
+                      <span
+                        className="nl-helper"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      >
+                        <Clock size={11} aria-hidden="true" />
+                        {formatRelativeSeen(cmd.created_at)}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                {resultMessage ? (
+                  <div
+                    data-testid={`recent-cmd-result-${cmd.id}`}
+                    style={{
+                      fontSize: 12.5,
+                      color: st.tone === 'danger' ? '#fca5a5' : 'var(--nl-text-muted)',
+                    }}
+                  >
+                    Motivo / retorno: <strong>{resultMessage}</strong>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+
   return (
     <>
       <PageHeader
-        title="Galeria Visual de Aparelhos (16:9)"
-        subtitle="Consertar TV em 1 clique, Acesso Remoto Visual em tempo real, QR de Bancada, Blindagem v5.1.0 e 27 comandos remotos assinados."
+        title="TVs Conectadas"
+        subtitle="Acompanhe todas as TVs em tempo real, faça suporte à distância e gerencie cada aparelho."
         actions={
           <>
-            <button
-              type="button"
-              className="nl-btn nl-btn-sm nl-btn-remote-assist"
-              data-testid="partner-open-qr-provisioning-btn"
-              onClick={() => setQrModalOpen(true)}
-            >
-              <QrCode size={15} aria-hidden="true" /> QR Bancada
-            </button>
+            <div className="nl-segmented" role="group" aria-label="Modo de visualização">
+              <button
+                type="button"
+                className={`nl-segmented-btn ${viewMode === 'gallery' ? 'active' : ''}`}
+                aria-pressed={viewMode === 'gallery'}
+                onClick={() => setViewMode('gallery')}
+              >
+                <LayoutGrid size={14} aria-hidden="true" /> Galeria
+              </button>
+              <button
+                type="button"
+                className={`nl-segmented-btn ${viewMode === 'table' ? 'active' : ''}`}
+                aria-pressed={viewMode === 'table'}
+                onClick={() => setViewMode('table')}
+              >
+                <List size={14} aria-hidden="true" /> Tabela
+              </button>
+            </div>
             <button
               type="button"
               className="nl-btn nl-btn-sm nl-btn-primary"
@@ -678,27 +906,12 @@ export const PartnerDevicesPage: React.FC = () => {
             >
               <KeyRound size={15} aria-hidden="true" /> Vincular Nova TV
             </button>
-            <button
-              type="button"
-              className={`nl-btn nl-btn-sm ${viewMode === 'gallery' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
-              onClick={() => setViewMode('gallery')}
-            >
-              <LayoutGrid size={15} aria-hidden="true" /> Galeria 16:9
-            </button>
-            <button
-              type="button"
-              className={`nl-btn nl-btn-sm ${viewMode === 'table' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
-              onClick={() => setViewMode('table')}
-            >
-              <List size={15} aria-hidden="true" /> Tabela
-            </button>
-            <button
-              type="button"
-              className="nl-btn nl-btn-sm nl-btn-secondary"
-              onClick={() => void load()}
-            >
-              <RefreshCw size={15} aria-hidden="true" /> Atualizar
-            </button>
+            <ActionMenu
+              label="Mais"
+              align="right"
+              testId="devices-header-more-menu"
+              items={headerMenuItems}
+            />
           </>
         }
       />
@@ -713,26 +926,9 @@ export const PartnerDevicesPage: React.FC = () => {
         onResolve={(req) => void handleResolveHelpRequest(req)}
       />
 
-      <section className="nl-card" aria-label="Filtros da galeria de aparelhos">
-        {attentionDevices.length > 0 ? (
-          <div style={{ marginBottom: 12 }}>
-            <button
-              type="button"
-              className={`nl-v44-attention-chip ${hasCriticalAttention ? 'critical' : ''} ${onlyAttention ? 'active' : ''}`}
-              aria-pressed={onlyAttention}
-              data-testid="partner-attention-filter-chip"
-              onClick={() => setOnlyAttention((prev) => !prev)}
-            >
-              <AlertTriangle size={15} aria-hidden="true" />
-              <span>
-                {attentionDevices.length} TV(s) precisando de atenção
-              </span>
-              {onlyAttention ? <span>(Filtro ativo)</span> : null}
-            </button>
-          </div>
-        ) : null}
-        <div className="nl-filter-bar">
-          <div className="nl-field" style={{ flex: '1 1 200px' }}>
+      <section className="nl-card" aria-label="Filtros das TVs conectadas" style={{ padding: 14 }}>
+        <div className="nl-filter-bar" style={{ alignItems: 'flex-end' }}>
+          <div className="nl-field" style={{ flex: '1 1 220px' }}>
             <label htmlFor="p-dev-search" className="nl-label">
               Buscar
             </label>
@@ -744,24 +940,7 @@ export const PartnerDevicesPage: React.FC = () => {
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <div className="nl-field" style={{ minWidth: 150 }}>
-            <label htmlFor="p-dev-customer" className="nl-label">
-              Cliente
-            </label>
-            <select
-              id="p-dev-customer"
-              className="nl-select"
-              value={customerFilter}
-              onChange={(e) => setCustomerFilter(e.target.value)}
-            >
-              <option value="">Todos</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
+
           <div className="nl-field" style={{ minWidth: 145 }}>
             <label htmlFor="p-dev-status" className="nl-label">
               Status
@@ -780,96 +959,174 @@ export const PartnerDevicesPage: React.FC = () => {
               <option value="BLOCKED">Bloqueado</option>
             </select>
           </div>
-          <div className="nl-field" style={{ minWidth: 135 }}>
-            <label htmlFor="p-dev-model" className="nl-label">
-              Modelo
+
+          <div className="nl-field" style={{ minWidth: 155 }}>
+            <label htmlFor="p-dev-customer" className="nl-label">
+              Cliente
             </label>
             <select
-              id="p-dev-model"
+              id="p-dev-customer"
               className="nl-select"
-              value={modelFilter}
-              onChange={(e) => setModelFilter(e.target.value)}
+              value={customerFilter}
+              onChange={(e) => setCustomerFilter(e.target.value)}
             >
               <option value="">Todos</option>
-              {models.map((m) => (
-                <option key={m} value={m}>
-                  {m}
+              {customers.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
                 </option>
               ))}
             </select>
           </div>
-          <div className="nl-field" style={{ minWidth: 120 }}>
-            <label htmlFor="p-dev-ver" className="nl-label">
-              Versão
-            </label>
-            <select
-              id="p-dev-ver"
-              className="nl-select"
-              value={versionFilter}
-              onChange={(e) => setVersionFilter(e.target.value)}
+
+          {attentionDevices.length > 0 ? (
+            <button
+              type="button"
+              className={`nl-v44-attention-chip ${hasCriticalAttention ? 'critical' : ''} ${onlyAttention ? 'active' : ''}`}
+              aria-pressed={onlyAttention}
+              data-testid="partner-attention-filter-chip"
+              onClick={() => setOnlyAttention((prev) => !prev)}
             >
-              <option value="">Todas</option>
-              {versions.map((v) => (
-                <option key={v} value={v}>
-                  v{v}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="nl-field" style={{ minWidth: 135 }}>
-            <label htmlFor="p-dev-lic" className="nl-label">
-              Licença
-            </label>
-            <select
-              id="p-dev-lic"
-              className="nl-select"
-              value={licenseFilter}
-              onChange={(e) => setLicenseFilter(e.target.value)}
-            >
-              <option value="">Todas</option>
-              <option value="ACTIVE">Ativa</option>
-              <option value="SUSPENDED">Suspensa</option>
-              <option value="EXPIRED">Expirada</option>
-              <option value="NONE">Sem licença</option>
-            </select>
-          </div>
-          <div className="nl-field" style={{ minWidth: 135 }}>
-            <label htmlFor="p-dev-vpn" className="nl-label">
-              VPN
-            </label>
-            <select
-              id="p-dev-vpn"
-              className="nl-select"
-              value={vpnFilter}
-              onChange={(e) => setVpnFilter(e.target.value)}
-            >
-              <option value="">Todas</option>
-              <option value="OFF">Direta / Off</option>
-              <option value="ACTIVE">VPN Ativa</option>
-              <option value="CONNECTING">Conectando</option>
-              <option value="FAILED">Falhou</option>
-              <option value="RESTRICTED">Restrita</option>
-              <option value="UNSUPPORTED">Sem suporte</option>
-            </select>
-          </div>
-          <div className="nl-field" style={{ minWidth: 150 }}>
-            <label htmlFor="p-dev-clean" className="nl-label">
-              Saúde Limpeza
-            </label>
-            <select
-              id="p-dev-clean"
-              className="nl-select"
-              value={cleanFilter}
-              onChange={(e) => setCleanFilter(e.target.value)}
-            >
-              <option value="">Todas</option>
-              <option value="CLEAN">TV Limpa</option>
-              <option value="ATTENTION">Apps de risco</option>
-              <option value="FIRMWARE_RISK">Risco de Firmware</option>
-              <option value="UNKNOWN">Sem varredura</option>
-            </select>
-          </div>
+              <AlertTriangle size={14} aria-hidden="true" />
+              <span>{attentionDevices.length} TV(s) precisando de atenção</span>
+              {onlyAttention ? <span>(Filtro ativo)</span> : null}
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            className="nl-btn nl-btn-sm nl-btn-secondary"
+            aria-expanded={showAdvancedFilters}
+            aria-controls="partner-devices-advanced-filters"
+            data-testid="devices-advanced-filters-toggle"
+            onClick={() => setShowAdvancedFilters((prev) => !prev)}
+            style={{ minHeight: 40 }}
+          >
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            <span>Filtros avançados</span>
+            {activeAdvancedFiltersCount > 0 ? (
+              <span className="nl-tab-badge">{activeAdvancedFiltersCount}</span>
+            ) : null}
+          </button>
         </div>
+
+        {showAdvancedFilters ? (
+          <div
+            id="partner-devices-advanced-filters"
+            style={{
+              marginTop: 12,
+              paddingTop: 12,
+              borderTop: '1px solid var(--nl-border)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div className="nl-filter-bar">
+              <div className="nl-field" style={{ minWidth: 135 }}>
+                <label htmlFor="p-dev-model" className="nl-label">
+                  Modelo
+                </label>
+                <select
+                  id="p-dev-model"
+                  className="nl-select"
+                  value={modelFilter}
+                  onChange={(e) => setModelFilter(e.target.value)}
+                >
+                  <option value="">Todos</option>
+                  {models.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="nl-field" style={{ minWidth: 120 }}>
+                <label htmlFor="p-dev-ver" className="nl-label">
+                  Versão
+                </label>
+                <select
+                  id="p-dev-ver"
+                  className="nl-select"
+                  value={versionFilter}
+                  onChange={(e) => setVersionFilter(e.target.value)}
+                >
+                  <option value="">Todas</option>
+                  {versions.map((v) => (
+                    <option key={v} value={v}>
+                      v{v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="nl-field" style={{ minWidth: 135 }}>
+                <label htmlFor="p-dev-lic" className="nl-label">
+                  Licença
+                </label>
+                <select
+                  id="p-dev-lic"
+                  className="nl-select"
+                  value={licenseFilter}
+                  onChange={(e) => setLicenseFilter(e.target.value)}
+                >
+                  <option value="">Todas</option>
+                  <option value="ACTIVE">Ativa</option>
+                  <option value="SUSPENDED">Suspensa</option>
+                  <option value="EXPIRED">Expirada</option>
+                  <option value="NONE">Sem licença</option>
+                </select>
+              </div>
+              <div className="nl-field" style={{ minWidth: 135 }}>
+                <label htmlFor="p-dev-vpn" className="nl-label">
+                  VPN
+                </label>
+                <select
+                  id="p-dev-vpn"
+                  className="nl-select"
+                  value={vpnFilter}
+                  onChange={(e) => setVpnFilter(e.target.value)}
+                >
+                  <option value="">Todas</option>
+                  <option value="OFF">Direta / Off</option>
+                  <option value="ACTIVE">VPN Ativa</option>
+                  <option value="CONNECTING">Conectando</option>
+                  <option value="FAILED">Falhou</option>
+                  <option value="RESTRICTED">Restrita</option>
+                  <option value="UNSUPPORTED">Sem suporte</option>
+                </select>
+              </div>
+              <div className="nl-field" style={{ minWidth: 150 }}>
+                <label htmlFor="p-dev-clean" className="nl-label">
+                  Saúde Limpeza
+                </label>
+                <select
+                  id="p-dev-clean"
+                  className="nl-select"
+                  value={cleanFilter}
+                  onChange={(e) => setCleanFilter(e.target.value)}
+                >
+                  <option value="">Todas</option>
+                  <option value="CLEAN">TV Limpa</option>
+                  <option value="ATTENTION">Apps de risco</option>
+                  <option value="FIRMWARE_RISK">Risco de Firmware</option>
+                  <option value="UNKNOWN">Sem varredura</option>
+                </select>
+              </div>
+            </div>
+
+            {activeAdvancedFiltersCount > 0 ? (
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-ghost nl-btn-sm"
+                  onClick={clearAdvancedFilters}
+                >
+                  <X size={13} aria-hidden="true" /> Limpar filtros avançados
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </section>
 
       {quickCleanNotice ? (
@@ -947,9 +1204,8 @@ export const PartnerDevicesPage: React.FC = () => {
                   <th>Aparelho</th>
                   <th>Cliente</th>
                   <th>Status</th>
-                  <th>Saúde Limpeza</th>
-                  <th>VPN / Direta</th>
-                  <th>Licença</th>
+                  <th>VPN</th>
+                  <th>Saúde e Licença</th>
                   <th>Última Comunicação</th>
                   <th>Ações</th>
                 </tr>
@@ -959,17 +1215,63 @@ export const PartnerDevicesPage: React.FC = () => {
                   const st = getOnlineStatusBadge(d.online_status);
                   const vp = getVpnStatusBadge(d.vpn_status, d.direct_ok);
                   const cl = getCleanHealthBadge(d.clean_health_status, d.remaining_risk_count ?? 0);
+                  const hasAttention = Boolean(d.attention_level && d.attention_level !== 'OK');
+                  const rowMenuItems: ActionMenuItem[] = [
+                    {
+                      key: 'customize',
+                      label: 'Personalizar Tela',
+                      icon: <Palette size={14} />,
+                      onClick: () => setOverrideDevice(d),
+                    },
+                    {
+                      key: 'diagnostics',
+                      label: 'Raio-X',
+                      icon: <Activity size={14} />,
+                      onClick: () => setDiagnosticsDevice(d),
+                    },
+                    {
+                      key: 'clean',
+                      label: quickCleanDeviceId === d.id ? 'Limpando...' : 'Limpar TV',
+                      icon: <Sparkles size={14} />,
+                      disabled: quickCleanDeviceId === d.id,
+                      onClick: () => void handleQuickClean(d),
+                    },
+                    {
+                      key: 'history',
+                      label: 'Histórico',
+                      icon: <ShieldCheck size={14} />,
+                      onClick: () => setCleanHistoryDevice(d),
+                    },
+                    {
+                      key: 'manage',
+                      label: 'Gerenciar / Comandos',
+                      icon: <Terminal size={14} />,
+                      onClick: () => openDeviceModal(d, null),
+                    },
+                    {
+                      key: 'remove',
+                      label: 'Remover TV',
+                      icon: <Trash2 size={14} />,
+                      dividerBefore: true,
+                      tone: 'danger',
+                      onClick: () => setRemoveTarget(d),
+                    },
+                  ];
+
                   return (
                     <tr key={d.id}>
                       <td>
+                        <div style={{ fontWeight: 600 }}>{d.alias || d.model}</div>
+                        <div className="nl-helper">
+                          {d.model} • v{d.launcher_version || '—'}
+                          {d.has_visual_override ? ' • Tela Personalizada' : ''}
+                        </div>
+                      </td>
+                      <td>{d.customer_name || '—'}</td>
+                      <td>
                         <div className="nl-row" style={{ gap: 6 }}>
-                          <span style={{ fontWeight: 600 }}>{d.alias || d.model}</span>
-                          {d.has_visual_override ? (
-                            <StatusBadge tone="primary">
-                              <Palette size={10} aria-hidden="true" /> Tela Personalizada
-                            </StatusBadge>
-                          ) : null}
-                          {d.attention_level && d.attention_level !== 'OK' ? (
+                          <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
+                          {hasAttention ? (
                             <StatusBadge
                               tone={d.attention_level === 'CRITICAL' ? 'danger' : 'warning'}
                               title={d.attention_reason || undefined}
@@ -978,33 +1280,23 @@ export const PartnerDevicesPage: React.FC = () => {
                             </StatusBadge>
                           ) : null}
                         </div>
-                        <div className="nl-helper">
-                          {d.model} • v{d.launcher_version || '—'}
-                        </div>
-                      </td>
-                      <td>{d.customer_name || '—'}</td>
-                      <td>
-                        <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
-                      </td>
-                      <td>
-                        <StatusBadge tone={cl.tone}>
-                          <ShieldCheck size={11} aria-hidden="true" /> {cl.label}
-                        </StatusBadge>
                       </td>
                       <td>
                         <StatusBadge tone={vp.tone}>{vp.label}</StatusBadge>
                       </td>
                       <td>
-                        <StatusBadge tone={d.license_status === 'ACTIVE' ? 'success' : 'warning'}>
-                          {d.license_status || '—'}
-                        </StatusBadge>
+                        <div style={{ fontSize: 13, fontWeight: 500 }}>{cl.label}</div>
+                        <div className="nl-helper">
+                          Licença:{' '}
+                          {d.license_status ? getStatusLabelPt(d.license_status) : 'Não vinculada'}
+                        </div>
                       </td>
                       <td>{formatRelativeSeen(d.last_seen_at)}</td>
                       <td>
-                        <div className="nl-row" style={{ gap: 6 }}>
+                        <div className="nl-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
                           <button
                             type="button"
-                            className="nl-btn nl-btn-sm nl-btn-one-click-fix"
+                            className="nl-btn nl-btn-sm nl-btn-primary"
                             disabled={fixingDeviceId === d.id}
                             onClick={() => void handleOneClickFix(d)}
                           >
@@ -1012,54 +1304,17 @@ export const PartnerDevicesPage: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            className="nl-btn nl-btn-sm nl-btn-remote-assist"
+                            className="nl-btn nl-btn-sm nl-btn-secondary"
                             onClick={() => setRemoteAssistDevice(d)}
                           >
                             <Monitor size={13} aria-hidden="true" /> Ver Tela
                           </button>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-custom-screen"
-                            onClick={() => setOverrideDevice(d)}
-                          >
-                            <Palette size={13} aria-hidden="true" /> Personalizar Tela
-                          </button>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-diag"
-                            onClick={() => setDiagnosticsDevice(d)}
-                          >
-                            <Activity size={13} aria-hidden="true" /> Raio-X
-                          </button>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-clean"
-                            disabled={quickCleanDeviceId === d.id}
-                            onClick={() => void handleQuickClean(d)}
-                          >
-                            <Sparkles size={13} aria-hidden="true" /> Limpar TV
-                          </button>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-secondary"
-                            onClick={() => setCleanHistoryDevice(d)}
-                          >
-                            <ShieldCheck size={13} aria-hidden="true" /> Histórico
-                          </button>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-secondary"
-                            onClick={() => openDeviceModal(d, null)}
-                          >
-                            <Terminal size={13} aria-hidden="true" /> Gerenciar
-                          </button>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-danger"
-                            onClick={() => setRemoveTarget(d)}
-                          >
-                            <Trash2 size={13} aria-hidden="true" /> Remover TV
-                          </button>
+                          <ActionMenu
+                            label="Mais"
+                            align="right"
+                            testId={`device-table-more-menu-${d.id}`}
+                            items={rowMenuItems}
+                          />
                         </div>
                       </td>
                     </tr>
@@ -1082,59 +1337,45 @@ export const PartnerDevicesPage: React.FC = () => {
         }}
       >
         {selectedDevice ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-            <div className="nl-row" style={{ gap: 8 }}>
-              <button
-                type="button"
-                className="nl-btn nl-btn-sm nl-btn-remote-assist"
-                data-testid="manage-modal-remote-assist-btn"
-                onClick={() => {
-                  const target = selectedDevice;
-                  setSelectedDevice(null);
-                  setRemoteAssistDevice(target);
-                }}
-              >
-                <Monitor size={14} aria-hidden="true" /> Ver Tela / Controle Remoto
-              </button>
-              <button
-                type="button"
-                className="nl-btn nl-btn-sm nl-btn-custom-screen"
-                data-testid="manage-modal-customize-btn"
-                onClick={() => setOverrideDevice(selectedDevice)}
-              >
-                <Palette size={14} aria-hidden="true" /> Personalizar Tela
-              </button>
-              <button
-                type="button"
-                className="nl-btn nl-btn-sm nl-btn-diag"
-                data-testid="manage-modal-diagnostics-btn"
-                onClick={() => setDiagnosticsDevice(selectedDevice)}
-              >
-                <Activity size={14} aria-hidden="true" /> Raio-X
-              </button>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="nl-between" style={{ gap: 10, flexWrap: 'wrap' }}>
+              <SectionTabs
+                tabs={manageModalTabs}
+                activeTab={manageTab}
+                onChange={setManageTab}
+                ariaLabel="Seções de gerenciamento da TV"
+              />
+              <div className="nl-row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-sm nl-btn-secondary"
+                  data-testid="manage-modal-remote-assist-btn"
+                  onClick={() => {
+                    const target = selectedDevice;
+                    setSelectedDevice(null);
+                    setRemoteAssistDevice(target);
+                  }}
+                >
+                  <Monitor size={14} aria-hidden="true" /> Ver Tela / Controle Remoto
+                </button>
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-sm nl-btn-secondary"
+                  data-testid="manage-modal-customize-btn"
+                  onClick={() => setOverrideDevice(selectedDevice)}
+                >
+                  <Palette size={14} aria-hidden="true" /> Personalizar Tela
+                </button>
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-sm nl-btn-secondary"
+                  data-testid="manage-modal-diagnostics-btn"
+                  onClick={() => setDiagnosticsDevice(selectedDevice)}
+                >
+                  <Activity size={14} aria-hidden="true" /> Raio-X
+                </button>
+              </div>
             </div>
-
-            {/* Bloco em Destaque no Topo: Controle Total à Distância v5.1.0 */}
-            <DeviceRemoteControlPanel
-              device={selectedDevice}
-              customers={customers}
-              apps={apps}
-              scope="partner"
-              activeAction={selectedRemoteAction}
-              onActiveActionChange={setSelectedRemoteAction}
-              showLinkCustomer
-              onOpenRemoteAssist={(dev) => {
-                setSelectedDevice(null);
-                setRemoteAssistDevice(dev);
-              }}
-              onDeviceUpdated={async (updated) => {
-                if (updated && updated.id) {
-                  setSelectedDevice((prev) => (prev ? { ...prev, ...updated } : updated));
-                }
-                await load();
-              }}
-              onCommandSent={handleRemotePanelCommandSent}
-            />
 
             {cmdFeedback ? (
               <div className="nl-banner nl-banner-success" role="status">
@@ -1147,324 +1388,352 @@ export const PartnerDevicesPage: React.FC = () => {
               </div>
             ) : null}
 
-            {/* Lista de Comandos Recentes Enviados para esta TV Box */}
-            <section
-              style={{
-                borderTop: '1px solid var(--nl-border)',
-                paddingTop: 14,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
-              }}
-              data-testid="device-recent-commands-section"
-            >
-              <div className="nl-between">
-                <h3 style={{ margin: 0, fontSize: 15 }}>
-                  Comandos Recentes Enviados para esta TV Box
-                </h3>
-                <button
-                  type="button"
-                  className="nl-btn nl-btn-sm nl-btn-secondary"
-                  disabled={loadingCommands}
-                  onClick={() => void refreshRecentCommands(selectedDevice.id)}
-                >
-                  <RefreshCw size={13} aria-hidden="true" />
-                  {loadingCommands ? 'Atualizando...' : 'Atualizar Lista'}
-                </button>
-              </div>
+            {/* Aba 1: Controle Rápido + Comandos Recentes */}
+            {manageTab === 'quick' ? (
+              <>
+                <DeviceRemoteControlPanel
+                  device={selectedDevice}
+                  customers={customers}
+                  apps={apps}
+                  scope="partner"
+                  activeAction={selectedRemoteAction}
+                  onActiveActionChange={setSelectedRemoteAction}
+                  showLinkCustomer
+                  onOpenRemoteAssist={(dev) => {
+                    setSelectedDevice(null);
+                    setRemoteAssistDevice(dev);
+                  }}
+                  onDeviceUpdated={async (updated) => {
+                    if (updated && updated.id) {
+                      setSelectedDevice((prev) => (prev ? { ...prev, ...updated } : updated));
+                    }
+                    await load();
+                  }}
+                  onCommandSent={handleRemotePanelCommandSent}
+                />
 
-              {recentCommands.length === 0 ? (
-                <div className="nl-helper">
-                  Nenhum comando recente registrado ainda para esta TV Box.
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {recentCommands.slice(0, 8).map((cmd) => {
-                    const st = getCommandStatusBadge(cmd.status);
-                    const resultMessage =
-                      typeof cmd.result?.message === 'string' && cmd.result.message.trim()
-                        ? cmd.result.message.trim()
-                        : typeof cmd.result?.reason_code === 'string' && cmd.result.reason_code.trim()
-                          ? cmd.result.reason_code.trim()
-                          : null;
-                    return (
-                      <div
-                        key={cmd.id}
-                        style={{
-                          padding: '8px 12px',
-                          borderRadius: 10,
-                          border: '1px solid var(--nl-border)',
-                          background: 'rgba(255,255,255,0.025)',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 4,
-                        }}
-                      >
-                        <div className="nl-between" style={{ gap: 8 }}>
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontWeight: 600, fontSize: 13 }}>
-                              {getCommandFriendlyName(cmd.command_type)}
-                            </div>
-                            <div className="nl-helper nl-mono" style={{ fontSize: 11.5 }}>
-                              {cmd.command_type}
-                              {cmd.nonce ? ` • Protocolo ${cmd.nonce.slice(0, 12)}` : ''}
-                            </div>
-                          </div>
-                          <div className="nl-row" style={{ gap: 8 }}>
-                            <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
-                            {cmd.created_at ? (
-                              <span
-                                className="nl-helper"
-                                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                              >
-                                <Clock size={11} aria-hidden="true" />
-                                {formatRelativeSeen(cmd.created_at)}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                        {resultMessage ? (
-                          <div
-                            data-testid={`recent-cmd-result-${cmd.id}`}
-                            style={{
-                              fontSize: 12.5,
-                              color: st.tone === 'danger' ? '#fca5a5' : 'var(--nl-text-muted)',
-                            }}
-                          >
-                            Motivo / retorno: <strong>{resultMessage}</strong>
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+                {renderRecentCommandsSection(selectedDevice)}
+              </>
+            ) : null}
 
-            {/* 20 Comandos Remotos */}
-            <section
-              style={{
-                borderTop: '1px solid var(--nl-border)',
-                paddingTop: 14,
-              }}
-            >
-              <div className="nl-between" style={{ marginBottom: 8 }}>
-                <h3 style={{ margin: 0, fontSize: 15 }}>
-                  Ações Remotas Completas para esta TV Box
-                </h3>
-                <button
-                  type="button"
-                  className="nl-btn nl-btn-sm nl-btn-secondary"
-                  onClick={() => setCleanHistoryDevice(selectedDevice)}
-                >
-                  <ShieldCheck size={14} aria-hidden="true" /> Ver Histórico de Limpeza
-                </button>
-              </div>
-              <div className="nl-grid-2">
-                {REMOTE_COMMANDS_27.map((cmd) => (
-                  <div
-                    key={cmd.type}
-                    style={{
-                      padding: 12,
-                      borderRadius: 10,
-                      border:
-                        cmd.highlight === 'vpn'
-                          ? '1px solid rgba(52, 211, 153, 0.55)'
-                          : cmd.highlight === 'clean'
-                            ? '1px solid rgba(16, 185, 129, 0.45)'
-                            : cmd.highlight === 'install'
-                              ? '1px solid rgba(56, 189, 248, 0.42)'
-                              : cmd.highlight === 'credentials'
-                                ? '1px solid rgba(251, 191, 36, 0.42)'
-                                : '1px solid var(--nl-border)',
-                      background:
-                        cmd.highlight === 'vpn'
-                          ? 'linear-gradient(135deg, rgba(4, 120, 87, 0.2), rgba(15, 118, 110, 0.14))'
-                          : cmd.highlight === 'clean'
-                            ? 'linear-gradient(135deg, rgba(6, 182, 212, 0.1), rgba(16, 185, 129, 0.1))'
-                            : 'rgba(255,255,255,0.025)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>{cmd.label}</div>
-                      <div className="nl-helper">{cmd.description}</div>
-                      {cmd.requiresMessage ? (
-                        <input
-                          aria-label="Texto da mensagem de suporte para a TV"
-                          className="nl-input"
-                          style={{ marginTop: 8, minHeight: 36 }}
-                          placeholder="Mensagem opcional exibida na TV..."
-                          value={supportCmdMessage}
-                          onChange={(e) => setSupportCmdMessage(e.target.value)}
-                        />
-                      ) : null}
-                    </div>
+            {/* Aba 2: 27 Comandos Remotos + Comandos Recentes */}
+            {manageTab === 'commands' ? (
+              <>
+                <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div className="nl-between">
+                    <h3 style={{ margin: 0, fontSize: 15 }}>
+                      Ações Remotas Completas para esta TV Box
+                    </h3>
                     <button
                       type="button"
-                      className={`nl-btn nl-btn-sm ${
-                        cmd.danger
-                          ? 'nl-btn-danger'
-                          : cmd.highlight === 'vpn'
-                            ? 'nl-btn-vpn'
-                            : cmd.highlight === 'clean'
-                              ? 'nl-btn-clean'
-                              : cmd.highlight === 'install'
-                                ? 'nl-btn-ai'
-                                : cmd.highlight === 'credentials'
-                                  ? 'nl-btn-warning'
-                                  : 'nl-btn-secondary'
-                      }`}
-                      disabled={cmdBusy === cmd.type}
-                      onClick={() => void handleSendCommand(cmd.type)}
+                      className="nl-btn nl-btn-sm nl-btn-secondary"
+                      onClick={() => setCleanHistoryDevice(selectedDevice)}
                     >
-                      {cmd.highlight === 'vpn' ? (
-                        <Zap size={13} aria-hidden="true" />
-                      ) : cmd.highlight === 'clean' ? (
-                        <Sparkles size={13} aria-hidden="true" />
-                      ) : (
-                        <Send size={13} aria-hidden="true" />
-                      )}
-                      {cmdBusy === cmd.type
-                        ? 'Enviando...'
-                        : cmd.interactiveAction
-                          ? `Configurar ${cmd.label}`
-                          : `Executar: ${cmd.label}`}
+                      <ShieldCheck size={14} aria-hidden="true" /> Ver Histórico de Limpeza
                     </button>
                   </div>
-                ))}
-              </div>
-            </section>
+                  <div className="nl-grid-2">
+                    {REMOTE_COMMANDS_27.map((cmd) => (
+                      <div
+                        key={cmd.type}
+                        style={{
+                          padding: 12,
+                          borderRadius: 10,
+                          border:
+                            cmd.highlight === 'vpn'
+                              ? '1px solid rgba(52, 211, 153, 0.45)'
+                              : cmd.highlight === 'clean'
+                                ? '1px solid rgba(16, 185, 129, 0.35)'
+                                : cmd.highlight === 'install'
+                                  ? '1px solid rgba(56, 189, 248, 0.35)'
+                                  : cmd.highlight === 'credentials'
+                                    ? '1px solid rgba(251, 191, 36, 0.35)'
+                                    : '1px solid var(--nl-border)',
+                          background: 'var(--nl-surface-nested)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: 13.5 }}>{cmd.label}</div>
+                          <div className="nl-helper">{cmd.description}</div>
+                          {cmd.requiresMessage ? (
+                            <input
+                              aria-label="Texto da mensagem de suporte para a TV"
+                              className="nl-input"
+                              style={{ marginTop: 8, minHeight: 36 }}
+                              placeholder="Mensagem opcional exibida na TV..."
+                              value={supportCmdMessage}
+                              onChange={(e) => setSupportCmdMessage(e.target.value)}
+                            />
+                          ) : null}
+                        </div>
+                        <button
+                          type="button"
+                          className={`nl-btn nl-btn-sm ${
+                            cmd.danger
+                              ? 'nl-btn-danger'
+                              : cmd.highlight === 'vpn'
+                                ? 'nl-btn-vpn'
+                                : cmd.highlight === 'clean'
+                                  ? 'nl-btn-clean'
+                                  : cmd.highlight === 'install'
+                                    ? 'nl-btn-ai'
+                                    : cmd.highlight === 'credentials'
+                                      ? 'nl-btn-warning'
+                                      : 'nl-btn-secondary'
+                          }`}
+                          disabled={cmdBusy === cmd.type}
+                          onClick={() => void handleSendCommand(cmd.type)}
+                        >
+                          {cmd.highlight === 'vpn' ? (
+                            <Zap size={13} aria-hidden="true" />
+                          ) : cmd.highlight === 'clean' ? (
+                            <Sparkles size={13} aria-hidden="true" />
+                          ) : (
+                            <Send size={13} aria-hidden="true" />
+                          )}
+                          {cmdBusy === cmd.type
+                            ? 'Enviando...'
+                            : cmd.interactiveAction
+                              ? `Configurar ${cmd.label}`
+                              : `Executar: ${cmd.label}`}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
 
-            {/* Substituir App de TV */}
-            <section
-              style={{
-                borderTop: '1px solid var(--nl-border)',
-                paddingTop: 16,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 12,
-              }}
-            >
-              <h3 style={{ margin: 0, fontSize: 15 }}>Substituir App de TV Comercial</h3>
-              <div className="nl-banner nl-banner-warning" role="alert">
-                <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
-                <div>
-                  <strong>ATENÇÃO — Invalidação Obrigatória da VPN Anterior:</strong> Ao substituir o
-                  aplicativo de TV, o sistema{' '}
-                  <strong>invalida imediatamente a política VPN anterior</strong>, encerra qualquer
-                  sessão WireGuard ativa no aparelho e exige validação de certificado SHA-256 do novo
-                  APK antes de permitir qualquer túnel futuro.
-                </div>
-              </div>
+                {renderRecentCommandsSection(selectedDevice)}
+              </>
+            ) : null}
 
-              <form
-                onSubmit={handleReplaceTvApp}
-                style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            {/* Aba 3: Trocar App de TV */}
+            {manageTab === 'replace' ? (
+              <section
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                }}
               >
-                <div className="nl-grid-2">
-                  <div className="nl-field">
-                    <label htmlFor="rep-app" className="nl-label">
-                      Novo App de TV Comercial
-                    </label>
-                    <select
-                      id="rep-app"
-                      required
-                      className="nl-select"
-                      value={replaceAppId}
-                      onChange={(e) => {
-                        setReplaceAppId(e.target.value);
-                        setReplaceVersionId('');
-                      }}
-                    >
-                      <option value="">Selecione um aplicativo comercial...</option>
-                      {commercialApps.map((app) => (
-                        <option key={app.id} value={app.id}>
-                          {app.name} ({app.package_name})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="nl-field">
-                    <label htmlFor="rep-ver" className="nl-label">
-                      Versão APK (opcional)
-                    </label>
-                    <select
-                      id="rep-ver"
-                      className="nl-select"
-                      value={replaceVersionId}
-                      onChange={(e) => setReplaceVersionId(e.target.value)}
-                      disabled={!selectedReplaceApp?.versions?.length}
-                    >
-                      <option value="">Mais recente publicada</option>
-                      {selectedReplaceApp?.versions?.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          v{v.version_name} (code {v.version_code} • {v.channel})
-                        </option>
-                      ))}
-                    </select>
+                <h3 style={{ margin: 0, fontSize: 15 }}>Substituir App de TV Comercial</h3>
+                <div className="nl-banner nl-banner-warning" role="alert">
+                  <AlertTriangle
+                    size={18}
+                    aria-hidden="true"
+                    style={{ flexShrink: 0, marginTop: 2 }}
+                  />
+                  <div>
+                    <strong>ATENÇÃO — Invalidação Obrigatória da VPN Anterior:</strong> Ao
+                    substituir o aplicativo de TV, o sistema{' '}
+                    <strong>invalida imediatamente a política VPN anterior</strong>, encerra
+                    qualquer sessão WireGuard ativa no aparelho e exige validação de certificado
+                    SHA-256 do novo APK antes de permitir qualquer túnel futuro.
                   </div>
                 </div>
 
-                <label
-                  style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}
+                <form
+                  onSubmit={handleReplaceTvApp}
+                  style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
                 >
-                  <input
-                    type="checkbox"
-                    checked={replaceVpnAuthorized}
-                    onChange={(e) => setReplaceVpnAuthorized(e.target.checked)}
-                    style={{ marginTop: 4 }}
-                  />
-                  <span>
-                    Autorizar nova política de Smart VPN seletiva para o novo app (desligado por
-                    padrão — bloqueado para apps protegidos).
-                  </span>
-                </label>
+                  <div className="nl-grid-2">
+                    <div className="nl-field">
+                      <label htmlFor="rep-app" className="nl-label">
+                        Novo App de TV Comercial
+                      </label>
+                      <select
+                        id="rep-app"
+                        required
+                        className="nl-select"
+                        value={replaceAppId}
+                        onChange={(e) => {
+                          setReplaceAppId(e.target.value);
+                          setReplaceVersionId('');
+                        }}
+                      >
+                        <option value="">Selecione um aplicativo comercial...</option>
+                        {commercialApps.map((app) => (
+                          <option key={app.id} value={app.id}>
+                            {app.name} ({app.package_name})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                {replaceVpnAuthorized && replacePkgValidation && !replacePkgValidation.allowed ? (
-                  <div className="nl-banner nl-banner-danger" role="alert">
-                    {replacePkgValidation.reason}
+                    <div className="nl-field">
+                      <label htmlFor="rep-ver" className="nl-label">
+                        Versão APK (opcional)
+                      </label>
+                      <select
+                        id="rep-ver"
+                        className="nl-select"
+                        value={replaceVersionId}
+                        onChange={(e) => setReplaceVersionId(e.target.value)}
+                        disabled={!selectedReplaceApp?.versions?.length}
+                      >
+                        <option value="">Mais recente publicada</option>
+                        {selectedReplaceApp?.versions?.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            v{v.version_name} (code {v.version_code} • {v.channel})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
-                ) : null}
 
-                <label
-                  style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={confirmVpnInvalidation}
-                    onChange={(e) => setConfirmVpnInvalidation(e.target.checked)}
-                    style={{ marginTop: 4 }}
-                  />
-                  <span>
-                    Estou ciente de que a substituição <strong>invalida a VPN anterior</strong> e
-                    revoga a política do app substituído.
-                  </span>
-                </label>
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={replaceVpnAuthorized}
+                      onChange={(e) => setReplaceVpnAuthorized(e.target.checked)}
+                      style={{ marginTop: 4 }}
+                    />
+                    <span>
+                      Autorizar nova política de Smart VPN seletiva para o novo app (desligado por
+                      padrão — bloqueado para apps protegidos).
+                    </span>
+                  </label>
 
-                <button
-                  type="submit"
-                  className="nl-btn nl-btn-warning"
-                  disabled={
-                    replacing ||
-                    !replaceAppId ||
-                    !confirmVpnInvalidation ||
-                    Boolean(
-                      replaceVpnAuthorized && replacePkgValidation && !replacePkgValidation.allowed,
-                    )
-                  }
-                >
-                  <Repeat size={15} aria-hidden="true" />
-                  {replacing ? 'Substituindo App...' : 'Confirmar Substituição Segura do App de TV'}
-                </button>
-              </form>
-            </section>
+                  {replaceVpnAuthorized && replacePkgValidation && !replacePkgValidation.allowed ? (
+                    <div className="nl-banner nl-banner-danger" role="alert">
+                      {replacePkgValidation.reason}
+                    </div>
+                  ) : null}
+
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={confirmVpnInvalidation}
+                      onChange={(e) => setConfirmVpnInvalidation(e.target.checked)}
+                      style={{ marginTop: 4 }}
+                    />
+                    <span>
+                      Estou ciente de que a substituição <strong>invalida a VPN anterior</strong> e
+                      revoga a política do app substituído.
+                    </span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    className="nl-btn nl-btn-warning"
+                    disabled={
+                      replacing ||
+                      !replaceAppId ||
+                      !confirmVpnInvalidation ||
+                      Boolean(
+                        replaceVpnAuthorized &&
+                          replacePkgValidation &&
+                          !replacePkgValidation.allowed,
+                      )
+                    }
+                  >
+                    <Repeat size={15} aria-hidden="true" />
+                    {replacing
+                      ? 'Substituindo App...'
+                      : 'Confirmar Substituição Segura do App de TV'}
+                  </button>
+                </form>
+              </section>
+            ) : null}
           </div>
         ) : null}
+      </Modal>
+
+      {/* Modal de Mensagem em Massa para Todas as TVs */}
+      <Modal
+        open={broadcastModalOpen}
+        title="Enviar Mensagem para Todas as TVs"
+        subtitle="Exibe um aviso na tela de todas as TVs conectadas da sua revenda."
+        onClose={() => setBroadcastModalOpen(false)}
+      >
+        <form
+          onSubmit={handleSendBroadcast}
+          style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+        >
+          {broadcastError ? (
+            <div className="nl-banner nl-banner-danger" role="alert">
+              {broadcastError}
+            </div>
+          ) : null}
+
+          <div className="nl-field">
+            <label htmlFor="devices-broadcast-title" className="nl-label">
+              Título do aviso
+            </label>
+            <input
+              id="devices-broadcast-title"
+              required
+              className="nl-input"
+              value={broadcastTitle}
+              onChange={(e) => setBroadcastTitle(e.target.value)}
+            />
+          </div>
+
+          <div className="nl-field">
+            <label htmlFor="devices-broadcast-body" className="nl-label">
+              Mensagem exibida na tela da TV
+            </label>
+            <textarea
+              id="devices-broadcast-body"
+              required
+              rows={3}
+              className="nl-textarea"
+              value={broadcastBody}
+              onChange={(e) => setBroadcastBody(e.target.value)}
+            />
+          </div>
+
+          <div className="nl-field">
+            <label htmlFor="devices-broadcast-qr" className="nl-label">
+              QR Code na tela (opcional)
+            </label>
+            <select
+              id="devices-broadcast-qr"
+              className="nl-select"
+              value={broadcastQrMode}
+              onChange={(e) => setBroadcastQrMode(e.target.value as 'WHATSAPP' | 'PIX' | 'NONE')}
+            >
+              <option value="WHATSAPP">QR Code do meu WhatsApp</option>
+              <option value="PIX">QR Code do meu PIX</option>
+              <option value="NONE">Sem QR Code (somente texto)</option>
+            </select>
+          </div>
+
+          <div className="nl-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+            <button
+              type="button"
+              className="nl-btn nl-btn-secondary"
+              onClick={() => setBroadcastModalOpen(false)}
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="nl-btn nl-btn-primary"
+              disabled={broadcastSending || !broadcastTitle.trim() || !broadcastBody.trim()}
+            >
+              <Send size={14} aria-hidden="true" />
+              {broadcastSending ? 'Enviando...' : 'Enviar para Todas as TVs'}
+            </button>
+          </div>
+        </form>
       </Modal>
 
       <DeviceCleanHistoryModal

@@ -40,6 +40,7 @@ import {
   TRIAL_MAX_CLIENTS,
   TRIAL_PLAN_NAME,
 } from '../commercial/service.js';
+import { isTenantCrmSyncAllowed } from '../crm-sync/service.js';
 import { authenticateUser, type UserTokenState } from './guard.js';
 
 const ACCESS_TOKEN_TTL_SEC = 15 * 60; // 15 minutos
@@ -260,6 +261,7 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
           tenant_id: tenantId,
           mfa_enabled: false,
           brand_name: brandName,
+          crm_sync_allowed: false,
         },
         tenant: {
           id: tenantId,
@@ -472,6 +474,15 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
       });
     }
 
+    let loginCrmSyncAllowed = false;
+    if (user.tenant_id) {
+      const tSyncRow = await app.db.queryOne<{ crm_sync_config_json: string | null }>(
+        'SELECT crm_sync_config_json FROM tenants WHERE id = ?',
+        [user.tenant_id],
+      );
+      loginCrmSyncAllowed = isTenantCrmSyncAllowed(tSyncRow?.crm_sync_config_json);
+    }
+
     sendJson(ctx.res, 200, {
       mfa_required: false,
       access_token: access.token,
@@ -483,6 +494,7 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
         role: user.role,
         tenant_id: user.tenant_id,
         mfa_enabled: mfaEnabled,
+        crm_sync_allowed: loginCrmSyncAllowed,
       },
     });
   });
@@ -659,16 +671,18 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
     const user = await authenticateUser(app, ctx);
     let resellerProfile: Record<string, unknown> | null = null;
     let tenantSlug: string | null = null;
+    let crmSyncAllowed = false;
     if (user.tenantId) {
       resellerProfile = await app.db.queryOne(
         'SELECT brand_name, support_whatsapp, support_email, credit_balance, unit_price_cents, default_offline_grace_hours FROM reseller_profiles WHERE tenant_id = ?',
         [user.tenantId],
       );
-      const tRow = await app.db.queryOne<{ slug: string }>(
-        'SELECT slug FROM tenants WHERE id = ?',
+      const tRow = await app.db.queryOne<{ slug: string; crm_sync_config_json: string | null }>(
+        'SELECT slug, crm_sync_config_json FROM tenants WHERE id = ?',
         [user.tenantId],
       );
       tenantSlug = tRow?.slug ?? null;
+      crmSyncAllowed = isTenantCrmSyncAllowed(tRow?.crm_sync_config_json);
     }
 
     const permissions =
@@ -718,6 +732,7 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
       tenant_slug: tenantSlug,
       public_page_url: tenantSlug ? `${basePublicUrl}/${encodeURIComponent(tenantSlug)}` : null,
       mfa_enabled: user.mfaEnabled,
+      crm_sync_allowed: crmSyncAllowed,
       permissions,
       reseller_profile: resellerProfile,
     });

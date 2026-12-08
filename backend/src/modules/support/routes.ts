@@ -41,6 +41,7 @@ import {
 } from '../diagnostics/routes.js';
 import { ensureCustomerQuickInstallCode } from '../partner/routes.js';
 import { enforceVpnPackageAllowed } from '../vpn/policy.js';
+import { dispatchCrmSyncEvent } from '../crm-sync/service.js';
 
 const VALID_HELP_STATUS_FILTERS = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'ALL'] as const;
 const DOWNLOADER_CODE_REGEX = /^\d{4,10}$/;
@@ -385,6 +386,19 @@ export function registerSupportRoutes(router: MiniRouter, app: AppContext): void
     // Ativa Fast-Poll (5s por 5 minutos) para atendimento instantâneo pelo suporte
     activateSupportFastPoll(dev.deviceId, 300_000);
 
+    if (customerId) {
+      void dispatchCrmSyncEvent(app, {
+        tenantId: dev.tenantId,
+        event: 'device.status_changed',
+        customerId,
+        deviceEvent: {
+          device_id: dev.deviceId,
+          sos: true,
+          reason,
+        },
+      });
+    }
+
     sendJson(ctx.res, 201, {
       id: requestId,
       device_id: dev.deviceId,
@@ -606,6 +620,25 @@ export function registerSupportRoutes(router: MiniRouter, app: AppContext): void
        WHERE hr.id = ? AND hr.tenant_id = ?`,
       [id, tenantId],
     );
+
+    const resolvedCustomerId =
+      updated?.effective_customer_id ??
+      updated?.customer_id ??
+      (typeof existing.customer_id === 'string' && existing.customer_id.trim()
+        ? existing.customer_id.trim()
+        : null);
+    if (resolvedCustomerId) {
+      void dispatchCrmSyncEvent(app, {
+        tenantId,
+        event: 'device.status_changed',
+        customerId: resolvedCustomerId,
+        deviceEvent: {
+          device_id: deviceId,
+          sos: false,
+          reason: 'SOS resolvido no NewLauncher',
+        },
+      });
+    }
 
     sendJson(ctx.res, 200, updated ? formatHelpRequestRow(updated) : null);
   };

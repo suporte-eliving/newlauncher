@@ -493,6 +493,7 @@ describe('NewLauncher Fire VPN v1.0.0 — UI, Site Oficial, /firevpn e Painéis'
     });
 
     const masterRender = render(<MasterMonetizationAiPage />);
+    await user.click(await screen.findByRole('tab', { name: /App PIX & Downloader/i }));
     const section = await screen.findByTestId('master-firevpn-downloader-section');
     const fireInput = within(section).getByTestId('master-firevpn-downloader-code-input');
 

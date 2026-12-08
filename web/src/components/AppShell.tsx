@@ -35,7 +35,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   navItems,
   topBanner,
   headerActions,
-  topbarRightText = 'VPN Própria Integrada',
+  topbarRightText,
 }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -177,7 +177,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       <div className="nl-main-area">
         <header className="nl-topbar">
-          <div className="nl-row" style={{ gap: 10 }}>
+          <div className="nl-row" style={{ gap: 10, minWidth: 0, flexWrap: 'nowrap' }}>
             <button
               ref={menuBtnRef}
               type="button"
@@ -189,16 +189,21 @@ export const AppShell: React.FC<AppShellProps> = ({
             >
               <Menu size={18} aria-hidden="true" />
             </button>
-            <StatusBadge tone="primary">
-              <ShieldCheck size={12} aria-hidden="true" /> {badgeText}
+            <StatusBadge tone="primary" title={badgeText}>
+              <ShieldCheck size={12} aria-hidden="true" style={{ flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{badgeText}</span>
             </StatusBadge>
           </div>
 
-          <div className="nl-row nl-topbar-meta">
-            {headerActions}
-            <span>{topbarRightText}</span>
-            {user?.mfa_enabled ? <StatusBadge tone="success">MFA TOTP Ativo</StatusBadge> : null}
-          </div>
+          {headerActions || topbarRightText?.trim() || user?.mfa_enabled ? (
+            <div className="nl-row nl-topbar-meta">
+              {headerActions}
+              {topbarRightText?.trim() ? (
+                <span className="nl-topbar-hint">{topbarRightText.trim()}</span>
+              ) : null}
+              {user?.mfa_enabled ? <StatusBadge tone="success">MFA TOTP Ativo</StatusBadge> : null}
+            </div>
+          ) : null}
         </header>
 
         <main id="main-content" className="nl-content" tabIndex={-1}>

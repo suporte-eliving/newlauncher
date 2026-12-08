@@ -228,6 +228,20 @@ object FireVpnConfigParser {
             }
         }
 
+        fun extractTrustedCerts(src: JSONObject?): List<String> {
+            val arr = src?.optJSONArray("trusted_cert_sha256s") ?: return emptyList()
+            return buildList {
+                for (k in 0 until arr.length()) {
+                    val c = arr.optString(k, "").trim()
+                    if (c.isNotEmpty() && !c.equals("null", ignoreCase = true)) add(c)
+                }
+            }
+        }
+        val policyLevelPkg = obj.optString("package_name", "").trim()
+        val policyLevelTrustedCerts = (
+            extractTrustedCerts(obj) + extractTrustedCerts(obj.optJSONObject("diagnostic_profile"))
+            ).distinct()
+
         val allowedAppsArr = obj.optJSONArray("allowed_apps")
         val allowedApps: List<AuthorizedTvApp> = if (allowedAppsArr != null && allowedAppsArr.length() > 0) {
             buildList {
@@ -244,6 +258,14 @@ object FireVpnConfigParser {
                             }
                         }
                     }
+                    val itemTrusted = extractTrustedCerts(item)
+                    val appliesPolicyLevelTrusted =
+                        (policyLevelPkg.isNotEmpty() && pkg.equals(policyLevelPkg, ignoreCase = true)) ||
+                            allowedAppsArr.length() == 1
+                    val combinedTrusted = buildList {
+                        addAll(itemTrusted)
+                        if (appliesPolicyLevelTrusted) addAll(policyLevelTrustedCerts)
+                    }.distinct()
                     add(
                         AuthorizedTvApp(
                             packageName = pkg,
@@ -252,7 +274,8 @@ object FireVpnConfigParser {
                             displayName = item.optString("display_name", pkg).ifBlank { resolveFriendlyTvName(pkg) },
                             vpnAuthorized = item.optBoolean("vpn_authorized", true),
                             isPrimaryTv = item.optBoolean("is_primary_tv", true),
-                            diagnosticEndpoints = diagEndpoints
+                            diagnosticEndpoints = diagEndpoints,
+                            trustedCertSha256s = combinedTrusted
                         )
                     )
                 }
@@ -279,7 +302,8 @@ object FireVpnConfigParser {
                         displayName = resolveFriendlyTvName(pkg),
                         vpnAuthorized = obj.optBoolean("enabled", true),
                         isPrimaryTv = diagProfile?.optBoolean("is_primary_tv", true) ?: true,
-                        diagnosticEndpoints = diagEndpoints
+                        diagnosticEndpoints = diagEndpoints,
+                        trustedCertSha256s = policyLevelTrustedCerts
                     )
                 )
             }
@@ -417,6 +441,54 @@ object FireVpnConfigParser {
             }
         }
         return ""
+    }
+
+    /**
+     * Faz parsing completo do payload de `INSTALL_APK_REMOTE` / `CHECK_APP_UPDATES`,
+     * alinhado 100% com o backend e a TV Box:
+     * - Aceita `apk_url`, `direct_download_url`, `download_url` e `url`;
+     * - Aceita `sha256` e `file_sha256` (e `cert_sha256`);
+     * - Respeita `update_firevpn_self` e `update_launcher_self`;
+     * - Garante sempre `downloadViaVpn = false`.
+     */
+    fun parseRemoteInstallPayload(
+        payload: JSONObject,
+        serverBaseUrl: String,
+        selfPackageName: String,
+        primaryTvPackage: String,
+        currentVersionCode: Int
+    ): FireVpnUpdate? {
+        val rawUrl = cleanString(payload, "apk_url")
+            .ifEmpty { cleanString(payload, "direct_download_url") }
+            .ifEmpty { cleanString(payload, "download_url") }
+            .ifEmpty { cleanString(payload, "url") }
+        val resolvedUrl = resolveAssetUrl(rawUrl, serverBaseUrl)
+        if (resolvedUrl.isBlank()) return null
+
+        val isSelfUpdate = payload.optBoolean("update_firevpn_self", false) ||
+            payload.optBoolean("update_launcher_self", false)
+        val pkg = cleanString(payload, "package_name")
+            .ifEmpty { if (isSelfUpdate) selfPackageName else primaryTvPackage }
+        val fileSha = cleanString(payload, "sha256")
+            .ifEmpty { cleanString(payload, "file_sha256") }
+            .lowercase(Locale.US)
+        val certSha = cleanString(payload, "cert_sha256").lowercase(Locale.US)
+        val versionCode = payload.optInt("version_code", currentVersionCode + 1)
+            .let { if (it > 0) it else currentVersionCode + 1 }
+        val versionName = cleanString(payload, "version_name").ifEmpty { "1.0.0" }
+
+        return FireVpnUpdate(
+            updateJobId = cleanString(payload, "update_job_id"),
+            applicationId = cleanString(payload, "application_id"),
+            packageName = pkg,
+            versionCode = versionCode,
+            versionName = versionName,
+            fileSha256 = fileSha,
+            certSha256 = certSha,
+            directDownloadUrl = resolvedUrl,
+            downloadViaVpn = false,
+            minApiLevel = payload.optInt("min_api_level", 23)
+        )
     }
 
     fun resolveFriendlyTvName(packageName: String): String {

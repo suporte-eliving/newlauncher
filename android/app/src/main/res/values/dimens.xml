@@ -23,6 +23,12 @@
     <dimen name="section_gap_mid">16dp</dimen>
     <dimen name="section_gap_bottom">12dp</dimen>
 
+    <!-- Faixa discreta de aviso fixo (layout.announcement) -->
+    <dimen name="announcement_margin_top">6dp</dimen>
+    <dimen name="announcement_gap_bottom">8dp</dimen>
+    <dimen name="announcement_padding_v">5dp</dimen>
+    <dimen name="announcement_text_size">12sp</dimen>
+
     <!-- Palco Principal 62/38 (20dp Obsidian Glass) -->
     <dimen name="banner_gap">18dp</dimen>
     <dimen name="banner_radius">20dp</dimen>

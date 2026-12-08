@@ -34,7 +34,7 @@ export function loadConfigFromEnv(): AgentConfig {
     wgInterface: envString('NL_WG_INTERFACE', 'wg0'),
     wgSubnetV4: process.env.NL_WG_SUBNET_V4?.trim() || undefined,
     wgSubnetV6: process.env.NL_WG_SUBNET_V6?.trim() || undefined,
-    syncIntervalSeconds: envNumber('NL_SYNC_INTERVAL_SECONDS', 30),
+    syncIntervalSeconds: envNumber('NL_SYNC_INTERVAL_SECONDS', 2),
     handshakeActiveWindowSeconds: envNumber('NL_HANDSHAKE_ACTIVE_SECONDS', 180),
     httpTimeoutMs: envNumber('NL_HTTP_TIMEOUT_MS', 10_000),
     capacity: {

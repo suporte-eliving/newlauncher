@@ -9,6 +9,8 @@ import com.newlauncher.firevpn.core.FireVpnCommandActionHandler
 import com.newlauncher.firevpn.core.FireVpnCompatibilityPolicy
 import com.newlauncher.firevpn.core.FireVpnConfigBundle
 import com.newlauncher.firevpn.core.FireVpnConfigParser
+import com.newlauncher.firevpn.core.FireVpnGuardianLoopPolicy
+import com.newlauncher.firevpn.core.FireVpnGuardianRunMode
 import com.newlauncher.firevpn.core.FireVpnMode
 import com.newlauncher.firevpn.core.FireVpnRemoteCommand
 import com.newlauncher.firevpn.core.FireVpnRemoteCommandExecutor
@@ -173,13 +175,20 @@ class FireVpnRuntime private constructor(context: Context) {
         return lic.isValid(syncedClock.nowEpochMs(), engine.snapshotFlow.value.controlPlaneOffline)
     }
 
-    fun canRunGuardian(): Boolean {
-        return store.isEnrolled() &&
-            isDeviceCompatible() &&
-            isLicenseCurrentlyValid() &&
-            store.isProtectionEnabled() &&
-            hasVpnPermission()
-    }
+    fun resolveGuardianRunMode(): FireVpnGuardianRunMode = FireVpnGuardianLoopPolicy.resolve(
+        isEnrolled = store.isEnrolled(),
+        isCompatible = isDeviceCompatible(),
+        protectionEnabled = store.isProtectionEnabled(),
+        licenseValid = isLicenseCurrentlyValid(),
+        isLocked = store.isLocked() || currentBundle.locked,
+        hasVpnPermission = hasVpnPermission()
+    )
+
+    fun canKeepGuardianServiceAlive(): Boolean =
+        resolveGuardianRunMode() != FireVpnGuardianRunMode.STOP_SERVICE
+
+    fun canRunGuardian(): Boolean =
+        resolveGuardianRunMode() == FireVpnGuardianRunMode.FULL_GUARDIAN
 
     fun getPrimaryTvPackage(): String {
         val fromBundle = currentBundle.tvAppPackage.trim()
@@ -264,7 +273,7 @@ class FireVpnRuntime private constructor(context: Context) {
                     )
                 }
                 syncConfigBlocking(applyRemoteMode = false)
-                if (canRunGuardian()) {
+                if (canKeepGuardianServiceAlive()) {
                     FireVpnGuardianService.startIfEligible(appContext, "ENROLL_SUCCESS")
                 }
             }
@@ -287,17 +296,27 @@ class FireVpnRuntime private constructor(context: Context) {
     fun syncConfigBlocking(applyRemoteMode: Boolean = true): Pair<Boolean, String> {
         if (!store.isEnrolled()) return false to "Dispositivo não ativado."
         val previousMode = store.getVpnMode()
+        val wasLicenseValid = isLicenseCurrentlyValid()
         val result = api.fetchDeviceConfig()
         return result.fold(
             onSuccess = { bundle ->
                 engine.setControlPlaneOffline(false)
                 applyConfigBundle(bundle, respectLocalModeOverride = !applyRemoteMode)
                 val nextMode = store.getVpnMode()
-                if (applyRemoteMode && nextMode != previousMode && canRunGuardian()) {
-                    vpnControlExecutor.execute { reconcileProtectionState(isScreenOn = true, trigger = "REMOTE_MODE_SYNC") }
-                }
                 if (!isLicenseCurrentlyValid()) {
-                    FireVpnGuardianService.stopService(appContext)
+                    // Corta túnel VPN imediatamente, MAS mantém FireVpnGuardianService em modo standby polling
+                    // para receber UNLOCK_LAUNCHER / REFRESH_LICENSE assim que o cliente pagar o PIX!
+                    if (engine.snapshotFlow.value.vpnActive) {
+                        val endReason = if (store.isLocked() || bundle.locked) {
+                            VpnEndReason.LICENSE_REVOKED
+                        } else {
+                            VpnEndReason.LICENSE_EXPIRED
+                        }
+                        engine.disconnectVpn(endReason)
+                    }
+                } else if (canRunGuardian() && (!wasLicenseValid || (applyRemoteMode && nextMode != previousMode))) {
+                    FireVpnGuardianService.startIfEligible(appContext, "REMOTE_CONFIG_SYNC")
+                    vpnControlExecutor.execute { reconcileProtectionState(isScreenOn = true, trigger = "REMOTE_MODE_SYNC") }
                 }
                 true to "Configuração sincronizada com sucesso."
             },
@@ -328,7 +347,9 @@ class FireVpnRuntime private constructor(context: Context) {
         recommendedHeartbeatSec = outcome.recommendedHeartbeatIntervalSeconds
         fastPollActive = outcome.supportFastPollActive
 
-        // Se o backend informou licença expirada/suspensa/revogada, corta imediatamente!
+        // Se o backend informou licença expirada/suspensa/revogada, corta túnel VPN imediatamente
+        // MAS mantém o serviço guardião em modo standby polling leve (sem VPN!) para receber REFRESH_LICENSE / UNLOCK_LAUNCHER!
+        val wasLicenseValid = isLicenseCurrentlyValid()
         val hbStatus = runCatching { LicenseStatus.valueOf(outcome.licenseStatus) }.getOrNull()
         if (hbStatus != null && hbStatus != LicenseStatus.ACTIVE) {
             val baseLic = currentBundle.license ?: LicenseSnapshot(
@@ -341,8 +362,18 @@ class FireVpnRuntime private constructor(context: Context) {
             val updatedLic = baseLic.copy(status = hbStatus)
             currentBundle = currentBundle.copy(license = updatedLic)
             engine.updateLicense(updatedLic)
-            FireVpnGuardianService.stopService(appContext)
+            if (engine.snapshotFlow.value.vpnActive) {
+                val endReason = when (hbStatus) {
+                    LicenseStatus.REVOKED -> VpnEndReason.LICENSE_REVOKED
+                    LicenseStatus.EXPIRED -> VpnEndReason.LICENSE_EXPIRED
+                    else -> VpnEndReason.LICENSE_SUSPENDED
+                }
+                engine.disconnectVpn(endReason)
+            }
             publishUiState()
+        } else if (hbStatus == LicenseStatus.ACTIVE && !wasLicenseValid && !store.isLocked() && !currentBundle.locked) {
+            // Licença renovada detectada via heartbeat (ex.: pagamento PIX confirmado): sincroniza config imediatamente!
+            syncConfigBlocking(applyRemoteMode = true)
         }
 
         // Processa comandos remotos pendentes validando HMAC + nonce + expiração
@@ -437,11 +468,25 @@ class FireVpnRuntime private constructor(context: Context) {
 
     fun reconcileProtectionState(isScreenOn: Boolean, trigger: String) {
         refreshCapabilities()
-        if (!store.isEnrolled() || !isLicenseCurrentlyValid()) {
+        if (!store.isEnrolled()) {
             if (engine.snapshotFlow.value.vpnActive) {
-                engine.disconnectVpn(VpnEndReason.LICENSE_EXPIRED)
+                engine.disconnectVpn(VpnEndReason.LICENSE_REVOKED)
             }
             FireVpnGuardianService.stopService(appContext)
+            publishUiState()
+            return
+        }
+        if (!isLicenseCurrentlyValid()) {
+            // Para túnel VPN imediatamente, mas NÃO encerra FireVpnGuardianService:
+            // o serviço segue em standby polling leve (sem VPN) para receber UNLOCK_LAUNCHER / REFRESH_LICENSE!
+            if (engine.snapshotFlow.value.vpnActive) {
+                val endReason = if (store.isLocked() || currentBundle.locked) {
+                    VpnEndReason.LICENSE_REVOKED
+                } else {
+                    VpnEndReason.LICENSE_EXPIRED
+                }
+                engine.disconnectVpn(endReason)
+            }
             publishUiState()
             return
         }
@@ -681,9 +726,20 @@ class FireVpnRuntime private constructor(context: Context) {
             FireVpnRemoteCommand.APPLY_THEME -> syncConfigBlocking(applyRemoteMode = true)
 
             FireVpnRemoteCommand.ENABLE_TV_VPN -> {
-                val targetPkg = payload.optString("package_name", "").trim().ifEmpty { getPrimaryTvPackage() }
+                val explicitPkg = payload.optString("package_name", "").trim()
+                if (explicitPkg.isNotEmpty() && ProtectedAppsPolicy.isProtected(explicitPkg)) {
+                    return false to "Pacote protegido '$explicitPkg' jamais pode entrar na VPN."
+                }
+                // Bug P0: sincroniza política assinada, certificados (trusted_cert_sha256s) e servidores antes de subir a VPN!
+                syncConfigBlocking(applyRemoteMode = false)
+                val targetPkg = explicitPkg.ifEmpty { getPrimaryTvPackage() }
                 if (ProtectedAppsPolicy.isProtected(targetPkg)) {
                     return false to "Pacote protegido '$targetPkg' jamais pode entrar na VPN."
+                }
+                refreshCapabilities()
+                if (!isLicenseCurrentlyValid()) {
+                    publishUiState()
+                    return false to "Licença vencida ou dispositivo bloqueado."
                 }
                 val modeRaw = payload.optString("vpn_operation_mode", "").ifBlank { payload.optString("vpn_mode", "") }
                 val targetMode = if (modeRaw.isNotBlank()) FireVpnMode.fromWire(modeRaw, FireVpnMode.FIXED_24H) else FireVpnMode.FIXED_24H
@@ -697,7 +753,8 @@ class FireVpnRuntime private constructor(context: Context) {
                 val st = engine.activateSelectiveVpnManually(targetPkg, "REMOTE_ENABLE_TV_VPN")
                 FireVpnGuardianService.startIfEligible(appContext, "REMOTE_ENABLE_TV_VPN")
                 publishUiState()
-                (st == SmartConnectionState.VPN_ACTIVE) to "Estado VPN: ${st.name}"
+                val reason = engine.snapshotFlow.value.lastReasonCode
+                (st == SmartConnectionState.VPN_ACTIVE) to "Estado VPN: ${st.name} ($reason)"
             }
 
             FireVpnRemoteCommand.DISCONNECT_VPN -> {
@@ -738,16 +795,23 @@ class FireVpnRuntime private constructor(context: Context) {
                 store.saveLockState(true, msg)
                 currentBundle = currentBundle.copy(locked = true, lockMessage = msg)
                 engine.disconnectVpn(VpnEndReason.LICENSE_REVOKED)
-                FireVpnGuardianService.stopService(appContext)
+                // Bug P0: NÃO mata FireVpnGuardianService ao travar — para o túnel VPN mas mantém o loop leve
+                // de heartbeat/polling ativo (sem VPN!) para receber UNLOCK_LAUNCHER e REFRESH_LICENSE após PIX!
+                if (canKeepGuardianServiceAlive()) {
+                    FireVpnGuardianService.startIfEligible(appContext, "LOCKED_STANDBY_POLL")
+                }
                 publishUiState()
-                true to "Proteção bloqueada e túnel encerrado."
+                true to "Proteção bloqueada e túnel encerrado (aguardando liberação remota)."
             }
 
             FireVpnRemoteCommand.UNLOCK_LAUNCHER -> {
                 store.saveLockState(false, "")
                 currentBundle = currentBundle.copy(locked = false, lockMessage = "")
                 syncConfigBlocking(applyRemoteMode = true)
-                if (canRunGuardian()) FireVpnGuardianService.startIfEligible(appContext, "REMOTE_UNLOCK")
+                if (canRunGuardian()) {
+                    FireVpnGuardianService.startIfEligible(appContext, "REMOTE_UNLOCK")
+                    vpnControlExecutor.execute { reconcileProtectionState(isScreenOn = true, trigger = "REMOTE_UNLOCK") }
+                }
                 publishUiState()
                 true to "Dispositivo desbloqueado."
             }
@@ -767,20 +831,14 @@ class FireVpnRuntime private constructor(context: Context) {
 
             FireVpnRemoteCommand.INSTALL_APK_REMOTE,
             FireVpnRemoteCommand.CHECK_APP_UPDATES -> {
-                val pkg = payload.optString("package_name", "").trim()
-                    .ifEmpty { if (payload.optBoolean("update_launcher_self", false)) appContext.packageName else getPrimaryTvPackage() }
-                val rawUrl = payload.optString("direct_download_url", "").ifBlank { payload.optString("download_url", "") }
-                val resolved = FireVpnConfigParser.resolveAssetUrl(rawUrl, store.getServerUrl())
-                if (resolved.isNotBlank()) {
-                    val upd = FireVpnUpdate(
-                        packageName = pkg,
-                        versionCode = payload.optInt("version_code", BuildConfig.VERSION_CODE + 1),
-                        versionName = payload.optString("version_name", "1.0.0"),
-                        fileSha256 = payload.optString("file_sha256", ""),
-                        directDownloadUrl = resolved,
-                        downloadViaVpn = false,
-                        minApiLevel = 23
-                    )
+                val upd = FireVpnConfigParser.parseRemoteInstallPayload(
+                    payload = payload,
+                    serverBaseUrl = store.getServerUrl(),
+                    selfPackageName = appContext.packageName,
+                    primaryTvPackage = getPrimaryTvPackage(),
+                    currentVersionCode = BuildConfig.VERSION_CODE
+                )
+                if (upd != null) {
                     val dl = apkUpdater.downloadAndVerify(upd)
                     if (dl.ok && dl.apkFile != null) {
                         val launched = apkUpdater.launchOfficialInstaller(dl.apkFile)

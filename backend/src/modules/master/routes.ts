@@ -19,6 +19,7 @@ import {
 } from '../../shared/slug.js';
 import { requireMaster } from '../auth/guard.js';
 import { getMasterAiMetrics } from '../ai/service.js';
+import { parseTenantCrmSyncConfig } from '../crm-sync/service.js';
 import { enrichDeviceRowsBatch } from '../diagnostics/batch-enrichment.js';
 import { applyDeviceShieldUpdate } from '../partner/routes.js';
 import {
@@ -59,6 +60,7 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
         t.free_pix_quota_total, t.free_pix_quota_used,
         t.ai_free_until, t.ai_paid_until, t.ai_demo_used,
         t.ai_cycle_registrations_used, t.ai_total_registrations,
+        t.crm_sync_config_json,
         t.created_at, t.updated_at,
         rp.id AS profile_id, rp.brand_name, rp.support_whatsapp, rp.support_email,
         rp.credit_balance, rp.unit_price_cents, rp.default_offline_grace_hours,
@@ -81,14 +83,18 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
         rawMode === 'TRIAL' ? 'TRIAL' : rawMode === 'CREDITS' ? 'CREDITS' : 'FIXED_PLAN';
       const timing = computeTrialAndExpiryMetrics(mode, r.plan_expires_at);
       const quotaSummary = await getPartnerQuotaSummary(app.db, String(r.id), { settings });
+      const crmSyncCfg = parseTenantCrmSyncConfig(r.crm_sync_config_json, app.config.passwordPepper);
+      const { crm_sync_config_json: _omitCrmJson, ...safeRow } = r;
       enriched.push({
-        ...r,
+        ...safeRow,
         billing_mode: mode,
         devices_count: asNumber(r.devices_count, 0),
         active_clients_count: asNumber(r.active_clients_count, 0),
         customers_count: asNumber(r.customers_count, 0),
         active_licenses_count: asNumber(r.active_licenses_count, 0),
         licenses_count: asNumber(r.licenses_count, 0),
+        crm_sync_allowed: crmSyncCfg.allowed_by_master,
+        crm_sync_enabled: crmSyncCfg.allowed_by_master && crmSyncCfg.enabled,
         ...timing,
         quota_summary: quotaSummary,
       });

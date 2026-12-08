@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AppWindow,
+  ArrowLeftRight,
   BellRing,
   BookOpen,
   Coins,
+  Download,
   DownloadCloud,
   KeyRound,
   LayoutDashboard,
@@ -26,18 +28,29 @@ import { UpgradePixModal } from '../../components/UpgradePixModal';
 import type { PartnerQuotaSummary, PlanSummary, UpgradeItemCode } from '../../types/api';
 
 export const PARTNER_NAV_ITEMS: NavItemConfig[] = [
-  { to: '/partner', label: 'Início (Passo a Passo)', icon: <LayoutDashboard size={17} />, group: 'Dia a Dia', end: true },
+  { to: '/partner', label: 'Início', icon: <LayoutDashboard size={17} />, group: 'Dia a Dia', end: true },
   { to: '/partner/customers', label: 'Meus Clientes', icon: <Users size={17} />, group: 'Dia a Dia' },
-  { to: '/partner/pix', label: 'PIX & Pagamentos', icon: <QrCode size={17} />, group: 'Dia a Dia' },
   { to: '/partner/devices', label: 'TVs Conectadas', icon: <Tv size={17} />, group: 'Dia a Dia' },
-  { to: '/partner/whitelabel', label: 'Visual da Minha TV', icon: <Palette size={17} />, group: 'Minha Marca' },
-  { to: '/partner/apps', label: 'Meu App de TV (APK)', icon: <AppWindow size={17} />, group: 'Minha Marca' },
-  { to: '/partner/licenses', label: 'Licenças Ativas', icon: <KeyRound size={17} />, group: 'Ferramentas' },
-  { to: '/partner/installations', label: 'Instalar na TV Box', icon: <DownloadCloud size={17} />, group: 'Ferramentas' },
-  { to: '/partner/credits', label: 'Meus Créditos', icon: <Coins size={17} />, group: 'Ferramentas' },
-  { to: '/partner/alerts', label: 'Avisos', icon: <BellRing size={17} />, group: 'Ferramentas' },
-  { to: '/partner/support', label: 'Ajuda & Suporte', icon: <LifeBuoy size={17} />, group: 'Ferramentas' },
+  { to: '/partner/pix', label: 'PIX & Pagamentos', icon: <QrCode size={17} />, group: 'Dia a Dia' },
+
+  { to: '/partner/whitelabel', label: 'Visual da Minha TV', icon: <Palette size={17} />, group: 'Minha TV' },
+  { to: '/partner/apps', label: 'Meu App de TV (APK)', icon: <AppWindow size={17} />, group: 'Minha TV' },
+
+  { to: '/partner/downloads', label: 'Downloads', icon: <Download size={17} />, group: 'Downloads & Ajuda' },
+  { to: '/partner/installations', label: 'Instalar na TV Box', icon: <DownloadCloud size={17} />, group: 'Downloads & Ajuda' },
+  { to: '/partner/support', label: 'Ajuda & Suporte', icon: <LifeBuoy size={17} />, group: 'Downloads & Ajuda' },
+
+  { to: '/partner/licenses', label: 'Licenças Ativas', icon: <KeyRound size={17} />, group: 'Conta' },
+  { to: '/partner/credits', label: 'Meus Créditos', icon: <Coins size={17} />, group: 'Conta' },
+  { to: '/partner/alerts', label: 'Avisos', icon: <BellRing size={17} />, group: 'Conta' },
 ];
+
+export const PARTNER_CRM_SYNC_NAV_ITEM: NavItemConfig = {
+  to: '/partner/crm-sync',
+  label: 'Integração CRM',
+  icon: <ArrowLeftRight size={17} />,
+  group: 'Conta',
+};
 
 function shouldAutoOpenOnboardingTour(): boolean {
   if (typeof window === 'undefined' || import.meta.env.VITEST) {
@@ -80,6 +93,11 @@ export const PartnerLayout: React.FC = () => {
   }, [loadPlanAndQuotas]);
 
   const isTrial = Boolean(plan && (plan.is_trial || plan.billing_mode === 'TRIAL'));
+  const crmSyncAllowed = user?.crm_sync_allowed === true || plan?.crm_sync_allowed === true;
+  const visibleNavItems = useMemo(
+    () => (crmSyncAllowed ? [...PARTNER_NAV_ITEMS, PARTNER_CRM_SYNC_NAV_ITEM] : PARTNER_NAV_ITEMS),
+    [crmSyncAllowed],
+  );
   const badgeText = isTrial && plan
     ? `Teste Grátis 2h: ${plan.active_clients_count}/${plan.max_clients} clientes`
     : plan && plan.billing_mode === 'FIXED_PLAN'
@@ -92,16 +110,16 @@ export const PartnerLayout: React.FC = () => {
         panelTitle="NewLauncher Partner"
         panelSubtitle={user?.brand_name || 'Painel do Revendedor'}
         badgeText={badgeText}
-        navItems={PARTNER_NAV_ITEMS}
+        navItems={visibleNavItems}
         topbarRightText="Conexão Inteligente Ativa"
         headerActions={
           <button
             type="button"
-            className="nl-btn nl-btn-sm nl-btn-primary"
+            className="nl-btn nl-btn-sm nl-btn-ghost"
             data-testid="open-partner-tour-btn"
             onClick={() => setTourOpen(true)}
           >
-            <BookOpen size={14} aria-hidden="true" /> Tutorial Interativo
+            <BookOpen size={14} aria-hidden="true" /> Ajuda / Tutorial
           </button>
         }
         topBanner={

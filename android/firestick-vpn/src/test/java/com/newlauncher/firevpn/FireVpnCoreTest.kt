@@ -8,6 +8,8 @@ import com.newlauncher.firevpn.core.FireVpnCommandEnvelope
 import com.newlauncher.firevpn.core.FireVpnCompatibilityPolicy
 import com.newlauncher.firevpn.core.FireVpnConfigParser
 import com.newlauncher.firevpn.core.FireVpnEnrollmentPayloadBuilder
+import com.newlauncher.firevpn.core.FireVpnGuardianLoopPolicy
+import com.newlauncher.firevpn.core.FireVpnGuardianRunMode
 import com.newlauncher.firevpn.core.FireVpnMode
 import com.newlauncher.firevpn.core.FireVpnRemoteCommand
 import com.newlauncher.firevpn.core.FireVpnRemoteCommandExecutor
@@ -548,5 +550,157 @@ class FireVpnCoreTest {
         assertFalse(shaBad.valid)
         assertEquals("SHA256_MISMATCH", shaBad.code)
         assertNotNull(FireVpnConfigParser.resolveFriendlyTvName("com.global.unitviptv"))
+    }
+
+    // =========================================================================
+    // 9. ALINHAMENTO BACKEND P0: INSTALL_APK_REMOTE (apk_url + sha256),
+    //    GUARDIAN STANDBY POLLING QUANDO BLOQUEADO/VENCIDO E trusted_cert_sha256s
+    // =========================================================================
+
+    @Test
+    fun remoteInstallPayloadParserAcceptsApkUrlSha256AndSelfUpdateFlags() {
+        val sampleSha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+        // Formato canônico do backend / TV Box: apk_url + sha256 + update_firevpn_self
+        val backendPayload = JSONObject(
+            """
+            {
+              "apk_url": "/firevpn-apk",
+              "sha256": "$sampleSha",
+              "update_firevpn_self": true,
+              "version_code": 10200,
+              "version_name": "1.2.0"
+            }
+            """.trimIndent()
+        )
+        val parsed = FireVpnConfigParser.parseRemoteInstallPayload(
+            payload = backendPayload,
+            serverBaseUrl = "https://nossacidade.site",
+            selfPackageName = "com.newlauncher.firevpn",
+            primaryTvPackage = "com.global.unitviptv",
+            currentVersionCode = 10000
+        )
+        assertNotNull(parsed)
+        assertEquals("com.newlauncher.firevpn", parsed!!.packageName)
+        assertEquals("https://nossacidade.site/firevpn-apk", parsed.directDownloadUrl)
+        assertEquals(sampleSha, parsed.fileSha256)
+        assertEquals(10200, parsed.versionCode)
+        assertFalse("Download remoto JAMAIS pode passar pela VPN", parsed.downloadViaVpn)
+
+        // Retrocompatibilidade com direct_download_url + file_sha256
+        val legacyPayload = JSONObject(
+            """
+            {
+              "package_name": "com.global.unitviptv",
+              "direct_download_url": "https://media.nossacidade.site/releases/unitv.apk",
+              "file_sha256": "$sampleSha"
+            }
+            """.trimIndent()
+        )
+        val parsedLegacy = FireVpnConfigParser.parseRemoteInstallPayload(
+            payload = legacyPayload,
+            serverBaseUrl = "https://nossacidade.site",
+            selfPackageName = "com.newlauncher.firevpn",
+            primaryTvPackage = "com.global.unitviptv",
+            currentVersionCode = 10000
+        )
+        assertNotNull(parsedLegacy)
+        assertEquals("com.global.unitviptv", parsedLegacy!!.packageName)
+        assertEquals("https://media.nossacidade.site/releases/unitv.apk", parsedLegacy.directDownloadUrl)
+        assertEquals(sampleSha, parsedLegacy.fileSha256)
+    }
+
+    @Test
+    fun guardianLoopPolicyKeepsStandbyPollingAliveWhenLockedOrLicenseExpired() {
+        // Ativo, licença válida, desbloqueado, permissão OK -> FULL_GUARDIAN
+        assertEquals(
+            FireVpnGuardianRunMode.FULL_GUARDIAN,
+            FireVpnGuardianLoopPolicy.resolve(
+                isEnrolled = true,
+                isCompatible = true,
+                protectionEnabled = true,
+                licenseValid = true,
+                isLocked = false,
+                hasVpnPermission = true
+            )
+        )
+
+        // Licença vencida -> STANDBY_POLL_ONLY (para VPN, MAS mantém heartbeat/polling para receber REFRESH_LICENSE após PIX!)
+        assertEquals(
+            FireVpnGuardianRunMode.STANDBY_POLL_ONLY,
+            FireVpnGuardianLoopPolicy.resolve(
+                isEnrolled = true,
+                isCompatible = true,
+                protectionEnabled = true,
+                licenseValid = false,
+                isLocked = false,
+                hasVpnPermission = true
+            )
+        )
+
+        // Dispositivo bloqueado (LOCK_LAUNCHER) -> STANDBY_POLL_ONLY (para VPN, MAS mantém polling para receber UNLOCK_LAUNCHER!)
+        assertEquals(
+            FireVpnGuardianRunMode.STANDBY_POLL_ONLY,
+            FireVpnGuardianLoopPolicy.resolve(
+                isEnrolled = true,
+                isCompatible = true,
+                protectionEnabled = true,
+                licenseValid = true,
+                isLocked = true,
+                hasVpnPermission = true
+            )
+        )
+
+        // Não ativado, incompatível ou pausado manualmente -> STOP_SERVICE
+        assertEquals(
+            FireVpnGuardianRunMode.STOP_SERVICE,
+            FireVpnGuardianLoopPolicy.resolve(false, true, true, true, false, true)
+        )
+        assertEquals(
+            FireVpnGuardianRunMode.STOP_SERVICE,
+            FireVpnGuardianLoopPolicy.resolve(true, false, true, true, false, true)
+        )
+        assertEquals(
+            FireVpnGuardianRunMode.STOP_SERVICE,
+            FireVpnGuardianLoopPolicy.resolve(true, true, false, true, false, true)
+        )
+    }
+
+    @Test
+    fun configParserExtractsTrustedCertSha256sForFireVpnPolicy() {
+        val certOld = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        val certNew = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        val json = """
+            {
+              "success": true,
+              "data": {
+                "device_id": "dev-fire-trusted",
+                "tenant_id": "tenant-alpha",
+                "vpn_policy": {
+                  "policy_id": "pol-fire-trusted",
+                  "policy_version": 2,
+                  "device_id": "dev-fire-trusted",
+                  "tenant_id": "tenant-alpha",
+                  "package_name": "com.global.unitviptv",
+                  "cert_sha256": "$certOld",
+                  "trusted_cert_sha256s": ["$certOld", "$certNew"],
+                  "mode": "STRICT_ALLOWLIST_ON_DEMAND",
+                  "allowed_apps": [
+                    {
+                      "package_name": "com.global.unitviptv",
+                      "expected_cert_sha256": "$certOld",
+                      "display_name": "UniTV",
+                      "vpn_authorized": true
+                    }
+                  ],
+                  "policy_signature": "sig-ok"
+                }
+              }
+            }
+        """.trimIndent()
+        val bundle = FireVpnConfigParser.parseConfigResponse(json, "https://nossacidade.site")
+        val app = bundle.vpnPolicy?.allowedApps?.firstOrNull()
+        assertNotNull(app)
+        assertEquals(listOf(certOld, certNew), app!!.trustedCertSha256s)
     }
 }

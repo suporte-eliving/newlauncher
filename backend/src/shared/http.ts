@@ -201,7 +201,7 @@ export function setSecurityHeaders(
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'Authorization, Content-Type, X-Idempotency-Key, X-VPN-Server-Key, X-Audit-Justification, X-Pix-Webhook-Token, X-Assist-Token, X-Frame-Width, X-Frame-Height, X-Frame-Seq, If-None-Match',
+    'Authorization, Content-Type, X-Idempotency-Key, X-VPN-Server-Key, X-Audit-Justification, X-Pix-Webhook-Token, X-Assist-Token, X-Frame-Width, X-Frame-Height, X-Frame-Seq, If-None-Match, X-Sync-Origin, X-Sync-Delivery, X-Sync-Timestamp, X-Sync-Signature',
   );
   res.setHeader(
     'Access-Control-Expose-Headers',

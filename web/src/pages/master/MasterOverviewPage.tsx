@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { apiClient, ApiClientError } from '../../api/client';
 import {
   BandwidthSavingsPanel,
@@ -8,10 +9,16 @@ import {
   LoadingBlock,
   PageHeader,
   ProtectedAppsRuleBanner,
-  StatusBadge,
 } from '../../components/ui';
 import type { BandwidthMetricsResponse, MasterOverview } from '../../types/api';
 import { formatCurrencyBRL } from '../../utils/format';
+
+const kpiLinkStyle: React.CSSProperties = {
+  textDecoration: 'none',
+  color: 'inherit',
+  display: 'block',
+  borderRadius: 'var(--nl-radius-lg)',
+};
 
 export const MasterOverviewPage: React.FC = () => {
   const [overview, setOverview] = useState<MasterOverview | null>(null);
@@ -40,6 +47,13 @@ export const MasterOverviewPage: React.FC = () => {
     void load();
   }, [load]);
 
+  const attentionCount = overview
+    ? overview.devices_offline + overview.devices_pending + overview.devices_blocked
+    : 0;
+  const opsBacklogCount = overview
+    ? overview.updates_pending + overview.installation_failures
+    : 0;
+
   return (
     <>
       <PageHeader
@@ -52,92 +66,155 @@ export const MasterOverviewPage: React.FC = () => {
         }
       />
 
-      <ProtectedAppsRuleBanner />
+      <ProtectedAppsRuleBanner compact />
 
       {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
       {loading && !overview ? <LoadingBlock /> : null}
 
       {overview ? (
         <>
-          <section aria-label="Indicadores de aparelhos">
-            <h2 style={{ margin: '0 0 12px', fontSize: 15, color: 'var(--nl-text-muted)' }}>
-              Estado da Frota de Aparelhos
-            </h2>
+          <section aria-label="Operação e Frota" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="nl-between">
+              <h2 className="nl-section-title">Operação & Frota</h2>
+              <div className="nl-row" style={{ gap: 12 }}>
+                <Link to="/master/resellers" className="nl-btn-link">
+                  Revendedores <ArrowUpRight size={13} aria-hidden="true" />
+                </Link>
+                <Link to="/master/customers" className="nl-btn-link">
+                  Clientes <ArrowUpRight size={13} aria-hidden="true" />
+                </Link>
+                <Link to="/master/devices" className="nl-btn-link">
+                  Aparelhos <ArrowUpRight size={13} aria-hidden="true" />
+                </Link>
+              </div>
+            </div>
             <div className="nl-kpi-grid">
-              <KpiCard label="Total de Aparelhos" value={overview.devices_total} tone="primary" />
-              <KpiCard label="Online" value={overview.devices_online} tone="success" />
-              <KpiCard
-                label="Reproduzindo Vídeo"
-                value={overview.devices_playing}
-                tone="primary"
-                badge={<StatusBadge tone="primary">Ativo</StatusBadge>}
-              />
-              <KpiCard label="Offline" value={overview.devices_offline} />
-              <KpiCard label="Pendentes" value={overview.devices_pending} tone="warning" />
-              <KpiCard label="Bloqueados" value={overview.devices_blocked} tone="danger" />
+              <Link to="/master/resellers" style={kpiLinkStyle} aria-label="Abrir Revendedores">
+                <KpiCard
+                  label="Revendedores"
+                  value={overview.resellers_total}
+                  hint={`${overview.resellers_active} ativos`}
+                  badge={<ArrowUpRight size={14} color="var(--nl-text-muted)" aria-hidden="true" />}
+                />
+              </Link>
+              <Link to="/master/customers" style={kpiLinkStyle} aria-label="Abrir Clientes e Licenças">
+                <KpiCard
+                  label="Clientes & Licenças Ativas"
+                  value={overview.licenses_active}
+                  hint="Ver base consolidada de clientes"
+                  tone="success"
+                  badge={<ArrowUpRight size={14} color="var(--nl-text-muted)" aria-hidden="true" />}
+                />
+              </Link>
+              <Link to="/master/devices" style={kpiLinkStyle} aria-label="Abrir Total de Aparelhos">
+                <KpiCard
+                  label="Total de Aparelhos"
+                  value={overview.devices_total}
+                  hint="Frota global provisionada"
+                  tone="primary"
+                  badge={<ArrowUpRight size={14} color="var(--nl-text-muted)" aria-hidden="true" />}
+                />
+              </Link>
+              <Link to="/master/devices" style={kpiLinkStyle} aria-label="Abrir TVs Online e Reproduzindo">
+                <KpiCard
+                  label="TVs Online / Reproduzindo"
+                  value={overview.devices_online}
+                  hint={`${overview.devices_playing} reproduzindo vídeo agora`}
+                  tone="success"
+                  badge={<ArrowUpRight size={14} color="var(--nl-text-muted)" aria-hidden="true" />}
+                />
+              </Link>
+              <Link to="/master/devices" style={kpiLinkStyle} aria-label="Abrir Aparelhos em Atenção ou Offline">
+                <KpiCard
+                  label="Atenção / Offline"
+                  value={attentionCount}
+                  hint={`${overview.devices_offline} offline • ${overview.devices_pending} pendentes • ${overview.devices_blocked} bloqueados`}
+                  tone={
+                    overview.devices_blocked > 0
+                      ? 'danger'
+                      : attentionCount > 0
+                        ? 'warning'
+                        : 'default'
+                  }
+                  badge={<ArrowUpRight size={14} color="var(--nl-text-muted)" aria-hidden="true" />}
+                />
+              </Link>
             </div>
           </section>
 
-          <section aria-label="Conectividade direta versus VPN e capacidade">
-            <h2 style={{ margin: '0 0 12px', fontSize: 15, color: 'var(--nl-text-muted)' }}>
-              Smart Connection Engine & Capacidade VPN
-            </h2>
+          <section aria-label="Rede, VPN e Financeiro" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <h2 className="nl-section-title">Rede, VPN & Financeiro</h2>
             <div className="nl-kpi-grid">
-              <KpiCard
-                label="Internet Direta"
-                value={overview.direct_connections_count}
-                hint="Operando sem custo de banda VPS"
-                tone="success"
-              />
-              <KpiCard
-                label="VPN Seletiva Ativa"
-                value={overview.vpn_active_count}
-                hint="Somente apps comerciais autorizados"
-                tone="primary"
-              />
-              <KpiCard
-                label="Capacidade Disponível"
-                value={overview.vpn_capacity_available_devices}
-                hint={`${overview.vpn_capacity_used_devices} / ${overview.vpn_capacity_total_devices} slots VPS ocupados`}
-                tone={overview.vpn_capacity_available_devices <= 10 ? 'warning' : 'success'}
-              />
-              <KpiCard
-                label="Revendedores"
-                value={overview.resellers_total}
-                hint={`${overview.resellers_active} ativos`}
-              />
-              <KpiCard label="Licenças Ativas" value={overview.licenses_active} tone="success" />
-              <KpiCard
-                label="Receita Registrada"
-                value={formatCurrencyBRL(overview.revenue_cents)}
-                tone="primary"
-              />
-              <KpiCard
-                label="Atualizações Pendentes"
-                value={overview.updates_pending}
-                tone={overview.updates_pending > 0 ? 'warning' : 'default'}
-              />
-              <KpiCard
-                label="Falhas de Instalação"
-                value={overview.installation_failures}
-                tone={overview.installation_failures > 0 ? 'danger' : 'default'}
-              />
-              <KpiCard
-                label="Alertas Abertos"
-                value={overview.alerts_open}
-                hint={`${overview.alerts_critical} críticos`}
-                tone={overview.alerts_critical > 0 ? 'danger' : overview.alerts_open > 0 ? 'warning' : 'success'}
-              />
+              <Link to="/master/bandwidth" style={kpiLinkStyle} aria-label="Abrir Banda e Conexões Diretas">
+                <KpiCard
+                  label="Internet Direta"
+                  value={overview.direct_connections_count}
+                  hint="Operando sem custo de banda VPS"
+                  tone="success"
+                  badge={<ArrowUpRight size={14} color="var(--nl-text-muted)" aria-hidden="true" />}
+                />
+              </Link>
+              <Link to="/master/vpn-servers" style={kpiLinkStyle} aria-label="Abrir Servidores VPN">
+                <KpiCard
+                  label="VPN Seletiva Ativa"
+                  value={overview.vpn_active_count}
+                  hint="Somente apps comerciais autorizados"
+                  tone="primary"
+                  badge={<ArrowUpRight size={14} color="var(--nl-text-muted)" aria-hidden="true" />}
+                />
+              </Link>
+              <Link to="/master/vpn-servers" style={kpiLinkStyle} aria-label="Abrir Capacidade VPN Disponível">
+                <KpiCard
+                  label="Capacidade VPN Disponível"
+                  value={overview.vpn_capacity_available_devices}
+                  hint={`${overview.vpn_capacity_used_devices} / ${overview.vpn_capacity_total_devices} slots VPS ocupados`}
+                  tone={overview.vpn_capacity_available_devices <= 10 ? 'warning' : 'success'}
+                  badge={<ArrowUpRight size={14} color="var(--nl-text-muted)" aria-hidden="true" />}
+                />
+              </Link>
+              <Link to="/master/finance" style={kpiLinkStyle} aria-label="Abrir Financeiro">
+                <KpiCard
+                  label="Receita Registrada"
+                  value={formatCurrencyBRL(overview.revenue_cents)}
+                  hint="Consolidado dos revendedores"
+                  tone="primary"
+                  badge={<ArrowUpRight size={14} color="var(--nl-text-muted)" aria-hidden="true" />}
+                />
+              </Link>
+              <Link to="/master/alerts" style={kpiLinkStyle} aria-label="Abrir Alertas">
+                <KpiCard
+                  label="Alertas Abertos"
+                  value={overview.alerts_open}
+                  hint={`${overview.alerts_critical} críticos`}
+                  tone={overview.alerts_critical > 0 ? 'danger' : overview.alerts_open > 0 ? 'warning' : 'success'}
+                  badge={<ArrowUpRight size={14} color="var(--nl-text-muted)" aria-hidden="true" />}
+                />
+              </Link>
+              <Link to="/master/updates" style={kpiLinkStyle} aria-label="Abrir Atualizações e Instalações">
+                <KpiCard
+                  label="Atualizações & Falhas"
+                  value={opsBacklogCount}
+                  hint={`${overview.updates_pending} atualizações pend. • ${overview.installation_failures} falhas de inst.`}
+                  tone={
+                    overview.installation_failures > 0
+                      ? 'danger'
+                      : overview.updates_pending > 0
+                        ? 'warning'
+                        : 'default'
+                  }
+                  badge={<ArrowUpRight size={14} color="var(--nl-text-muted)" aria-hidden="true" />}
+                />
+              </Link>
             </div>
-          </section>
 
-          <BandwidthSavingsPanel
-            measuredBytes={bandwidth?.measured_vpn_total_bytes ?? overview.measured_vpn_total_bytes}
-            estimatedSavedBytes={bandwidth?.estimated_saved_bytes ?? overview.estimated_saved_bytes}
-            directCount={bandwidth?.direct_sessions_count ?? overview.direct_connections_count}
-            vpnCount={bandwidth?.vpn_sessions_count ?? overview.vpn_active_count}
-            disclaimer={bandwidth?.estimation_disclaimer}
-          />
+            <BandwidthSavingsPanel
+              measuredBytes={bandwidth?.measured_vpn_total_bytes ?? overview.measured_vpn_total_bytes}
+              estimatedSavedBytes={bandwidth?.estimated_saved_bytes ?? overview.estimated_saved_bytes}
+              directCount={bandwidth?.direct_sessions_count ?? overview.direct_connections_count}
+              vpnCount={bandwidth?.vpn_sessions_count ?? overview.vpn_active_count}
+              disclaimer={bandwidth?.estimation_disclaimer}
+            />
+          </section>
         </>
       ) : null}
     </>

@@ -402,11 +402,13 @@ describe('4. Preview 16:9 v3.0 (Vencimento, Carrossel QR Real, Apps da Frente) e
     await user.clear(brandInput);
     await user.type(brandInput, 'UltraTV v3');
 
-    // Liga Netflix nos Apps da Frente clicando no botão visual
+    // Liga Netflix nos Apps da Frente clicando no botão visual (aba Modo Fácil & Limpar TV)
+    await user.click(screen.getByTestId('wl-tab-comportamento'));
     await user.click(screen.getByRole('button', { name: 'Netflix' }));
     expect(screen.getByTestId('tv-front-shortcuts')).toHaveTextContent('Netflix');
 
-    // Adiciona um 4º slide no carrossel
+    // Adiciona um 4º slide no carrossel (aba Banners & Avisos)
+    await user.click(screen.getByTestId('wl-tab-banners'));
     await user.click(screen.getByRole('button', { name: /Adicionar Slide/i }));
     expect(screen.getByText(/Carrossel Lateral da TV \(4\/5 slides\)/i)).toBeInTheDocument();
 
@@ -559,8 +561,9 @@ describe('5. v3.0 Quick-Upload APK 1-Clique, Clientes Completos e PIX & Pagament
       );
     });
 
-    // Mensagem na TV
-    await user.click(screen.getByRole('button', { name: /Mensagem na TV/i }));
+    // Mensagem na TV (dentro do menu Mais da linha)
+    await user.click(screen.getByTestId('customer-more-actions-cust-1'));
+    await user.click(screen.getByRole('menuitem', { name: /Mensagem na TV/i }));
     await user.click(screen.getByRole('button', { name: /Enviar Mensagem na TV/i }));
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledWith(
@@ -569,8 +572,9 @@ describe('5. v3.0 Quick-Upload APK 1-Clique, Clientes Completos e PIX & Pagament
       );
     });
 
-    // Travar TV
-    await user.click(screen.getByRole('button', { name: /Travar TV/i }));
+    // Travar TV (dentro do menu Mais da linha)
+    await user.click(screen.getByTestId('customer-more-actions-cust-1'));
+    await user.click(screen.getByRole('menuitem', { name: /Travar TV/i }));
     await user.click(screen.getByRole('button', { name: /Confirmar Trava da TV/i }));
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledWith(
@@ -579,13 +583,15 @@ describe('5. v3.0 Quick-Upload APK 1-Clique, Clientes Completos e PIX & Pagament
       );
     });
 
-    // Broadcast para todas as TVs — Regressão A-01: lê sent_devices_count real do backend
-    await user.click(screen.getByRole('button', { name: /Enviar Mensagem para Todas as TVs/i }));
+    // Broadcast para todas as TVs — Regressão A-01: lê sent_devices_count real do backend (menu Mais do cabeçalho)
+    await user.click(screen.getByTestId('customers-header-more-menu'));
+    await user.click(screen.getByRole('menuitem', { name: /Enviar Mensagem para Todas as TVs/i }));
     await user.click(screen.getByRole('button', { name: /Enviar Mensagem na TV/i }));
     expect(await screen.findByText(/Mensagem enviada para 3 TVs com sucesso!/i)).toBeInTheDocument();
 
-    // Excluir cliente com trava opcional
-    await user.click(screen.getByRole('button', { name: /Excluir/i }));
+    // Excluir cliente com trava opcional (dentro do menu Mais da linha)
+    await user.click(screen.getByTestId('customer-more-actions-cust-1'));
+    await user.click(screen.getByRole('menuitem', { name: /Excluir/i }));
     await user.click(screen.getByLabelText(/Travar também a TV Box deste cliente/i));
     await user.click(screen.getByRole('button', { name: /Confirmar Exclusão/i }));
     await waitFor(() => {
@@ -637,6 +643,9 @@ describe('5. v3.0 Quick-Upload APK 1-Clique, Clientes Completos e PIX & Pagament
     render(<PartnerPixPage />);
 
     expect(await screen.findByText('Carlos Pereira')).toBeInTheDocument();
+
+    // Aba Chave PIX & TV: QR Code real e salvar configuração
+    await user.click(screen.getByTestId('pix-tab-config'));
     expect(screen.getByTestId('nl-qrcode-svg')).toHaveAttribute(
       'data-qr-value',
       expect.stringContaining('BR.GOV.BCB.PIX'),
@@ -650,6 +659,8 @@ describe('5. v3.0 Quick-Upload APK 1-Clique, Clientes Completos e PIX & Pagament
       );
     });
 
+    // Volta para aba Pagamentos & Baixa Manual e confirma pagamento pendente
+    await user.click(screen.getByTestId('pix-tab-pagamentos'));
     await user.click(screen.getByRole('button', { name: /Confirmar \(\+1 mês\)/i }));
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledWith(
@@ -867,7 +878,8 @@ describe('8. v3.0.1 Go-Live: Código Curto de 8 Dígitos (short_code) e Link de 
     render(<PartnerCustomersPage />);
     expect(await screen.findByText('João da Silva')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /Token/i }));
+    await user.click(screen.getByTestId('customer-more-actions-cust-1'));
+    await user.click(screen.getByRole('menuitem', { name: /Token/i }));
 
     expect(await screen.findByTestId('enrollment-short-code')).toHaveTextContent('A7K4-9M2P');
     expect(screen.getByText(/Sem PC \(na própria TV Box\)/i)).toBeInTheDocument();
@@ -1106,7 +1118,8 @@ describe('9. v3.1.0 Teste Grátis 2h (5 clientes), Autocadastro no Login, Upgrad
     render(<MasterResellersPage />);
     expect(await screen.findByText(/Teste Grátis 2h • 01:30:00/i)).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /\+2h Teste/i }));
+    await user.click(screen.getByTestId('reseller-actions-res-trial-1'));
+    await user.click(screen.getByRole('menuitem', { name: /\+2h Teste/i }));
     await waitFor(() => {
       const patchExtend = fetchSpy.mock.calls.find(
         ([url, init]) =>
@@ -1117,7 +1130,8 @@ describe('9. v3.1.0 Teste Grátis 2h (5 clientes), Autocadastro no Login, Upgrad
       expect(patchExtend).toBeDefined();
     });
 
-    await user.click(screen.getByRole('button', { name: /Ativar Plano R\$ 100 \(\+7d IA\)/i }));
+    await user.click(screen.getByTestId('reseller-actions-res-trial-1'));
+    await user.click(screen.getByRole('menuitem', { name: /Ativar Plano R\$ 100 \(\+7d IA\)/i }));
     await waitFor(() => {
       const actionCall = fetchSpy.mock.calls.find(
         ([url, init]) =>
@@ -1258,9 +1272,16 @@ describe('10. v3.2.0 Comprovação Automática de PIX 100% Grátis (Qualquer Ban
 
     render(<PartnerPixPage />);
 
-    // Card 100% Grátis + Link pronto + Abas Android/iPhone
+    // Aguarda carregamento na aba Pagamentos e abre aba Baixa Automática (App PIX)
+    expect(await screen.findByTestId('pix-needs-review-alert')).toBeInTheDocument();
+    await user.click(screen.getByTestId('pix-tab-auto'));
+
+    // Card 100% Grátis + Link pronto + Abas Android/iPhone (dentro de details MacroDroid/iPhone)
     expect(await screen.findByTestId('pix-free-auto-card')).toHaveTextContent(
       /Aviso Automático de PIX — 100% Grátis/i,
+    );
+    await user.click(
+      screen.getByText(/Alternativa avançada: configurar via MacroDroid ou iPhone Atalhos/i),
     );
     expect(screen.getByLabelText(/Seu Link Pronto do Webhook/i)).toHaveValue(
       'https://api.example.com/api/v1/webhooks/pix/alfa?token=tok-pix-320',
@@ -1273,7 +1294,20 @@ describe('10. v3.2.0 Comprovação Automática de PIX 100% Grátis (Qualquer Ban
     await user.click(screen.getByRole('tab', { name: /iPhone \(Atalhos\)/i }));
     expect(screen.getByText(/Obter Conteúdo do URL/i)).toBeInTheDocument();
 
-    // Checkbox use_unique_cents marcado por padrão e persistido no PUT
+    // Simulador Ao Vivo chamando POST /api/v1/partner/pix/test-notification
+    expect(screen.getByLabelText(/Texto da notificação do banco/i)).toHaveValue(
+      'Você recebeu um Pix de R$ 35,01 de João Silva',
+    );
+    await user.click(screen.getByRole('button', { name: /Simular Notificação Agora/i }));
+    expect(await screen.findByTestId('pix-simulator-result')).toHaveTextContent(/UNIQUE_CENTS/i);
+    expect(screen.getByTestId('pix-simulator-result')).toHaveTextContent(/Nubank/i);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/api/v1/partner/pix/test-notification'),
+      expect.objectContaining({ method: 'POST' }),
+    );
+
+    // Checkbox use_unique_cents marcado por padrão e persistido no PUT (aba Chave PIX & TV)
+    await user.click(screen.getByTestId('pix-tab-config'));
     const uniqueCentsCheckbox = screen.getByLabelText(
       /Usar centavos identificadores automáticos/i,
     );
@@ -1288,19 +1322,8 @@ describe('10. v3.2.0 Comprovação Automática de PIX 100% Grátis (Qualquer Ban
       expect(JSON.parse(String(putCall?.[1]?.body || '{}')).use_unique_cents).toBe(true);
     });
 
-    // Simulador Ao Vivo chamando POST /api/v1/partner/pix/test-notification
-    expect(screen.getByLabelText(/Texto da notificação do banco/i)).toHaveValue(
-      'Você recebeu um Pix de R$ 35,01 de João Silva',
-    );
-    await user.click(screen.getByRole('button', { name: /Simular Notificação Agora/i }));
-    expect(await screen.findByTestId('pix-simulator-result')).toHaveTextContent(/UNIQUE_CENTS/i);
-    expect(screen.getByTestId('pix-simulator-result')).toHaveTextContent(/Nubank/i);
-    expect(fetchSpy).toHaveBeenCalledWith(
-      expect.stringContaining('/api/v1/partner/pix/test-notification'),
-      expect.objectContaining({ method: 'POST' }),
-    );
-
-    // Alerta de Revisão 1-Clique enviando customer_id para /payments/:id/confirm
+    // Volta para aba Pagamentos & Baixa Manual: Alerta de Revisão 1-Clique enviando customer_id para /payments/:id/confirm
+    await user.click(screen.getByTestId('pix-tab-pagamentos'));
     expect(screen.getByTestId('pix-needs-review-alert')).toBeInTheDocument();
     expect(screen.getByText(/Automático \(Banco\)/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Vincular e Confirmar \(\+1 mês\)/i }));

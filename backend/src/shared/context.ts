@@ -14,4 +14,5 @@ export interface AppContext {
   httpMetrics: Map<string, number>;
   remoteAssistHub: RemoteAssistHub;
   aiFetch?: typeof fetch;
+  crmSyncFetch?: typeof fetch;
 }

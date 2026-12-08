@@ -4,17 +4,16 @@ import {
   AppWindow,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   Coins,
-  Palette,
+  HelpCircle,
   Plus,
   QrCode,
   RefreshCw,
-  Tv,
   Upload,
   Users,
 } from 'lucide-react';
 import { apiClient, ApiClientError, suggestUpgradeItemFromError } from '../../api/client';
-import { HelpGuideButton } from '../../components/HelpGuideModal';
 import { PartnerSlugCard } from '../../components/PartnerSlugCard';
 import { QuickApkUploadModal } from '../../components/QuickApkUploadModal';
 import { isRealPix, isRealWhatsapp } from '../../components/TvLauncherPreview16x9';
@@ -26,7 +25,6 @@ import {
   KpiCard,
   LoadingBlock,
   PageHeader,
-  ProtectedAppsRuleBanner,
   StatusBadge,
 } from '../../components/ui';
 import type {
@@ -158,7 +156,7 @@ export const PartnerOverviewPage: React.FC = () => {
       done: checklist.has_tv_app,
       title: 'Passo 1: Envie seu App de TV (1 clique)',
       description:
-        '1. Coloque seu App de TV: suba o arquivo dos seus canais uma única vez. Quando o cliente clicar em TV, baixa sozinho.',
+        'Suba o arquivo dos seus canais uma única vez. Quando o cliente clicar em TV, o app baixa sozinho.',
       accent: 'rgba(12, 92, 171, 0.48)',
       badgeBg: 'rgba(12, 92, 171, 0.25)',
       icon: <AppWindow size={18} aria-hidden="true" />,
@@ -172,7 +170,7 @@ export const PartnerOverviewPage: React.FC = () => {
       done: checklist.has_real_whatsapp_and_pix,
       title: 'Passo 2: Coloque seu WhatsApp e Chave PIX reais',
       description:
-        '2. Deixe a TV com a sua cara: salve seu WhatsApp e sua Chave PIX para ativar o QR Code real na TV dos seus clientes.',
+        'Salve seu WhatsApp e sua Chave PIX para ativar o QR Code real na TV dos seus clientes.',
       accent: 'rgba(168, 85, 247, 0.45)',
       badgeBg: 'rgba(168, 85, 247, 0.22)',
       icon: <QrCode size={18} aria-hidden="true" />,
@@ -188,7 +186,7 @@ export const PartnerOverviewPage: React.FC = () => {
       title:
         'Passo 3: Cadastre seu 1º cliente (por Foto, Voz ou Manual) e envie o link no WhatsApp',
       description:
-        '3. Cadastre o cliente e mande o link: gera nossacidade.site/CODIGO na hora para mandar no WhatsApp.',
+        'Gere o link curto nossacidade.site/CODIGO na hora para enviar ao cliente no WhatsApp.',
       accent: 'rgba(16, 185, 129, 0.45)',
       badgeBg: 'rgba(16, 185, 129, 0.22)',
       icon: <Users size={18} aria-hidden="true" />,
@@ -204,46 +202,11 @@ export const PartnerOverviewPage: React.FC = () => {
     <>
       <PageHeader
         title={`Início${overview?.brand_name ? ` — ${overview.brand_name}` : ''}`}
-        subtitle="Acompanhe seus clientes, suas TVs e siga os 3 passos simples abaixo para começar."
+        subtitle="Acompanhe seus clientes, suas TVs e o resumo da sua operação."
         actions={
           <>
-            <HelpGuideButton
-              buttonLabel="Ver Tutorial com Imagens"
-              title="Como colocar sua TV no ar em 3 passos"
-              subtitle="Sem computador e sem complicação: configure uma vez e entregue para todos os clientes."
-              imageSrc="/guides/guide-step3-tvbox-install.jpg"
-              imageAlt="Passo a passo visual para instalar e ativar o NewLauncher na TV Box"
-              testId="overview-help-guide-btn"
-              steps={[
-                {
-                  title: 'Envie o APK do seu App de TV',
-                  description:
-                    'Abra Meu App de TV (APK) e suba o arquivo dos seus canais. Depois disso, quando o cliente clicar em TV, o app baixa e instala sozinho.',
-                },
-                {
-                  title: 'Deixe a TV com a sua marca',
-                  description:
-                    'Em Visual da Minha TV, coloque sua logo, sua cor e ative o Limpar TV automático para deixar a TV Box sempre rápida.',
-                },
-                {
-                  title: 'Cadastre o cliente e envie o link no WhatsApp',
-                  description:
-                    'Em Meus Clientes, adicione o cliente e receba na hora o link curto nossacidade.site/CODIGO pronto para mandar no WhatsApp.',
-                },
-              ]}
-              tip="Você também pode clicar em Tutorial Interativo no topo do painel sempre que quiser rever cada passo."
-            />
-            <Link to="/partner/customers" className="nl-btn nl-btn-secondary">
-              <Users size={15} aria-hidden="true" /> Meus Clientes
-            </Link>
-            <Link to="/partner/pix" className="nl-btn nl-btn-secondary">
-              <QrCode size={15} aria-hidden="true" /> PIX & Pagamentos
-            </Link>
-            <Link to="/partner/whitelabel" className="nl-btn nl-btn-secondary">
-              <Palette size={15} aria-hidden="true" /> Visual da Minha TV
-            </Link>
-            <Link to="/partner/devices" className="nl-btn nl-btn-primary">
-              <Tv size={15} aria-hidden="true" /> TVs Conectadas
+            <Link to="/partner/support" className="nl-btn nl-btn-secondary">
+              <HelpCircle size={15} aria-hidden="true" /> Ajuda
             </Link>
             <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
               <RefreshCw size={15} aria-hidden="true" /> Atualizar
@@ -384,8 +347,6 @@ export const PartnerOverviewPage: React.FC = () => {
         </section>
       ) : null}
 
-      <ProtectedAppsRuleBanner />
-
       {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
       {loading && !overview ? <LoadingBlock /> : null}
 
@@ -428,8 +389,8 @@ export const PartnerOverviewPage: React.FC = () => {
                         {isTrial
                           ? isExpired
                             ? 'Seu teste grátis de 2 horas terminou. Ative o Plano Revendedor (R$ 100 pagamento único · até 100 clientes).'
-                            : `${plan.plan_name} — ${plan.remaining_slots} vagas disponíveis agora. Quando quiser expandir para 100 clientes (R$ 100 pagamento único), clique para liberar.`
-                          : `${plan.plan_name} — ${plan.remaining_slots} vagas disponíveis sem mensalidade e sem precisar comprar créditos avulsos.`}
+                            : `${plan.plan_name} — ${plan.remaining_slots} vagas disponíveis agora.`
+                          : `${plan.plan_name} — ${plan.remaining_slots} vagas disponíveis sem mensalidade.`}
                       </p>
                     </div>
                     {isTrial ? (
@@ -463,70 +424,107 @@ export const PartnerOverviewPage: React.FC = () => {
           ) : null}
 
           <div className="nl-kpi-grid">
-            {overview.plan_summary?.billing_mode === 'TRIAL' || overview.plan_summary?.is_trial ? (
+            <KpiCard
+              label="Clientes Ativos"
+              value={overview.customers_total}
+              hint={
+                overview.plan_summary &&
+                (overview.plan_summary.billing_mode === 'FIXED_PLAN' ||
+                  overview.plan_summary.billing_mode === 'TRIAL' ||
+                  overview.plan_summary.is_trial)
+                  ? `${overview.plan_summary.remaining_slots} vagas disponíveis`
+                  : `${overview.devices_total} aparelho(s) no total`
+              }
+              tone="primary"
+            />
+            <KpiCard
+              label="TVs Online"
+              value={overview.devices_online}
+              hint={`${overview.devices_playing} reproduzindo vídeo · ${overview.devices_total} aparelhos`}
+              tone="success"
+            />
+            <KpiCard
+              label="Atenção / Offline"
+              value={overview.devices_offline + overview.devices_pending + overview.devices_blocked}
+              hint={`${overview.devices_offline} offline · ${overview.devices_blocked} bloqueada(s) · ${overview.alerts_open} alerta(s)`}
+              tone={
+                overview.devices_blocked > 0 || overview.alerts_open > 0
+                  ? 'warning'
+                  : 'default'
+              }
+            />
+            {overview.plan_summary &&
+            (overview.plan_summary.billing_mode === 'FIXED_PLAN' ||
+              overview.plan_summary.billing_mode === 'TRIAL' ||
+              overview.plan_summary.is_trial) ? (
               <KpiCard
-                label="Teste Grátis 2h"
-                value={`${overview.plan_summary.active_clients_count}/${overview.plan_summary.max_clients}`}
-                hint={
-                  overview.plan_summary.trial_expired
-                    ? 'Expirado • Ative R$ 100 pagamento único'
-                    : `R$ 0 • ${overview.plan_summary.remaining_slots} vagas livres`
-                }
-                tone={overview.plan_summary.trial_expired ? 'danger' : 'warning'}
-              />
-            ) : overview.plan_summary?.billing_mode === 'FIXED_PLAN' ? (
-              <KpiCard
-                label="Vagas do Plano Fixo"
-                value={`${overview.plan_summary.active_clients_count}/${overview.plan_summary.max_clients}`}
-                hint={`R$ ${overview.plan_summary.plan_price_brl.toFixed(0)} único • ${overview.plan_summary.remaining_slots} livres`}
+                label="Licenças Ativas"
+                value={overview.licenses_active}
+                hint={`${overview.licenses_suspended} suspensa(s) · ${overview.devices_pending} pendente(s)`}
                 tone="success"
               />
             ) : (
               <KpiCard
-                label="Saldo de Créditos"
-                value={overview.credit_balance}
-                hint="Disponível para licenças e apps extras"
+                label="Licenças & Créditos"
+                value={overview.licenses_active}
+                hint={`Saldo: ${overview.credit_balance} crédito(s) · ${overview.licenses_suspended} suspensa(s)`}
                 tone={overview.credit_balance <= 2 ? 'warning' : 'success'}
               />
             )}
-            <KpiCard label="Clientes" value={overview.customers_total} />
-            <KpiCard label="Total de Aparelhos" value={overview.devices_total} tone="primary" />
-            <KpiCard label="Online" value={overview.devices_online} tone="success" />
-            <KpiCard label="Reproduzindo Vídeo" value={overview.devices_playing} tone="primary" />
-            <KpiCard label="Offline" value={overview.devices_offline} />
-            <KpiCard label="Pendentes" value={overview.devices_pending} tone="warning" />
-            <KpiCard label="Bloqueados" value={overview.devices_blocked} tone="danger" />
-            <KpiCard
-              label="Internet Direta"
-              value={overview.direct_connections_count}
-              hint="Prioridade máxima"
-              tone="success"
-            />
-            <KpiCard
-              label="VPN Própria Ativa"
-              value={overview.vpn_active_count}
-              hint="Sob demanda para app de TV"
-              tone="primary"
-            />
-            <KpiCard
-              label="Licenças Ativas"
-              value={overview.licenses_active}
-              hint={`${overview.licenses_suspended} suspensas`}
-              tone="success"
-            />
-            <KpiCard
-              label="Alertas Abertos"
-              value={overview.alerts_open}
-              tone={overview.alerts_open > 0 ? 'warning' : 'default'}
-            />
           </div>
 
-          <BandwidthSavingsPanel
-            measuredBytes={overview.measured_vpn_bytes}
-            estimatedSavedBytes={overview.estimated_saved_bytes}
-            directCount={overview.direct_connections_count}
-            vpnCount={overview.vpn_active_count}
-          />
+          <details className="nl-card" data-testid="overview-technical-metrics-details">
+            <summary
+              style={{
+                cursor: 'pointer',
+                fontWeight: 600,
+                fontSize: 14,
+                color: 'var(--nl-text)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                listStyle: 'none',
+              }}
+            >
+              <span>Ver métricas técnicas de rede e banda</span>
+              <ChevronDown size={16} aria-hidden="true" style={{ color: 'var(--nl-text-muted)' }} />
+            </summary>
+
+            <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div className="nl-kpi-grid">
+                <KpiCard label="Total de Aparelhos" value={overview.devices_total} tone="primary" />
+                <KpiCard label="Reproduzindo Vídeo" value={overview.devices_playing} tone="primary" />
+                <KpiCard label="Offline" value={overview.devices_offline} />
+                <KpiCard label="Pendentes" value={overview.devices_pending} tone="warning" />
+                <KpiCard label="Bloqueados" value={overview.devices_blocked} tone="danger" />
+                <KpiCard
+                  label="Internet Direta"
+                  value={overview.direct_connections_count}
+                  hint="Prioridade máxima"
+                  tone="success"
+                />
+                <KpiCard
+                  label="VPN Própria Ativa"
+                  value={overview.vpn_active_count}
+                  hint="Sob demanda para app de TV"
+                  tone="primary"
+                />
+                <KpiCard
+                  label="Alertas Abertos"
+                  value={overview.alerts_open}
+                  tone={overview.alerts_open > 0 ? 'warning' : 'default'}
+                />
+              </div>
+
+              <BandwidthSavingsPanel
+                measuredBytes={overview.measured_vpn_bytes}
+                estimatedSavedBytes={overview.estimated_saved_bytes}
+                directCount={overview.direct_connections_count}
+                vpnCount={overview.vpn_active_count}
+              />
+            </div>
+          </details>
         </>
       ) : null}
 
@@ -634,28 +632,56 @@ export const PartnerCreditsPage: React.FC = () => {
       {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
       {loading && !overview ? <LoadingBlock /> : null}
 
+      <div className="nl-kpi-grid">
+        <KpiCard
+          label="Saldo Disponível Atual"
+          value={`${overview?.credit_balance ?? 0} créditos`}
+          hint="1 licença base = aparelho + 1 app de TV principal. Apps comuns não consomem licença."
+          tone="success"
+        />
+        <KpiCard
+          label="Movimentações no Extrato"
+          value={transactions.length}
+          hint="Compras, bônus recebidos e consumos registrados"
+          tone="primary"
+        />
+      </div>
+
       <div className="nl-grid-2">
         <section className="nl-card">
-          <KpiCard
-            label="Saldo Disponível Atual"
-            value={`${overview?.credit_balance ?? 0} créditos`}
-            hint="1 licença base = aparelho + 1 app de TV principal. Apps comuns não consomem licença."
-            tone="success"
-          />
-          <form onSubmit={handlePurchase} style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 16 }}>
+          <form onSubmit={handlePurchase} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <h2 style={{ margin: 0, fontSize: 16 }}>Comprar / Adicionar Créditos</h2>
             <div className="nl-field">
               <label htmlFor="p-cr-amount" className="nl-label">Quantidade de créditos</label>
               <input id="p-cr-amount" type="number" min={1} required className="nl-input" value={amount} onChange={(e) => setAmount(e.target.value)} />
             </div>
             <div className="nl-field">
-              <label htmlFor="p-cr-idem" className="nl-label">Código de segurança da recarga (automático)</label>
-              <input id="p-cr-idem" required className="nl-input nl-mono" value={idempotencyKey} onChange={(e) => setIdempotencyKey(e.target.value)} />
-            </div>
-            <div className="nl-field">
               <label htmlFor="p-cr-notes" className="nl-label">Referência / Observação</label>
               <input id="p-cr-notes" className="nl-input" placeholder="Ex.: Pacote 10 créditos" value={notes} onChange={(e) => setNotes(e.target.value)} />
             </div>
+            <details
+              style={{
+                padding: '8px 10px',
+                borderRadius: 8,
+                border: '1px solid var(--nl-border)',
+                background: 'rgba(255, 255, 255, 0.02)',
+              }}
+            >
+              <summary
+                style={{
+                  cursor: 'pointer',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  color: 'var(--nl-text-muted)',
+                }}
+              >
+                Opções avançadas
+              </summary>
+              <div className="nl-field" style={{ marginTop: 10 }}>
+                <label htmlFor="p-cr-idem" className="nl-label">Código de segurança da recarga (automático)</label>
+                <input id="p-cr-idem" required className="nl-input nl-mono" value={idempotencyKey} onChange={(e) => setIdempotencyKey(e.target.value)} />
+              </div>
+            </details>
             <button type="submit" className="nl-btn nl-btn-primary" disabled={submitting}>
               <Plus size={15} aria-hidden="true" /> {submitting ? 'Processando...' : 'Registrar Compra de Créditos'}
             </button>

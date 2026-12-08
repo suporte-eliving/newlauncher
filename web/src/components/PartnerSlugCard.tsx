@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { Check, Copy, Edit3, ExternalLink, Globe, QrCode, X } from 'lucide-react';
 import { apiClient, ApiClientError } from '../api/client';
 import { copyTextToClipboard } from '../utils/format';
 import { QrCodeSvg } from './QrCodeSvg';
+import { ActionMenu } from './ui';
 
 interface PartnerSlugCardProps {
   initialSlug?: string | null;
@@ -22,6 +23,7 @@ function normalizeSlugDraft(raw: string): string {
 }
 
 export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, brandName }) => {
+  const inRouter = useInRouterContext();
   const [slug, setSlug] = useState(initialSlug ?? '');
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(initialSlug ?? '');
@@ -140,60 +142,80 @@ export const PartnerSlugCard: React.FC<PartnerSlugCardProps> = ({ initialSlug, b
           </p>
         </div>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
           <button type="button" className="nl-btn nl-btn-secondary nl-btn-sm" onClick={() => void handleCopy()}>
             {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-            {copied ? 'Link copiado' : 'Copiar link'}
+            {copied ? 'Copiado' : 'Copiar link'}
           </button>
-          <button
-            type="button"
-            className="nl-btn nl-btn-secondary nl-btn-sm"
-            aria-expanded={showQr}
-            aria-controls="partner-slug-qr-panel"
-            onClick={() => setShowQr((prev) => !prev)}
-          >
-            <QrCode size={14} aria-hidden="true" /> {showQr ? 'Ocultar QR' : 'QR Code'}
-          </button>
-          <Link
-            to={`/${encodeURIComponent(slug)}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="nl-btn nl-btn-primary nl-btn-sm"
-            style={{ textDecoration: 'none' }}
-          >
-            <ExternalLink size={14} aria-hidden="true" /> Abrir página
-          </Link>
-          {!editing ? (
-            <button
-              type="button"
-              className="nl-btn nl-btn-secondary nl-btn-sm"
-              onClick={() => {
-                setDraft(slug);
-                setFeedback(null);
-                setEditing(true);
-              }}
+          {inRouter ? (
+            <Link
+              to={`/${encodeURIComponent(slug)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="nl-btn nl-btn-primary nl-btn-sm"
+              style={{ textDecoration: 'none' }}
             >
-              <Edit3 size={14} aria-hidden="true" /> Personalizar link
-              <span className="sr-only"> (Personalizar slug)</span>
-            </button>
-          ) : null}
+              <ExternalLink size={14} aria-hidden="true" /> Abrir
+            </Link>
+          ) : (
+            <a
+              href={`/${encodeURIComponent(slug)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="nl-btn nl-btn-primary nl-btn-sm"
+              style={{ textDecoration: 'none' }}
+            >
+              <ExternalLink size={14} aria-hidden="true" /> Abrir
+            </a>
+          )}
+          <ActionMenu
+            label="Mais"
+            ariaLabel="Mais opções do link da loja"
+            testId="partner-slug-more-menu"
+            items={[
+              {
+                key: 'qr',
+                label: showQr ? 'Ocultar QR Code' : 'QR Code',
+                icon: <QrCode size={14} />,
+                onClick: () => setShowQr((prev) => !prev),
+              },
+              {
+                key: 'edit-slug',
+                label: 'Personalizar slug',
+                icon: <Edit3 size={14} />,
+                disabled: editing,
+                onClick: () => {
+                  setDraft(slug);
+                  setFeedback(null);
+                  setEditing(true);
+                },
+              },
+            ]}
+          />
         </div>
       </div>
 
-      <div
-        style={{
-          marginTop: 12,
-          padding: '10px 14px',
-          borderRadius: 10,
-          background: 'rgba(255,255,255,0.03)',
-          border: '1px solid rgba(255,255,255,0.1)',
-          fontFamily: 'var(--nl-font-mono, monospace)',
-          fontSize: 13.5,
-          wordBreak: 'break-all',
-        }}
-      >
-        <span style={{ color: 'var(--nl-text-muted)' }}>{displayOrigin.replace(/\/+$/, '')}/</span>
-        <strong style={{ color: '#34d399' }}>{slug}</strong>
+      <div style={{ marginTop: 12 }}>
+        <button
+          type="button"
+          className="nl-link-pill"
+          title="Clique para copiar o link da sua loja"
+          onClick={() => void handleCopy()}
+          style={{
+            whiteSpace: 'normal',
+            overflowWrap: 'anywhere',
+            textAlign: 'left',
+            padding: '8px 14px',
+            borderRadius: 10,
+            fontFamily: 'var(--nl-font-mono, monospace)',
+            fontSize: 13.5,
+          }}
+        >
+          <span style={{ color: 'var(--nl-text-muted)', fontWeight: 500 }}>
+            {displayOrigin.replace(/\/+$/, '')}/
+          </span>
+          <strong style={{ color: '#34d399' }}>{slug}</strong>
+        </button>
       </div>
 
       {editing ? (

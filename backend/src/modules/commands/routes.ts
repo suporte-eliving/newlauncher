@@ -466,6 +466,120 @@ export async function issueSignedRemoteCommand(
   };
 }
 
+/**
+ * Helper seguro (best-effort) para propagar `SYNC_CONFIG` em tempo real às TVs.
+ * - Nunca lança erro nem derruba a rota principal quando não há TVs ou em falha isolada.
+ * - Deduplica `SYNC_CONFIG` ainda `PENDING` (não expirado) por dispositivo.
+ */
+export async function enqueueSyncConfigForDevices(
+  app: AppContext,
+  params: {
+    tenantId: string;
+    actorUserId: string | null;
+    ipAddress: string;
+    reason: string;
+    deviceIds?: string[];
+    customerId?: string;
+    onlyUnlocked?: boolean;
+    extraPayload?: Record<string, unknown>;
+    ttlSeconds?: number;
+  },
+): Promise<number> {
+  try {
+    let effectiveActorUserId = params.actorUserId;
+    if (!effectiveActorUserId) {
+      const ownerRow = await app.db.queryOne<{ id: string }>(
+        `SELECT id FROM users
+         WHERE tenant_id = ? AND status = 'ACTIVE'
+         ORDER BY CASE WHEN role = 'reseller_owner' THEN 0 ELSE 1 END, created_at ASC
+         LIMIT 1`,
+        [params.tenantId],
+      );
+      effectiveActorUserId = ownerRow?.id ?? null;
+    }
+    if (!effectiveActorUserId) {
+      const adminRow = await app.db.queryOne<{ id: string }>(
+        `SELECT id FROM users WHERE role = 'super_admin' ORDER BY created_at ASC LIMIT 1`,
+      );
+      effectiveActorUserId = adminRow?.id ?? null;
+    }
+    if (!effectiveActorUserId) {
+      return 0;
+    }
+
+    let targetDeviceIds: string[] = [];
+    if (Array.isArray(params.deviceIds)) {
+      targetDeviceIds = Array.from(
+        new Set(params.deviceIds.map((id) => id.trim()).filter(Boolean)),
+      );
+    } else if (params.customerId) {
+      const rows = params.onlyUnlocked
+        ? await app.db.query<{ id: string }>(
+            `SELECT id FROM devices
+             WHERE tenant_id = ? AND customer_id = ? AND launcher_locked = ?`,
+            [params.tenantId, params.customerId, false],
+          )
+        : await app.db.query<{ id: string }>(
+            `SELECT id FROM devices
+             WHERE tenant_id = ? AND customer_id = ?`,
+            [params.tenantId, params.customerId],
+          );
+      targetDeviceIds = rows.map((r) => r.id);
+    } else {
+      const rows = await app.db.query<{ id: string }>(
+        `SELECT id FROM devices
+         WHERE tenant_id = ? AND online_status != 'BLOCKED'`,
+        [params.tenantId],
+      );
+      targetDeviceIds = rows.map((r) => r.id);
+    }
+
+    if (targetDeviceIds.length === 0) {
+      return 0;
+    }
+
+    const now = nowIso();
+    const pendingRows = await app.db.query<{ device_id: string }>(
+      `SELECT DISTINCT device_id FROM remote_commands
+       WHERE tenant_id = ?
+         AND command_type = 'SYNC_CONFIG'
+         AND status = 'PENDING'
+         AND expires_at > ?`,
+      [params.tenantId, now],
+    );
+    const alreadyPendingIds = new Set(pendingRows.map((r) => r.device_id));
+
+    let issuedCount = 0;
+    for (const deviceId of targetDeviceIds) {
+      if (alreadyPendingIds.has(deviceId)) continue;
+      try {
+        await issueSignedRemoteCommand(app, {
+          tenantId: params.tenantId,
+          deviceId,
+          actorUserId: effectiveActorUserId,
+          ipAddress: params.ipAddress,
+          body: {
+            command_type: 'SYNC_CONFIG',
+            payload: {
+              reason: params.reason,
+              ...(params.extraPayload ?? {}),
+            },
+            ttl_seconds: params.ttlSeconds ?? 900,
+          },
+        });
+        alreadyPendingIds.add(deviceId);
+        issuedCount++;
+      } catch {
+        // Best-effort por TV: nunca interrompe os demais dispositivos nem a rota principal
+      }
+    }
+
+    return issuedCount;
+  } catch {
+    return 0;
+  }
+}
+
 export function registerCommandRoutes(router: MiniRouter, app: AppContext): void {
   // GET /api/v1/partner/commands/catalog (lista os 27 comandos predefinidos permitidos)
   router.get('/api/v1/partner/commands/catalog', async (ctx) => {

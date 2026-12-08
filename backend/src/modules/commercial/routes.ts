@@ -24,7 +24,8 @@ import {
   requirePartner,
   requirePartnerOwner,
 } from '../auth/guard.js';
-import { issueSignedRemoteCommand } from '../commands/routes.js';
+import { enqueueSyncConfigForDevices, issueSignedRemoteCommand } from '../commands/routes.js';
+import { isTenantCrmSyncAllowed } from '../crm-sync/service.js';
 import {
   consumeQuotaCategoriesInTx,
   createResellerUpgradeOrder,
@@ -53,9 +54,18 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
   router.get('/api/v1/partner/plan', async (ctx) => {
     const partner = await requirePartner(app, ctx);
     const planSummary = await getTenantPlanSummary(app.db, partner.tenantId);
+    const tenantRow = await app.db.queryOne<{ crm_sync_config_json: string | null }>(
+      'SELECT crm_sync_config_json FROM tenants WHERE id = ?',
+      [partner.tenantId],
+    );
+    const crmSyncAllowed = isTenantCrmSyncAllowed(tenantRow?.crm_sync_config_json);
     sendJson(ctx.res, 200, {
       ...planSummary,
-      plan_summary: planSummary,
+      crm_sync_allowed: crmSyncAllowed,
+      plan_summary: {
+        ...planSummary,
+        crm_sync_allowed: crmSyncAllowed,
+      },
     });
   });
 
@@ -426,6 +436,13 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
     const webhookUrl = `${basePublicUrl}/api/v1/webhooks/pix/${tenant?.slug ?? partner.tenantId}`;
     const webhookUrlWithToken = `${webhookUrl}?token=${encodeURIComponent(nextCfg.webhook_token)}`;
     const quotas = await getPartnerQuotaSummary(app.db, partner.tenantId);
+
+    await enqueueSyncConfigForDevices(app, {
+      tenantId: partner.tenantId,
+      actorUserId: partner.id,
+      ipAddress: ctx.ip,
+      reason: 'PIX_CONFIG_UPDATED',
+    });
 
     sendJson(ctx.res, 200, {
       ...nextCfg,

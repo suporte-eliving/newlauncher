@@ -34,7 +34,9 @@ import {
   PartnerSupportPage,
 } from './pages/partner/PartnerAppsAndOpsPages';
 import { PartnerCustomersPage } from './pages/partner/PartnerCustomersPage';
+import { PartnerCrmSyncPage } from './pages/partner/PartnerCrmSyncPage';
 import { PartnerDevicesPage } from './pages/partner/PartnerDevicesPage';
+import { PartnerDownloadsPage } from './pages/partner/PartnerDownloadsPage';
 import { PartnerLayout } from './pages/partner/PartnerLayout';
 import { PartnerLicensesPage } from './pages/partner/PartnerLicensesPage';
 import {
@@ -123,9 +125,11 @@ export const AppRoutes: React.FC = () => (
       <Route path="whitelabel" element={<PartnerWhiteLabelPage />} />
       <Route path="licenses" element={<PartnerLicensesPage />} />
       <Route path="apps" element={<PartnerAppsPage />} />
+      <Route path="downloads" element={<PartnerDownloadsPage />} />
       <Route path="installations" element={<PartnerInstallationsPage />} />
       <Route path="alerts" element={<PartnerAlertsPage />} />
       <Route path="support" element={<PartnerSupportPage />} />
+      <Route path="crm-sync" element={<PartnerCrmSyncPage />} />
     </Route>
 
     <Route path="/pix" element={<PixAppDownloadPage />} />

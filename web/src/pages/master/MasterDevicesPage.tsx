@@ -8,12 +8,15 @@ import {
   Palette,
   QrCode,
   RefreshCw,
+  Search,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Terminal,
   Trash2,
   Wrench,
+  X,
   Zap,
 } from 'lucide-react';
 import { apiClient, ApiClientError } from '../../api/client';
@@ -26,6 +29,8 @@ import { OneClickFixModal } from '../../components/OneClickFixModal';
 import { QrProvisioningModal } from '../../components/QrProvisioningModal';
 import { RemoteAssistModal } from '../../components/RemoteAssistModal';
 import {
+  ActionMenu,
+  type ActionMenuItem,
   EmptyState,
   ErrorBanner,
   LoadingBlock,
@@ -52,11 +57,13 @@ export const MasterDevicesPage: React.FC = () => {
   const [viewMode, setViewMode] = useState<'gallery' | 'table'>('gallery');
 
   const [search, setSearch] = useState('');
+  const [resellerFilter, setResellerFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [vpnFilter, setVpnFilter] = useState('');
   const [modelFilter, setModelFilter] = useState('');
   const [cleanFilter, setCleanFilter] = useState('');
   const [onlyAttention, setOnlyAttention] = useState(false);
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
   const [cleaningId, setCleaningId] = useState<string | null>(null);
   const [cleanHistoryDevice, setCleanHistoryDevice] = useState<DeviceItem | null>(null);
@@ -74,6 +81,7 @@ export const MasterDevicesPage: React.FC = () => {
   const [removeTarget, setRemoveTarget] = useState<DeviceItem | null>(null);
   const [removingDevice, setRemovingDevice] = useState(false);
   const [selectedDevice, setSelectedDevice] = useState<DeviceItem | null>(null);
+  const [commandSearch, setCommandSearch] = useState('');
   const [cmdBusy, setCmdBusy] = useState<string | null>(null);
   const [cmdFeedback, setCmdFeedback] = useState<string | null>(null);
   const [cmdError, setCmdError] = useState<string | null>(null);
@@ -117,6 +125,14 @@ export const MasterDevicesPage: React.FC = () => {
     };
   }, []);
 
+  const resellers = useMemo(
+    () =>
+      Array.from(
+        new Set(devices.map((d) => d.tenant_name || d.tenant_id).filter(Boolean)),
+      ).sort(),
+    [devices],
+  );
+
   const models = useMemo(
     () => Array.from(new Set(devices.map((d) => d.model).filter(Boolean))).sort(),
     [devices],
@@ -131,10 +147,14 @@ export const MasterDevicesPage: React.FC = () => {
     [attentionDevices],
   );
 
+  const activeAdvancedFilterCount =
+    (cleanFilter ? 1 : 0) + (vpnFilter ? 1 : 0) + (modelFilter ? 1 : 0);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return devices.filter((d) => {
       if (onlyAttention && (!d.attention_level || d.attention_level === 'OK')) return false;
+      if (resellerFilter && (d.tenant_name || d.tenant_id) !== resellerFilter) return false;
       if (statusFilter && d.online_status !== statusFilter) return false;
       if (vpnFilter && d.vpn_status !== vpnFilter) return false;
       if (modelFilter && d.model !== modelFilter) return false;
@@ -145,7 +165,44 @@ export const MasterDevicesPage: React.FC = () => {
       }
       return true;
     });
-  }, [devices, onlyAttention, search, statusFilter, vpnFilter, modelFilter, cleanFilter]);
+  }, [devices, onlyAttention, resellerFilter, search, statusFilter, vpnFilter, modelFilter, cleanFilter]);
+
+  const filteredCommands = useMemo(() => {
+    const q = commandSearch.trim().toLowerCase();
+    if (!q) return REMOTE_COMMANDS_27;
+    return REMOTE_COMMANDS_27.filter((cmd) => {
+      const hay = `${cmd.label} ${cmd.description} ${cmd.type}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [commandSearch]);
+
+  const openCommandsModal = (device: DeviceItem) => {
+    setSelectedDevice(device);
+    setSupportMessage('');
+    setCommandSearch('');
+    setCmdFeedback(null);
+    setCmdError(null);
+  };
+
+  const clearAllFilters = () => {
+    setSearch('');
+    setResellerFilter('');
+    setStatusFilter('');
+    setCleanFilter('');
+    setVpnFilter('');
+    setModelFilter('');
+    setOnlyAttention(false);
+  };
+
+  const hasAnyFilter = Boolean(
+    search.trim() ||
+      resellerFilter ||
+      statusFilter ||
+      cleanFilter ||
+      vpnFilter ||
+      modelFilter ||
+      onlyAttention,
+  );
 
   const handleQuickClean = async (device: DeviceItem) => {
     setCleaningId(device.id);
@@ -343,8 +400,8 @@ export const MasterDevicesPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        title="Aparelhos Globais — Galeria Visual 16:9"
-        subtitle="Visualização cinematográfica unificada, reparo 1-clique, acesso remoto visual, blindagem v5.1.0 e 27 comandos remotos em todos os revendedores."
+        title="Aparelhos Globais"
+        subtitle="Visualização unificada, reparo 1-clique, acesso remoto visual e 27 comandos remotos em todos os revendedores."
         actions={
           <>
             <button
@@ -355,20 +412,24 @@ export const MasterDevicesPage: React.FC = () => {
             >
               <QrCode size={15} aria-hidden="true" /> QR Bancada
             </button>
-            <button
-              type="button"
-              className={`nl-btn nl-btn-sm ${viewMode === 'gallery' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
-              onClick={() => setViewMode('gallery')}
-            >
-              <LayoutGrid size={15} aria-hidden="true" /> Galeria 16:9
-            </button>
-            <button
-              type="button"
-              className={`nl-btn nl-btn-sm ${viewMode === 'table' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
-              onClick={() => setViewMode('table')}
-            >
-              <List size={15} aria-hidden="true" /> Tabela
-            </button>
+            <div className="nl-segmented" role="group" aria-label="Modo de visualização">
+              <button
+                type="button"
+                className={`nl-segmented-btn${viewMode === 'gallery' ? ' active' : ''}`}
+                aria-pressed={viewMode === 'gallery'}
+                onClick={() => setViewMode('gallery')}
+              >
+                <LayoutGrid size={15} aria-hidden="true" /> Galeria
+              </button>
+              <button
+                type="button"
+                className={`nl-segmented-btn${viewMode === 'table' ? ' active' : ''}`}
+                aria-pressed={viewMode === 'table'}
+                onClick={() => setViewMode('table')}
+              >
+                <List size={15} aria-hidden="true" /> Tabela
+              </button>
+            </div>
             <button type="button" className="nl-btn nl-btn-sm nl-btn-secondary" onClick={() => void load()}>
               <RefreshCw size={15} aria-hidden="true" /> Atualizar
             </button>
@@ -386,35 +447,47 @@ export const MasterDevicesPage: React.FC = () => {
         onResolve={(req) => void handleResolveHelpRequest(req)}
       />
 
-      <section className="nl-card" aria-label="Filtros de aparelhos">
-        <div className="nl-row" style={{ marginBottom: 12, gap: 8 }}>
-          <button
-            type="button"
-            className={`nl-v44-attention-chip ${hasCriticalAttention ? 'critical' : ''} ${onlyAttention ? 'active' : ''}`}
-            aria-pressed={onlyAttention}
-            data-testid="master-attention-filter-chip"
-            onClick={() => setOnlyAttention((prev) => !prev)}
-          >
-            <AlertTriangle size={15} aria-hidden="true" />
-            <span>
-              Precisam de atenção ({attentionDevices.length})
-            </span>
-          </button>
-        </div>
-        <div className="nl-filter-bar">
-          <div className="nl-field" style={{ flex: '1 1 220px' }}>
+      <section className="nl-card" aria-label="Filtros de aparelhos" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(190px, 100%), 1fr))',
+            gap: 12,
+            alignItems: 'end',
+          }}
+        >
+          <div className="nl-field">
             <label htmlFor="m-dev-search" className="nl-label">Buscar</label>
             <input
               id="m-dev-search"
               className="nl-input"
-              placeholder="Alias, cliente, revendedor, modelo ou pacote..."
+              placeholder="Alias, cliente, revendedor, modelo..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <div className="nl-field" style={{ minWidth: 150 }}>
+          <div className="nl-field">
+            <label htmlFor="m-dev-reseller" className="nl-label">Revendedor</label>
+            <select
+              id="m-dev-reseller"
+              className="nl-select"
+              value={resellerFilter}
+              onChange={(e) => setResellerFilter(e.target.value)}
+            >
+              <option value="">Todos os revendedores</option>
+              {resellers.map((r) => (
+                <option key={r} value={r}>{r}</option>
+              ))}
+            </select>
+          </div>
+          <div className="nl-field">
             <label htmlFor="m-dev-status" className="nl-label">Status</label>
-            <select id="m-dev-status" className="nl-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <select
+              id="m-dev-status"
+              className="nl-select"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+            >
               <option value="">Todos</option>
               <option value="ONLINE">Online</option>
               <option value="PLAYING">Reproduzindo vídeo</option>
@@ -423,38 +496,105 @@ export const MasterDevicesPage: React.FC = () => {
               <option value="BLOCKED">Bloqueado</option>
             </select>
           </div>
-          <div className="nl-field" style={{ minWidth: 150 }}>
-            <label htmlFor="m-dev-clean" className="nl-label">Saúde Limpeza</label>
-            <select id="m-dev-clean" className="nl-select" value={cleanFilter} onChange={(e) => setCleanFilter(e.target.value)}>
-              <option value="">Todas</option>
-              <option value="CLEAN">TV Limpa</option>
-              <option value="ATTENTION">Apps de risco</option>
-              <option value="FIRMWARE_RISK">Risco de Firmware</option>
-              <option value="UNKNOWN">Sem varredura</option>
-            </select>
-          </div>
-          <div className="nl-field" style={{ minWidth: 150 }}>
-            <label htmlFor="m-dev-vpn" className="nl-label">Status VPN</label>
-            <select id="m-dev-vpn" className="nl-select" value={vpnFilter} onChange={(e) => setVpnFilter(e.target.value)}>
-              <option value="">Todos</option>
-              <option value="OFF">Direta / VPN Off</option>
-              <option value="ACTIVE">VPN Ativa</option>
-              <option value="CONNECTING">Conectando</option>
-              <option value="FAILED">Falhou</option>
-              <option value="RESTRICTED">Restrito</option>
-              <option value="UNSUPPORTED">Sem suporte</option>
-            </select>
-          </div>
-          <div className="nl-field" style={{ minWidth: 150 }}>
-            <label htmlFor="m-dev-model" className="nl-label">Modelo</label>
-            <select id="m-dev-model" className="nl-select" value={modelFilter} onChange={(e) => setModelFilter(e.target.value)}>
-              <option value="">Todos</option>
-              {models.map((m) => (
-                <option key={m} value={m}>{m}</option>
-              ))}
-            </select>
-          </div>
         </div>
+
+        <div className="nl-between" style={{ gap: 8 }}>
+          <div className="nl-row" style={{ gap: 8 }}>
+            <button
+              type="button"
+              className={`nl-v44-attention-chip ${hasCriticalAttention ? 'critical' : ''} ${onlyAttention ? 'active' : ''}`}
+              aria-pressed={onlyAttention}
+              data-testid="master-attention-filter-chip"
+              onClick={() => setOnlyAttention((prev) => !prev)}
+            >
+              <AlertTriangle size={15} aria-hidden="true" />
+              <span>Precisam de atenção ({attentionDevices.length})</span>
+            </button>
+
+            <button
+              type="button"
+              className={`nl-btn nl-btn-sm ${showAdvancedFilters || activeAdvancedFilterCount > 0 ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+              aria-expanded={showAdvancedFilters}
+              onClick={() => setShowAdvancedFilters((prev) => !prev)}
+            >
+              <SlidersHorizontal size={14} aria-hidden="true" />
+              Filtros avançados{activeAdvancedFilterCount > 0 ? ` (${activeAdvancedFilterCount})` : ''}
+            </button>
+
+            {hasAnyFilter ? (
+              <button
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-ghost"
+                onClick={clearAllFilters}
+              >
+                <X size={14} aria-hidden="true" /> Limpar filtros
+              </button>
+            ) : null}
+          </div>
+
+          <span className="nl-helper nl-tabular">
+            {filtered.length} de {devices.length} aparelho(s)
+          </span>
+        </div>
+
+        {showAdvancedFilters ? (
+          <div
+            className="nl-subcard"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(180px, 100%), 1fr))',
+              gap: 12,
+              alignItems: 'end',
+            }}
+          >
+            <div className="nl-field">
+              <label htmlFor="m-dev-clean" className="nl-label">Saúde Limpeza</label>
+              <select
+                id="m-dev-clean"
+                className="nl-select"
+                value={cleanFilter}
+                onChange={(e) => setCleanFilter(e.target.value)}
+              >
+                <option value="">Todas</option>
+                <option value="CLEAN">TV Limpa</option>
+                <option value="ATTENTION">Apps de risco</option>
+                <option value="FIRMWARE_RISK">Risco de Firmware</option>
+                <option value="UNKNOWN">Sem varredura</option>
+              </select>
+            </div>
+            <div className="nl-field">
+              <label htmlFor="m-dev-vpn" className="nl-label">Status VPN</label>
+              <select
+                id="m-dev-vpn"
+                className="nl-select"
+                value={vpnFilter}
+                onChange={(e) => setVpnFilter(e.target.value)}
+              >
+                <option value="">Todos</option>
+                <option value="OFF">Direta / VPN Off</option>
+                <option value="ACTIVE">VPN Ativa</option>
+                <option value="CONNECTING">Conectando</option>
+                <option value="FAILED">Falhou</option>
+                <option value="RESTRICTED">Restrito</option>
+                <option value="UNSUPPORTED">Sem suporte</option>
+              </select>
+            </div>
+            <div className="nl-field">
+              <label htmlFor="m-dev-model" className="nl-label">Modelo</label>
+              <select
+                id="m-dev-model"
+                className="nl-select"
+                value={modelFilter}
+                onChange={(e) => setModelFilter(e.target.value)}
+              >
+                <option value="">Todos</option>
+                {models.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        ) : null}
       </section>
 
       {notice ? (
@@ -492,11 +632,7 @@ export const MasterDevicesPage: React.FC = () => {
               onCustomizeScreen={(d) => setOverrideDevice(d)}
               onOpenDiagnostics={(d) => setDiagnosticsDevice(d)}
               onOpenRemoteAssist={(d) => setRemoteAssistDevice(d)}
-              onManage={(d) => {
-                setSelectedDevice(d);
-                setCmdFeedback(null);
-                setCmdError(null);
-              }}
+              onManage={(d) => openCommandsModal(d)}
               onRemove={(d) => setRemoveTarget(d)}
             />
           ))}
@@ -523,6 +659,47 @@ export const MasterDevicesPage: React.FC = () => {
                   const st = getOnlineStatusBadge(d.online_status);
                   const vp = getVpnStatusBadge(d.vpn_status, d.direct_ok);
                   const cl = getCleanHealthBadge(d.clean_health_status, d.remaining_risk_count ?? 0);
+                  const rowMenuItems: ActionMenuItem[] = [
+                    {
+                      key: 'customize',
+                      label: 'Personalizar Tela',
+                      icon: <Palette size={14} />,
+                      onClick: () => setOverrideDevice(d),
+                    },
+                    {
+                      key: 'diagnostics',
+                      label: 'Raio-X',
+                      icon: <Activity size={14} />,
+                      onClick: () => setDiagnosticsDevice(d),
+                    },
+                    {
+                      key: 'clean',
+                      label: 'Limpar TV',
+                      icon: <Sparkles size={14} />,
+                      disabled: cleaningId === d.id,
+                      onClick: () => void handleQuickClean(d),
+                    },
+                    {
+                      key: 'history',
+                      label: 'Histórico',
+                      icon: <ShieldCheck size={14} />,
+                      onClick: () => setCleanHistoryDevice(d),
+                    },
+                    {
+                      key: 'commands',
+                      label: 'Comandos & Detalhes',
+                      icon: <Terminal size={14} />,
+                      onClick: () => openCommandsModal(d),
+                    },
+                    {
+                      key: 'remove',
+                      label: 'Remover TV',
+                      icon: <Trash2 size={14} />,
+                      tone: 'danger',
+                      dividerBefore: true,
+                      onClick: () => setRemoveTarget(d),
+                    },
+                  ];
                   return (
                     <tr key={d.id}>
                       <td>
@@ -545,7 +722,15 @@ export const MasterDevicesPage: React.FC = () => {
                         <div className="nl-helper">{d.model} • Android {d.android_version || '—'}</div>
                       </td>
                       <td>
-                        <div>{d.tenant_name || d.tenant_id}</div>
+                        <div>
+                          {d.tenant_name ? (
+                            d.tenant_name
+                          ) : (
+                            <span className="nl-truncate-mono" title={d.tenant_id}>
+                              {d.tenant_id}
+                            </span>
+                          )}
+                        </div>
                         <div className="nl-helper">{d.customer_name || '—'}</div>
                       </td>
                       <td><StatusBadge tone={st.tone}>{st.label}</StatusBadge></td>
@@ -557,7 +742,7 @@ export const MasterDevicesPage: React.FC = () => {
                       <td><StatusBadge tone={vp.tone}>{vp.label}</StatusBadge></td>
                       <td>{formatRelativeSeen(d.last_seen_at)}</td>
                       <td>
-                        <div className="nl-row" style={{ gap: 6 }}>
+                        <div className="nl-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
                           <button
                             type="button"
                             className="nl-btn nl-btn-sm nl-btn-one-click-fix"
@@ -573,54 +758,12 @@ export const MasterDevicesPage: React.FC = () => {
                           >
                             <Monitor size={13} aria-hidden="true" /> Ver Tela
                           </button>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-custom-screen"
-                            onClick={() => setOverrideDevice(d)}
-                          >
-                            <Palette size={13} aria-hidden="true" /> Personalizar Tela
-                          </button>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-diag"
-                            onClick={() => setDiagnosticsDevice(d)}
-                          >
-                            <Activity size={13} aria-hidden="true" /> Raio-X
-                          </button>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-clean"
-                            disabled={cleaningId === d.id}
-                            onClick={() => void handleQuickClean(d)}
-                          >
-                            <Sparkles size={13} aria-hidden="true" /> Limpar TV
-                          </button>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-secondary"
-                            onClick={() => setCleanHistoryDevice(d)}
-                          >
-                            <ShieldCheck size={13} aria-hidden="true" /> Histórico
-                          </button>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-secondary"
-                            onClick={() => {
-                              setSelectedDevice(d);
-                              setSupportMessage('');
-                              setCmdFeedback(null);
-                              setCmdError(null);
-                            }}
-                          >
-                            <Terminal size={13} aria-hidden="true" /> Comandos
-                          </button>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-danger"
-                            onClick={() => setRemoveTarget(d)}
-                          >
-                            <Trash2 size={13} aria-hidden="true" /> Remover TV
-                          </button>
+                          <ActionMenu
+                            label="Mais"
+                            align="right"
+                            ariaLabel={`Mais ações para ${d.alias || d.model}`}
+                            items={rowMenuItems}
+                          />
                         </div>
                       </td>
                     </tr>
@@ -640,112 +783,129 @@ export const MasterDevicesPage: React.FC = () => {
         onClose={() => {
           setSelectedDevice(null);
           setSupportMessage('');
+          setCommandSearch('');
         }}
       >
         {selectedDevice ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div className="nl-row" style={{ gap: 8 }}>
-              <button
-                type="button"
-                className="nl-btn nl-btn-sm nl-btn-remote-assist"
-                onClick={() => {
-                  const target = selectedDevice;
-                  setSelectedDevice(null);
-                  setRemoteAssistDevice(target);
-                }}
-              >
-                <Monitor size={14} aria-hidden="true" /> Ver Tela / Controle Remoto
-              </button>
-              <button
-                type="button"
-                className="nl-btn nl-btn-sm nl-btn-custom-screen"
-                onClick={() => setOverrideDevice(selectedDevice)}
-              >
-                <Palette size={14} aria-hidden="true" /> Personalizar Tela
-              </button>
-              <button
-                type="button"
-                className="nl-btn nl-btn-sm nl-btn-diag"
-                onClick={() => setDiagnosticsDevice(selectedDevice)}
-              >
-                <Activity size={14} aria-hidden="true" /> Raio-X
-              </button>
-            </div>
-            {cmdFeedback ? <div className="nl-banner nl-banner-success" role="status">{cmdFeedback}</div> : null}
-            {cmdError ? <div className="nl-banner nl-banner-danger" role="alert">{cmdError}</div> : null}
-            <div className="nl-grid-2">
-              {REMOTE_COMMANDS_27.map((cmd) => (
-                <div
-                  key={cmd.type}
-                  style={{
-                    padding: 12,
-                    borderRadius: 10,
-                    border:
-                      cmd.highlight === 'vpn'
-                        ? '1px solid rgba(52, 211, 153, 0.55)'
-                        : cmd.highlight === 'clean'
-                          ? '1px solid rgba(16, 185, 129, 0.45)'
-                          : cmd.highlight === 'install'
-                            ? '1px solid rgba(56, 189, 248, 0.42)'
-                            : cmd.highlight === 'credentials'
-                              ? '1px solid rgba(251, 191, 36, 0.42)'
-                              : '1px solid var(--nl-border)',
-                    background:
-                      cmd.highlight === 'vpn'
-                        ? 'linear-gradient(135deg, rgba(4, 120, 87, 0.2), rgba(15, 118, 110, 0.14))'
-                        : cmd.highlight === 'clean'
-                          ? 'linear-gradient(135deg, rgba(6, 182, 212, 0.1), rgba(16, 185, 129, 0.1))'
-                          : 'rgba(255,255,255,0.025)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    gap: 8,
+            <div className="nl-between" style={{ gap: 10 }}>
+              <div className="nl-row" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-sm nl-btn-remote-assist"
+                  onClick={() => {
+                    const target = selectedDevice;
+                    setSelectedDevice(null);
+                    setRemoteAssistDevice(target);
                   }}
                 >
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 13.5 }}>{cmd.label}</div>
-                    <div className="nl-helper">{cmd.description}</div>
-                    {cmd.requiresMessage ? (
-                      <input
-                        aria-label="Mensagem de suporte para a TV"
-                        className="nl-input"
-                        style={{ marginTop: 8, minHeight: 36 }}
-                        placeholder="Mensagem opcional exibida na TV..."
-                        value={supportMessage}
-                        onChange={(e) => setSupportMessage(e.target.value)}
-                      />
-                    ) : null}
-                  </div>
-                  <button
-                    type="button"
-                    className={`nl-btn nl-btn-sm ${
-                      cmd.danger
-                        ? 'nl-btn-danger'
-                        : cmd.highlight === 'vpn'
-                          ? 'nl-btn-vpn'
-                          : cmd.highlight === 'clean'
-                            ? 'nl-btn-clean'
-                            : cmd.highlight === 'install'
-                              ? 'nl-btn-ai'
-                              : cmd.highlight === 'credentials'
-                                ? 'nl-btn-warning'
-                                : 'nl-btn-secondary'
-                    }`}
-                    disabled={cmdBusy === cmd.type}
-                    onClick={() => void handleSendCommand(cmd.type)}
-                  >
-                    {cmd.highlight === 'vpn' ? (
-                      <Zap size={13} aria-hidden="true" />
-                    ) : cmd.highlight === 'clean' ? (
-                      <Sparkles size={13} aria-hidden="true" />
-                    ) : (
-                      <Send size={13} aria-hidden="true" />
-                    )}
-                    {cmdBusy === cmd.type ? 'Enviando...' : `Executar ${cmd.type}`}
-                  </button>
-                </div>
-              ))}
+                  <Monitor size={14} aria-hidden="true" /> Ver Tela / Controle Remoto
+                </button>
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-sm nl-btn-secondary"
+                  onClick={() => setOverrideDevice(selectedDevice)}
+                >
+                  <Palette size={14} aria-hidden="true" /> Personalizar Tela
+                </button>
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-sm nl-btn-secondary"
+                  onClick={() => setDiagnosticsDevice(selectedDevice)}
+                >
+                  <Activity size={14} aria-hidden="true" /> Raio-X
+                </button>
+              </div>
+              <span className="nl-helper nl-tabular">
+                {filteredCommands.length} de {REMOTE_COMMANDS_27.length} comandos
+              </span>
             </div>
+
+            <div className="nl-row" style={{ gap: 8 }}>
+              <Search size={15} color="var(--nl-text-muted)" aria-hidden="true" />
+              <label htmlFor="master-cmd-search" className="sr-only">
+                Buscar comando remoto
+              </label>
+              <input
+                id="master-cmd-search"
+                className="nl-input nl-input-compact"
+                style={{ flex: '1 1 240px' }}
+                placeholder="Filtrar os 27 comandos por nome, descrição ou código..."
+                value={commandSearch}
+                onChange={(e) => setCommandSearch(e.target.value)}
+              />
+              {commandSearch.trim() ? (
+                <button
+                  type="button"
+                  className="nl-btn nl-btn-sm nl-btn-ghost"
+                  onClick={() => setCommandSearch('')}
+                >
+                  <X size={14} aria-hidden="true" /> Limpar
+                </button>
+              ) : null}
+            </div>
+
+            {cmdFeedback ? <div className="nl-banner nl-banner-success" role="status">{cmdFeedback}</div> : null}
+            {cmdError ? <div className="nl-banner nl-banner-danger" role="alert">{cmdError}</div> : null}
+
+            {filteredCommands.length === 0 ? (
+              <EmptyState
+                title="Nenhum comando encontrado"
+                description="Tente outro termo como VPN, limpar, cache, reiniciar ou credenciais."
+              />
+            ) : (
+              <div className="nl-grid-2">
+                {filteredCommands.map((cmd) => (
+                  <div
+                    key={cmd.type}
+                    className="nl-subcard"
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      borderColor: cmd.danger ? 'rgba(239, 68, 68, 0.28)' : undefined,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>{cmd.label}</div>
+                      <div className="nl-helper" style={{ marginTop: 2 }}>{cmd.description}</div>
+                      {cmd.requiresMessage ? (
+                        <input
+                          aria-label="Mensagem de suporte para a TV"
+                          className="nl-input nl-input-compact"
+                          style={{ marginTop: 8 }}
+                          placeholder="Mensagem opcional exibida na TV..."
+                          value={supportMessage}
+                          onChange={(e) => setSupportMessage(e.target.value)}
+                        />
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      className={`nl-btn nl-btn-sm ${
+                        cmd.danger
+                          ? 'nl-btn-danger'
+                          : cmd.highlight === 'vpn'
+                            ? 'nl-btn-primary'
+                            : 'nl-btn-secondary'
+                      }`}
+                      disabled={cmdBusy === cmd.type}
+                      onClick={() => void handleSendCommand(cmd.type)}
+                    >
+                      {cmd.highlight === 'vpn' ? (
+                        <Zap size={13} aria-hidden="true" />
+                      ) : cmd.highlight === 'clean' ? (
+                        <Sparkles size={13} aria-hidden="true" />
+                      ) : (
+                        <Send size={13} aria-hidden="true" />
+                      )}
+                      {cmdBusy === cmd.type ? 'Enviando...' : `Executar ${cmd.type}`}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         ) : null}
       </Modal>

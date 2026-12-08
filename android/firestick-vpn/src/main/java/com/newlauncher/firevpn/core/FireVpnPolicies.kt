@@ -84,6 +84,39 @@ object FireVpnBootPolicy {
 }
 
 /**
+ * Modo de execução do `FireVpnGuardianService`:
+ * - [STOP_SERVICE]: dispositivo não ativado, incompatível ou proteção pausada pelo usuário -> encerra serviço e VPN.
+ * - [STANDBY_POLL_ONLY]: dispositivo bloqueado (`LOCK_LAUNCHER`), licença vencida/suspensa ou sem permissão VPN ->
+ *   PARA o túnel VPN imediatamente, MAS mantém o loop leve de heartbeat/polling ativo (sem VPN!) para receber
+ *   `UNLOCK_LAUNCHER` e `REFRESH_LICENSE` assim que o cliente pagar o PIX!
+ * - [FULL_GUARDIAN]: licença ativa, desbloqueado, proteção ligada e permissão concedida -> guarda 24h + VPN seletiva.
+ */
+enum class FireVpnGuardianRunMode {
+    STOP_SERVICE,
+    STANDBY_POLL_ONLY,
+    FULL_GUARDIAN
+}
+
+object FireVpnGuardianLoopPolicy {
+    fun resolve(
+        isEnrolled: Boolean,
+        isCompatible: Boolean,
+        protectionEnabled: Boolean,
+        licenseValid: Boolean,
+        isLocked: Boolean,
+        hasVpnPermission: Boolean
+    ): FireVpnGuardianRunMode {
+        if (!isEnrolled || !isCompatible || !protectionEnabled) {
+            return FireVpnGuardianRunMode.STOP_SERVICE
+        }
+        if (isLocked || !licenseValid || !hasVpnPermission) {
+            return FireVpnGuardianRunMode.STANDBY_POLL_ONLY
+        }
+        return FireVpnGuardianRunMode.FULL_GUARDIAN
+    }
+}
+
+/**
  * Mapeador puro dos 5 status gigantes PT-BR (mais estados auxiliares claros) do Fire VPN.
  */
 object FireVpnStatusMapper {

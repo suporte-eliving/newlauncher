@@ -256,4 +256,136 @@ class WhiteLabelConfigParserTest {
         assertEquals("#FFFFFF", WhiteLabelConfigParser.pickContrastingForegroundHex("#000000"))
         assertEquals("#07111F", WhiteLabelConfigParser.pickContrastingForegroundHex("#FFFFFF"))
     }
+
+    @Test
+    fun parsesLayoutAnnouncementClearsOnEmptyAndRoundTripsOfflineCache() {
+        val withAnnouncement = """
+            {
+              "success": true,
+              "data": {
+                "device_id": "dev-ann-1",
+                "launcher_profile": {
+                  "id": "p-ann",
+                  "display_brand": "CinemaTV",
+                  "layout": {
+                    "announcement": "Atendimento no WhatsApp todos os dias das 8h às 22h"
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        val bundle1 = WhiteLabelConfigParser.parseRemoteConfigResponse(
+            rawJson = withAnnouncement,
+            serverBaseUrl = "https://nossacidade.site"
+        )
+        assertEquals("Atendimento no WhatsApp todos os dias das 8h às 22h", bundle1.profile.announcement)
+
+        // Round-trip offline preserva layout.announcement
+        val cachedJson = WhiteLabelConfigParser.profileToJson(bundle1.profile)
+        val restored = WhiteLabelConfigParser.profileFromCacheJson(cachedJson)
+        assertEquals("Atendimento no WhatsApp todos os dias das 8h às 22h", restored.announcement)
+
+        // Limpeza explícita enviada pelo painel ("") sobrescreve cache anterior
+        val clearedJson = """
+            {
+              "success": true,
+              "data": {
+                "device_id": "dev-ann-1",
+                "launcher_profile": {
+                  "id": "p-ann",
+                  "display_brand": "CinemaTV",
+                  "layout": {
+                    "announcement": ""
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val bundleCleared = WhiteLabelConfigParser.parseRemoteConfigResponse(
+            rawJson = clearedJson,
+            serverBaseUrl = "https://nossacidade.site",
+            fallbackProfile = restored
+        )
+        assertEquals("", bundleCleared.profile.announcement)
+    }
+
+    @Test
+    fun parsesTrustedCertSha256sFromBackendPolicyWhileKeepingHmacSignatureValid() {
+        val secret = "newlauncher-policy-hmac-test-secret".toByteArray(Charsets.UTF_8)
+        val issuedAt = 1795730000000L
+        val validUntil = 1798322000000L
+        val certOld = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        val certNew = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+        val canonicalPolicy = SignedVpnPolicy(
+            policyId = "pol-trusted-1",
+            policyVersion = 4,
+            deviceId = "dev-fatima",
+            tenantId = "ten-alpha",
+            mode = SignedVpnPolicy.REQUIRED_POLICY_MODE,
+            allowedApps = listOf(
+                AuthorizedTvApp(
+                    packageName = "com.global.unitviptv",
+                    expectedCertSha256 = certOld,
+                    vpnAuthorized = true,
+                    isPrimaryTv = true,
+                    diagnosticEndpoints = emptyList()
+                )
+            ),
+            allowedEndpoints = listOf("https://nossacidade.site/api/v1/health"),
+            issuedAtEpochMs = issuedAt,
+            validUntilEpochMs = validUntil,
+            policySignature = "",
+            revoked = false
+        )
+        val validSig = HmacPolicySignatureVerifier.sign(canonicalPolicy, secret)
+
+        val backendPayload = """
+            {
+              "success": true,
+              "data": {
+                "device_id": "dev-fatima",
+                "tenant_id": "ten-alpha",
+                "vpn_policy": {
+                  "id": "pol-trusted-1",
+                  "policy_id": "pol-trusted-1",
+                  "tenant_id": "ten-alpha",
+                  "device_id": "dev-fatima",
+                  "package_name": "com.global.unitviptv",
+                  "cert_sha256": "$certOld",
+                  "trusted_cert_sha256s": ["$certOld", "$certNew"],
+                  "mode": "STRICT_ALLOWLIST_ON_DEMAND",
+                  "allowed_apps": [
+                    {
+                      "package_name": "com.global.unitviptv",
+                      "expected_cert_sha256": "$certOld",
+                      "vpn_authorized": true,
+                      "is_primary_tv": true,
+                      "diagnostic_endpoints": []
+                    }
+                  ],
+                  "allowed_endpoints": ["https://nossacidade.site/api/v1/health"],
+                  "policy_version": 4,
+                  "issued_at_epoch_ms": $issuedAt,
+                  "valid_until_epoch_ms": $validUntil,
+                  "revoked": false,
+                  "enabled": true,
+                  "policy_signature": "$validSig"
+                }
+              }
+            }
+        """.trimIndent()
+
+        val bundle = WhiteLabelConfigParser.parseRemoteConfigResponse(
+            rawJson = backendPayload,
+            serverBaseUrl = "https://nossacidade.site",
+            nowEpochMs = issuedAt + 10_000L
+        )
+        val appPolicy = bundle.vpnPolicy?.allowedApps?.firstOrNull()
+        assertNotNull(appPolicy)
+        assertEquals(listOf(certOld, certNew), appPolicy!!.trustedCertSha256s)
+        val verifier = HmacPolicySignatureVerifier { secret }
+        assertTrue(verifier.verify(bundle.vpnPolicy!!, issuedAt + 10_000L).isValid)
+    }
 }

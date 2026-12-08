@@ -480,15 +480,19 @@ describe('v4.3 — Frente 2: Banners 1, 2, 3, 4 Livres, Modo Somente Imagem e Pr
     expect(screen.getByTestId('tv-hero-card').textContent).not.toContain('Indique um Amigo');
     expect(screen.getByTestId('tv-hero-card').textContent).not.toContain('Canais ao vivo');
 
-    // 2. Monta 4 Banners em 1 clique (Banner 1, 2, 3, 4)
+    // 2. Abre a aba Banners & Avisos e monta 4 Banners em 1 clique (Banner 1, 2, 3, 4)
+    await user.click(screen.getByTestId('wl-tab-banners'));
     await user.click(screen.getByTestId('setup-four-banners-btn'));
+    expect(screen.getByTestId('banner-selector-btn-1')).toBeInTheDocument();
+    expect(screen.getByTestId('banner-selector-btn-2')).toBeInTheDocument();
+    expect(screen.getByTestId('banner-selector-btn-3')).toBeInTheDocument();
+    expect(screen.getByTestId('banner-selector-btn-4')).toBeInTheDocument();
     expect(screen.getByTestId('banner-slide-card-1')).toBeInTheDocument();
-    expect(screen.getByTestId('banner-slide-card-2')).toBeInTheDocument();
-    expect(screen.getByTestId('banner-slide-card-3')).toBeInTheDocument();
-    expect(screen.getByTestId('banner-slide-card-4')).toBeInTheDocument();
 
-    // 3. Envia imagens individuais para Banner 1, Banner 2 e Banner 3
+    // 3. Envia imagens individuais para Banner 1, Banner 2 e Banner 3 (selecionando cada banner na barra seletora)
     for (const num of [1, 2, 3] as const) {
+      await user.click(screen.getByTestId(`banner-selector-btn-${num}`));
+      expect(screen.getByTestId(`banner-slide-card-${num}`)).toBeInTheDocument();
       const fileInput = screen.getByTestId(`banner-slide-file-input-${num}`);
       fireEvent.change(fileInput, {
         target: {
@@ -503,7 +507,9 @@ describe('v4.3 — Frente 2: Banners 1, 2, 3, 4 Livres, Modo Somente Imagem e Pr
       });
     }
 
-    // 4. No Banner 4, abre "Minhas Imagens" e escolhe a imagem existente da galeria em 1 clique
+    // 4. No Banner 4, seleciona o slot, abre "Minhas Imagens" e escolhe a imagem existente da galeria em 1 clique
+    await user.click(screen.getByTestId('banner-selector-btn-4'));
+    expect(screen.getByTestId('banner-slide-card-4')).toBeInTheDocument();
     await user.click(screen.getByTestId('banner-slide-gallery-btn-4'));
     expect(await screen.findByTestId('banner-slide-gallery-4')).toBeInTheDocument();
     await user.click(screen.getByTestId('gallery-pick-4-asset-gallery-4'));
@@ -522,7 +528,8 @@ describe('v4.3 — Frente 2: Banners 1, 2, 3, 4 Livres, Modo Somente Imagem e Pr
     expect(carouselCard.style.backgroundImage).toContain('https://cdn.example.com/banner-4.webp');
     expect(carouselCard.style.backgroundImage).not.toContain('0.88');
 
-    // 5. Liga e desliga "Mostrar texto sobre este banner" no Banner 3
+    // 5. Seleciona Banner 3 e liga/desliga "Mostrar texto sobre este banner"
+    await user.click(screen.getByTestId('banner-selector-btn-3'));
     const showTextBanner3 = screen.getByTestId('banner-slide-show-text-3');
     expect(showTextBanner3).not.toBeChecked();
     await user.click(showTextBanner3);
@@ -537,6 +544,7 @@ describe('v4.3 — Frente 2: Banners 1, 2, 3, 4 Livres, Modo Somente Imagem e Pr
     expect(screen.getByTestId('banner-slide-card-5')).toBeInTheDocument();
     await user.click(screen.getByTestId('banner-slide-remove-btn-5'));
     expect(screen.queryByTestId('banner-slide-card-5')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('banner-selector-btn-5')).not.toBeInTheDocument();
 
     // 7. Publica nas TVs e verifica payload limpo no preview-cost e no PATCH
     await user.click(screen.getByRole('button', { name: /Publicar nas TVs/i }));

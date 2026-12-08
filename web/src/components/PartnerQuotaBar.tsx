@@ -27,6 +27,7 @@ export const PartnerQuotaBar: React.FC<PartnerQuotaBarProps> = ({ quotas, onOpen
       ? 'IA GPT-6 Luna: bloqueada'
       : `IA GPT-6 Luna: ${ai.days_remaining} ${ai.days_remaining === 1 ? 'dia' : 'dias'}`;
 
+  const needsAttention = quotas.is_trial || aiBlocked;
   const defaultUpgradeItem: UpgradeItemCode = quotas.is_trial
     ? 'ACTIVATE_PLAN_100'
     : aiBlocked
@@ -38,32 +39,69 @@ export const PartnerQuotaBar: React.FC<PartnerQuotaBarProps> = ({ quotas, onOpen
       className="nl-quota-bar"
       aria-label="Resumo de cotas e créditos do revendedor"
       data-testid="partner-quota-bar"
+      style={{
+        background: 'rgba(255, 255, 255, 0.025)',
+        border: '1px solid var(--nl-border)',
+        boxShadow: 'none',
+        padding: '8px 12px',
+        gap: '8px 14px',
+      }}
     >
-      <div className="nl-quota-items">
-        <span className="nl-quota-chip">
+      <div className="nl-quota-items" style={{ gap: '6px 14px' }}>
+        <span
+          className="nl-quota-chip"
+          style={{
+            background: 'transparent',
+            border: 'none',
+            padding: 0,
+            color: 'var(--nl-text-muted)',
+            fontSize: 12.5,
+          }}
+        >
           <Image size={13} aria-hidden="true" style={{ color: '#38bdf8', flexShrink: 0 }} />
           <span>
             Imagem grátis:{' '}
-            <strong className="nl-tabular">
+            <strong className="nl-tabular" style={{ color: 'var(--nl-text)' }}>
               {quotas.free_image_remaining}/{quotas.free_image_quota_total}
             </strong>
           </span>
         </span>
 
-        <span className="nl-quota-chip">
+        <span
+          className="nl-quota-chip"
+          style={{
+            background: 'transparent',
+            border: 'none',
+            padding: 0,
+            color: 'var(--nl-text-muted)',
+            fontSize: 12.5,
+          }}
+        >
           <AppWindow size={13} aria-hidden="true" style={{ color: '#a78bfa', flexShrink: 0 }} />
           <span>
             App grátis:{' '}
-            <strong className="nl-tabular">
+            <strong className="nl-tabular" style={{ color: 'var(--nl-text)' }}>
               {quotas.free_app_remaining}/{quotas.free_app_quota_total}
             </strong>
           </span>
         </span>
 
-        <span className="nl-quota-chip">
+        <span
+          className="nl-quota-chip"
+          style={{
+            background: 'transparent',
+            border: 'none',
+            padding: 0,
+            color: 'var(--nl-text-muted)',
+            fontSize: 12.5,
+          }}
+        >
           <Coins size={13} aria-hidden="true" style={{ color: '#fbbf24', flexShrink: 0 }} />
           <span>
-            Créditos: <strong className="nl-tabular">{quotas.change_credits}</strong>
+            Créditos:{' '}
+            <strong className="nl-tabular" style={{ color: 'var(--nl-text)' }}>
+              {quotas.change_credits}
+            </strong>
           </span>
         </span>
 
@@ -75,10 +113,10 @@ export const PartnerQuotaBar: React.FC<PartnerQuotaBarProps> = ({ quotas, onOpen
 
       <button
         type="button"
-        className="nl-btn nl-btn-sm nl-btn-primary"
+        className={`nl-btn nl-btn-sm ${needsAttention ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
         onClick={() => onOpenUpgrade(defaultUpgradeItem)}
       >
-        <Zap size={14} aria-hidden="true" /> Recarregar / Liberar
+        <Zap size={13} aria-hidden="true" /> Recarregar / Liberar
       </button>
     </section>
   );

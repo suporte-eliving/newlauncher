@@ -314,8 +314,20 @@ class SelectiveVpnGuard(
                 continue
             }
 
-            // Guardião 3: certificado SHA-256 corresponde à versão autorizada (compatível com rotação APK v3 / múltiplos signers)
+            // Guardião 3: certificado SHA-256 corresponde à versão autorizada
+            // (compatível com rotação APK v3 / múltiplos signers e lista trustedCertSha256s do backend — "Caso Fátima")
             val expectedCert = ProtectedAppsPolicy.normalizeSha256(app.expectedCertSha256)
+            val acceptedCerts = buildSet {
+                if (expectedCert.isNotBlank() && expectedCert != "PENDING_APK_CERT") {
+                    add(expectedCert)
+                }
+                for (rawTrusted in app.trustedCertSha256s) {
+                    val normTrusted = ProtectedAppsPolicy.normalizeSha256(rawTrusted)
+                    if (normTrusted.isNotBlank() && normTrusted != "PENDING_APK_CERT") {
+                        add(normTrusted)
+                    }
+                }
+            }
             val actualCerts = packageInspector.getSigningCertificatesSha256(normalizedPkg)
                 .map { ProtectedAppsPolicy.normalizeSha256(it) }
                 .filter { it.isNotBlank() }
@@ -324,8 +336,8 @@ class SelectiveVpnGuard(
                 ?.let { ProtectedAppsPolicy.normalizeSha256(it) }
                 ?: actualCerts.firstOrNull()
             val allCandidateCerts = if (!primaryCert.isNullOrBlank()) actualCerts + primaryCert else actualCerts
-            if (expectedCert.isBlank() || allCandidateCerts.isEmpty() || expectedCert !in allCandidateCerts) {
-                val msg = "Certificado SHA-256 divergente para '$normalizedPkg' (esperado=$expectedCert, encontrado=$primaryCert)."
+            if (acceptedCerts.isEmpty() || allCandidateCerts.isEmpty() || allCandidateCerts.none { it in acceptedCerts }) {
+                val msg = "Certificado SHA-256 divergente para '$normalizedPkg' (esperado=$expectedCert, confiáveis=${acceptedCerts.size}, encontrado=$primaryCert)."
                 violations += GuardViolation(
                     guardianNumber = 3,
                     code = "SIGNING_CERTIFICATE_MISMATCH",

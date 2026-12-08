@@ -12,6 +12,7 @@ import {
   ProtectedAppsRuleBanner,
   StatusBadge,
   getHealthTone,
+  getStatusLabelPt,
 } from '../../components/ui';
 import type {
   BandwidthMetricsResponse,
@@ -24,6 +25,26 @@ import type {
   UpdateJobItem,
 } from '../../types/api';
 import { formatBytes, formatCurrencyBRL, formatDateTime, generateIdempotencyKey } from '../../utils/format';
+
+function formatChannelPt(channel?: string | null): string {
+  const key = (channel || '').trim().toUpperCase();
+  if (key === 'PRODUCTION') return 'Produção';
+  if (key === 'TEST') return 'Homologação';
+  return getStatusLabelPt(channel);
+}
+
+function formatProfileScopePt(scope?: string | null): string {
+  switch ((scope || '').toUpperCase()) {
+    case 'TENANT_DEFAULT':
+      return 'Padrão da Revenda';
+    case 'GROUP':
+      return 'Grupo';
+    case 'DEVICE':
+      return 'Dispositivo';
+    default:
+      return scope || 'Padrão';
+  }
+}
 
 export const MasterCustomersPage: React.FC = () => {
   const [items, setItems] = useState<CustomerItem[]>([]);
@@ -83,9 +104,26 @@ export const MasterCustomersPage: React.FC = () => {
                 {items.map((c) => (
                   <tr key={c.id}>
                     <td style={{ fontWeight: 600 }}>{c.name}</td>
-                    <td className="nl-mono">{c.tenant_id}</td>
+                    <td>
+                      {c.reseller_name ? (
+                        <div>
+                          <div>{c.reseller_name}</div>
+                          <span className="nl-truncate-mono nl-helper" title={c.tenant_id}>
+                            {c.tenant_id}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="nl-truncate-mono" title={c.tenant_id}>
+                          {c.tenant_id}
+                        </span>
+                      )}
+                    </td>
                     <td>{c.phone || c.email || '—'}</td>
-                    <td><StatusBadge tone={getHealthTone(c.status)}>{c.status}</StatusBadge></td>
+                    <td>
+                      <StatusBadge tone={getHealthTone(c.status)}>
+                        {getStatusLabelPt(c.status)}
+                      </StatusBadge>
+                    </td>
                     <td>{formatDateTime(c.created_at)}</td>
                   </tr>
                 ))}
@@ -131,7 +169,7 @@ export const MasterLicensesPage: React.FC = () => {
           </button>
         }
       />
-      <ProtectedAppsRuleBanner />
+      <ProtectedAppsRuleBanner compact />
       {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
       {loading && items.length === 0 ? <LoadingBlock /> : null}
       {!loading && items.length === 0 ? (
@@ -157,11 +195,25 @@ export const MasterLicensesPage: React.FC = () => {
                 {items.map((l) => (
                   <tr key={l.id}>
                     <td>
-                      <div className="nl-mono">{l.id}</div>
-                      <div className="nl-helper nl-mono">{l.tenant_id}</div>
+                      <div>
+                        <span className="nl-truncate-mono" title={l.id}>
+                          {l.id}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="nl-truncate-mono nl-helper" title={l.tenant_id}>
+                          {l.tenant_id}
+                        </span>
+                      </div>
                     </td>
-                    <td><StatusBadge tone="primary">{l.plan_type}</StatusBadge></td>
-                    <td><StatusBadge tone={getHealthTone(l.status)}>{l.status}</StatusBadge></td>
+                    <td>
+                      <StatusBadge tone="primary">{getStatusLabelPt(l.plan_type)}</StatusBadge>
+                    </td>
+                    <td>
+                      <StatusBadge tone={getHealthTone(l.status)}>
+                        {getStatusLabelPt(l.status)}
+                      </StatusBadge>
+                    </td>
                     <td>{l.offline_grace_hours}h</td>
                     <td>{l.expires_at ? formatDateTime(l.expires_at) : 'Vitalícia'}</td>
                   </tr>
@@ -369,7 +421,7 @@ export const MasterThemesPage: React.FC = () => {
               <div className="nl-between">
                 <div>
                   <strong>{p.name}</strong>
-                  <div className="nl-helper">{p.display_brand} • v{p.version} • {p.scope}</div>
+                  <div className="nl-helper">{p.display_brand} • v{p.version} • {formatProfileScopePt(p.scope)}</div>
                 </div>
                 <StatusBadge tone={p.is_active ? 'success' : 'neutral'}>
                   {p.is_active ? 'Ativo' : 'Histórico'}
@@ -431,7 +483,7 @@ export const MasterBandwidthPage: React.FC = () => {
 
           <div className="nl-grid-2">
             <section className="nl-card">
-              <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Consumo por Servidor VPS</h2>
+              <h2 className="nl-section-title" style={{ marginBottom: 12 }}>Consumo por Servidor VPS</h2>
               {metrics.by_server.length === 0 ? (
                 <EmptyState title="Sem medições por servidor" description="Aguardando heartbeats dos agentes WireGuard nas VPS." />
               ) : (
@@ -447,12 +499,17 @@ export const MasterBandwidthPage: React.FC = () => {
                     <tbody>
                       {metrics.by_server.map((s) => (
                         <tr key={s.vpn_server_id}>
-                          <td>{s.server_name || s.vpn_server_id}</td>
-                          <td>{formatBytes(s.measured_vpn_rx_bytes + s.measured_vpn_tx_bytes)}</td>
                           <td>
-                            {formatBytes(s.estimated_saved_bytes)}{' '}
-                            <StatusBadge tone="warning">Estimativa</StatusBadge>
+                            {s.server_name ? (
+                              s.server_name
+                            ) : (
+                              <span className="nl-truncate-mono" title={s.vpn_server_id}>
+                                {s.vpn_server_id}
+                              </span>
+                            )}
                           </td>
+                          <td className="nl-tabular">{formatBytes(s.measured_vpn_rx_bytes + s.measured_vpn_tx_bytes)}</td>
+                          <td className="nl-tabular">{formatBytes(s.estimated_saved_bytes)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -462,7 +519,7 @@ export const MasterBandwidthPage: React.FC = () => {
             </section>
 
             <section className="nl-card">
-              <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Consumo por Revendedor</h2>
+              <h2 className="nl-section-title" style={{ marginBottom: 12 }}>Consumo por Revendedor</h2>
               {metrics.by_reseller.length === 0 ? (
                 <EmptyState title="Sem medições por revendedor" description="Os dados aparecerão conforme as sessões dos aparelhos forem contabilizadas." />
               ) : (
@@ -478,12 +535,17 @@ export const MasterBandwidthPage: React.FC = () => {
                     <tbody>
                       {metrics.by_reseller.map((r) => (
                         <tr key={r.tenant_id}>
-                          <td>{r.reseller_name || r.tenant_id}</td>
-                          <td>{formatBytes(r.measured_vpn_rx_bytes + r.measured_vpn_tx_bytes)}</td>
                           <td>
-                            {formatBytes(r.estimated_saved_bytes)}{' '}
-                            <StatusBadge tone="warning">Estimativa</StatusBadge>
+                            {r.reseller_name ? (
+                              r.reseller_name
+                            ) : (
+                              <span className="nl-truncate-mono" title={r.tenant_id}>
+                                {r.tenant_id}
+                              </span>
+                            )}
                           </td>
+                          <td className="nl-tabular">{formatBytes(r.measured_vpn_rx_bytes + r.measured_vpn_tx_bytes)}</td>
+                          <td className="nl-tabular">{formatBytes(r.estimated_saved_bytes)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -550,15 +612,55 @@ export const MasterInstallationsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {jobs.map((j) => (
-                  <tr key={j.id}>
-                    <td className="nl-mono">{j.target_ip || j.id}</td>
-                    <td><StatusBadge tone="neutral">{j.clean_mode}</StatusBadge></td>
-                    <td>{j.current_step || '—'}</td>
-                    <td>{j.progress_percent}%</td>
-                    <td><StatusBadge tone={getHealthTone(j.status)}>{j.status}</StatusBadge></td>
-                  </tr>
-                ))}
+                {jobs.map((j) => {
+                  const pct = Math.max(0, Math.min(100, Math.round(j.progress_percent ?? 0)));
+                  const fillColor =
+                    j.status === 'FAILED'
+                      ? 'var(--nl-danger)'
+                      : j.status === 'COMPLETED' || pct >= 100
+                        ? 'var(--nl-success)'
+                        : 'var(--nl-primary)';
+                  return (
+                    <tr key={j.id}>
+                      <td>
+                        {j.target_ip ? (
+                          <div>
+                            <div className="nl-mono">{j.target_ip}</div>
+                            <span className="nl-truncate-mono nl-helper" title={j.id}>
+                              {j.id}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="nl-truncate-mono" title={j.id}>
+                            {j.id}
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        <StatusBadge tone="neutral">{getStatusLabelPt(j.clean_mode)}</StatusBadge>
+                      </td>
+                      <td>{j.current_step || '—'}</td>
+                      <td style={{ minWidth: 140 }}>
+                        <div className="nl-row" style={{ gap: 8, flexWrap: 'nowrap' }}>
+                          <div className="nl-progress-track" style={{ flex: 1 }}>
+                            <div
+                              className="nl-progress-fill"
+                              style={{ width: `${pct}%`, background: fillColor }}
+                            />
+                          </div>
+                          <span className="nl-tabular" style={{ fontSize: 12, fontWeight: 600 }}>
+                            {pct}%
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <StatusBadge tone={getHealthTone(j.status)}>
+                          {getStatusLabelPt(j.status)}
+                        </StatusBadge>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -604,7 +706,7 @@ export const MasterUpdatesPage: React.FC = () => {
       {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
       {loading && jobs.length === 0 ? <LoadingBlock /> : null}
       {!loading && jobs.length === 0 ? (
-        <EmptyState title="Nenhuma atualização pendente ou em andamento" description="Rollouts agendados nos canais TEST e PRODUCTION aparecerão aqui." />
+        <EmptyState title="Nenhuma atualização pendente ou em andamento" description="Rollouts agendados nos canais Homologação e Produção aparecerão aqui." />
       ) : null}
       {jobs.length > 0 ? (
         <div className="nl-card" style={{ padding: 0 }}>
@@ -622,10 +724,26 @@ export const MasterUpdatesPage: React.FC = () => {
               <tbody>
                 {jobs.map((u) => (
                   <tr key={u.id}>
-                    <td className="nl-mono">{u.device_id}</td>
-                    <td><StatusBadge tone="primary">{u.channel}</StatusBadge></td>
-                    <td><StatusBadge tone={getHealthTone(u.status)}>{u.status}</StatusBadge></td>
-                    <td style={{ color: 'var(--nl-danger)' }}>{u.error_message || '—'}</td>
+                    <td>
+                      <span className="nl-truncate-mono" title={u.device_id}>
+                        {u.device_id}
+                      </span>
+                    </td>
+                    <td>
+                      <StatusBadge tone="primary">{formatChannelPt(u.channel)}</StatusBadge>
+                    </td>
+                    <td>
+                      <StatusBadge tone={getHealthTone(u.status)}>
+                        {getStatusLabelPt(u.status)}
+                      </StatusBadge>
+                    </td>
+                    <td>
+                      {u.error_message ? (
+                        <span className="nl-error-text">{u.error_message}</span>
+                      ) : (
+                        <span className="nl-helper">—</span>
+                      )}
+                    </td>
                     <td>{formatDateTime(u.updated_at || u.created_at)}</td>
                   </tr>
                 ))}
@@ -714,7 +832,11 @@ export const MasterFinancePage: React.FC = () => {
                 {resellers.map((r) => (
                   <tr key={r.id}>
                     <td style={{ fontWeight: 600 }}>{r.name}</td>
-                    <td><StatusBadge tone={getHealthTone(r.status)}>{r.status}</StatusBadge></td>
+                    <td>
+                      <StatusBadge tone={getHealthTone(r.status)}>
+                        {getStatusLabelPt(r.status)}
+                      </StatusBadge>
+                    </td>
                     <td>{formatCurrencyBRL(r.unit_price_cents)}</td>
                     <td>{r.credit_balance}</td>
                     <td>{formatCurrencyBRL((r.unit_price_cents ?? 0) * (r.credit_balance ?? 0))}</td>

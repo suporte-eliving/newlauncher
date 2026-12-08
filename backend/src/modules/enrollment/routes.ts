@@ -103,6 +103,7 @@ import {
   parseStoredDeviceVisualOverride,
   resolveEffectiveDeviceProfile,
 } from '../whitelabel/override.js';
+import { dispatchCrmSyncEvent } from '../crm-sync/service.js';
 
 const DEVICE_TOKEN_TTL_SEC = 365 * 24 * 60 * 60;
 const VALID_PLANS: LicensePlanType[] = ['MONTHLY', 'ANNUAL', 'LIFETIME', 'TRIAL'];
@@ -1128,6 +1129,15 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       launcherProfile.tv_app_package = primaryTvAppDownload.package_name;
     }
 
+    if (result.customerId) {
+      void dispatchCrmSyncEvent(app, {
+        tenantId: result.tenantId,
+        event: 'customer.updated',
+        customerId: result.customerId,
+        force: true,
+      });
+    }
+
     const enrollServerNowMs = Date.now();
     sendJson(ctx.res, 201, {
       device_id: result.deviceId,
@@ -1698,6 +1708,29 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           : 'ONLINE';
     const vpnStatus = vpnActive ? 'ACTIVE' : state === 'VPN_FAILED' ? 'FAILED' : 'OFF';
 
+    const panelShieldAudit = await app.db.queryOne<{ id: string }>(
+      `SELECT id FROM audit_logs
+       WHERE target_tenant_id = ?
+         AND entity_type = 'device'
+         AND entity_id = ?
+         AND action IN ('PARTNER_UPDATE_DEVICE_SHIELD', 'MASTER_UPDATE_DEVICE_SHIELD')
+       LIMIT 1`,
+      [dev.tenantId, dev.deviceId],
+    );
+    const panelControlsShield = Boolean(panelShieldAudit);
+    // O painel/banco é fonte de verdade:
+    // - dns_shield_enabled nunca é sobrescrito pelo heartbeat (só preenche se NULL no banco).
+    // - Quando o painel já configurou blindagem (PATCH /shield), quarantine_enabled e vpn_operation_mode
+    //   também jamais são sobrescritos por estado local antigo enviado pelo aparelho.
+    // - Antes de PATCH /shield, quarantine_enabled nunca pode ser rebaixado de true para false via heartbeat.
+    const quarantineUpdateSql =
+      !panelControlsShield && quarantineEnabled === true
+        ? 'COALESCE(?, quarantine_enabled)'
+        : 'COALESCE(quarantine_enabled, ?)';
+    const vpnModeUpdateSql = panelControlsShield
+      ? 'COALESCE(vpn_operation_mode, ?)'
+      : 'COALESCE(?, vpn_operation_mode)';
+
     await app.db.execute(
       `UPDATE devices
        SET online_status = ?, vpn_status = ?, direct_ok = ?,
@@ -1714,10 +1747,10 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
            launcher_version = COALESCE(?, launcher_version),
            accessibility_enabled = COALESCE(?, accessibility_enabled),
            usage_stats_enabled = COALESCE(?, usage_stats_enabled),
-           quarantine_enabled = COALESCE(?, quarantine_enabled),
+           quarantine_enabled = ${quarantineUpdateSql},
            quarantine_blocks_count = COALESCE(?, quarantine_blocks_count),
-           dns_shield_enabled = COALESCE(?, dns_shield_enabled),
-           vpn_operation_mode = COALESCE(?, vpn_operation_mode),
+           dns_shield_enabled = COALESCE(dns_shield_enabled, ?),
+           vpn_operation_mode = ${vpnModeUpdateSql},
            storage_top_apps_json = COALESCE(?, storage_top_apps_json),
            last_seen_at = ?, updated_at = ?
        WHERE id = ? AND tenant_id = ?`,
@@ -2326,6 +2359,29 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
 
     const sessionData = await app.db.transaction(
       async (tx) => {
+        // Encerra sessões VPN órfãs anteriores ainda abertas deste dispositivo e mantém active_devices_count coerente
+        const openSessions = await tx.query<{ id: string; vpn_server_id: string }>(
+          `SELECT id, vpn_server_id FROM vpn_sessions
+           WHERE device_id = ? AND tenant_id = ? AND ended_at IS NULL`,
+          [dev.deviceId, dev.tenantId],
+        );
+        if (openSessions.length > 0) {
+          await tx.execute(
+            `UPDATE vpn_sessions
+             SET ended_at = ?, end_reason = COALESCE(end_reason, 'SUPERSEDED_BY_NEW_SESSION')
+             WHERE device_id = ? AND tenant_id = ? AND ended_at IS NULL`,
+            [now, dev.deviceId, dev.tenantId],
+          );
+          for (const prev of openSessions) {
+            await tx.execute(
+              `UPDATE vpn_servers
+               SET active_devices_count = CASE WHEN active_devices_count > 0 THEN active_devices_count - 1 ELSE 0 END
+               WHERE id = ?`,
+              [prev.vpn_server_id],
+            );
+          }
+        }
+
         const peer = await allocateOrReuseVpnPeer(tx, {
           deviceId: dev.deviceId,
           tenantId: dev.tenantId,

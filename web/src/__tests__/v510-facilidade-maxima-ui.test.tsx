@@ -677,6 +677,7 @@ describe('NewLauncher v5.1.0 — Facilidade Máxima (Nível iPhone)', () => {
 
     // 3. MasterMonetizationAiPage: card Downloader com validação 4-10 dígitos, preview ao vivo e PATCH
     const masterRender = render(<MasterMonetizationAiPage />);
+    await user.click(await screen.findByRole('tab', { name: /App PIX & Downloader/i }));
     const card = await screen.findByTestId('master-downloader-code-card');
     expect(card).toHaveTextContent(/Código Numérico do Downloader \(Instalação Rápida v5\.1\.0\)/i);
 

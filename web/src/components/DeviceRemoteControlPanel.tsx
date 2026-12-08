@@ -67,6 +67,9 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
 }) => {
   const [internalAction, setInternalAction] = useState<RemoteControlAction | null>(initialAction);
   const currentAction = controlledAction !== undefined ? controlledAction : internalAction;
+  const isFireStick = device.device_type === 'FIRESTICK_VPN_ONLY';
+  const canLinkCustomer = showLinkCustomer && scope === 'partner';
+  const deviceLabel = isFireStick ? 'Fire TV Stick' : 'TV Box';
 
   const setAction = (next: RemoteControlAction | null) => {
     if (onActiveActionChange) {
@@ -174,6 +177,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
   );
 
   const handleLinkCustomer = async () => {
+    if (scope === 'master') return;
     setLinkingCustomer(true);
     setPanelError(null);
     setPanelSuccess(null);
@@ -183,13 +187,15 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       });
       const chosenName = customers.find((c) => c.id === selectedCustomerId)?.name;
       const msg = chosenName
-        ? `TV Box vinculada ao cliente "${chosenName}" com sucesso!`
-        : 'Vínculo de cliente removido desta TV Box.';
+        ? `${deviceLabel} vinculada ao cliente "${chosenName}" com sucesso!`
+        : `Vínculo de cliente removido deste aparelho.`;
       setPanelSuccess(msg);
       await onDeviceUpdated?.(updated);
     } catch (err) {
       setPanelError(
-        err instanceof ApiClientError ? err.message : 'Não foi possível vincular o cliente à TV Box.',
+        err instanceof ApiClientError
+          ? err.message
+          : `Não foi possível vincular o cliente ao aparelho.`,
       );
     } finally {
       setLinkingCustomer(false);
@@ -202,10 +208,22 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
     setPanelError(null);
     setPanelSuccess(null);
     try {
-      const res = await apiClient.purgeDeviceApps(device.id, {
-        keep_youtube: keepYoutube,
-        reason: purgeReason.trim() || undefined,
-      });
+      const res: RemoteActionResponse =
+        scope === 'master'
+          ? await apiClient.sendMasterDeviceCommand(device.id, {
+              command_type: 'UNINSTALL_ALL_THIRD_PARTY_APPS',
+              payload: {
+                keep_youtube: keepYoutube,
+                keep_packages: [],
+                reason:
+                  purgeReason.trim() ||
+                  'Remoção remota de aplicativos de terceiros solicitada pelo Painel Master',
+              },
+            })
+          : await apiClient.purgeDeviceApps(device.id, {
+              keep_youtube: keepYoutube,
+              reason: purgeReason.trim() || undefined,
+            });
       const refCode = res.nonce || res.command_id || res.id;
       const feedback =
         res.message ||
@@ -235,14 +253,23 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
     setPanelError(null);
     setPanelSuccess(null);
     try {
-      const res = await apiClient.sendPartnerDeviceCommand(device.id, 'ENABLE_TV_VPN', {
-        package_name: device.tv_app_package || undefined,
-        trigger_source: 'PARTNER_PANEL_1CLICK',
-      });
+      const res: RemoteActionResponse =
+        scope === 'master'
+          ? await apiClient.sendMasterDeviceCommand(device.id, {
+              command_type: 'ENABLE_TV_VPN',
+              payload: {
+                package_name: device.tv_app_package || undefined,
+                trigger_source: 'MASTER_PANEL_1CLICK',
+              },
+            })
+          : await apiClient.sendPartnerDeviceCommand(device.id, 'ENABLE_TV_VPN', {
+              package_name: device.tv_app_package || undefined,
+              trigger_source: 'PARTNER_PANEL_1CLICK',
+            });
       const refCode = res.nonce || res.command_id || res.id;
       const feedback =
         res.message ||
-        `VPN Própria (Modo Turbo) enviada para a TV Box! Seu App de TV fica livre de bloqueio de qualquer operadora.${
+        `VPN Própria (Modo Turbo) enviada para ${isFireStick ? 'o Fire TV Stick' : 'a TV Box'}! Seu App de TV fica livre de bloqueio de qualquer operadora.${
           refCode ? ` Protocolo: ${refCode}.` : ''
         }`;
       setPanelSuccess(feedback);
@@ -256,7 +283,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       setPanelError(
         err instanceof ApiClientError
           ? err.message
-          : 'Erro ao enviar o comando para ativar a VPN na TV Box.',
+          : `Erro ao enviar o comando para ativar a VPN ${isFireStick ? 'no Fire TV Stick' : 'na TV Box'}.`,
       );
     } finally {
       setVpnBusy(null);
@@ -268,11 +295,17 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
     setPanelError(null);
     setPanelSuccess(null);
     try {
-      const res = await apiClient.sendPartnerDeviceCommand(device.id, 'DISCONNECT_VPN', {});
+      const res: RemoteActionResponse =
+        scope === 'master'
+          ? await apiClient.sendMasterDeviceCommand(device.id, {
+              command_type: 'DISCONNECT_VPN',
+              payload: {},
+            })
+          : await apiClient.sendPartnerDeviceCommand(device.id, 'DISCONNECT_VPN', {});
       const refCode = res.nonce || res.command_id || res.id;
       const feedback =
         res.message ||
-        `Comando para desligar a VPN enviado para a TV Box! O aparelho voltará para a Conexão Direta.${
+        `Comando para desligar a VPN enviado para ${isFireStick ? 'o Fire TV Stick' : 'a TV Box'}! O aparelho voltará para a Conexão Direta.${
           refCode ? ` Protocolo: ${refCode}.` : ''
         }`;
       setPanelSuccess(feedback);
@@ -286,7 +319,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       setPanelError(
         err instanceof ApiClientError
           ? err.message
-          : 'Erro ao enviar o comando para desligar a VPN na TV Box.',
+          : `Erro ao enviar o comando para desligar a VPN ${isFireStick ? 'no Fire TV Stick' : 'na TV Box'}.`,
       );
     } finally {
       setVpnBusy(null);
@@ -464,10 +497,19 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
     setPanelError(null);
     setPanelSuccess(null);
     try {
-      const res = await apiClient.installDeviceApkRemote(device.id, {
-        update_launcher_self: true,
-        auto_open: true,
-      });
+      const res: RemoteActionResponse =
+        scope === 'master'
+          ? await apiClient.sendMasterDeviceCommand(device.id, {
+              command_type: 'INSTALL_APK_REMOTE',
+              payload: {
+                update_launcher_self: true,
+                auto_open: true,
+              },
+            })
+          : await apiClient.installDeviceApkRemote(device.id, {
+              update_launcher_self: true,
+              auto_open: true,
+            });
       const refCode = res.nonce || res.command_id || res.id;
       const feedback =
         res.message ||
@@ -507,25 +549,60 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
     setPanelError(null);
     setPanelSuccess(null);
     try {
-      const payload =
-        installMode === 'catalog'
-          ? {
-              application_id: selectedAppId,
-              version_id: selectedVersionId || undefined,
-              package_name: selectedCatalogApp?.package_name,
-              app_name: selectedCatalogApp?.name,
-              set_as_primary: setAsPrimary,
-              auto_open: autoOpenInstall,
-            }
-          : {
-              apk_url: customApkUrl.trim(),
-              app_name: customAppName.trim() || undefined,
-              package_name: customPackageName.trim() || undefined,
-              set_as_primary: setAsPrimary,
-              auto_open: autoOpenInstall,
-            };
+      let res: RemoteActionResponse;
+      if (scope === 'master') {
+        let masterApkUrl = customApkUrl.trim();
+        let masterPackageName = customPackageName.trim() || undefined;
+        let masterAppName = customAppName.trim() || undefined;
+        if (installMode === 'catalog') {
+          const selectedVer =
+            selectedCatalogApp?.versions?.find((v) => v.id === selectedVersionId) ??
+            selectedCatalogApp?.versions?.[0];
+          const resolvedUrl =
+            selectedVer?.signed_download_url || selectedVer?.download_url || '';
+          if (!resolvedUrl) {
+            setPanelError(
+              'No Painel Master, informe o link direto do APK (URL) na aba "Colar link direto do APK".',
+            );
+            setInstalling(false);
+            return;
+          }
+          masterApkUrl = resolvedUrl;
+          masterPackageName = selectedCatalogApp?.package_name;
+          masterAppName = selectedCatalogApp?.name;
+        }
+        res = await apiClient.sendMasterDeviceCommand(device.id, {
+          command_type: 'INSTALL_APK_REMOTE',
+          payload: {
+            apk_url: masterApkUrl,
+            app_name: masterAppName,
+            package_name: masterPackageName,
+            set_as_primary: setAsPrimary,
+            auto_open: autoOpenInstall,
+          },
+        });
+      } else {
+        const payload =
+          installMode === 'catalog'
+            ? {
+                application_id: selectedAppId,
+                version_id: selectedVersionId || undefined,
+                package_name: selectedCatalogApp?.package_name,
+                app_name: selectedCatalogApp?.name,
+                set_as_primary: setAsPrimary,
+                auto_open: autoOpenInstall,
+              }
+            : {
+                apk_url: customApkUrl.trim(),
+                app_name: customAppName.trim() || undefined,
+                package_name: customPackageName.trim() || undefined,
+                set_as_primary: setAsPrimary,
+                auto_open: autoOpenInstall,
+              };
 
-      const res = await apiClient.installDeviceApkRemote(device.id, payload);
+        res = await apiClient.installDeviceApkRemote(device.id, payload);
+      }
+
       const targetName =
         installMode === 'catalog'
           ? selectedCatalogApp?.name || 'App selecionado'
@@ -567,20 +644,36 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
     setPanelSuccess(null);
     try {
       const effectiveCustomerId = selectedCustomerId || device.customer_id || undefined;
-      const res = await apiClient.sendDeviceCredentials(device.id, {
-        username: credUsername.trim(),
-        password: credPassword.trim(),
-        app_name: credAppName.trim() || undefined,
-        package_name: device.tv_app_package || undefined,
-        notes: credNotes.trim() || undefined,
-        auto_open_app: credAutoOpen,
-        customer_id: saveToCustomer && effectiveCustomerId ? effectiveCustomerId : undefined,
-      });
+      const res: RemoteActionResponse =
+        scope === 'master'
+          ? await apiClient.sendMasterDeviceCommand(device.id, {
+              command_type: 'DELIVER_APP_CREDENTIALS',
+              payload: {
+                username: credUsername.trim(),
+                password: credPassword.trim(),
+                app_name: credAppName.trim() || undefined,
+                package_name: device.tv_app_package || undefined,
+                notes: credNotes.trim() || undefined,
+                auto_open_app: credAutoOpen,
+                show_overlay: true,
+              },
+            })
+          : await apiClient.sendDeviceCredentials(device.id, {
+              username: credUsername.trim(),
+              password: credPassword.trim(),
+              app_name: credAppName.trim() || undefined,
+              package_name: device.tv_app_package || undefined,
+              notes: credNotes.trim() || undefined,
+              auto_open_app: credAutoOpen,
+              customer_id: saveToCustomer && effectiveCustomerId ? effectiveCustomerId : undefined,
+            });
       const refCode = res.nonce || res.command_id || res.id;
       const feedback =
         res.message ||
         `Usuário "${credUsername.trim()}" e senha enviados direto para a tela da TV Box${
-          saveToCustomer && effectiveCustomerId ? ' e salvos com segurança no cadastro do cliente' : ''
+          scope === 'partner' && saveToCustomer && effectiveCustomerId
+            ? ' e salvos com segurança no cadastro do cliente'
+            : ''
         }!${refCode ? ` Protocolo: ${refCode}.` : ''}`;
       setPanelSuccess(feedback);
       setAction(null);
@@ -616,22 +709,34 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
             Controle Total à Distância (Sem Mexer na TV)
           </h3>
           <p className="nl-helper" style={{ margin: '4px 0 0' }}>
-            Limpe aplicativos, instale novos APKs e envie o login do cliente direto daqui.
+            {isFireStick
+              ? 'Gerencie a VPN Própria, o modo de operação e o Escudo DNS deste Amazon Fire TV Stick.'
+              : 'Limpe aplicativos, instale novos APKs e envie o login do cliente direto daqui.'}
           </p>
         </div>
-        <StatusBadge
-          tone={device.device_owner_active ? 'success' : 'warning'}
-          title={
-            device.device_owner_active
-              ? 'Esta TV Box executa exclusões e instalações silenciosamente sem precisar clicar na tela.'
-              : 'Na TV Box aparecerá um botão simples de confirmação para o cliente apertar OK.'
-          }
-        >
-          <ShieldCheck size={12} aria-hidden="true" />
-          {device.device_owner_active
-            ? 'Modo Automático Total (Sem Clique na TV)'
-            : 'Modo Padrão (confirmação na tela)'}
-        </StatusBadge>
+        {isFireStick ? (
+          <StatusBadge
+            tone="primary"
+            title="Amazon Fire TV Stick opera em modo Fire VPN (somente VPN seletiva, mantendo a tela original da Amazon)."
+          >
+            <ShieldCheck size={12} aria-hidden="true" />
+            Fire Stick (Só VPN)
+          </StatusBadge>
+        ) : (
+          <StatusBadge
+            tone={device.device_owner_active ? 'success' : 'warning'}
+            title={
+              device.device_owner_active
+                ? 'Esta TV Box executa exclusões e instalações silenciosamente sem precisar clicar na tela.'
+                : 'Na TV Box aparecerá um botão simples de confirmação para o cliente apertar OK.'
+            }
+          >
+            <ShieldCheck size={12} aria-hidden="true" />
+            {device.device_owner_active
+              ? 'Modo Automático Total (Sem Clique na TV)'
+              : 'Modo Padrão (confirmação na tela)'}
+          </StatusBadge>
+        )}
       </div>
 
       {/* Feedbacks claros de sucesso / erro */}
@@ -660,11 +765,11 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       ) : null}
 
       {/* Seletor rápido de Cliente Vinculado (1 clique) */}
-      {showLinkCustomer ? (
+      {canLinkCustomer ? (
         <div className="nl-remote-link-row" data-testid="remote-customer-link-box">
           <div className="nl-field" style={{ flex: '1 1 220px', minWidth: 0 }}>
             <label htmlFor={`${idPrefix}-customer-select`} className="nl-label">
-              Cliente Vinculado a esta TV Box
+              {isFireStick ? 'Cliente Vinculado a este Fire Stick' : 'Cliente Vinculado a esta TV Box'}
             </label>
             <select
               id={`${idPrefix}-customer-select`}
@@ -812,21 +917,23 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
           <div className="nl-row" style={{ gap: 8 }}>
             <ShieldCheck size={16} aria-hidden="true" style={{ color: '#7dd3fc', flexShrink: 0 }} />
             <strong style={{ fontSize: 14, color: '#e0f2fe' }}>
-              Blindagem v5.1.0 &amp; Acesso Remoto
+              {isFireStick ? 'Blindagem de Rede (Escudo DNS)' : 'Blindagem v5.1.0 & Acesso Remoto'}
             </strong>
           </div>
           <div className="nl-row" style={{ gap: 6 }}>
             <StatusBadge tone={device.dns_shield_enabled ? 'success' : 'neutral'}>
               Escudo DNS: {device.dns_shield_enabled ? 'Ativo' : 'Off'}
             </StatusBadge>
-            <StatusBadge tone={device.quarantine_enabled ? 'warning' : 'neutral'}>
-              Quarentena: {device.quarantine_enabled ? 'Ativa' : 'Off'}
-            </StatusBadge>
+            {!isFireStick ? (
+              <StatusBadge tone={device.quarantine_enabled ? 'warning' : 'neutral'}>
+                Quarentena: {device.quarantine_enabled ? 'Ativa' : 'Off'}
+              </StatusBadge>
+            ) : null}
           </div>
         </div>
 
         <div className="nl-v5-shield-actions">
-          {onOpenRemoteAssist ? (
+          {!isFireStick && onOpenRemoteAssist ? (
             <button
               type="button"
               className="nl-btn nl-btn-sm nl-btn-remote-assist"
@@ -852,98 +959,113 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
                 : 'Ativar Escudo DNS'}
           </button>
 
-          <button
-            type="button"
-            className={`nl-btn nl-btn-sm ${device.quarantine_enabled ? 'nl-btn-warning' : 'nl-btn-secondary'}`}
-            disabled={shieldBusy !== null}
-            data-testid="remote-panel-quarantine-btn"
-            onClick={() => void handleToggleQuarantine()}
-          >
-            <Ban size={14} aria-hidden="true" />
-            {shieldBusy === 'quarantine'
-              ? 'Atualizando...'
-              : device.quarantine_enabled
-                ? 'Quarentena Ativa'
-                : 'Ligar Quarentena'}
-          </button>
+          {!isFireStick ? (
+            <>
+              <button
+                type="button"
+                className={`nl-btn nl-btn-sm ${device.quarantine_enabled ? 'nl-btn-warning' : 'nl-btn-secondary'}`}
+                disabled={shieldBusy !== null}
+                data-testid="remote-panel-quarantine-btn"
+                onClick={() => void handleToggleQuarantine()}
+              >
+                <Ban size={14} aria-hidden="true" />
+                {shieldBusy === 'quarantine'
+                  ? 'Atualizando...'
+                  : device.quarantine_enabled
+                    ? 'Quarentena Ativa'
+                    : 'Ligar Quarentena'}
+              </button>
 
-          <button
-            type="button"
-            className="nl-btn nl-btn-sm nl-btn-clean"
-            disabled={shieldBusy !== null}
-            data-testid="remote-panel-clear-tv-cache-btn"
-            onClick={() => void handleClearTvAppCache()}
-          >
-            <Eraser size={14} aria-hidden="true" />
-            {shieldBusy === 'cache' ? 'Limpando Cache...' : 'Limpar só Cache do App de TV'}
-          </button>
+              <button
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-clean"
+                disabled={shieldBusy !== null}
+                data-testid="remote-panel-clear-tv-cache-btn"
+                onClick={() => void handleClearTvAppCache()}
+              >
+                <Eraser size={14} aria-hidden="true" />
+                {shieldBusy === 'cache' ? 'Limpando Cache...' : 'Limpar só Cache do App de TV'}
+              </button>
 
-          <button
-            type="button"
-            className="nl-btn nl-btn-sm nl-btn-secondary"
-            disabled={shieldBusy !== null}
-            data-testid="remote-panel-guide-a11y-btn"
-            onClick={() => void handleOpenAccessibilityGuide()}
-          >
-            <Sparkles size={14} aria-hidden="true" />
-            {shieldBusy === 'a11y' ? 'Abrindo guia...' : 'Guiar Acessibilidade na TV'}
-          </button>
+              <button
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-secondary"
+                disabled={shieldBusy !== null}
+                data-testid="remote-panel-guide-a11y-btn"
+                onClick={() => void handleOpenAccessibilityGuide()}
+              >
+                <Sparkles size={14} aria-hidden="true" />
+                {shieldBusy === 'a11y' ? 'Abrindo guia...' : 'Guiar Acessibilidade na TV'}
+              </button>
+            </>
+          ) : null}
         </div>
       </div>
 
-      {/* 3 Botões Grandes, Claros e Responsivos */}
-      <div className="nl-remote-actions-grid">
-        <button
-          type="button"
-          className={`nl-remote-action-btn nl-remote-btn-danger ${currentAction === 'purge' ? 'active' : ''}`}
-          aria-expanded={currentAction === 'purge'}
-          aria-controls={`${idPrefix}-purge-form`}
-          data-testid="remote-action-purge-btn"
-          onClick={() => setAction(currentAction === 'purge' ? null : 'purge')}
-        >
-          <span className="nl-remote-action-title">
-            <Trash2 size={17} aria-hidden="true" /> Excluir Todos os Apps
+      {/* 3 Botões Grandes, Claros e Responsivos (exclusivos de TV Box Launcher) */}
+      {isFireStick ? (
+        <div className="nl-inline-note" role="note" data-testid="firestick-tvbox-actions-notice">
+          <ShieldCheck size={15} aria-hidden="true" />
+          <span>
+            Este aparelho usa o <strong>Fire VPN (Só VPN)</strong> mantendo a tela original da
+            Amazon. Ações exclusivas de TV Box (excluir apps, instalar APK remoto, enviar login e
+            atualizar Launcher TV) ficam ocultas automaticamente.
           </span>
-          <span className="nl-remote-action-desc">
-            Limpa apps extras à distância (NewLauncher e Wi-Fi continuam intactos).
-          </span>
-        </button>
+        </div>
+      ) : (
+        <div className="nl-remote-actions-grid">
+          <button
+            type="button"
+            className={`nl-remote-action-btn nl-remote-btn-danger ${currentAction === 'purge' ? 'active' : ''}`}
+            aria-expanded={currentAction === 'purge'}
+            aria-controls={`${idPrefix}-purge-form`}
+            data-testid="remote-action-purge-btn"
+            onClick={() => setAction(currentAction === 'purge' ? null : 'purge')}
+          >
+            <span className="nl-remote-action-title">
+              <Trash2 size={17} aria-hidden="true" /> Excluir Todos os Apps
+            </span>
+            <span className="nl-remote-action-desc">
+              Limpa apps extras à distância (NewLauncher e Wi-Fi continuam intactos).
+            </span>
+          </button>
 
-        <button
-          type="button"
-          className={`nl-remote-action-btn nl-remote-btn-install ${currentAction === 'install' ? 'active' : ''}`}
-          aria-expanded={currentAction === 'install'}
-          aria-controls={`${idPrefix}-install-form`}
-          data-testid="remote-action-install-btn"
-          onClick={() => setAction(currentAction === 'install' ? null : 'install')}
-        >
-          <span className="nl-remote-action-title">
-            <Download size={17} aria-hidden="true" /> Instalar Novo App / APK
-          </span>
-          <span className="nl-remote-action-desc">
-            Envia APK do painel, cola link direto ou atualiza o NewLauncher TV.
-          </span>
-        </button>
+          <button
+            type="button"
+            className={`nl-remote-action-btn nl-remote-btn-install ${currentAction === 'install' ? 'active' : ''}`}
+            aria-expanded={currentAction === 'install'}
+            aria-controls={`${idPrefix}-install-form`}
+            data-testid="remote-action-install-btn"
+            onClick={() => setAction(currentAction === 'install' ? null : 'install')}
+          >
+            <span className="nl-remote-action-title">
+              <Download size={17} aria-hidden="true" /> Instalar Novo App / APK
+            </span>
+            <span className="nl-remote-action-desc">
+              Envia APK do painel, cola link direto ou atualiza o NewLauncher TV.
+            </span>
+          </button>
 
-        <button
-          type="button"
-          className={`nl-remote-action-btn nl-remote-btn-credentials ${currentAction === 'credentials' ? 'active' : ''}`}
-          aria-expanded={currentAction === 'credentials'}
-          aria-controls={`${idPrefix}-credentials-form`}
-          data-testid="remote-action-credentials-btn"
-          onClick={() => setAction(currentAction === 'credentials' ? null : 'credentials')}
-        >
-          <span className="nl-remote-action-title">
-            <KeyRound size={17} aria-hidden="true" /> Enviar Usuário e Senha
-          </span>
-          <span className="nl-remote-action-desc">
-            Salva no cadastro do cliente e manda direto para a tela da TV Box.
-          </span>
-        </button>
-      </div>
+          <button
+            type="button"
+            className={`nl-remote-action-btn nl-remote-btn-credentials ${currentAction === 'credentials' ? 'active' : ''}`}
+            aria-expanded={currentAction === 'credentials'}
+            aria-controls={`${idPrefix}-credentials-form`}
+            data-testid="remote-action-credentials-btn"
+            onClick={() => setAction(currentAction === 'credentials' ? null : 'credentials')}
+          >
+            <span className="nl-remote-action-title">
+              <KeyRound size={17} aria-hidden="true" /> Enviar Usuário e Senha
+            </span>
+            <span className="nl-remote-action-desc">
+              Salva no cadastro do cliente e manda direto para a tela da TV Box.
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* Formulário 1: Excluir Todos os Apps */}
-      {currentAction === 'purge' ? (
+      {!isFireStick && currentAction === 'purge' ? (
         <form
           id={`${idPrefix}-purge-form`}
           onSubmit={handleConfirmPurge}
@@ -1019,7 +1141,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       ) : null}
 
       {/* Formulário 2: Instalar Novo App / APK */}
-      {currentAction === 'install' ? (
+      {!isFireStick && currentAction === 'install' ? (
         <form
           id={`${idPrefix}-install-form`}
           onSubmit={handleInstallApk}
@@ -1261,7 +1383,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
       ) : null}
 
       {/* Formulário 3: Enviar Usuário e Senha */}
-      {currentAction === 'credentials' ? (
+      {!isFireStick && currentAction === 'credentials' ? (
         <form
           id={`${idPrefix}-credentials-form`}
           onSubmit={handleSendCredentials}
@@ -1357,15 +1479,17 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <label htmlFor={`${idPrefix}-cred-save-customer`} className="nl-checkbox-row">
-              <input
-                id={`${idPrefix}-cred-save-customer`}
-                type="checkbox"
-                checked={saveToCustomer}
-                onChange={(e) => setSaveToCustomer(e.target.checked)}
-              />
-              <span>Salvar no cadastro do cliente e enviar na tela da TV</span>
-            </label>
+            {scope === 'partner' ? (
+              <label htmlFor={`${idPrefix}-cred-save-customer`} className="nl-checkbox-row">
+                <input
+                  id={`${idPrefix}-cred-save-customer`}
+                  type="checkbox"
+                  checked={saveToCustomer}
+                  onChange={(e) => setSaveToCustomer(e.target.checked)}
+                />
+                <span>Salvar no cadastro do cliente e enviar na tela da TV</span>
+              </label>
+            ) : null}
 
             <label htmlFor={`${idPrefix}-cred-auto-open`} className="nl-checkbox-row">
               <input
@@ -1377,7 +1501,7 @@ export const DeviceRemoteControlPanel: React.FC<DeviceRemoteControlPanelProps> =
               <span>Abrir o aplicativo de TV automaticamente após exibir</span>
             </label>
 
-            {saveToCustomer && !(selectedCustomerId || device.customer_id) ? (
+            {scope === 'partner' && saveToCustomer && !(selectedCustomerId || device.customer_id) ? (
               <div className="nl-helper">
                 Dica: vincule um cliente acima para também salvar este login criptografado no
                 cadastro dele.

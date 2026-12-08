@@ -52,8 +52,9 @@ CORS_ORIGINS=https://${PUBLIC_HOST}
 STORAGE_DIR=/var/lib/newlauncher/storage
 STORAGE_LOCAL_PATH=/var/lib/newlauncher/storage
 # URLs publicas dos APKs de producao (Cloudflare R2)
-LAUNCHER_APK_DOWNLOAD_URL=https://media.nossacidade.site/releases/newlauncher-tv-v4.3.2-release.apk
+LAUNCHER_APK_DOWNLOAD_URL=https://media.nossacidade.site/releases/newlauncher-tv-v5.1.0-release.apk
 PIX_APP_APK_DOWNLOAD_URL=https://media.nossacidade.site/releases/newlauncher-pix-v1.0.1-release.apk
+FIRE_VPN_APK_DOWNLOAD_URL=https://media.nossacidade.site/releases/newlauncher-firevpn-v1.0.0-release.apk
 TRUST_PROXY_HOPS=1
 PROMETHEUS_SCRAPE_TOKEN=$(rand_hex)
 # Producao segura: sem seed automatico nem contas demo com senha padrao
@@ -143,7 +144,7 @@ add_docker_user_rule -i wg0 -o wg1 -m comment --comment newlauncher-docker-coexi
 add_docker_user_rule -i wg1 -o wg1 -m comment --comment newlauncher-docker-coexist -j DROP
 
 echo "=== [5/8] Copiando APKs de release para /var/lib/newlauncher/downloads/ ==="
-for apk_file in "${NL_ROOT}/releases"/newlauncher-tv-*-release.apk "${NL_ROOT}/releases"/newlauncher-pix-*-release.apk; do
+for apk_file in "${NL_ROOT}/releases"/newlauncher-tv-*-release.apk "${NL_ROOT}/releases"/newlauncher-pix-*-release.apk "${NL_ROOT}/releases"/newlauncher-firevpn-*-release.apk; do
   if [ -f "${apk_file}" ]; then
     cp "${apk_file}" "/var/lib/newlauncher/downloads/$(basename "${apk_file}")"
     chmod 644 "/var/lib/newlauncher/downloads/$(basename "${apk_file}")"

@@ -202,9 +202,14 @@ describe('v4.0 — 1. Painel Master: Aba Monetização & IA + Pedidos PIX + Bot�
     expect(
       await screen.findByRole('heading', { name: /Monetização, PIX Master & IA GPT-6 Luna/i }),
     ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('master-ai-metrics-grid')).toHaveTextContent('64');
+      expect(screen.getByTestId('master-ai-metrics-grid')).toHaveTextContent('45.200');
+    });
+
+    // Aba IA & Chave PIX Master: chave mascarada, auto-sugestão OpenRouter, Testar Conexão e Salvar
+    await user.click(screen.getByTestId('master-monetization-tab-ia-pix'));
     expect(await screen.findByText(/Configurada \(sk-\.\.\.1234\)/i)).toBeInTheDocument();
-    expect(screen.getByTestId('master-ai-metrics-grid')).toHaveTextContent('64');
-    expect(screen.getByTestId('master-ai-metrics-grid')).toHaveTextContent('45.200');
 
     // Troca provedor OpenAI -> OpenRouter e valida auto-sugestão de modelo openai/gpt-6-luna
     await user.selectOptions(screen.getByLabelText(/Provedor de IA/i), 'openrouter');
@@ -227,7 +232,12 @@ describe('v4.0 — 1. Painel Master: Aba Monetização & IA + Pedidos PIX + Bot�
       expect(JSON.parse(String(putCall?.[1]?.body || '{}')).ai_provider).toBe('openrouter');
     });
 
-    // Confirmar PIX em 1 clique no pedido pendente
+    // Aba Preços & Regras: valida valores dinâmicos carregados
+    await user.click(screen.getByTestId('master-monetization-tab-precos'));
+    expect(screen.getByLabelText(/Entrada Fixa \(R\$\)/i)).toHaveValue('100');
+
+    // Volta para aba Pedidos PIX e confirma PIX em 1 clique no pedido pendente
+    await user.click(screen.getByTestId('master-monetization-tab-pedidos'));
     expect(await screen.findByText('Revenda Alfa TV')).toBeInTheDocument();
     expect(screen.getByText(/50,17/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Confirmar PIX e Liberar/i }));
@@ -282,7 +292,8 @@ describe('v4.0 — 1. Painel Master: Aba Monetização & IA + Pedidos PIX + Bot�
     ];
 
     for (const item of quickClicks) {
-      await user.click(screen.getByRole('button', { name: item.label }));
+      await user.click(screen.getByTestId('reseller-actions-res-v4'));
+      await user.click(screen.getByRole('menuitem', { name: item.label }));
       await waitFor(() => {
         const call = fetchSpy.mock.calls.find(
           ([url, init]) =>
@@ -543,6 +554,7 @@ describe('v4.0 — 3. Blindagem #2 no White Label + Integração 402 em PIX e Ap
     });
 
     const { unmount } = render(<PartnerPixPage />);
+    await user.click(await screen.findByTestId('pix-tab-config'));
     expect(await screen.findByLabelText(/Sua Chave PIX/i)).toHaveValue('+5511999990000');
     await user.click(screen.getByRole('button', { name: /Salvar Configuração PIX/i }));
     expect(await screen.findByTestId('upgrade-pix-modal')).toHaveTextContent(

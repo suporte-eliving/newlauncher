@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Calendar,
@@ -8,6 +8,7 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  HelpCircle,
   KeyRound,
   Link2,
   Lock,
@@ -18,12 +19,13 @@ import {
   Plus,
   QrCode,
   RefreshCw,
+  Search,
   Shield,
   SlidersHorizontal,
   Sparkles,
   Trash2,
   Unlock,
-  Zap,
+  X,
 } from 'lucide-react';
 import {
   apiClient,
@@ -37,18 +39,20 @@ import { DeviceDiagnosticsModal } from '../../components/DeviceDiagnosticsModal'
 import { DeviceRemoteControlPanel } from '../../components/DeviceRemoteControlPanel';
 import { DeviceVisualOverrideModal } from '../../components/DeviceVisualOverrideModal';
 import { EnrollmentActivationModal } from '../../components/EnrollmentActivationModal';
-import { HelpGuideButton } from '../../components/HelpGuideModal';
 import { emitQuotasUpdated, QUOTAS_UPDATED_EVENT } from '../../components/PartnerQuotaBar';
 import { QrProvisioningModal } from '../../components/QrProvisioningModal';
 import { RemoteAssistModal } from '../../components/RemoteAssistModal';
 import { UpgradePixModal } from '../../components/UpgradePixModal';
 import {
+  ActionMenu,
   EmptyState,
   ErrorBanner,
+  getStatusLabelPt,
   LoadingBlock,
   Modal,
   PageHeader,
   StatusBadge,
+  type ActionMenuItem,
   type BadgeTone,
 } from '../../components/ui';
 import type {
@@ -58,7 +62,6 @@ import type {
   DeviceItem,
   EnrollmentTokenResponse,
   PartnerQuotaSummary,
-  PlanSummary,
   RemoteCommandRecord,
   UpgradeItemCode,
 } from '../../types/api';
@@ -182,6 +185,26 @@ function getEditingPaymentStatusSummary(c: CustomerItem): { label: string; tone:
   };
 }
 
+type DueFilter = 'ALL' | 'OVERDUE' | 'DUE_SOON' | 'OK';
+
+const INSTALL_GUIDE_STEPS = [
+  {
+    title: 'Cadastre o cliente aqui',
+    description:
+      'Clique em Novo Cliente e informe o nome (e o WhatsApp se quiser). Na mesma hora abre o link curto nossacidade.site/CODIGO.',
+  },
+  {
+    title: 'Envie no WhatsApp do cliente',
+    description:
+      'Clique no botão verde Enviar no WhatsApp. A mensagem já vai escrita em palavras simples para qualquer pessoa entender.',
+  },
+  {
+    title: 'O cliente abre na TV Box e pronto',
+    description:
+      'Ele digita o link na TV Box, baixa o NewLauncher, coloca os 6 números do código e clica em TV para baixar seus canais sozinho.',
+  },
+];
+
 function getCustomerQuickLink(c: CustomerItem): { code: string; url: string } | null {
   const code = (c.quick_install_code || '').trim();
   if (!code) return null;
@@ -191,11 +214,13 @@ function getCustomerQuickLink(c: CustomerItem): { code: string; url: string } | 
 
 export const PartnerCustomersPage: React.FC = () => {
   const [customers, setCustomers] = useState<CustomerItem[]>([]);
-  const [plan, setPlan] = useState<PlanSummary | null>(null);
   const [quotas, setQuotas] = useState<PartnerQuotaSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [dueFilter, setDueFilter] = useState<DueFilter>('ALL');
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const [tokenInfo, setTokenInfo] = useState<EnrollmentTokenResponse | null>(null);
   const [tokenCustomerName, setTokenCustomerName] = useState<string | null>(null);
   const [quickLinkTarget, setQuickLinkTarget] = useState<{
@@ -287,13 +312,11 @@ export const PartnerCustomersPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [custs, planInfo, quotaInfo] = await Promise.all([
+      const [custs, quotaInfo] = await Promise.all([
         apiClient.getPartnerCustomers(),
-        apiClient.getPartnerPlan().catch(() => null),
         apiClient.getPartnerQuotas().catch(() => null),
       ]);
       setCustomers(custs);
-      if (planInfo) setPlan(planInfo);
       if (quotaInfo) setQuotas(quotaInfo);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Erro ao listar clientes.');
@@ -701,87 +724,122 @@ export const PartnerCustomersPage: React.FC = () => {
     }
   };
 
+  const dueCounts = useMemo(() => {
+    let overdue = 0;
+    let dueSoon = 0;
+    let ok = 0;
+    for (const c of customers) {
+      if (c.due_status === 'OVERDUE') overdue += 1;
+      else if (c.due_status === 'DUE_SOON') dueSoon += 1;
+      else ok += 1;
+    }
+    return { all: customers.length, overdue, dueSoon, ok };
+  }, [customers]);
+
+  const filteredCustomers = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    const digitsQuery = query.replace(/\D+/g, '');
+
+    return customers.filter((c) => {
+      if (dueFilter === 'OVERDUE' && c.due_status !== 'OVERDUE') return false;
+      if (dueFilter === 'DUE_SOON' && c.due_status !== 'DUE_SOON') return false;
+      if (dueFilter === 'OK' && (c.due_status === 'OVERDUE' || c.due_status === 'DUE_SOON')) {
+        return false;
+      }
+
+      if (!query) return true;
+
+      const haystack = [
+        c.name,
+        c.phone,
+        c.email,
+        c.tv_username,
+        c.quick_install_code,
+        c.notes,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+
+      if (haystack.includes(query)) return true;
+
+      if (digitsQuery.length >= 3 && c.phone) {
+        return c.phone.replace(/\D+/g, '').includes(digitsQuery);
+      }
+
+      return false;
+    });
+  }, [customers, dueFilter, searchQuery]);
+
+  const hasActiveFilters = dueFilter !== 'ALL' || searchQuery.trim().length > 0;
+
+  const headerMoreItems: ActionMenuItem[] = [
+    {
+      key: 'refresh',
+      label: 'Atualizar lista',
+      icon: <RefreshCw size={15} aria-hidden="true" />,
+      onClick: () => void load(),
+    },
+    {
+      key: 'broadcast',
+      label: 'Enviar Mensagem para Todas as TVs',
+      icon: <Megaphone size={15} aria-hidden="true" />,
+      onClick: () => {
+        setMsgTitle(MESSAGE_TEMPLATES[1].title);
+        setMsgBody(MESSAGE_TEMPLATES[1].body);
+        setMsgQrMode('WHATSAPP');
+        setMessageModal({ mode: 'broadcast', targetLabel: 'Todas as TVs' });
+      },
+    },
+    {
+      key: 'qr-bancada',
+      label: 'QR Bancada',
+      icon: <QrCode size={15} aria-hidden="true" />,
+      testId: 'customers-open-qr-provisioning-btn',
+      onClick: () => setQrModalState({ open: true, customerId: '' }),
+    },
+    {
+      key: 'downloads',
+      label: 'Central de Downloads (APK / Pendrive)',
+      icon: <Download size={15} aria-hidden="true" />,
+      href: '/partner/downloads',
+      dividerBefore: true,
+    },
+    {
+      key: 'help-install',
+      label: 'Como instalar no cliente? (Ajuda)',
+      icon: <HelpCircle size={15} aria-hidden="true" />,
+      testId: 'customers-help-guide-btn',
+      onClick: () => setInstallGuideOpen(true),
+    },
+  ];
+
   return (
     <>
       <PageHeader
         title="Meus Clientes"
-        subtitle="Cadastre seu cliente e receba na hora o link curto nossacidade.site/CODIGO para enviar no WhatsApp."
+        subtitle="Cadastre clientes, acompanhe vencimentos e envie o link curto de instalação."
         actions={
           <>
-            {plan && (plan.is_trial || plan.billing_mode === 'TRIAL') ? (
-              <StatusBadge tone={plan.trial_expired ? 'danger' : 'warning'}>
-                {plan.active_clients_count}/{plan.max_clients} clientes (Teste 2h)
-              </StatusBadge>
-            ) : null}
-            <HelpGuideButton
-              buttonLabel="Como instalar no cliente?"
-              title="Como o cliente instala a TV em 3 passos simples"
-              subtitle="Sem técnico na casa do cliente e sem computador — basta enviar o link no WhatsApp."
-              imageSrc="/guides/guide-step3-tvbox-install.jpg"
-              imageAlt="Passo a passo para o cliente instalar o NewLauncher na TV Box"
-              testId="customers-help-guide-btn"
-              steps={[
-                {
-                  title: 'Cadastre o cliente aqui',
-                  description:
-                    'Clique em Novo Cliente e informe o nome (e o WhatsApp se quiser). Na mesma hora abre o link curto nossacidade.site/CODIGO.',
-                },
-                {
-                  title: 'Envie no WhatsApp do cliente',
-                  description:
-                    'Clique no botão verde Enviar no WhatsApp. A mensagem já vai escrita em palavras simples para qualquer pessoa entender.',
-                },
-                {
-                  title: 'O cliente abre na TV Box e pronto',
-                  description:
-                    'Ele digita o link na TV Box, baixa o NewLauncher, coloca os 6 números do código e clica em TV para baixar seus canais sozinho.',
-                },
-              ]}
-              tip="Você pode abrir o link de qualquer cliente novamente clicando em Link do Cliente na lista abaixo."
-            />
+            <button type="button" className="nl-btn nl-btn-primary" onClick={openNewCustomer}>
+              <Plus size={16} aria-hidden="true" /> Novo Cliente
+            </button>
             <button
               type="button"
               className="nl-btn nl-btn-secondary"
-              onClick={() => {
-                setMsgTitle(MESSAGE_TEMPLATES[1].title);
-                setMsgBody(MESSAGE_TEMPLATES[1].body);
-                setMsgQrMode('WHATSAPP');
-                setMessageModal({ mode: 'broadcast', targetLabel: 'Todas as TVs' });
-              }}
-            >
-              <Megaphone size={15} aria-hidden="true" /> Enviar Mensagem para Todas as TVs
-            </button>
-            <button
-              type="button"
-              className="nl-btn nl-btn-remote-assist"
-              data-testid="customers-open-qr-provisioning-btn"
-              onClick={() => setQrModalState({ open: true, customerId: '' })}
-            >
-              <QrCode size={15} aria-hidden="true" /> QR Bancada
-            </button>
-            <a
-              href="https://nossacidade.site/tv"
-              download
-              className="nl-btn nl-btn-secondary"
-              style={{ textDecoration: 'none' }}
-              data-testid="customers-pendrive-download-btn"
-            >
-              <Download size={15} aria-hidden="true" /> Baixar APK p/ Pendrive
-            </a>
-            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
-              <RefreshCw size={15} aria-hidden="true" /> Atualizar
-            </button>
-            <button
-              type="button"
-              className="nl-btn nl-btn-ai"
               data-testid="open-ai-import-btn"
               onClick={() => setAiModalOpen(true)}
             >
               <Sparkles size={16} aria-hidden="true" /> Cadastrar com IA (Foto ou Voz)
             </button>
-            <button type="button" className="nl-btn nl-btn-primary" onClick={openNewCustomer}>
-              <Plus size={16} aria-hidden="true" /> Novo Cliente
-            </button>
+            <ActionMenu
+              label="Mais"
+              ariaLabel="Mais ações de clientes"
+              size="md"
+              align="right"
+              testId="customers-header-more-menu"
+              items={headerMoreItems}
+            />
           </>
         }
       />
@@ -789,19 +847,18 @@ export const PartnerCustomersPage: React.FC = () => {
       {quotas?.ai ? (
         <div
           data-testid="customers-ai-status-banner"
-          className={`nl-banner ${!quotas.ai.allowed ? 'nl-banner-danger' : quotas.is_trial ? 'nl-banner-warning' : 'nl-banner-info'}`}
-          style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}
+          className="nl-inline-note"
+          style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}
         >
-          <div className="nl-row" style={{ gap: 8 }}>
-            <Sparkles size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
-            <span>
-              <strong>{quotas.ai.badge_text}</strong>
-            </span>
-          </div>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+            <Sparkles size={14} aria-hidden="true" />
+            <span>{quotas.ai.badge_text}</span>
+          </span>
           {!quotas.ai.allowed ? (
             <button
               type="button"
-              className="nl-btn nl-btn-sm nl-btn-primary"
+              className="nl-btn nl-btn-sm nl-btn-ghost"
+              style={{ minHeight: 28, padding: '0 8px', color: 'var(--nl-primary-ring)' }}
               onClick={() =>
                 setUpgradeModal({
                   open: true,
@@ -811,18 +868,9 @@ export const PartnerCustomersPage: React.FC = () => {
                 })
               }
             >
-              <Zap size={14} aria-hidden="true" />
-              {quotas.is_trial ? 'Ativar Plano R$ 100 (+7d IA)' : 'Liberar +30 dias R$ 50'}
+              Liberar
             </button>
-          ) : (
-            <button
-              type="button"
-              className="nl-btn nl-btn-sm nl-btn-secondary"
-              onClick={() => setAiModalOpen(true)}
-            >
-              <Sparkles size={13} aria-hidden="true" /> Abrir Cadastro por Foto ou Voz
-            </button>
-          )}
+          ) : null}
         </div>
       ) : null}
 
@@ -880,337 +928,591 @@ export const PartnerCustomersPage: React.FC = () => {
       ) : null}
 
       {customers.length > 0 ? (
-        <div className="nl-card" style={{ padding: 0 }}>
-          <div className="nl-table-wrap">
-            <table className="nl-table">
-              <thead>
-                <tr>
-                  <th>Cliente / Link Rápido</th>
-                  <th>Vencimento & Valor</th>
-                  <th>TV Box / Login do App</th>
-                  <th>Ações Rápidas</th>
-                </tr>
-              </thead>
-              <tbody>
-                {customers.map((c) => {
-                  const dueBadge = getDueBadge(c);
-                  const primaryDevice = c.devices?.[0] ?? null;
-                  const isLocked = Boolean(primaryDevice?.launcher_locked);
-                  const revealed = Boolean(revealedPasswordIds[c.id]);
-                  const quickLink = getCustomerQuickLink(c);
+        <>
+          <div
+            className="nl-filter-bar"
+            style={{ alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
+          >
+            <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 380, minWidth: 0 }}>
+              <label htmlFor="customers-search-input" className="sr-only">
+                Buscar cliente por nome, telefone ou login
+              </label>
+              <Search
+                size={15}
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  left: 11,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'var(--nl-text-subtle)',
+                  pointerEvents: 'none',
+                }}
+              />
+              <input
+                id="customers-search-input"
+                type="search"
+                className="nl-input nl-input-compact"
+                data-testid="customers-search-input"
+                placeholder="Buscar por nome, telefone ou login..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                style={{ paddingLeft: 34, paddingRight: searchQuery ? 34 : 10 }}
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  aria-label="Limpar busca"
+                  onClick={() => setSearchQuery('')}
+                  style={{
+                    position: 'absolute',
+                    right: 6,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    width: 26,
+                    height: 26,
+                    border: 0,
+                    borderRadius: 6,
+                    background: 'transparent',
+                    color: 'var(--nl-text-muted)',
+                    display: 'grid',
+                    placeItems: 'center',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
 
-                  return (
-                    <tr key={c.id}>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{c.name}</div>
-                        <div className="nl-helper">{c.phone || c.email || 'Sem telefone'}</div>
-                        {quickLink ? (
-                          <button
-                            type="button"
-                            data-testid={`customer-quick-link-pill-${c.id}`}
-                            onClick={() =>
-                              setQuickLinkTarget({
-                                customerId: c.id,
-                                customerName: c.name,
-                                customerPhone: c.phone ?? null,
-                                quickInstallCode: quickLink.code,
-                                quickInstallUrl: quickLink.url,
-                                directApkUrl: c.direct_apk_url ?? `https://nossacidade.site/b/${quickLink.code}`,
-                                shortApkUrl: c.short_apk_url ?? 'https://nossacidade.site/tv',
-                                isNewlyCreated: false,
-                              })
-                            }
-                            style={{
-                              marginTop: 6,
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 5,
-                              padding: '3px 9px',
-                              borderRadius: 999,
-                              border: '1px solid rgba(16, 185, 129, 0.45)',
-                              background: 'rgba(16, 185, 129, 0.14)',
-                              color: '#6ee7b7',
-                              fontSize: 12,
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            <Link2 size={11} aria-hidden="true" />
-                            <span className="nl-mono">nossacidade.site/{quickLink.code}</span>
-                          </button>
-                        ) : null}
-                        {c.notes ? <div className="nl-helper" style={{ marginTop: 4 }}>{c.notes}</div> : null}
-                      </td>
-                      <td>
-                        <div className="nl-row" style={{ gap: 6 }}>
-                          <StatusBadge tone={dueBadge.tone}>
-                            <Calendar size={11} aria-hidden="true" /> {dueBadge.label}
-                          </StatusBadge>
-                        </div>
-                        <div className="nl-helper" style={{ marginTop: 4 }}>
-                          R$ {Number(c.monthly_price_brl ?? 35).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/mês
-                          {c.show_due_date_on_tv !== false ? ' • Visível na TV' : ' • Oculto na TV'}
-                        </div>
-                        {typeof c.effective_pix_amount_brl === 'number' &&
-                        Math.abs(c.effective_pix_amount_brl - Number(c.monthly_price_brl ?? 35)) >= 0.005 ? (
-                          <div className="nl-helper" style={{ marginTop: 2, color: '#34d399', fontWeight: 600 }}>
-                            PIX TV: R${' '}
-                            {c.effective_pix_amount_brl.toLocaleString('pt-BR', {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            })}
-                          </div>
-                        ) : null}
-                      </td>
-                      <td>
-                        <div className="nl-row" style={{ gap: 6 }}>
-                          {primaryDevice ? (
-                            <StatusBadge tone={isLocked ? 'danger' : 'success'}>
-                              {isLocked ? 'TV Travada' : 'TV Ativa'}
-                            </StatusBadge>
-                          ) : c.last_download_ip ? (
-                            <StatusBadge tone="primary">
-                              APK baixado • IP {c.last_download_ip}
-                            </StatusBadge>
-                          ) : (
-                            <StatusBadge tone="neutral">Sem TV vinculada</StatusBadge>
-                          )}
-                          {c.tv_username || c.has_protected_data ? (
-                            <StatusBadge tone="primary">
-                              <Shield size={11} aria-hidden="true" /> Protegido
-                            </StatusBadge>
-                          ) : null}
-                        </div>
-                        {primaryDevice ? (
-                          <div className="nl-helper nl-mono" style={{ marginTop: 4, fontSize: 11.5 }}>
-                            ID #{primaryDevice.id.slice(0, 8)}
-                            {primaryDevice.public_ip || primaryDevice.local_ip
-                              ? ` • IP ${primaryDevice.public_ip || primaryDevice.local_ip}`
-                              : ''}
-                          </div>
-                        ) : null}
-                        {c.tv_username || c.tv_password ? (
-                          <div className="nl-row" style={{ gap: 6, marginTop: 6, fontSize: 12 }}>
-                            <span className="nl-mono">
-                              {c.tv_username || '—'} / {revealed ? c.tv_password || '—' : '••••••'}
-                            </span>
-                            {c.tv_password ? (
-                              <>
-                                <button
-                                  type="button"
-                                  className="nl-btn nl-btn-sm nl-btn-secondary"
-                                  style={{ minHeight: 28, padding: '0 8px' }}
-                                  aria-label={revealed ? 'Ocultar senha do cliente' : 'Mostrar senha do cliente'}
-                                  onClick={() =>
-                                    setRevealedPasswordIds((prev) => ({ ...prev, [c.id]: !prev[c.id] }))
+            <div
+              className="nl-segmented"
+              role="group"
+              aria-label="Filtrar clientes por situação de vencimento"
+              data-testid="customers-due-filter"
+            >
+              {(
+                [
+                  { id: 'ALL', label: `Todos (${dueCounts.all})` },
+                  {
+                    id: 'OVERDUE',
+                    label: dueCounts.overdue > 0 ? `Vencidos (${dueCounts.overdue})` : 'Vencidos',
+                  },
+                  {
+                    id: 'DUE_SOON',
+                    label:
+                      dueCounts.dueSoon > 0
+                        ? `Vence em breve (${dueCounts.dueSoon})`
+                        : 'Vence em breve',
+                  },
+                  { id: 'OK', label: 'Em dia' },
+                ] as Array<{ id: DueFilter; label: string }>
+              ).map((opt) => {
+                const active = dueFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`nl-segmented-btn${active ? ' active' : ''}`}
+                    aria-pressed={active}
+                    data-testid={`customers-filter-${opt.id.toLowerCase()}`}
+                    onClick={() => setDueFilter(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {filteredCustomers.length === 0 ? (
+            <EmptyState
+              title="Nenhum cliente encontrado com esse filtro"
+              description="Tente limpar a busca ou voltar para Todos os clientes."
+              action={
+                hasActiveFilters ? (
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-secondary"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setDueFilter('ALL');
+                    }}
+                  >
+                    Limpar filtros
+                  </button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <div className="nl-card" style={{ padding: 0 }}>
+              <div className="nl-table-wrap">
+                <table className="nl-table">
+                  <thead>
+                    <tr>
+                      <th>Cliente</th>
+                      <th>Vencimento</th>
+                      <th>TV Box</th>
+                      <th>Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredCustomers.map((c) => {
+                      const dueBadge = getDueBadge(c);
+                      const primaryDevice = c.devices?.[0] ?? null;
+                      const isLocked = Boolean(primaryDevice?.launcher_locked);
+                      const revealed = Boolean(revealedPasswordIds[c.id]);
+                      const quickLink = getCustomerQuickLink(c);
+
+                      const rowMenuItems: ActionMenuItem[] = [
+                        ...(quickLink
+                          ? [
+                              {
+                                key: 'quick-link',
+                                group: 'Instalação',
+                                label: 'Link do Cliente',
+                                icon: <Link2 size={15} aria-hidden="true" />,
+                                tone: 'primary' as const,
+                                testId: `customer-quick-link-btn-${c.id}`,
+                                onClick: () =>
+                                  setQuickLinkTarget({
+                                    customerId: c.id,
+                                    customerName: c.name,
+                                    customerPhone: c.phone ?? null,
+                                    quickInstallCode: quickLink.code,
+                                    quickInstallUrl: quickLink.url,
+                                    directApkUrl:
+                                      c.direct_apk_url ?? `https://nossacidade.site/b/${quickLink.code}`,
+                                    shortApkUrl: c.short_apk_url ?? 'https://nossacidade.site/tv',
+                                    isNewlyCreated: false,
+                                  }),
+                              },
+                            ]
+                          : []),
+                        {
+                          key: 'qr-bancada',
+                          group: 'Instalação',
+                          label: 'QR Bancada',
+                          icon: <QrCode size={15} aria-hidden="true" />,
+                          testId: `customer-qr-provisioning-btn-${c.id}`,
+                          onClick: () => setQrModalState({ open: true, customerId: c.id }),
+                        },
+                        {
+                          key: 'token',
+                          group: 'Instalação',
+                          label: busyAction === `token-${c.id}` ? 'Gerando...' : 'Código / Token',
+                          icon: <KeyRound size={15} aria-hidden="true" />,
+                          disabled: busyAction === `token-${c.id}`,
+                          onClick: () => void handleGenerateToken(c.id),
+                        },
+                        ...(primaryDevice
+                          ? [
+                              {
+                                key: 'remote-assist',
+                                group: 'TV Box',
+                                dividerBefore: true,
+                                label: 'Ver Tela',
+                                icon: <Monitor size={15} aria-hidden="true" />,
+                                testId: `customer-remote-assist-btn-${c.id}`,
+                                onClick: () =>
+                                  setRemoteAssistTarget({
+                                    customer: c,
+                                    device: buildDeviceFromCustomerSummary(c, primaryDevice),
+                                  }),
+                              },
+                              {
+                                key: 'screen-override',
+                                group: 'TV Box',
+                                label: 'Tela da TV',
+                                icon: <Palette size={15} aria-hidden="true" />,
+                                testId: `customer-screen-override-btn-${c.id}`,
+                                onClick: () =>
+                                  setOverrideDevice(buildDeviceFromCustomerSummary(c, primaryDevice)),
+                              },
+                              {
+                                key: 'diagnostics',
+                                group: 'TV Box',
+                                label: 'Raio-X',
+                                icon: <Activity size={15} aria-hidden="true" />,
+                                testId: `customer-diagnostics-btn-${c.id}`,
+                                onClick: () =>
+                                  setDiagnosticsDevice(
+                                    buildDeviceFromCustomerSummary(c, primaryDevice),
+                                  ),
+                              },
+                              {
+                                key: 'remote-control',
+                                group: 'TV Box',
+                                label: 'Controle da TV',
+                                icon: <SlidersHorizontal size={15} aria-hidden="true" />,
+                                testId: `customer-remote-control-btn-${c.id}`,
+                                onClick: () => void openCustomerRemoteControl(c, primaryDevice),
+                              },
+                              {
+                                key: 'clean-tv',
+                                group: 'TV Box',
+                                label:
+                                  busyAction === `clean-${primaryDevice.id}`
+                                    ? 'Limpando...'
+                                    : 'Limpar TV',
+                                icon: <Sparkles size={15} aria-hidden="true" />,
+                                disabled: busyAction === `clean-${primaryDevice.id}`,
+                                testId: `customer-clean-tv-btn-${c.id}`,
+                                onClick: () =>
+                                  void handleQuickCleanCustomerDevice(primaryDevice.id, c.name),
+                              },
+                              {
+                                key: 'message-tv',
+                                group: 'TV Box',
+                                label: 'Mensagem na TV',
+                                icon: <MessageSquare size={15} aria-hidden="true" />,
+                                onClick: () => {
+                                  setMsgTitle(MESSAGE_TEMPLATES[0].title);
+                                  setMsgBody(MESSAGE_TEMPLATES[0].body);
+                                  setMsgQrMode('PIX');
+                                  setMessageModal({
+                                    mode: 'device',
+                                    deviceId: primaryDevice.id,
+                                    targetLabel: c.name,
+                                  });
+                                },
+                              },
+                              isLocked
+                                ? {
+                                    key: 'unlock-tv',
+                                    group: 'TV Box',
+                                    label: 'Destravar TV',
+                                    icon: <Unlock size={15} aria-hidden="true" />,
+                                    tone: 'success' as const,
+                                    disabled: busyAction === `unlock-${primaryDevice.id}`,
+                                    onClick: () => void handleUnlock(primaryDevice.id, c.name),
                                   }
+                                : {
+                                    key: 'lock-tv',
+                                    group: 'TV Box',
+                                    label: 'Travar TV',
+                                    icon: <Lock size={15} aria-hidden="true" />,
+                                    tone: 'warning' as const,
+                                    onClick: () =>
+                                      setLockTarget({
+                                        deviceId: primaryDevice.id,
+                                        customerName: c.name,
+                                      }),
+                                  },
+                            ]
+                          : []),
+                        {
+                          key: 'delete',
+                          label: 'Excluir',
+                          icon: <Trash2 size={15} aria-hidden="true" />,
+                          dividerBefore: true,
+                          tone: 'danger',
+                          onClick: () => {
+                            setDeleteTarget(c);
+                            setDeleteLockDevices(false);
+                          },
+                        },
+                      ];
+
+                      return (
+                        <tr key={c.id}>
+                          <td>
+                            <div style={{ fontWeight: 600 }}>{c.name}</div>
+                            <div className="nl-helper">{c.phone || c.email || 'Sem telefone'}</div>
+                            {quickLink ? (
+                              <button
+                                type="button"
+                                className="nl-link-pill"
+                                data-testid={`customer-quick-link-pill-${c.id}`}
+                                title={`Abrir link curto ${quickLink.url}`}
+                                style={{ marginTop: 6 }}
+                                onClick={() =>
+                                  setQuickLinkTarget({
+                                    customerId: c.id,
+                                    customerName: c.name,
+                                    customerPhone: c.phone ?? null,
+                                    quickInstallCode: quickLink.code,
+                                    quickInstallUrl: quickLink.url,
+                                    directApkUrl:
+                                      c.direct_apk_url ?? `https://nossacidade.site/b/${quickLink.code}`,
+                                    shortApkUrl: c.short_apk_url ?? 'https://nossacidade.site/tv',
+                                    isNewlyCreated: false,
+                                  })
+                                }
+                              >
+                                <Link2 size={12} aria-hidden="true" />
+                                <span
+                                  style={{
+                                    fontFamily: 'var(--nl-font-mono)',
+                                    whiteSpace: 'nowrap',
+                                  }}
                                 >
-                                  {revealed ? <EyeOff size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="nl-btn nl-btn-sm nl-btn-secondary"
-                                  style={{ minHeight: 28, padding: '0 8px' }}
-                                  aria-label="Copiar senha do cliente"
-                                  onClick={() => copyText(c.tv_password || '', 'Senha do cliente')}
-                                >
-                                  <Copy size={12} aria-hidden="true" />
-                                </button>
-                              </>
+                                  nossacidade.site/{quickLink.code}
+                                </span>
+                              </button>
                             ) : null}
-                          </div>
-                        ) : null}
-                      </td>
-                      <td>
-                        <div className="nl-row" style={{ gap: 6 }}>
-                          {quickLink ? (
-                            <button
-                              type="button"
-                              className="nl-btn nl-btn-sm nl-btn-primary"
-                              data-testid={`customer-quick-link-btn-${c.id}`}
-                              onClick={() =>
-                                setQuickLinkTarget({
-                                  customerId: c.id,
-                                  customerName: c.name,
-                                  customerPhone: c.phone ?? null,
-                                  quickInstallCode: quickLink.code,
-                                  quickInstallUrl: quickLink.url,
-                                  directApkUrl: c.direct_apk_url ?? `https://nossacidade.site/b/${quickLink.code}`,
-                                  shortApkUrl: c.short_apk_url ?? 'https://nossacidade.site/tv',
-                                  isNewlyCreated: false,
-                                })
-                              }
-                            >
-                              <Link2 size={13} aria-hidden="true" /> Link do Cliente
-                            </button>
-                          ) : null}
-
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-success"
-                            disabled={busyAction === `paid-${c.id}`}
-                            onClick={() => void handleMarkPaid(c)}
-                          >
-                            <CheckCircle2 size={13} aria-hidden="true" /> Confirmar PIX (+1 mês)
-                          </button>
-
-                          {primaryDevice ? (
-                            <button
-                              type="button"
-                              className="nl-btn nl-btn-sm nl-btn-remote-assist"
-                              data-testid={`customer-remote-assist-btn-${c.id}`}
-                              onClick={() =>
-                                setRemoteAssistTarget({
-                                  customer: c,
-                                  device: buildDeviceFromCustomerSummary(c, primaryDevice),
-                                })
-                              }
-                            >
-                              <Monitor size={13} aria-hidden="true" /> Ver Tela
-                            </button>
-                          ) : null}
-
-                          {primaryDevice ? (
-                            <button
-                              type="button"
-                              className="nl-btn nl-btn-sm nl-btn-custom-screen"
-                              data-testid={`customer-screen-override-btn-${c.id}`}
-                              onClick={() =>
-                                setOverrideDevice(buildDeviceFromCustomerSummary(c, primaryDevice))
-                              }
-                            >
-                              <Palette size={13} aria-hidden="true" /> Tela da TV
-                            </button>
-                          ) : null}
-
-                          {primaryDevice ? (
-                            <button
-                              type="button"
-                              className="nl-btn nl-btn-sm nl-btn-diag"
-                              data-testid={`customer-diagnostics-btn-${c.id}`}
-                              onClick={() =>
-                                setDiagnosticsDevice(buildDeviceFromCustomerSummary(c, primaryDevice))
-                              }
-                            >
-                              <Activity size={13} aria-hidden="true" /> Raio-X
-                            </button>
-                          ) : null}
-
-                          {primaryDevice ? (
-                            <button
-                              type="button"
-                              className="nl-btn nl-btn-sm nl-btn-ai"
-                              data-testid={`customer-remote-control-btn-${c.id}`}
-                              onClick={() => void openCustomerRemoteControl(c, primaryDevice)}
-                            >
-                              <SlidersHorizontal size={13} aria-hidden="true" /> Controle da TV
-                            </button>
-                          ) : null}
-
-                          {primaryDevice ? (
-                            <button
-                              type="button"
-                              className="nl-btn nl-btn-sm nl-btn-clean"
-                              data-testid={`customer-clean-tv-btn-${c.id}`}
-                              disabled={busyAction === `clean-${primaryDevice.id}`}
-                              onClick={() =>
-                                void handleQuickCleanCustomerDevice(primaryDevice.id, c.name)
-                              }
-                            >
-                              <Sparkles size={13} aria-hidden="true" />{' '}
-                              {busyAction === `clean-${primaryDevice.id}` ? 'Limpando...' : 'Limpar TV'}
-                            </button>
-                          ) : null}
-
-                          {primaryDevice ? (
-                            <button
-                              type="button"
-                              className="nl-btn nl-btn-sm nl-btn-secondary"
-                              onClick={() => {
-                                setMsgTitle(MESSAGE_TEMPLATES[0].title);
-                                setMsgBody(MESSAGE_TEMPLATES[0].body);
-                                setMsgQrMode('PIX');
-                                setMessageModal({
-                                  mode: 'device',
-                                  deviceId: primaryDevice.id,
-                                  targetLabel: c.name,
-                                });
-                              }}
-                            >
-                              <MessageSquare size={13} aria-hidden="true" /> Mensagem na TV
-                            </button>
-                          ) : null}
-
-                          {primaryDevice ? (
-                            isLocked ? (
+                            {c.notes ? (
+                              <div className="nl-helper" style={{ marginTop: 4 }}>
+                                {c.notes}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td>
+                            <div className="nl-row" style={{ gap: 6 }}>
+                              <StatusBadge tone={dueBadge.tone}>
+                                <Calendar size={11} aria-hidden="true" /> {dueBadge.label}
+                              </StatusBadge>
+                            </div>
+                            <div className="nl-helper" style={{ marginTop: 4 }}>
+                              R${' '}
+                              {Number(c.monthly_price_brl ?? 35).toLocaleString('pt-BR', {
+                                minimumFractionDigits: 2,
+                              })}
+                              /mês
+                              {c.show_due_date_on_tv !== false
+                                ? ' • Visível na TV'
+                                : ' • Oculto na TV'}
+                            </div>
+                            {typeof c.effective_pix_amount_brl === 'number' &&
+                            Math.abs(
+                              c.effective_pix_amount_brl - Number(c.monthly_price_brl ?? 35),
+                            ) >= 0.005 ? (
+                              <div
+                                className="nl-helper"
+                                style={{ marginTop: 2, color: '#34d399', fontWeight: 600 }}
+                              >
+                                PIX TV: R${' '}
+                                {c.effective_pix_amount_brl.toLocaleString('pt-BR', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td>
+                            <div className="nl-row" style={{ gap: 6 }}>
+                              {primaryDevice ? (
+                                <StatusBadge tone={isLocked ? 'danger' : 'success'}>
+                                  {isLocked ? 'TV Travada' : 'TV Ativa'}
+                                </StatusBadge>
+                              ) : c.last_download_ip ? (
+                                <StatusBadge tone="primary">
+                                  APK baixado • IP {c.last_download_ip}
+                                </StatusBadge>
+                              ) : (
+                                <StatusBadge tone="neutral">Sem TV vinculada</StatusBadge>
+                              )}
+                              {c.tv_username || c.has_protected_data ? (
+                                <StatusBadge tone="primary">
+                                  <Shield size={11} aria-hidden="true" /> Protegido
+                                </StatusBadge>
+                              ) : null}
+                            </div>
+                            {primaryDevice ? (
+                              <div
+                                className="nl-helper nl-mono"
+                                style={{ marginTop: 4, fontSize: 11.5 }}
+                              >
+                                ID #{primaryDevice.id.slice(0, 8)}
+                                {primaryDevice.public_ip || primaryDevice.local_ip
+                                  ? ` • IP ${primaryDevice.public_ip || primaryDevice.local_ip}`
+                                  : ''}
+                              </div>
+                            ) : null}
+                            {c.tv_username || c.tv_password ? (
+                              <div
+                                className="nl-row"
+                                style={{ gap: 6, marginTop: 6, fontSize: 12 }}
+                              >
+                                <span className="nl-mono">
+                                  {c.tv_username || '—'} / {revealed ? c.tv_password || '—' : '••••••'}
+                                </span>
+                                {c.tv_password ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="nl-btn nl-btn-sm nl-btn-secondary"
+                                      style={{ minHeight: 28, padding: '0 8px' }}
+                                      aria-label={
+                                        revealed
+                                          ? 'Ocultar senha do cliente'
+                                          : 'Mostrar senha do cliente'
+                                      }
+                                      onClick={() =>
+                                        setRevealedPasswordIds((prev) => ({
+                                          ...prev,
+                                          [c.id]: !prev[c.id],
+                                        }))
+                                      }
+                                    >
+                                      {revealed ? (
+                                        <EyeOff size={12} aria-hidden="true" />
+                                      ) : (
+                                        <Eye size={12} aria-hidden="true" />
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="nl-btn nl-btn-sm nl-btn-secondary"
+                                      style={{ minHeight: 28, padding: '0 8px' }}
+                                      aria-label="Copiar senha do cliente"
+                                      onClick={() => copyText(c.tv_password || '', 'Senha do cliente')}
+                                    >
+                                      <Copy size={12} aria-hidden="true" />
+                                    </button>
+                                  </>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td>
+                            <div className="nl-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
                               <button
                                 type="button"
                                 className="nl-btn nl-btn-sm nl-btn-success"
-                                disabled={busyAction === `unlock-${primaryDevice.id}`}
-                                onClick={() => void handleUnlock(primaryDevice.id, c.name)}
+                                disabled={busyAction === `paid-${c.id}`}
+                                onClick={() => void handleMarkPaid(c)}
                               >
-                                <Unlock size={13} aria-hidden="true" /> Destravar TV
+                                <CheckCircle2 size={13} aria-hidden="true" /> Confirmar PIX (+1 mês)
                               </button>
-                            ) : (
                               <button
                                 type="button"
-                                className="nl-btn nl-btn-sm nl-btn-warning"
-                                onClick={() =>
-                                  setLockTarget({ deviceId: primaryDevice.id, customerName: c.name })
-                                }
+                                className="nl-btn nl-btn-sm nl-btn-secondary"
+                                onClick={() => openEditCustomer(c)}
                               >
-                                <Lock size={13} aria-hidden="true" /> Travar TV
+                                <Edit3 size={13} aria-hidden="true" /> Editar
                               </button>
-                            )
-                          ) : null}
+                              <ActionMenu
+                                label="Mais"
+                                ariaLabel={`Mais ações para ${c.name}`}
+                                align="right"
+                                testId={`customer-more-actions-${c.id}`}
+                                items={rowMenuItems}
+                              />
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
+      ) : null}
 
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-secondary"
-                            onClick={() => openEditCustomer(c)}
-                          >
-                            <Edit3 size={13} aria-hidden="true" /> Editar
-                          </button>
+      <Modal
+        open={installGuideOpen}
+        title="Como o cliente instala a TV em 3 passos simples"
+        subtitle="Sem técnico na casa do cliente e sem computador — basta enviar o link no WhatsApp."
+        size="md"
+        onClose={() => setInstallGuideOpen(false)}
+      >
+        <div
+          data-testid="customers-help-guide-btn-modal"
+          style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
+        >
+          <div
+            style={{
+              borderRadius: 14,
+              overflow: 'hidden',
+              border: '1px solid var(--nl-border)',
+              background: 'rgba(9, 9, 11, 0.6)',
+            }}
+          >
+            <img
+              src="/guides/guide-step3-tvbox-install.jpg"
+              alt="Passo a passo para o cliente instalar o NewLauncher na TV Box"
+              loading="lazy"
+              style={{
+                width: '100%',
+                maxHeight: 260,
+                objectFit: 'cover',
+                display: 'block',
+              }}
+            />
+          </div>
 
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-secondary"
-                            data-testid={`customer-qr-provisioning-btn-${c.id}`}
-                            onClick={() => setQrModalState({ open: true, customerId: c.id })}
-                          >
-                            <QrCode size={13} aria-hidden="true" /> QR Bancada
-                          </button>
+          <ol
+            style={{
+              listStyle: 'none',
+              margin: 0,
+              padding: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            {INSTALL_GUIDE_STEPS.map((step, index) => (
+              <li
+                key={step.title}
+                className="nl-subcard"
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 12,
+                  padding: '12px 14px',
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  className="nl-tabular"
+                  style={{
+                    width: 26,
+                    height: 26,
+                    borderRadius: 999,
+                    background: 'rgba(12, 92, 171, 0.28)',
+                    border: '1px solid rgba(59, 130, 246, 0.45)',
+                    color: '#93c5fd',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    display: 'grid',
+                    placeItems: 'center',
+                    flexShrink: 0,
+                    marginTop: 1,
+                  }}
+                >
+                  {index + 1}
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--nl-text)' }}>
+                    {step.title}
+                  </div>
+                  <p
+                    style={{
+                      margin: '3px 0 0',
+                      fontSize: 13.5,
+                      lineHeight: 1.5,
+                      color: 'var(--nl-text-muted)',
+                    }}
+                  >
+                    {step.description}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
 
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-secondary"
-                            disabled={busyAction === `token-${c.id}`}
-                            onClick={() => void handleGenerateToken(c.id)}
-                          >
-                            <KeyRound size={13} aria-hidden="true" />{' '}
-                            {busyAction === `token-${c.id}` ? 'Gerando...' : 'Código / Token'}
-                          </button>
+          <div className="nl-banner nl-banner-success" role="note">
+            <CheckCircle2 size={17} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+            <div>
+              Você pode abrir o link de qualquer cliente novamente clicando no link curto ou em
+              Mais &gt; Link do Cliente.
+            </div>
+          </div>
 
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-danger"
-                            onClick={() => {
-                              setDeleteTarget(c);
-                              setDeleteLockDevices(false);
-                            }}
-                          >
-                            <Trash2 size={13} aria-hidden="true" /> Excluir
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="nl-modal-actions" style={{ marginTop: 2 }}>
+            <button
+              type="button"
+              className="nl-btn nl-btn-primary"
+              onClick={() => setInstallGuideOpen(false)}
+            >
+              Entendi, fechar
+            </button>
           </div>
         </div>
-      ) : null}
+      </Modal>
 
       {/* Modal Novo / Editar Cliente (Semi-Preenchido) */}
       <Modal
@@ -1628,7 +1930,7 @@ export const PartnerCustomersPage: React.FC = () => {
                         <div className="nl-between">
                           <span className="nl-mono">{cmd.command_type}</span>
                           <StatusBadge tone={cmd.status === 'EXECUTED' ? 'success' : cmd.status === 'FAILED' ? 'danger' : 'warning'}>
-                            {cmd.status}
+                            {cmd.status === 'EXECUTED' ? 'Executado' : getStatusLabelPt(cmd.status)}
                           </StatusBadge>
                         </div>
                         {resultMessage ? (

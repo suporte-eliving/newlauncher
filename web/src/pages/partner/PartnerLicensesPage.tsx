@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { PauseCircle, PlayCircle, Plus, RefreshCw, ShieldPlus } from 'lucide-react';
+import { Link, useInRouterContext } from 'react-router-dom';
+import { PauseCircle, PlayCircle, Plus, RefreshCw, ShieldCheck, ShieldPlus } from 'lucide-react';
 import { apiClient, ApiClientError } from '../../api/client';
 import {
   EmptyState,
@@ -7,13 +8,34 @@ import {
   LoadingBlock,
   Modal,
   PageHeader,
-  ProtectedAppsRuleBanner,
   StatusBadge,
   getHealthTone,
+  getStatusLabelPt,
 } from '../../components/ui';
 import { validatePackageForVpn } from '../../security/protectedApps';
 import type { ApplicationItem, CustomerItem, DeviceItem, LicenseItem } from '../../types/api';
 import { formatDateTime, generateIdempotencyKey, parseFiniteNumber } from '../../utils/format';
+
+const SafeLink: React.FC<{
+  to: string;
+  className?: string;
+  style?: React.CSSProperties;
+  children: React.ReactNode;
+}> = ({ to, className, style, children }) => {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return (
+      <Link to={to} className={className} style={style}>
+        {children}
+      </Link>
+    );
+  }
+  return (
+    <a href={to} className={className} style={style}>
+      {children}
+    </a>
+  );
+};
 
 export const PartnerLicensesPage: React.FC = () => {
   const [licenses, setLicenses] = useState<LicenseItem[]>([]);
@@ -182,7 +204,15 @@ export const PartnerLicensesPage: React.FC = () => {
         }
       />
 
-      <ProtectedAppsRuleBanner />
+      <div className="nl-inline-note" role="note">
+        <ShieldCheck size={15} aria-hidden="true" />
+        <span>
+          <strong>Regra de licenças:</strong> Apps comuns (YouTube, Netflix e navegadores) não consomem licença e nunca entram na VPN.{' '}
+          <SafeLink to="/partner/support" style={{ color: '#93c5fd', fontWeight: 600 }}>
+            Ver regras em Ajuda
+          </SafeLink>
+        </span>
+      </div>
 
       {feedback ? <div className="nl-banner nl-banner-success" role="status">{feedback}</div> : null}
       {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
@@ -218,17 +248,31 @@ export const PartnerLicensesPage: React.FC = () => {
                 {licenses.map((lic) => {
                   const matchedDev = devices.find((d) => d.id === lic.device_id);
                   const matchedCust = customers.find((c) => c.id === lic.customer_id);
-                  const deviceLabel =
-                    lic.device_alias || matchedDev?.alias || matchedDev?.model || lic.device_id || 'Não vinculada';
-                  const customerLabel = lic.customer_name || matchedCust?.name || lic.id;
+                  const deviceDisplay = lic.device_alias || matchedDev?.alias || matchedDev?.model;
+                  const customerLabel =
+                    lic.customer_name || matchedCust?.name || 'Sem cliente vinculado';
                   return (
                     <tr key={lic.id}>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{deviceLabel}</div>
+                        {deviceDisplay ? (
+                          <div style={{ fontWeight: 600 }}>{deviceDisplay}</div>
+                        ) : lic.device_id ? (
+                          <span className="nl-truncate-mono" title={lic.device_id}>
+                            {lic.device_id}
+                          </span>
+                        ) : (
+                          <div style={{ fontWeight: 600 }}>Não vinculada</div>
+                        )}
                         <div className="nl-helper">{customerLabel}</div>
                       </td>
-                      <td><StatusBadge tone="primary">{lic.plan_type}</StatusBadge></td>
-                      <td><StatusBadge tone={getHealthTone(lic.status)}>{lic.status}</StatusBadge></td>
+                      <td>
+                        <StatusBadge tone="primary">{getStatusLabelPt(lic.plan_type)}</StatusBadge>
+                      </td>
+                      <td>
+                        <StatusBadge tone={getHealthTone(lic.status)}>
+                          {getStatusLabelPt(lic.status)}
+                        </StatusBadge>
+                      </td>
                       <td>{lic.offline_grace_hours}h</td>
                       <td>{lic.expires_at ? formatDateTime(lic.expires_at) : 'Vitalícia'}</td>
                       <td>
@@ -297,11 +341,18 @@ export const PartnerLicensesPage: React.FC = () => {
                 aria-invalid={!deviceId}
               >
                 <option value="">Selecione um aparelho conectado...</option>
-                {devices.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.alias || d.model} ({d.id})
-                  </option>
-                ))}
+                {devices.map((d) => {
+                  const readableLabel = d.alias
+                    ? d.model && d.model !== d.alias
+                      ? `${d.alias} — ${d.model}`
+                      : d.alias
+                    : d.model || 'Aparelho sem nome';
+                  return (
+                    <option key={d.id} value={d.id}>
+                      {readableLabel}
+                    </option>
+                  );
+                })}
               </select>
               {devices.length === 0 ? (
                 <span className="nl-error-text">
@@ -348,8 +399,6 @@ export const PartnerLicensesPage: React.FC = () => {
         onClose={() => setEntitlementLicense(null)}
       >
         <form onSubmit={handleAddEntitlement} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <ProtectedAppsRuleBanner />
-
           <div className="nl-field">
             <label htmlFor="ent-app" className="nl-label">Aplicativo cadastrado (obrigatório)</label>
             <select

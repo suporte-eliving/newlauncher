@@ -30,6 +30,7 @@ import {
   signHeroBannersAssets,
 } from '../commercial/service.js';
 import { normalizeRealWhatsapp, pickRealWhatsapp } from '../../shared/pix-brcode.js';
+import { enqueueSyncConfigForDevices } from '../commands/routes.js';
 
 function parseNullableEmptyPreservingString(
   body: Record<string, unknown>,
@@ -673,6 +674,14 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
       'SELECT * FROM launcher_profiles WHERE id = ?',
       [id],
     );
+    await enqueueSyncConfigForDevices(app, {
+      tenantId: partner.tenantId,
+      actorUserId: partner.id,
+      ipAddress: ctx.ip,
+      reason: 'LAUNCHER_PROFILE_CREATED',
+      deviceIds: scope === 'DEVICE' && targetId ? [targetId] : undefined,
+      extraPayload: { profile_id: id, scope },
+    });
     const quotas = await getPartnerQuotaSummary(app.db, partner.tenantId);
     const formatted = created
       ? await formatProfileRowWithSignedAssets(app, partner.tenantId, created)
@@ -865,6 +874,14 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
       'SELECT * FROM launcher_profiles WHERE id = ?',
       [newId],
     );
+    await enqueueSyncConfigForDevices(app, {
+      tenantId: partner.tenantId,
+      actorUserId: partner.id,
+      ipAddress: ctx.ip,
+      reason: 'LAUNCHER_PROFILE_UPDATED',
+      deviceIds: scope === 'DEVICE' && targetId ? [targetId] : undefined,
+      extraPayload: { profile_id: newId, scope, version: nextVersion },
+    });
     const quotas = await getPartnerQuotaSummary(app.db, partner.tenantId);
     const formatted = created
       ? await formatProfileRowWithSignedAssets(app, partner.tenantId, created)
@@ -956,6 +973,14 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
       'SELECT * FROM launcher_profiles WHERE id = ?',
       [restoredId],
     );
+    await enqueueSyncConfigForDevices(app, {
+      tenantId: partner.tenantId,
+      actorUserId: partner.id,
+      ipAddress: ctx.ip,
+      reason: 'LAUNCHER_PROFILE_RESTORED',
+      deviceIds: scope === 'DEVICE' && targetId ? [targetId] : undefined,
+      extraPayload: { profile_id: restoredId, scope, version: nextVersion },
+    });
     const formatted = restoredRow
       ? await formatProfileRowWithSignedAssets(app, partner.tenantId, restoredRow)
       : { id: restoredId, version: nextVersion };
@@ -1484,6 +1509,13 @@ export function registerWhiteLabelRoutes(router: MiniRouter, app: AppContext): v
       'SELECT * FROM launcher_profiles WHERE id = ?',
       [newId],
     );
+    await enqueueSyncConfigForDevices(app, {
+      tenantId: partner.tenantId,
+      actorUserId: partner.id,
+      ipAddress: ctx.ip,
+      reason: 'WHITE_LABEL_UPDATED',
+      extraPayload: { profile_id: newId, scope: 'TENANT_DEFAULT', version: nextVersion },
+    });
     const quotas = await getPartnerQuotaSummary(app.db, partner.tenantId);
     const formatted = saved
       ? await formatProfileRowWithSignedAssets(app, partner.tenantId, saved)

@@ -1,5 +1,7 @@
-import React, { useEffect, useId, useRef } from 'react';
-import { AlertTriangle, Inbox, Info, RefreshCw, ShieldAlert, X } from 'lucide-react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Link, useInRouterContext } from 'react-router-dom';
+import { AlertTriangle, Inbox, Info, MoreHorizontal, RefreshCw, ShieldAlert, X } from 'lucide-react';
 import { formatBytes } from '../utils/format';
 
 const FOCUSABLE_SELECTOR = [
@@ -38,7 +40,7 @@ export const KpiCard: React.FC<{
 }> = ({ label, value, hint, badge, tone = 'default' }) => {
   const accentMap: Record<string, string> = {
     default: 'var(--nl-border)',
-    primary: 'rgba(12, 92, 171, 0.55)',
+    primary: 'rgba(37, 99, 235, 0.55)',
     success: 'rgba(16, 185, 129, 0.55)',
     warning: 'rgba(245, 158, 11, 0.55)',
     danger: 'rgba(239, 68, 68, 0.55)',
@@ -147,6 +149,51 @@ export function getContrastTextColor(hexColor: string): '#ffffff' | '#09090b' {
   const toLinear = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
   return luminance > 0.36 ? '#09090b' : '#ffffff';
+}
+
+const STATUS_LABEL_PT_MAP: Record<string, string> = {
+  ACTIVE: 'Ativo',
+  SUSPENDED: 'Suspenso',
+  EXPIRED: 'Expirado',
+  PENDING: 'Pendente',
+  COMPLETED: 'Concluído',
+  INSTALLED: 'Instalado',
+  RUNNING: 'Em andamento',
+  FAILED: 'Falhou',
+  CANCELLED: 'Cancelado',
+  CANCELED: 'Cancelado',
+  PAID: 'Pago',
+  OPEN: 'Aberto',
+  ACKNOWLEDGED: 'Ciente',
+  RESOLVED: 'Resolvido',
+  CRITICAL: 'Crítico',
+  WARNING: 'Atenção',
+  INFO: 'Informativo',
+  HEALTHY: 'Saudável',
+  DEGRADED: 'Degradado',
+  OVERLOADED: 'Sobrecarregado',
+  OFFLINE: 'Offline',
+  ONLINE: 'Online',
+  PLAYING: 'Reproduzindo',
+  BLOCKED: 'Bloqueado',
+  REVOKED: 'Revogado',
+  MONTHLY: 'Mensal',
+  ANNUAL: 'Anual',
+  LIFETIME: 'Vitalício',
+  TRIAL: 'Teste',
+  FIXED_PLAN: 'Plano Fixo',
+  CREDITS: 'Créditos',
+  CLEAN: 'Limpa',
+  ATTENTION: 'Atenção',
+  FIRMWARE_RISK: 'Risco de firmware',
+  UNKNOWN: 'Sem dados',
+};
+
+export function getStatusLabelPt(status?: string | null): string {
+  if (!status) return 'Sem dados';
+  const trimmed = status.trim();
+  if (!trimmed) return 'Sem dados';
+  return STATUS_LABEL_PT_MAP[trimmed.toUpperCase()] ?? trimmed;
 }
 
 export function getHealthTone(status: string): BadgeTone {
@@ -276,26 +323,41 @@ export const BandwidthSavingsPanel: React.FC<{
   </section>
 );
 
-export const ProtectedAppsRuleBanner: React.FC = () => (
-  <div className="nl-banner nl-banner-info" role="note">
-    <ShieldAlert size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
-    <div>
-      <strong>Regra Imutável de Licenciamento e Smart VPN:</strong> Aplicativos comuns (YouTube,
-      Netflix, Prime Video, navegadores, etc.) <strong>não consomem licença</strong> e{' '}
-      <strong>aplicativos protegidos NUNCA entram na VPN</strong>. O túnel seletivo opera apenas em
-      lista positiva estrita sob demanda.
+export const ProtectedAppsRuleBanner: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
+  if (compact) {
+    return (
+      <div className="nl-inline-note" role="note">
+        <ShieldAlert size={15} aria-hidden="true" />
+        <span>
+          <strong>Regra Smart VPN:</strong> Apps comuns não consomem licença e apps protegidos nunca
+          entram na VPN.
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="nl-banner nl-banner-info" role="note">
+      <ShieldAlert size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+      <div>
+        <strong>Regra Imutável de Licenciamento e Smart VPN:</strong> Aplicativos comuns (YouTube,
+        Netflix, Prime Video, navegadores, etc.) <strong>não consomem licença</strong> e{' '}
+        <strong>aplicativos protegidos NUNCA entram na VPN</strong>. O túnel seletivo opera apenas em
+        lista positiva estrita sob demanda.
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export const Modal: React.FC<{
   open: boolean;
   title: string;
   subtitle?: string;
   size?: 'md' | 'lg';
+  footer?: React.ReactNode;
   onClose: () => void;
   children: React.ReactNode;
-}> = ({ open, title, subtitle, size = 'md', onClose, children }) => {
+}> = ({ open, title, subtitle, size = 'md', footer, onClose, children }) => {
   const titleId = useId();
   const subtitleId = useId();
   const modalRef = useRef<HTMLDivElement | null>(null);
@@ -397,10 +459,364 @@ export const Modal: React.FC<{
           </button>
         </div>
         {children}
+        {footer ? <div className="nl-modal-footer">{footer}</div> : null}
       </div>
     </div>
   );
 };
+
+export interface ActionMenuItem {
+  key: string;
+  label: string;
+  icon?: React.ReactNode;
+  onClick?: () => void;
+  href?: string;
+  download?: boolean;
+  external?: boolean;
+  tone?: 'default' | 'primary' | 'success' | 'warning' | 'danger';
+  disabled?: boolean;
+  dividerBefore?: boolean;
+  group?: string;
+  testId?: string;
+}
+
+export const ActionMenu: React.FC<{
+  label?: string;
+  ariaLabel?: string;
+  items: ActionMenuItem[];
+  align?: 'left' | 'right';
+  size?: 'sm' | 'md';
+  testId?: string;
+}> = ({ label, ariaLabel, items, align = 'right', size = 'sm', testId }) => {
+  const inRouter = useInRouterContext();
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; openUp: boolean } | null>(null);
+  const menuId = useId();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  const updatePosition = () => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const popWidth = popoverRef.current?.offsetWidth || 236;
+    const popHeight = popoverRef.current?.offsetHeight || Math.min(items.length * 40 + 24, 340);
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+
+    let left = align === 'right' ? rect.right - popWidth : rect.left;
+    left = Math.max(12, Math.min(left, vw - popWidth - 12));
+
+    const spaceBelow = vh - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const openUp = spaceBelow < popHeight && spaceAbove > spaceBelow;
+    const top = openUp
+      ? Math.max(12, rect.top - Math.min(popHeight, spaceAbove) - 6)
+      : Math.min(vh - 60, rect.bottom + 6);
+
+    setCoords({ top, left, openUp });
+  };
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setCoords(null);
+      return;
+    }
+    updatePosition();
+    const raf = window.requestAnimationFrame(updatePosition);
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
+  }, [open, align, items.length]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      const inTrigger = containerRef.current?.contains(target);
+      const inPopover = popoverRef.current?.contains(target);
+      if (!inTrigger && !inPopover) {
+        setOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setOpen(false);
+        triggerRef.current?.focus();
+        return;
+      }
+
+      if (event.key === 'Tab') {
+        setOpen(false);
+        return;
+      }
+
+      if (
+        (event.key === 'ArrowDown' ||
+          event.key === 'ArrowUp' ||
+          event.key === 'Home' ||
+          event.key === 'End') &&
+        popoverRef.current
+      ) {
+        const focusables = Array.from(
+          popoverRef.current.querySelectorAll<HTMLElement>(
+            '[role="menuitem"]:not([disabled]):not([aria-disabled="true"])',
+          ),
+        );
+        if (focusables.length === 0) return;
+
+        event.preventDefault();
+        const currentIndex = focusables.indexOf(document.activeElement as HTMLElement);
+
+        if (event.key === 'Home') {
+          focusables[0].focus();
+        } else if (event.key === 'End') {
+          focusables[focusables.length - 1].focus();
+        } else if (event.key === 'ArrowDown') {
+          const nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % focusables.length;
+          focusables[nextIndex].focus();
+        } else if (event.key === 'ArrowUp') {
+          const prevIndex =
+            currentIndex <= 0 ? focusables.length - 1 : (currentIndex - 1) % focusables.length;
+          focusables[prevIndex].focus();
+        }
+      }
+    };
+
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
+
+  let lastGroup: string | undefined;
+
+  const popoverNode = open ? (
+    <div
+      ref={popoverRef}
+      id={menuId}
+      role="menu"
+      aria-label={ariaLabel || label || 'Menu de ações'}
+      className={`nl-action-menu-popover nl-action-menu-popover-${align}${
+        coords?.openUp ? ' nl-action-menu-popover-up' : ''
+      }`}
+      style={
+        coords
+          ? { top: `${coords.top}px`, left: `${coords.left}px` }
+          : { top: '-9999px', left: '-9999px' }
+      }
+    >
+      {items.map((item, idx) => {
+        const showGroup = Boolean(item.group && item.group !== lastGroup);
+        const showDivider = item.dividerBefore || (showGroup && idx > 0);
+        if (item.group) {
+          lastGroup = item.group;
+        }
+
+        const toneClass =
+          item.tone && item.tone !== 'default' ? ` nl-action-menu-item-${item.tone}` : '';
+        const itemClass = `nl-action-menu-item${toneClass}`;
+        const useSpaLink = Boolean(
+          item.href &&
+            !item.disabled &&
+            item.href.startsWith('/') &&
+            !item.href.startsWith('//') &&
+            !item.download &&
+            !item.external &&
+            inRouter,
+        );
+
+        return (
+          <React.Fragment key={item.key}>
+            {showDivider ? <div className="nl-action-menu-divider" role="separator" /> : null}
+            {showGroup ? (
+              <div className="nl-action-menu-group" role="presentation">
+                {item.group}
+              </div>
+            ) : null}
+            {useSpaLink && item.href ? (
+              <Link
+                role="menuitem"
+                to={item.href}
+                className={itemClass}
+                data-testid={item.testId}
+                onClick={() => {
+                  item.onClick?.();
+                  setOpen(false);
+                }}
+              >
+                {item.icon ? <span aria-hidden="true">{item.icon}</span> : null}
+                <span>{item.label}</span>
+              </Link>
+            ) : item.href && !item.disabled ? (
+              <a
+                role="menuitem"
+                href={item.href}
+                download={item.download}
+                target={item.external ? '_blank' : undefined}
+                rel={item.external ? 'noreferrer' : undefined}
+                className={itemClass}
+                data-testid={item.testId}
+                onClick={() => {
+                  item.onClick?.();
+                  setOpen(false);
+                }}
+              >
+                {item.icon ? <span aria-hidden="true">{item.icon}</span> : null}
+                <span>{item.label}</span>
+              </a>
+            ) : item.href && item.disabled ? (
+              <span
+                role="menuitem"
+                aria-disabled="true"
+                className={itemClass}
+                data-testid={item.testId}
+              >
+                {item.icon ? <span aria-hidden="true">{item.icon}</span> : null}
+                <span>{item.label}</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={item.disabled}
+                className={itemClass}
+                data-testid={item.testId}
+                onClick={() => {
+                  if (item.disabled) return;
+                  setOpen(false);
+                  item.onClick?.();
+                }}
+              >
+                {item.icon ? <span aria-hidden="true">{item.icon}</span> : null}
+                <span>{item.label}</span>
+              </button>
+            )}
+          </React.Fragment>
+        );
+      })}
+    </div>
+  ) : null;
+
+  return (
+    <div ref={containerRef} className="nl-action-menu">
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`nl-btn nl-btn-secondary ${size === 'sm' ? 'nl-btn-sm' : ''} ${
+          label ? '' : 'nl-action-menu-icon-only'
+        }`.trim()}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={ariaLabel || (!label ? 'Mais ações' : undefined)}
+        data-testid={testId}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <MoreHorizontal size={16} aria-hidden="true" />
+        {label ? <span>{label}</span> : null}
+      </button>
+
+      {popoverNode && typeof document !== 'undefined'
+        ? createPortal(popoverNode, document.body)
+        : popoverNode}
+    </div>
+  );
+};
+
+export interface SectionTabItem<T extends string = string> {
+  id: T;
+  label: string;
+  icon?: React.ReactNode;
+  badge?: string | number;
+  testId?: string;
+}
+
+export function SectionTabs<T extends string>({
+  tabs,
+  activeTab,
+  onChange,
+  ariaLabel = 'Seções',
+  className,
+}: {
+  tabs: SectionTabItem<T>[];
+  activeTab: T;
+  onChange: (id: T) => void;
+  ariaLabel?: string;
+  className?: string;
+}): React.ReactElement {
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+    if (tabs.length === 0) return;
+
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % tabs.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = tabs.length - 1;
+    }
+
+    if (nextIndex !== null) {
+      event.preventDefault();
+      const targetTab = tabs[nextIndex];
+      onChange(targetTab.id);
+      tabRefs.current[nextIndex]?.focus();
+    }
+  };
+
+  return (
+    <div
+      className={className ? `nl-tabs ${className}` : 'nl-tabs'}
+      role="tablist"
+      aria-label={ariaLabel}
+    >
+      {tabs.map((tab, index) => {
+        const isActive = tab.id === activeTab;
+        return (
+          <button
+            key={tab.id}
+            ref={(el) => {
+              tabRefs.current[index] = el;
+            }}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            tabIndex={isActive ? 0 : -1}
+            className={`nl-tab${isActive ? ' active' : ''}`}
+            data-testid={tab.testId}
+            onClick={() => onChange(tab.id)}
+            onKeyDown={(event) => handleKeyDown(event, index)}
+          >
+            {tab.icon ? (
+              <span className="nl-tab-icon" aria-hidden="true">
+                {tab.icon}
+              </span>
+            ) : null}
+            <span>{tab.label}</span>
+            {tab.badge !== undefined && tab.badge !== null ? (
+              <span className="nl-tab-badge">{tab.badge}</span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 export const InfoNote: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div className="nl-banner nl-banner-info">

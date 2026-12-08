@@ -130,6 +130,9 @@ class NewLauncherActivity : AppCompatActivity() {
     private var lastLockQrPayload: String? = null
     private var installedApps: List<LaunchableApp> = emptyList()
     private var activeDialog: Dialog? = null
+    private var currentlyDisplayedDirectMessageId: String? = null
+    private var suppressDirectMessageAckOnDismiss: Boolean = false
+    private var isActivityResumed: Boolean = false
     private var activeCleanerSubtitleView: TextView? = null
     private var pendingRealtimeUninstallPackage: String? = null
     private var lastPromptedRealtimeThreatPackage: String? = null
@@ -504,6 +507,8 @@ class NewLauncherActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityResumed = true
+        isCurrentlyVisible = true
         val returningFromExternalTvApp = launchedExternalTvAppThisSession
         if (returningFromExternalTvApp) {
             launchedExternalTvAppThisSession = false
@@ -579,6 +584,16 @@ class NewLauncherActivity : AppCompatActivity() {
                 runtime.clearPendingRealtimeThreat(pendingThreat.packageName)
             }
         }
+        // Exibe avisos/broadcasts recebidos enquanto o cliente assistia TV em background (sem duplicar nem perder o aviso!)
+        val pendingDirectMsg = runtime.commercialV3Flow.value.directMessage ?: currentCommercialV3.directMessage
+        if (!currentCommercialV3.launcherLock.locked &&
+            !isFinishing &&
+            !isDestroyed &&
+            activeDialog?.isShowing != true &&
+            maybeShowPendingDirectMessage(pendingDirectMsg)
+        ) {
+            return
+        }
         if (!returningFromExternalTvApp &&
             !currentCommercialV3.launcherLock.locked &&
             activeDialog?.isShowing != true
@@ -597,8 +612,14 @@ class NewLauncherActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        isActivityResumed = false
+        super.onPause()
+    }
+
     override fun onStop() {
         super.onStop()
+        isActivityResumed = false
         isCurrentlyVisible = false
         runtime.onNetworkStatusChanged = null
         cancelAutoOpenTvCountdown()
@@ -615,7 +636,7 @@ class NewLauncherActivity : AppCompatActivity() {
         vpnConsentDialogInFlight = false
         cancelAutoOpenTvCountdown()
         stopStatusDotPulse()
-        dismissActiveDialog()
+        dismissActiveDialog(suppressDirectMessageAck = true)
         if (::voiceGuide.isInitialized) {
             voiceGuide.shutdown()
         }
@@ -641,7 +662,7 @@ class NewLauncherActivity : AppCompatActivity() {
             userReturnedFromTvAppThisSession = true
         }
         cancelAutoOpenTvCountdown()
-        dismissActiveDialog()
+        dismissActiveDialog(suppressDirectMessageAck = !isCurrentlyVisible)
         handleIncomingIntent(intent)
         // Ao pressionar HOME vindo do app de TV, encerra sessão TV ativa se necessário
         runtime.vpnControlExecutor.execute {
@@ -907,6 +928,7 @@ class NewLauncherActivity : AppCompatActivity() {
         binding.tvBrandName.text = profile.displayBrand
         binding.tvLockBrandName.text = profile.displayBrand
         binding.tvPrimaryTvButtonLabel.text = profile.primaryButtonLabel
+        applyAnnouncementBanner(profile.announcement)
         refreshHeroTexts()
 
         // Aplica tema dinâmico Cinema 4K & anel luminoso na cor do revendedor (primaryColor/accentColor)
@@ -974,6 +996,17 @@ class NewLauncherActivity : AppCompatActivity() {
         }
 
         currentSnapshot?.let { applyConnectionStatusToUi(it) }
+    }
+
+    private fun applyAnnouncementBanner(rawAnnouncement: String) {
+        val clean = rawAnnouncement.trim().takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+        if (clean.isNotEmpty()) {
+            binding.tvAnnouncementText.text = clean
+            binding.boxAnnouncementBanner.visibility = View.VISIBLE
+        } else {
+            binding.tvAnnouncementText.text = ""
+            binding.boxAnnouncementBanner.visibility = View.GONE
+        }
     }
 
     private fun applyDynamicFocusTheme(profile: WhiteLabelProfile) {
@@ -1346,10 +1379,21 @@ class NewLauncherActivity : AppCompatActivity() {
         }
     }
 
-    private fun maybeShowPendingDirectMessage(msg: DirectSupportMessage?) {
-        if (msg == null || currentCommercialV3.launcherLock.locked) return
-        if (!CommercialV3Parser.shouldShowDirectMessage(msg, runtime.store.getLastSeenDirectMessageId())) return
-        // Marca como exibida assim que abrir/confirmar para não reabrir repetidamente
+    private fun maybeShowPendingDirectMessage(msg: DirectSupportMessage?): Boolean {
+        if (msg == null || isFinishing || isDestroyed) return false
+        if (activeDialog?.isShowing == true && currentlyDisplayedDirectMessageId == msg.id) {
+            return true
+        }
+        val canDisplay = CommercialV3Parser.canDisplayDirectMessageNow(
+            msg = msg,
+            lastSeenMessageId = runtime.store.getLastSeenDirectMessageId(),
+            isLauncherLocked = currentCommercialV3.launcherLock.locked,
+            isActivityForeground = isCurrentlyVisible && isActivityResumed,
+            currentlyDisplayedMessageId = if (activeDialog?.isShowing == true) currentlyDisplayedDirectMessageId else null
+        )
+        if (!canDisplay) return false
+
+        // Marca como exibida apenas quando o usuário fechar/confirmar o diálogo visto em primeiro plano
         showDialog(
             DirectMessageDialog.fromDirectMessage(
                 context = this,
@@ -1357,10 +1401,18 @@ class NewLauncherActivity : AppCompatActivity() {
                 profile = currentProfile,
                 pix = currentCommercialV3.pixPayment,
                 onAcknowledged = {
-                    runtime.store.markDirectMessageSeen(msg.id)
+                    val suppressed = suppressDirectMessageAckOnDismiss
+                    if (currentlyDisplayedDirectMessageId == msg.id) {
+                        currentlyDisplayedDirectMessageId = null
+                    }
+                    if (!suppressed) {
+                        runtime.store.markDirectMessageSeen(msg.id)
+                    }
                 }
             )
         )
+        currentlyDisplayedDirectMessageId = msg.id
+        return true
     }
 
     private fun applyLauncherLockState(lock: LauncherLockState) {
@@ -2871,12 +2923,19 @@ class NewLauncherActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun dismissActiveDialog() {
+    private fun dismissActiveDialog(suppressDirectMessageAck: Boolean = false) {
+        val prevSuppress = suppressDirectMessageAckOnDismiss
+        if (suppressDirectMessageAck) {
+            suppressDirectMessageAckOnDismiss = true
+        }
         try {
             activeDialog?.takeIf { it.isShowing }?.dismiss()
         } catch (_: Exception) {
+        } finally {
+            suppressDirectMessageAckOnDismiss = prevSuppress
+            activeDialog = null
+            currentlyDisplayedDirectMessageId = null
         }
-        activeDialog = null
     }
 
     private fun registerDynamicReceivers() {

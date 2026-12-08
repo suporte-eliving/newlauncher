@@ -1,31 +1,33 @@
-/* NewLauncher v4.3.5 — Design System Dark Cloud-Platform (WCAG 2.2 AA) */
+/* NewLauncher — Design System Dark Cloud-Platform (WCAG 2.2 AA) */
 :root {
+  color-scheme: dark;
+
   /* Cores base e hierarquia de superfícies */
-  --nl-bg: #09090b;
-  --nl-bg-elevated: #111115;
-  --nl-surface: rgba(22, 23, 28, 0.82);
-  --nl-surface-solid: #16171c;
-  --nl-surface-nested: rgba(255, 255, 255, 0.032);
-  --nl-surface-hover: rgba(39, 41, 48, 0.86);
-  --nl-border: rgba(255, 255, 255, 0.085);
-  --nl-border-subtle: rgba(255, 255, 255, 0.055);
-  --nl-border-strong: rgba(255, 255, 255, 0.16);
+  --nl-bg: #090b10;
+  --nl-bg-elevated: #0e1117;
+  --nl-surface: #12151d;
+  --nl-surface-solid: #12151d;
+  --nl-surface-nested: rgba(255, 255, 255, 0.028);
+  --nl-surface-hover: rgba(255, 255, 255, 0.055);
+  --nl-border: rgba(255, 255, 255, 0.08);
+  --nl-border-subtle: rgba(255, 255, 255, 0.05);
+  --nl-border-strong: rgba(255, 255, 255, 0.14);
 
   /* Paleta semântica oficial */
-  --nl-primary: #0c5cab;
-  --nl-primary-hover: #146ec7;
-  --nl-secondary: #0a4a8a;
-  --nl-primary-soft: rgba(12, 92, 171, 0.22);
-  --nl-primary-ring: #3b82f6;
+  --nl-primary: #2563eb;
+  --nl-primary-hover: #3b82f6;
+  --nl-secondary: #1d4ed8;
+  --nl-primary-soft: rgba(37, 99, 235, 0.16);
+  --nl-primary-ring: #60a5fa;
 
   --nl-success: #10b981;
-  --nl-success-soft: rgba(16, 185, 129, 0.16);
+  --nl-success-soft: rgba(16, 185, 129, 0.14);
   --nl-warning: #f59e0b;
-  --nl-warning-soft: rgba(245, 158, 11, 0.16);
+  --nl-warning-soft: rgba(245, 158, 11, 0.14);
   --nl-danger: #ef4444;
-  --nl-danger-soft: rgba(239, 68, 68, 0.16);
+  --nl-danger-soft: rgba(239, 68, 68, 0.14);
   --nl-info: #38bdf8;
-  --nl-info-soft: rgba(56, 189, 248, 0.16);
+  --nl-info-soft: rgba(56, 189, 248, 0.14);
 
   /* Tipografia com contraste WCAG AA (>= 4.5:1 em todas as superfícies) */
   --nl-text: #fafafa;
@@ -55,14 +57,15 @@
   --nl-space-6: 24px;
   --nl-space-8: 32px;
 
-  /* Raios e sombras tintadas */
+  /* Raios e sombras leves */
   --nl-radius-sm: 6px;
   --nl-radius-md: 10px;
   --nl-radius-lg: 14px;
   --nl-radius-pill: 9999px;
 
-  --nl-shadow-card: 0 8px 28px rgba(2, 6, 18, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  --nl-shadow-modal: 0 24px 64px rgba(2, 6, 18, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --nl-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --nl-shadow-popover: 0 10px 30px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --nl-shadow-modal: 0 20px 56px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 
   /* Curvas e durações de Motion (Emil Design Engineering) */
   --nl-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -76,6 +79,7 @@
   --nl-z-topbar: 20;
   --nl-z-backdrop: 45;
   --nl-z-sidebar: 50;
+  --nl-z-menu: 70;
   --nl-z-modal: 100;
   --nl-z-skip: 200;
 }

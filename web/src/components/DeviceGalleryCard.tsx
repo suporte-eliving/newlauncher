@@ -28,6 +28,7 @@ import {
   StatusBadge,
   getCleanHealthBadge,
   getOnlineStatusBadge,
+  getStatusLabelPt,
   getVpnStatusBadge,
 } from './ui';
 
@@ -83,6 +84,9 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
     device.clean_health_status,
     device.remaining_risk_count ?? 0,
   );
+  const licenseLabel = device.license_status
+    ? getStatusLabelPt(device.license_status)
+    : 'Não vinculada';
   const profile = device.launcher_profile ?? fallbackProfile ?? {
     display_brand: device.alias || device.model,
     tv_app_package: device.tv_app_package || undefined,
@@ -114,10 +118,15 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
       onRemove,
   );
 
+  const hasAttention = Boolean(device.attention_level && device.attention_level !== 'OK');
+  const hasTopEssentialBadges = Boolean(
+    isFireStick || device.has_visual_override || hasAttention || device.launcher_locked,
+  );
+
   return (
     <article
       className="nl-card nl-card-interactive"
-      style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}
+      style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 11 }}
     >
       <TvLauncherPreview16x9
         profile={{
@@ -135,7 +144,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
         compact
       />
 
-      <div className="nl-between">
+      <div className="nl-between" style={{ gap: 8, alignItems: 'flex-start' }}>
         <div style={{ minWidth: 0 }}>
           <h3
             style={{
@@ -153,119 +162,97 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
             {showTenant && device.tenant_name ? ` • ${device.tenant_name}` : ''}
           </div>
         </div>
-        <div className="nl-row" style={{ gap: 6 }}>
-          <StatusBadge tone={onlineBadge.tone}>{onlineBadge.label}</StatusBadge>
-          {device.alerts_count && device.alerts_count > 0 ? (
-            <StatusBadge tone="danger">
-              <AlertTriangle size={11} aria-hidden="true" /> {device.alerts_count}
-            </StatusBadge>
-          ) : null}
-        </div>
+        <StatusBadge tone={onlineBadge.tone}>{onlineBadge.label}</StatusBadge>
       </div>
 
-      <div className="nl-row" style={{ gap: 6 }}>
-        {isFireStick ? (
-          <>
+      {/* Apenas os badges essenciais no topo (máximo 3–4 visíveis) */}
+      {hasTopEssentialBadges ? (
+        <div className="nl-row" style={{ gap: 6 }}>
+          {isFireStick ? (
+            <>
+              <StatusBadge
+                tone="primary"
+                title="Amazon Fire TV Stick usando apenas o app NewLauncher Fire VPN (sem launcher)"
+              >
+                <span data-testid={`device-card-firestick-badge-${device.id}`}>
+                  Fire Stick (Só VPN)
+                </span>
+              </StatusBadge>
+              <StatusBadge
+                tone={vpnOperationMode === 'FIXED_24H' ? 'warning' : 'success'}
+                title={
+                  vpnOperationMode === 'FIXED_24H'
+                    ? 'VPN Própria mantida fixa 24h apenas para o App de TV'
+                    : 'VPN Própria de guarda, ativando automaticamente quando a operadora bloqueia'
+                }
+              >
+                <span data-testid={`device-card-vpn-mode-badge-${device.id}`}>
+                  {vpnOperationMode === 'FIXED_24H' ? 'Fixa 24h' : 'Auto no Bloqueio'}
+                </span>
+              </StatusBadge>
+            </>
+          ) : null}
+          {device.has_visual_override ? (
             <StatusBadge
               tone="primary"
-              title="Amazon Fire TV Stick usando apenas o app NewLauncher Fire VPN (sem launcher)"
+              title="Esta TV Box usa imagem ou visual exclusivo personalizado"
             >
-              <span data-testid={`device-card-firestick-badge-${device.id}`}>
-                Fire Stick (Só VPN)
-              </span>
+              <Palette size={11} aria-hidden="true" /> Tela Personalizada
             </StatusBadge>
+          ) : null}
+          {hasAttention ? (
             <StatusBadge
-              tone={vpnOperationMode === 'FIXED_24H' ? 'warning' : 'success'}
-              title={
-                vpnOperationMode === 'FIXED_24H'
-                  ? 'VPN Própria mantida fixa 24h apenas para o App de TV'
-                  : 'VPN Própria de guarda, ativando automaticamente quando a operadora bloqueia'
-              }
+              tone={device.attention_level === 'CRITICAL' ? 'danger' : 'warning'}
+              title={device.attention_reason || 'Esta TV Box precisa de atenção'}
             >
-              <span data-testid={`device-card-vpn-mode-badge-${device.id}`}>
-                {vpnOperationMode === 'FIXED_24H' ? 'Fixa 24h' : 'Auto no Bloqueio'}
-              </span>
+              <AlertTriangle size={11} aria-hidden="true" />{' '}
+              {device.attention_reason || 'Precisa de atenção'}
             </StatusBadge>
-          </>
-        ) : null}
-        {device.has_visual_override ? (
-          <StatusBadge
-            tone="primary"
-            title="Esta TV Box usa imagem ou visual exclusivo personalizado"
+          ) : null}
+          {device.launcher_locked ? (
+            <StatusBadge tone="danger">TV Travada</StatusBadge>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Linha discreta de modo remoto (sem poluição de badge) */}
+      {showRemoteBlock ? (
+        <div
+          className="nl-helper"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            fontSize: 12,
+            lineHeight: 1.35,
+          }}
+          title={
+            device.device_owner_active
+              ? 'Modo Automático Total (executa comandos sem precisar clicar na TV)'
+              : 'Modo Padrão (a TV Box exibirá confirmação simples na tela)'
+          }
+        >
+          <ShieldCheck
+            size={13}
+            aria-hidden="true"
+            style={{
+              flexShrink: 0,
+              color: device.device_owner_active ? 'var(--nl-success)' : 'var(--nl-text-muted)',
+            }}
+          />
+          <span
+            style={{
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
           >
-            <Palette size={11} aria-hidden="true" /> Tela Personalizada
-          </StatusBadge>
-        ) : null}
-        {device.attention_level && device.attention_level !== 'OK' ? (
-          <StatusBadge
-            tone={device.attention_level === 'CRITICAL' ? 'danger' : 'warning'}
-            title={device.attention_reason || 'Esta TV Box precisa de atenção'}
-          >
-            <AlertTriangle size={11} aria-hidden="true" />{' '}
-            {device.attention_reason || 'Precisa de atenção'}
-          </StatusBadge>
-        ) : null}
-        {device.launcher_locked ? (
-          <StatusBadge tone="danger">TV Travada</StatusBadge>
-        ) : null}
-        {showRemoteBlock ? (
-          <StatusBadge
-            tone={device.device_owner_active ? 'success' : 'neutral'}
-            title={
-              device.device_owner_active
-                ? 'Modo Automático Total (executa comandos sem precisar clicar na TV)'
-                : 'Modo Padrão (a TV Box exibirá confirmação simples na tela)'
-            }
-          >
-            <ShieldCheck size={11} aria-hidden="true" />
             {device.device_owner_active
               ? 'Modo Automático Total (Sem Clique na TV)'
               : 'Modo Padrão (confirmação na tela)'}
-          </StatusBadge>
-        ) : null}
-        <StatusBadge
-          tone={cleanBadge.tone}
-          title={
-            device.last_clean_at ? `Última limpeza: ${device.last_clean_at}` : 'Ainda sem varredura'
-          }
-        >
-          <ShieldCheck size={11} aria-hidden="true" /> {cleanBadge.label}
-        </StatusBadge>
-        <StatusBadge tone={vpnBadge.tone}>
-          <Shield size={11} aria-hidden="true" /> {vpnBadge.label}
-        </StatusBadge>
-        {device.dns_shield_enabled ? (
-          <StatusBadge tone="success" title="Escudo DNS Anti-Vírus (10.90.1.1) ativo na VPN">
-            <Globe size={11} aria-hidden="true" /> Escudo DNS
-          </StatusBadge>
-        ) : null}
-        {device.accessibility_enabled ? (
-          <StatusBadge
-            tone="primary"
-            title="Assistente de Acessibilidade ativo para controle remoto e auto-limpeza"
-          >
-            <ShieldCheck size={11} aria-hidden="true" /> Acessibilidade OK
-          </StatusBadge>
-        ) : null}
-        {device.quarantine_enabled ? (
-          <StatusBadge
-            tone="warning"
-            title={
-              device.quarantine_blocks_count
-                ? `Quarentena Ativa (${device.quarantine_blocks_count} bloqueio(s) em tempo real)`
-                : 'Quarentena Ativa de apps parasitas ligada'
-            }
-          >
-            <Ban size={11} aria-hidden="true" /> Quarentena
-            {device.quarantine_blocks_count && device.quarantine_blocks_count > 0
-              ? ` (${device.quarantine_blocks_count})`
-              : ''}
-          </StatusBadge>
-        ) : null}
-        <StatusBadge tone={device.license_status === 'ACTIVE' ? 'success' : 'warning'}>
-          Licença: {device.license_status || 'Não vinculada'}
-        </StatusBadge>
-      </div>
+          </span>
+        </div>
+      ) : null}
 
       <dl
         style={{
@@ -338,7 +325,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
         </div>
       ) : null}
 
-      {/* Linha Principal Ultra-Limpa v5.1.0: 3 ações primárias */}
+      {/* Linha Principal Limpa: 1 destaque primário + 2 ações secundárias harmônicas */}
       {primaryActionsCount > 0 ? (
         <div
           className={
@@ -353,7 +340,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
           {onOneClickFix ? (
             <button
               type="button"
-              className="nl-btn nl-btn-one-click-fix nl-btn-sm"
+              className="nl-btn nl-btn-primary nl-btn-sm"
               disabled={fixing}
               aria-busy={fixing}
               data-testid={`device-card-one-click-fix-btn-${device.id}`}
@@ -366,7 +353,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
           {onOpenRemoteAssist ? (
             <button
               type="button"
-              className="nl-btn nl-btn-remote-assist nl-btn-sm"
+              className="nl-btn nl-btn-secondary nl-btn-sm"
               data-testid={`device-card-remote-assist-btn-${device.id}`}
               onClick={() => onOpenRemoteAssist(device)}
             >
@@ -376,7 +363,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
           {onOpenDiagnostics ? (
             <button
               type="button"
-              className="nl-btn nl-btn-diag nl-btn-sm"
+              className="nl-btn nl-btn-secondary nl-btn-sm"
               data-testid={`device-card-diagnostics-btn-${device.id}`}
               onClick={() => onOpenDiagnostics(device)}
             >
@@ -386,12 +373,12 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
         </div>
       ) : null}
 
-      {/* Botão Expansível "Mais opções" (fechado por padrão — preserva 100% dos controles avançados) */}
+      {/* Botão Expansível "Mais opções" (fechado por padrão — preserva 100% dos controles e metadados) */}
       {hasSecondaryOptions ? (
         <div className="nl-v51-more-options-wrap">
           <button
             type="button"
-            className="nl-btn nl-btn-secondary nl-btn-sm nl-v51-more-options-btn"
+            className="nl-btn nl-btn-ghost nl-btn-sm nl-v51-more-options-btn"
             aria-expanded={showMoreOptions}
             aria-controls={moreOptionsPanelId}
             data-testid={`device-card-more-options-btn-${device.id}`}
@@ -411,6 +398,62 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
               className="nl-v51-more-options-panel"
               data-testid={`device-card-more-options-panel-${device.id}`}
             >
+              {/* Status técnicos secundários agrupados de forma organizada */}
+              <div className="nl-row" style={{ gap: 6 }}>
+                <StatusBadge
+                  tone={cleanBadge.tone}
+                  title={
+                    device.last_clean_at
+                      ? `Última limpeza: ${device.last_clean_at}`
+                      : 'Ainda sem varredura'
+                  }
+                >
+                  <ShieldCheck size={11} aria-hidden="true" /> {cleanBadge.label}
+                </StatusBadge>
+                <StatusBadge tone={vpnBadge.tone}>
+                  <Shield size={11} aria-hidden="true" /> {vpnBadge.label}
+                </StatusBadge>
+                <StatusBadge tone={device.license_status === 'ACTIVE' ? 'success' : 'warning'}>
+                  Licença: {licenseLabel}
+                </StatusBadge>
+                {device.dns_shield_enabled ? (
+                  <StatusBadge
+                    tone="success"
+                    title="Escudo DNS Anti-Vírus (10.90.1.1) ativo na VPN"
+                  >
+                    <Globe size={11} aria-hidden="true" /> Escudo DNS
+                  </StatusBadge>
+                ) : null}
+                {device.accessibility_enabled ? (
+                  <StatusBadge
+                    tone="primary"
+                    title="Assistente de Acessibilidade ativo para controle remoto e auto-limpeza"
+                  >
+                    <ShieldCheck size={11} aria-hidden="true" /> Acessibilidade OK
+                  </StatusBadge>
+                ) : null}
+                {device.quarantine_enabled ? (
+                  <StatusBadge
+                    tone="warning"
+                    title={
+                      device.quarantine_blocks_count
+                        ? `Quarentena Ativa (${device.quarantine_blocks_count} bloqueio(s) em tempo real)`
+                        : 'Quarentena Ativa de apps parasitas ligada'
+                    }
+                  >
+                    <Ban size={11} aria-hidden="true" /> Quarentena
+                    {device.quarantine_blocks_count && device.quarantine_blocks_count > 0
+                      ? ` (${device.quarantine_blocks_count})`
+                      : ''}
+                  </StatusBadge>
+                ) : null}
+                {device.alerts_count && device.alerts_count > 0 ? (
+                  <StatusBadge tone="danger">
+                    <AlertTriangle size={11} aria-hidden="true" /> {device.alerts_count} alerta(s)
+                  </StatusBadge>
+                ) : null}
+              </div>
+
               {/* Bloco Controle Total à Distância (100% dos data-testids preservados) */}
               {showRemoteBlock && onQuickRemoteAction ? (
                 <div
@@ -465,7 +508,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
                     </button>
                     <button
                       type="button"
-                      className="nl-btn nl-btn-ai nl-btn-sm"
+                      className="nl-btn nl-btn-secondary nl-btn-sm"
                       data-testid={`device-card-install-btn-${device.id}`}
                       onClick={() => onQuickRemoteAction(device, 'install')}
                     >
@@ -473,7 +516,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
                     </button>
                     <button
                       type="button"
-                      className="nl-btn nl-btn-warning nl-btn-sm"
+                      className="nl-btn nl-btn-secondary nl-btn-sm"
                       data-testid={`device-card-creds-btn-${device.id}`}
                       onClick={() => onQuickRemoteAction(device, 'credentials')}
                     >
@@ -487,7 +530,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
                 {onCustomizeScreen ? (
                   <button
                     type="button"
-                    className="nl-btn nl-btn-custom-screen nl-btn-sm"
+                    className="nl-btn nl-btn-secondary nl-btn-sm"
                     style={{ flex: '1 1 150px' }}
                     data-testid={`device-card-customize-btn-${device.id}`}
                     onClick={() => onCustomizeScreen(device)}
@@ -499,7 +542,7 @@ export const DeviceGalleryCard: React.FC<DeviceGalleryCardProps> = ({
                 {onQuickClean ? (
                   <button
                     type="button"
-                    className="nl-btn nl-btn-clean nl-btn-sm"
+                    className="nl-btn nl-btn-secondary nl-btn-sm"
                     style={{ flex: 1 }}
                     disabled={cleaning}
                     onClick={() => onQuickClean(device)}

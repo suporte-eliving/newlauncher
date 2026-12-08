@@ -286,4 +286,69 @@ class CommercialV3Test {
             CommercialV3Parser.normalizeServerUrl("meu-painel.exemplo.com/", com.newlauncher.tv.BuildConfig.DEFAULT_SERVER_URL)
         )
     }
+
+    @Test
+    fun directMessageDisplayPolicyDefersInBackgroundPreventsDuplicatesAndShowsOnResume() {
+        val msg = DirectSupportMessage(
+            id = "broadcast-2026-12",
+            title = "Manutenção Programada",
+            body = "Hoje às 23h teremos atualização rápida dos canais.",
+            showQr = false
+        )
+
+        // Recebido enquanto o cliente assistia TV em background -> NÃO abre atrás do app de TV!
+        assertFalse(
+            CommercialV3Parser.canDisplayDirectMessageNow(
+                msg = msg,
+                lastSeenMessageId = "",
+                isLauncherLocked = false,
+                isActivityForeground = false,
+                currentlyDisplayedMessageId = null
+            )
+        )
+
+        // Cliente voltou à Launcher (onResume -> foreground=true) -> AGORA exibe!
+        assertTrue(
+            CommercialV3Parser.canDisplayDirectMessageNow(
+                msg = msg,
+                lastSeenMessageId = "",
+                isLauncherLocked = false,
+                isActivityForeground = true,
+                currentlyDisplayedMessageId = null
+            )
+        )
+
+        // Mesmo aviso já está aberto em tela -> NÃO duplica!
+        assertFalse(
+            CommercialV3Parser.canDisplayDirectMessageNow(
+                msg = msg,
+                lastSeenMessageId = "",
+                isLauncherLocked = false,
+                isActivityForeground = true,
+                currentlyDisplayedMessageId = "broadcast-2026-12"
+            )
+        )
+
+        // Depois que o cliente confirmou ("Entendi") -> NÃO reexibe no próximo onResume!
+        assertFalse(
+            CommercialV3Parser.canDisplayDirectMessageNow(
+                msg = msg,
+                lastSeenMessageId = "broadcast-2026-12",
+                isLauncherLocked = false,
+                isActivityForeground = true,
+                currentlyDisplayedMessageId = null
+            )
+        )
+
+        // Launcher bloqueado -> nunca abre por cima da tela de trava PIX
+        assertFalse(
+            CommercialV3Parser.canDisplayDirectMessageNow(
+                msg = msg,
+                lastSeenMessageId = "",
+                isLauncherLocked = true,
+                isActivityForeground = true,
+                currentlyDisplayedMessageId = null
+            )
+        )
+    }
 }

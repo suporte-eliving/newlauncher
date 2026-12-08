@@ -122,7 +122,8 @@ describe('Portal Público nossacidade.site/:slug e Gestão de Slug do Revendedor
     );
 
     expect(screen.getByTestId('partner-slug-card')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Personalizar slug/i }));
+    fireEvent.click(screen.getByTestId('partner-slug-more-menu'));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Personalizar slug/i }));
 
     const input = screen.getByLabelText(/Novo slug da página/i);
     fireEvent.change(input, { target: { value: 'joao-cinema' } });

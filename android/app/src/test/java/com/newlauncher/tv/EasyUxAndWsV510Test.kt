@@ -63,8 +63,8 @@ class EasyUxAndWsV510Test {
     // =========================================================================
     @Test
     fun block1_version510_p0InvariantsIntact_andStartRemoteAssistWsFields() {
-        assertEquals(50100, BuildConfig.VERSION_CODE)
-        assertEquals("5.1.0", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+        assertEquals(50101, BuildConfig.VERSION_CODE)
+        assertEquals("5.1.1", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
         assertEquals(27, PredefinedRemoteCommand.values().size)
         assertEquals(127, ProtectedAppsPolicy.NEVER_ROUTE_THROUGH_VPN_PACKAGES.size)
         assertEquals(8, ProtectedAppsPolicy.NEVER_ROUTE_PREFIXES.size)

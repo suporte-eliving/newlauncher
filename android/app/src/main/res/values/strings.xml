@@ -32,6 +32,7 @@
     <string name="cleaner_action_done">Concluir</string>
 
     <string name="direct_message_ok">Entendi</string>
+    <string name="announcement_badge">AVISO</string>
     <string name="lock_due_badge_default">AVISO DE VENCIMENTO</string>
     <string name="lock_title_default">Acesso temporariamente suspenso</string>
     <string name="lock_message_default">Regularize seu plano para liberar a TV imediatamente.</string>

@@ -1,12 +1,21 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
+  ArrowRight,
+  BookOpen,
   CheckCircle2,
+  Copy,
+  Download,
   Eye,
+  HelpCircle,
   KeyRound,
+  Lock,
   Plus,
   RefreshCw,
+  Rocket,
+  Shield,
   ShieldCheck,
   Upload,
   Zap,
@@ -19,8 +28,9 @@ import {
 } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { EnrollmentTokenDetails } from '../../components/EnrollmentActivationModal';
-import { HelpGuideButton } from '../../components/HelpGuideModal';
+import { PartnerOnboardingTourModal } from '../../components/PartnerOnboardingTourModal';
 import { emitQuotasUpdated } from '../../components/PartnerQuotaBar';
+import { QrCodeSvg } from '../../components/QrCodeSvg';
 import { QuickApkUploadModal } from '../../components/QuickApkUploadModal';
 import { UpgradePixModal } from '../../components/UpgradePixModal';
 import {
@@ -30,8 +40,10 @@ import {
   Modal,
   PageHeader,
   ProtectedAppsRuleBanner,
+  SectionTabs,
   StatusBadge,
   getHealthTone,
+  getStatusLabelPt,
 } from '../../components/ui';
 import { validatePackageForVpn } from '../../security/protectedApps';
 import type {
@@ -47,11 +59,86 @@ import type {
   UpdateJobItem,
   UpgradeItemCode,
 } from '../../types/api';
-import { formatBytes, formatDateTime, parseJsonSafe } from '../../utils/format';
+import { copyTextToClipboard, formatBytes, formatDateTime, parseJsonSafe } from '../../utils/format';
 
 export { PartnerCustomersPage } from './PartnerCustomersPage';
 
 const MAX_DIAGNOSTIC_ENDPOINTS = 5;
+
+const SafeLink: React.FC<{
+  to: string;
+  className?: string;
+  style?: React.CSSProperties;
+  children: React.ReactNode;
+}> = ({ to, className, style, children }) => {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return (
+      <Link to={to} className={className} style={style}>
+        {children}
+      </Link>
+    );
+  }
+  return (
+    <a href={to} className={className} style={style}>
+      {children}
+    </a>
+  );
+};
+
+function formatUpdateChannelPt(channel?: string | null): string {
+  if (!channel) return 'Sem dados';
+  switch (channel.toUpperCase()) {
+    case 'PRODUCTION':
+      return 'Produção';
+    case 'TEST':
+      return 'Teste';
+    default:
+      return getStatusLabelPt(channel);
+  }
+}
+
+function formatUpdateStatusPt(status?: string | null): string {
+  if (!status) return 'Sem dados';
+  switch (status.toUpperCase()) {
+    case 'DOWNLOADING':
+      return 'Baixando';
+    case 'VERIFIED':
+      return 'Verificado';
+    case 'DEFERRED':
+      return 'Adiado';
+    default:
+      return getStatusLabelPt(status);
+  }
+}
+
+function formatCleanModePt(mode?: string | null): string {
+  if (!mode) return 'Sem dados';
+  switch (mode.toUpperCase()) {
+    case 'NONE':
+      return 'Sem limpeza';
+    case 'FAST':
+      return 'Rápida';
+    case 'DEEP':
+      return 'Profunda';
+    case 'FACTORY_RESET':
+      return 'Padrão de fábrica';
+    default:
+      return getStatusLabelPt(mode);
+  }
+}
+
+function formatInstallJobStatusPt(status?: string | null): string {
+  if (!status) return 'Sem dados';
+  switch (status.toUpperCase()) {
+    case 'QUEUED':
+      return 'Na fila';
+    case 'RESUMED':
+      return 'Retomado';
+    default:
+      return getStatusLabelPt(status);
+  }
+}
 
 function parseSmartVpnEndpoints(raw: string): { endpoints: string[]; overflow: number } {
   const seen = new Set<string>();
@@ -325,32 +412,9 @@ export const PartnerAppsPage: React.FC = () => {
         subtitle="Envie seu aplicativo de canais uma única vez. Os clientes baixam direto pelo botão TV."
         actions={
           <>
-            <HelpGuideButton
-              buttonLabel="Como funciona? (Ver Guia)"
-              title="Como funciona o envio do seu App de TV"
-              subtitle="Configure uma única vez para que todas as TV Boxes e Android TVs dos seus clientes baixem seu app automaticamente."
-              imageSrc="/guides/guide-step1-app.jpg"
-              imageAlt="Guia ilustrado de envio do aplicativo de TV APK"
-              testId="apps-help-guide-btn"
-              steps={[
-                {
-                  title: 'Envie o APK do seu aplicativo de TV aqui',
-                  description:
-                    'Clique em Adicionar Aplicativo (APK Direto) e escolha o arquivo .apk dos seus canais. O painel identifica o nome e a versão automaticamente.',
-                },
-                {
-                  title: 'Download automático na TV Box do cliente',
-                  description:
-                    'Pronto: na TV Box do cliente, assim que ele clicar no botão TV, o NewLauncher baixa e instala seu app automaticamente!',
-                },
-                {
-                  title: 'Atualizações simples quando precisar',
-                  description:
-                    'Sempre que sair uma versão nova do seu app, basta enviar o novo arquivo aqui para disponibilizar para suas TVs.',
-                },
-              ]}
-              tip="O download do seu aplicativo acontece pela internet direta da casa do cliente, com máxima velocidade."
-            />
+            <SafeLink to="/partner/support" className="nl-btn nl-btn-secondary">
+              <HelpCircle size={15} aria-hidden="true" /> Ajuda
+            </SafeLink>
             <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
               <RefreshCw size={15} aria-hidden="true" /> Atualizar
             </button>
@@ -361,7 +425,15 @@ export const PartnerAppsPage: React.FC = () => {
         }
       />
 
-      <ProtectedAppsRuleBanner />
+      <div className="nl-inline-note" role="note">
+        <ShieldCheck size={15} aria-hidden="true" />
+        <span>
+          <strong>Regra Smart VPN:</strong> Apps comuns não consomem licença e apps protegidos nunca entram na VPN.{' '}
+          <SafeLink to="/partner/support" style={{ color: '#93c5fd', fontWeight: 600 }}>
+            Ver regras em Ajuda
+          </SafeLink>
+        </span>
+      </div>
       {inlineProbeState && !inlineProbeState.loading && (inlineProbeState.result || inlineProbeState.error) ? (
         <div
           className={`nl-banner ${inlineProbeState.result?.reachable ? 'nl-banner-success' : 'nl-banner-danger'}`}
@@ -616,13 +688,28 @@ export const PartnerAppsPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {updates.map((u) => (
-                    <tr key={u.id}>
-                      <td className="nl-mono">{u.device_id}</td>
-                      <td>{u.channel}</td>
-                      <td><StatusBadge tone={getHealthTone(u.status)}>{u.status}</StatusBadge></td>
-                    </tr>
-                  ))}
+                  {updates.map((u) => {
+                    const matchedDev = devices.find((d) => d.id === u.device_id);
+                    const deviceLabel = u.device_alias || matchedDev?.alias || matchedDev?.model;
+                    return (
+                      <tr key={u.id}>
+                        <td>
+                          {deviceLabel ? (
+                            <div style={{ fontWeight: 600 }}>{deviceLabel}</div>
+                          ) : null}
+                          <span className="nl-truncate-mono nl-helper" title={u.device_id}>
+                            {u.device_id}
+                          </span>
+                        </td>
+                        <td>{formatUpdateChannelPt(u.channel)}</td>
+                        <td>
+                          <StatusBadge tone={getHealthTone(u.status)}>
+                            {formatUpdateStatusPt(u.status)}
+                          </StatusBadge>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -707,17 +794,6 @@ export const PartnerAppsPage: React.FC = () => {
         onClose={closeSmartVpnModal}
       >
         <form onSubmit={handleSaveSmartVpn} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div className="nl-banner nl-banner-info" role="note">
-            <ShieldCheck size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
-            <div>
-              <strong>Sincronização automática nas suas TVs (sem URL obrigatória):</strong> ao
-              salvar como <strong>Liberado</strong>, o sistema sincroniza automaticamente todas as
-              TVs ativas da revenda com este aplicativo, sem precisar preencher nenhuma URL
-              obrigatória. Deixa seu aplicativo de TV livre de bloqueio de qualquer operadora com
-              infraestrutura dedicada e ativação em 1 clique no painel.
-            </div>
-          </div>
-
           {smartVpnError ? (
             <div className="nl-banner nl-banner-danger" role="alert">
               <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
@@ -958,9 +1034,14 @@ export const PartnerInstallationsPage: React.FC = () => {
         title="Instalar na TV Box e Android TV"
         subtitle="Gere o código rápido para ativar na própria TV Box ou Android TV, ou acompanhe instalações feitas pelo computador."
         actions={
-          <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
-            <RefreshCw size={15} aria-hidden="true" /> Atualizar
-          </button>
+          <>
+            <SafeLink to="/partner/downloads" className="nl-btn nl-btn-secondary">
+              <Download size={15} aria-hidden="true" /> Abrir Central de Downloads
+            </SafeLink>
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
+              <RefreshCw size={15} aria-hidden="true" /> Atualizar
+            </button>
+          </>
         }
       />
 
@@ -1024,8 +1105,14 @@ export const PartnerInstallationsPage: React.FC = () => {
               <tbody>
                 {jobs.map((j) => (
                   <tr key={j.id}>
-                    <td className="nl-mono">{j.target_ip || j.id}</td>
-                    <td><StatusBadge tone="neutral">{j.clean_mode}</StatusBadge></td>
+                    <td>
+                      <span className="nl-truncate-mono" title={j.target_ip || j.id}>
+                        {j.target_ip || j.id}
+                      </span>
+                    </td>
+                    <td>
+                      <StatusBadge tone="neutral">{formatCleanModePt(j.clean_mode)}</StatusBadge>
+                    </td>
                     <td>{j.current_step || '—'}</td>
                     <td style={{ minWidth: 130 }}>
                       <div className="nl-progress-track">
@@ -1033,7 +1120,11 @@ export const PartnerInstallationsPage: React.FC = () => {
                       </div>
                       <span className="nl-helper">{j.progress_percent}%</span>
                     </td>
-                    <td><StatusBadge tone={getHealthTone(j.status)}>{j.status}</StatusBadge></td>
+                    <td>
+                      <StatusBadge tone={getHealthTone(j.status)}>
+                        {formatInstallJobStatusPt(j.status)}
+                      </StatusBadge>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1047,6 +1138,7 @@ export const PartnerInstallationsPage: React.FC = () => {
 
 export const PartnerAlertsPage: React.FC = () => {
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'RESOLVED'>('ALL');
   const [loading, setLoading] = useState(true);
   const [busyAlertId, setBusyAlertId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1080,48 +1172,109 @@ export const PartnerAlertsPage: React.FC = () => {
     }
   };
 
+  const openCount = alerts.filter((a) => a.status !== 'RESOLVED').length;
+  const resolvedCount = alerts.filter((a) => a.status === 'RESOLVED').length;
+  const visibleAlerts = alerts.filter((a) => {
+    if (statusFilter === 'OPEN') return a.status !== 'RESOLVED';
+    if (statusFilter === 'RESOLVED') return a.status === 'RESOLVED';
+    return true;
+  });
+
   return (
     <>
       <PageHeader
         title="Alertas do Revendedor"
-        subtitle="Alertas operacionais e de segurança isolados exclusivamente nos seus aparelhos."
+        subtitle="Acompanhe ocorrências operacionais e de segurança nos seus aparelhos."
         actions={
           <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
             <RefreshCw size={15} aria-hidden="true" /> Atualizar
           </button>
         }
       />
+
+      {alerts.length > 0 ? (
+        <div className="nl-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div className="nl-segmented" role="group" aria-label="Filtrar alertas por status">
+            <button
+              type="button"
+              className={`nl-segmented-btn${statusFilter === 'ALL' ? ' active' : ''}`}
+              aria-pressed={statusFilter === 'ALL'}
+              onClick={() => setStatusFilter('ALL')}
+            >
+              Todos ({alerts.length})
+            </button>
+            <button
+              type="button"
+              className={`nl-segmented-btn${statusFilter === 'OPEN' ? ' active' : ''}`}
+              aria-pressed={statusFilter === 'OPEN'}
+              onClick={() => setStatusFilter('OPEN')}
+            >
+              Abertos ({openCount})
+            </button>
+            <button
+              type="button"
+              className={`nl-segmented-btn${statusFilter === 'RESOLVED' ? ' active' : ''}`}
+              aria-pressed={statusFilter === 'RESOLVED'}
+              onClick={() => setStatusFilter('RESOLVED')}
+            >
+              Resolvidos ({resolvedCount})
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
       {loading && alerts.length === 0 ? <LoadingBlock /> : null}
       {!loading && alerts.length === 0 ? (
         <EmptyState title="Nenhum alerta ativo" description="Todos os seus aparelhos estão operando sem incidentes reportados." />
       ) : null}
-      {alerts.length > 0 ? (
+      {!loading && alerts.length > 0 && visibleAlerts.length === 0 ? (
+        <EmptyState
+          title="Nenhum alerta neste filtro"
+          description="Altere o filtro acima para visualizar todos os alertas registrados."
+          action={
+            <button
+              type="button"
+              className="nl-btn nl-btn-secondary"
+              onClick={() => setStatusFilter('ALL')}
+            >
+              Mostrar todos
+            </button>
+          }
+        />
+      ) : null}
+      {visibleAlerts.length > 0 ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {alerts.map((a) => (
+          {visibleAlerts.map((a) => (
             <article key={a.id} className="nl-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div className="nl-between">
-                <div className="nl-row" style={{ gap: 6 }}>
-                  <StatusBadge tone={getHealthTone(a.severity)}>{a.severity}</StatusBadge>
-                  <StatusBadge tone={getHealthTone(a.status)}>{a.status}</StatusBadge>
-                  <StatusBadge tone="primary">{a.occurrence_count}x</StatusBadge>
+              <div className="nl-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+                <div className="nl-row" style={{ gap: 8, alignItems: 'center' }}>
+                  <StatusBadge tone={getHealthTone(a.severity)}>
+                    {getStatusLabelPt(a.severity)}
+                  </StatusBadge>
+                  <span className="nl-helper" style={{ fontWeight: 600, color: 'var(--nl-text)' }}>
+                    {getStatusLabelPt(a.status)}
+                  </span>
+                  {a.occurrence_count > 1 ? (
+                    <span className="nl-helper">· {a.occurrence_count} ocorrências</span>
+                  ) : null}
                 </div>
                 <span className="nl-helper">{formatDateTime(a.last_seen_at || a.first_seen_at)}</span>
               </div>
               <h2 style={{ margin: 0, fontSize: 15 }}>{a.title}</h2>
               <p style={{ margin: 0, color: 'var(--nl-text-muted)' }}>{a.message}</p>
-              <div className="nl-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
-                {a.status === 'OPEN' ? (
-                  <button
-                    type="button"
-                    className="nl-btn nl-btn-sm nl-btn-secondary"
-                    disabled={busyAlertId === a.id}
-                    onClick={() => void updateStatus(a.id, 'ACKNOWLEDGED')}
-                  >
-                    <Eye size={14} aria-hidden="true" /> Reconhecer
-                  </button>
-                ) : null}
-                {a.status !== 'RESOLVED' ? (
+              {a.status !== 'RESOLVED' ? (
+                <div className="nl-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                  {a.status === 'OPEN' ? (
+                    <button
+                      type="button"
+                      className="nl-btn nl-btn-sm nl-btn-secondary"
+                      disabled={busyAlertId === a.id}
+                      onClick={() => void updateStatus(a.id, 'ACKNOWLEDGED')}
+                    >
+                      <Eye size={14} aria-hidden="true" /> Reconhecer
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="nl-btn nl-btn-sm nl-btn-success"
@@ -1130,8 +1283,8 @@ export const PartnerAlertsPage: React.FC = () => {
                   >
                     <CheckCircle2 size={14} aria-hidden="true" /> Resolver
                   </button>
-                ) : null}
-              </div>
+                </div>
+              ) : null}
             </article>
           ))}
         </div>
@@ -1140,8 +1293,12 @@ export const PartnerAlertsPage: React.FC = () => {
   );
 };
 
+type SupportTabId = 'guias' | 'regras' | 'seguranca';
+
 export const PartnerSupportPage: React.FC = () => {
   const { user, refreshUser } = useAuth();
+  const [activeTab, setActiveTab] = useState<SupportTabId>('guias');
+  const [tourOpen, setTourOpen] = useState(false);
   const [mfaSetup, setMfaSetup] = useState<MfaSetupResponse | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const [startingMfa, setStartingMfa] = useState(false);
@@ -1184,74 +1341,387 @@ export const PartnerSupportPage: React.FC = () => {
     }
   };
 
+  const handleCopyMfaSecret = async () => {
+    if (!mfaSetup?.secret) return;
+    const copied = await copyTextToClipboard(mfaSetup.secret);
+    if (copied) {
+      setFeedback('Chave secreta copiada! Cole no seu aplicativo autenticador.');
+    } else {
+      setError('Não foi possível copiar a chave automaticamente.');
+    }
+  };
+
+  const mfaQrUri = mfaSetup?.otpauth_uri || mfaSetup?.otpauth_url || '';
+
   return (
     <>
       <PageHeader
-        title="Suporte Técnico & Segurança da Conta"
-        subtitle="Orientações operacionais da VPN Própria, proteção anti-brick e autenticação em 2 fatores."
+        title="Ajuda & Suporte"
+        subtitle="Guias ilustrados passo a passo, regras do painel e segurança da sua conta em um único lugar."
+        actions={
+          <>
+            <SafeLink to="/partner/downloads" className="nl-btn nl-btn-secondary">
+              <Download size={15} aria-hidden="true" /> Central de Downloads
+            </SafeLink>
+            <button
+              type="button"
+              className="nl-btn nl-btn-primary"
+              data-testid="support-open-tour-btn"
+              onClick={() => setTourOpen(true)}
+            >
+              <Rocket size={15} aria-hidden="true" /> Abrir Tour Interativo
+            </button>
+          </>
+        }
       />
 
       {feedback ? <div className="nl-banner nl-banner-success" role="status">{feedback}</div> : null}
       {error ? <ErrorBanner message={error} /> : null}
 
-      <div className="nl-grid-2">
-        <section className="nl-card">
-          <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Boas Práticas Operacionais</h2>
-          <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 8, color: 'var(--nl-text-muted)' }}>
-            <li>
-              <strong style={{ color: 'var(--nl-text)' }}>VPN Própria sob demanda:</strong> deixa seu aplicativo de TV livre de bloqueio de qualquer operadora com infraestrutura dedicada.
-            </li>
-            <li>
-              <strong style={{ color: 'var(--nl-text)' }}>Segurança integrada:</strong> roteamento dedicado focado no aplicativo de TV configurado, mantendo o restante da TV Box estável e protegido.
-            </li>
-            <li>
-              <strong style={{ color: 'var(--nl-text)' }}>Substituição de App de TV:</strong> sempre utilize o botão <em>Substituir App de TV</em> para invalidar com segurança a política VPN anterior.
-            </li>
-            <li>
-              <strong style={{ color: 'var(--nl-text)' }}>Proteção LGPD:</strong> diagnósticos coletam apenas telemetria técnica sanitizada (nunca conteúdo assistido ou credenciais do cliente).
-            </li>
-          </ul>
-        </section>
+      <SectionTabs<SupportTabId>
+        ariaLabel="Seções da Central de Ajuda"
+        activeTab={activeTab}
+        onChange={setActiveTab}
+        tabs={[
+          {
+            id: 'guias',
+            label: 'Guias Passo a Passo',
+            icon: <BookOpen size={15} />,
+            testId: 'support-tab-guias',
+          },
+          {
+            id: 'regras',
+            label: 'Regras & Boas Práticas',
+            icon: <Shield size={15} />,
+            testId: 'support-tab-regras',
+          },
+          {
+            id: 'seguranca',
+            label: 'Segurança da Conta (2FA)',
+            icon: <Lock size={15} />,
+            badge: user?.mfa_enabled ? 'Ativo' : undefined,
+            testId: 'support-tab-seguranca',
+          },
+        ]}
+      />
 
-        <section className="nl-card">
-          <div className="nl-between" style={{ marginBottom: 10 }}>
-            <h2 style={{ margin: 0, fontSize: 16 }}>Verificação em 2 Etapas (Segurança Extra)</h2>
+      {activeTab === 'guias' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="nl-grid-2">
+            {/* Guia 1: App de TV */}
+            <article className="nl-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--nl-border)', background: '#09090b' }}>
+                  <img
+                    src="/guides/guide-step1-app.jpg"
+                    alt="Guia ilustrado: Enviar seu App de TV (APK)"
+                    loading="lazy"
+                    style={{ width: '100%', height: 184, objectFit: 'cover', display: 'block' }}
+                  />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16 }}>1. Enviar seu App de TV (APK)</h3>
+                  <p className="nl-page-subtitle" style={{ marginTop: 4 }}>
+                    Envie o arquivo dos seus canais uma única vez para todas as TVs dos seus clientes baixarem automaticamente.
+                  </p>
+                </div>
+                <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, color: 'var(--nl-text-muted)', lineHeight: 1.5 }}>
+                  <li>Abra <strong>Meu App de TV (APK)</strong> e clique em <strong>Adicionar Aplicativo (APK Direto)</strong>.</li>
+                  <li>Escolha o arquivo <code className="nl-mono">.apk</code> — o painel identifica o nome e a versão sozinho.</li>
+                  <li>Pronto: na TV Box do cliente, basta clicar em <strong>TV</strong> que o app baixa pela internet direta.</li>
+                </ol>
+              </div>
+              <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+                <SafeLink to="/partner/apps" className="nl-btn nl-btn-sm nl-btn-secondary">
+                  Ir para Meu App de TV <ArrowRight size={14} aria-hidden="true" />
+                </SafeLink>
+              </div>
+            </article>
+
+            {/* Guia 2: Cadastrar Cliente e Instalar na TV Box / Pendrive / Downloader */}
+            <article className="nl-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="nl-grid-2" style={{ gap: 8 }}>
+                  <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--nl-border)', background: '#09090b' }}>
+                    <img
+                      src="/guides/guide-step2-customer-link.jpg"
+                      alt="Passo a passo: Cadastrar cliente e enviar link curto no WhatsApp"
+                      loading="lazy"
+                      style={{ width: '100%', height: 184, objectFit: 'cover', display: 'block' }}
+                    />
+                  </div>
+                  <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--nl-border)', background: '#09090b' }}>
+                    <img
+                      src="/guides/guide-step3-tvbox-install.jpg"
+                      alt="Passo a passo: Instalar na TV Box pelo navegador, Pendrive ou Downloader"
+                      loading="lazy"
+                      style={{ width: '100%', height: 184, objectFit: 'cover', display: 'block' }}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16 }}>
+                    2. Cadastrar Cliente e Instalar na TV Box / Pendrive / Downloader
+                  </h3>
+                  <p className="nl-page-subtitle" style={{ marginTop: 4 }}>
+                    Sem precisar de computador: cadastre o cliente e ative na TV Box em menos de 2 minutos.
+                  </p>
+                </div>
+                <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, color: 'var(--nl-text-muted)', lineHeight: 1.5 }}>
+                  <li>Em <strong>Meus Clientes</strong>, cadastre manualmente ou importe por Foto/Voz para gerar o link <code className="nl-mono">nossacidade.site/CODIGO</code>.</li>
+                  <li>Envie o link no WhatsApp ou use o código numérico no app <strong>Downloader</strong>, no navegador da TV ou via <strong>Pendrive</strong>.</li>
+                  <li>Ao abrir na TV, digite o código do cliente para aplicar sua marca, seus canais e o botão Limpar TV.</li>
+                </ol>
+              </div>
+              <div className="nl-row" style={{ justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+                <SafeLink to="/partner/customers" className="nl-btn nl-btn-sm nl-btn-secondary">
+                  Meus Clientes <ArrowRight size={14} aria-hidden="true" />
+                </SafeLink>
+                <SafeLink to="/partner/installations" className="nl-btn nl-btn-sm nl-btn-secondary">
+                  Instalar na TV <ArrowRight size={14} aria-hidden="true" />
+                </SafeLink>
+              </div>
+            </article>
+
+            {/* Guia 3: Baixa Automática de PIX */}
+            <article className="nl-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--nl-border)', background: '#09090b' }}>
+                  <img
+                    src="/guides/guide-pix-auto.jpg"
+                    alt="Guia ilustrado: Baixa automática de PIX sem taxa"
+                    loading="lazy"
+                    style={{ width: '100%', height: 184, objectFit: 'cover', display: 'block' }}
+                  />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16 }}>
+                    3. Baixa Automática de PIX (App NL PIX, MacroDroid e iPhone)
+                  </h3>
+                  <p className="nl-page-subtitle" style={{ marginTop: 4 }}>
+                    Receba direto na sua conta bancária sem taxa: o sistema reconhece quem pagou e destrava a TV sozinho.
+                  </p>
+                </div>
+                <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, color: 'var(--nl-text-muted)', lineHeight: 1.5 }}>
+                  <li>Em <strong>PIX &amp; Pagamentos</strong>, salve sua Chave PIX e seu WhatsApp na aba <em>Chave PIX &amp; TV</em>.</li>
+                  <li>Instale o <strong>App NL PIX</strong> no Android (ou use <em>MacroDroid</em> / <em>iPhone Atalhos</em>) e escaneie o QR de pareamento.</li>
+                  <li>Teste com o <strong>Simulador Seguro</strong> para conferir a renovação automática de +1 mês.</li>
+                </ol>
+              </div>
+              <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+                <SafeLink to="/partner/pix" className="nl-btn nl-btn-sm nl-btn-secondary">
+                  Ir para PIX &amp; Pagamentos <ArrowRight size={14} aria-hidden="true" />
+                </SafeLink>
+              </div>
+            </article>
+
+            {/* Guia 4: Fire TV Stick (FireVPN) e QR de Bancada */}
+            <article className="nl-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div
+                  style={{
+                    borderRadius: 10,
+                    border: '1px solid rgba(56, 189, 248, 0.28)',
+                    background:
+                      'linear-gradient(135deg, rgba(12, 92, 171, 0.22), rgba(16, 185, 129, 0.14))',
+                    padding: 20,
+                    minHeight: 184,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <StatusBadge tone="primary">Fire TV Stick · QR de Bancada · Instaladores</StatusBadge>
+                  <strong style={{ fontSize: 17, color: 'var(--nl-text)' }}>
+                    Todos os instaladores oficiais em um único lugar
+                  </strong>
+                  <p className="nl-helper" style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>
+                    Baixe o Launcher para TV Box, o FireVPN para Amazon Fire TV Stick, o App NL PIX para celular e o Instalador de Bancada Windows.
+                  </p>
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16 }}>
+                    4. Fire TV Stick (FireVPN) e QR de Bancada
+                  </h3>
+                  <p className="nl-page-subtitle" style={{ marginTop: 4 }}>
+                    Ative aparelhos Amazon Fire TV Stick com VPN seletiva e prepare TV Boxes em lote na bancada.
+                  </p>
+                </div>
+                <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, color: 'var(--nl-text-muted)', lineHeight: 1.5 }}>
+                  <li>Abra a <strong>Central de Downloads</strong> para baixar o APK do <strong>FireVPN</strong> ou o código do Downloader para Fire TV Stick.</li>
+                  <li>Para configurar várias TV Boxes rapidamente na bancada, use o <strong>QR de Bancada</strong> ou o Instalador Windows.</li>
+                  <li>Depois de ativado, controle a VPN Própria e o vencimento do cliente direto em <strong>TVs Conectadas</strong>.</li>
+                </ol>
+              </div>
+              <div className="nl-row" style={{ justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+                <SafeLink to="/partner/downloads" className="nl-btn nl-btn-sm nl-btn-primary">
+                  <Download size={14} aria-hidden="true" /> Abrir Central de Downloads
+                </SafeLink>
+              </div>
+            </article>
+          </div>
+        </div>
+      ) : null}
+
+      {activeTab === 'regras' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <ProtectedAppsRuleBanner />
+
+          <div className="nl-grid-2">
+            <section className="nl-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <h2 style={{ margin: 0, fontSize: 16 }}>VPN Própria (Modo Turbo)</h2>
+              <p className="nl-helper" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55 }}>
+                A VPN Própria protege exclusivamente o seu aplicativo de TV contra bloqueios de operadora. Todos os outros aplicativos da casa (YouTube, Netflix, Prime Video e navegadores) continuam na internet direta normal, sem gastar sua banda e sem consumir licenças extras.
+              </p>
+            </section>
+
+            <section className="nl-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <h2 style={{ margin: 0, fontSize: 16 }}>Substituição Segura de App de TV</h2>
+              <p className="nl-helper" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55 }}>
+                Sempre que precisar trocar o aplicativo de canais de um cliente, utilize a opção <em>Substituir App de TV</em> no cadastro do aparelho. Isso desativa a regra do app antigo com segurança e aplica o novo aplicativo sem conflitos.
+              </p>
+            </section>
+
+            <section className="nl-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <h2 style={{ margin: 0, fontSize: 16 }}>Limpeza Segura da TV Box</h2>
+              <p className="nl-helper" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55 }}>
+                A função <strong>Limpar TV</strong> fecha aplicativos pesados em segundo plano e remove arquivos desnecessários para deixar a TV Box rápida novamente — sem apagar contas pessoais, fotos ou aplicativos protegidos do cliente.
+              </p>
+            </section>
+
+            <section className="nl-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <h2 style={{ margin: 0, fontSize: 16 }}>Privacidade e LGPD</h2>
+              <p className="nl-helper" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55 }}>
+                O diagnóstico das TVs coleta apenas informações técnicas básicas (como sinal de Wi-Fi, memória livre e status da conexão) para facilitar seu suporte. O sistema nunca registra o conteúdo assistido pelo cliente nem coleta senhas de aplicativos de terceiros.
+              </p>
+            </section>
+          </div>
+        </div>
+      ) : null}
+
+      {activeTab === 'seguranca' ? (
+        <section className="nl-card" style={{ maxWidth: 680 }}>
+          <div className="nl-between" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 16 }}>Verificação em 2 Etapas (2FA)</h2>
+              <p className="nl-page-subtitle" style={{ marginTop: 4 }}>
+                Adicione uma camada extra de proteção ao seu login usando Google Authenticator, Authy ou Microsoft Authenticator.
+              </p>
+            </div>
             <StatusBadge tone={user?.mfa_enabled ? 'success' : 'neutral'}>
-              {user?.mfa_enabled ? 'Ativo' : 'Opcional / Desativado'}
+              {user?.mfa_enabled ? 'Ativo' : 'Desativado'}
             </StatusBadge>
           </div>
-          <p className="nl-helper">Conta conectada: <strong>{user?.email}</strong></p>
+
+          <p className="nl-helper" style={{ marginBottom: 14 }}>
+            Conta conectada: <strong style={{ color: 'var(--nl-text)' }}>{user?.email}</strong>
+          </p>
+
           {!mfaSetup ? (
             <button
               type="button"
               className="nl-btn nl-btn-primary"
-              style={{ marginTop: 12 }}
               disabled={startingMfa}
               onClick={() => void startMfa()}
             >
               <ShieldCheck size={15} aria-hidden="true" />{' '}
-              {startingMfa ? 'Gerando chave...' : 'Ativar Verificação em 2 Etapas'}
+              {startingMfa
+                ? 'Gerando QR Code...'
+                : user?.mfa_enabled
+                  ? 'Reconfigurar Verificação em 2 Etapas'
+                  : 'Ativar Verificação em 2 Etapas'}
             </button>
           ) : (
-            <form onSubmit={verifyMfa} style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
-              <div className="nl-banner nl-banner-info">
-                <div>
-                  <div className="nl-mono">Chave secreta: {mfaSetup.secret}</div>
-                  <div className="nl-mono" style={{ fontSize: 11, marginTop: 4 }}>
-                    {mfaSetup.otpauth_uri || mfaSetup.otpauth_url}
-                  </div>
+            <form onSubmit={verifyMfa} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  gap: 18,
+                  padding: 16,
+                  borderRadius: 12,
+                  background: 'rgba(255, 255, 255, 0.025)',
+                  border: '1px solid var(--nl-border)',
+                }}
+              >
+                <div style={{ background: '#ffffff', padding: 10, borderRadius: 12, display: 'inline-flex' }}>
+                  <QrCodeSvg
+                    value={mfaQrUri}
+                    size={164}
+                    testId="partner-mfa-qr"
+                    label="QR Code para configurar verificação em 2 etapas no autenticador"
+                  />
                 </div>
+                <ol
+                  style={{
+                    flex: '1 1 220px',
+                    margin: 0,
+                    paddingLeft: 18,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    fontSize: 13.5,
+                    lineHeight: 1.5,
+                    color: 'var(--nl-text-muted)',
+                  }}
+                >
+                  <li>Abra o aplicativo autenticador no seu celular (Google Authenticator ou Authy).</li>
+                  <li>Toque em <strong>Adicionar conta</strong> e aponte a câmera para o QR Code ao lado.</li>
+                  <li>Digite abaixo o código de 6 dígitos exibido no celular para concluir.</li>
+                </ol>
               </div>
-              <input
-                aria-label="Código de 6 dígitos do aplicativo autenticador"
-                className="nl-input nl-mono"
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="000000"
-                required
-                value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              />
+
+              <details
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  border: '1px solid var(--nl-border)',
+                  background: 'rgba(255, 255, 255, 0.02)',
+                }}
+              >
+                <summary
+                  style={{
+                    cursor: 'pointer',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: 'var(--nl-text-muted)',
+                  }}
+                >
+                  Não consegue ler o QR Code? Inserir chave manualmente
+                </summary>
+                <div className="nl-row" style={{ marginTop: 10, gap: 8, flexWrap: 'wrap' }}>
+                  <code className="nl-mono" style={{ padding: '6px 10px', borderRadius: 6, background: 'rgba(0,0,0,0.35)' }}>
+                    {mfaSetup.secret}
+                  </code>
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-sm nl-btn-secondary"
+                    onClick={() => void handleCopyMfaSecret()}
+                  >
+                    <Copy size={13} aria-hidden="true" /> Copiar chave
+                  </button>
+                </div>
+              </details>
+
+              <div className="nl-field">
+                <label htmlFor="partner-mfa-code" className="nl-label">
+                  Código de 6 dígitos do autenticador
+                </label>
+                <input
+                  id="partner-mfa-code"
+                  aria-label="Código de 6 dígitos do aplicativo autenticador"
+                  className="nl-input nl-mono"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="000000"
+                  required
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                />
+              </div>
+
               <div className="nl-row" style={{ gap: 8 }}>
                 <button
                   type="button"
@@ -1271,7 +1741,13 @@ export const PartnerSupportPage: React.FC = () => {
             </form>
           )}
         </section>
-      </div>
+      ) : null}
+
+      <PartnerOnboardingTourModal
+        open={tourOpen}
+        onClose={() => setTourOpen(false)}
+        brandName={user?.brand_name}
+      />
     </>
   );
 };

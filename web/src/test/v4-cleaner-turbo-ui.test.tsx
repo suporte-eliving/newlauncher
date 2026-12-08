@@ -139,6 +139,7 @@ describe('v4.1 — Limpar TV Turbo (Zero-Root & Anti-Vírus) no Editor White Lab
     await waitFor(() => {
       expect(screen.getByLabelText(/Nome exibido na TV/i)).toHaveValue('Minha TV Turbo');
     });
+    await user.click(screen.getByTestId('wl-tab-comportamento'));
     expect(
       screen.getByRole('heading', {
         name: /Limpar TV Turbo & Velocidade da TV Box \(Sem Root \/ Sem ADB\)/i,
@@ -291,9 +292,11 @@ describe('v4.1 — Limpar TV Turbo (Zero-Root & Anti-Vírus) no Editor White Lab
       '/api/v1/partner/pix-config': null,
     });
 
+    const user = userEvent.setup({ delay: null });
     const { container } = render(<PartnerWhiteLabelPage />);
 
     expect(await screen.findByLabelText(/Nome exibido na TV/i)).toHaveValue('TV Limpa');
+    await user.click(screen.getByTestId('wl-tab-comportamento'));
     expect(
       screen.getByLabelText(/Modo Fábrica Enxuto \(Somente Apps Escolhidos\)/i),
     ).toBeChecked();
@@ -349,6 +352,7 @@ describe('v4.1 — Limpar TV Turbo (Zero-Root & Anti-Vírus) no Editor White Lab
     render(<PartnerWhiteLabelPage />);
     expect(await screen.findByLabelText(/Nome exibido na TV/i)).toHaveValue('TV Segura');
 
+    await user.click(screen.getByTestId('wl-tab-comportamento'));
     await user.click(
       screen.getByLabelText(/Modo Fábrica Enxuto \(Somente Apps Escolhidos\)/i),
     );

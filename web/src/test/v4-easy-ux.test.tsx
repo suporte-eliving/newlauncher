@@ -11,7 +11,7 @@ import {
   PARTNER_TOUR_STORAGE_KEY,
   PartnerOnboardingTourModal,
 } from '../components/PartnerOnboardingTourModal';
-import { PartnerAppsPage } from '../pages/partner/PartnerAppsAndOpsPages';
+import { PartnerAppsPage, PartnerSupportPage } from '../pages/partner/PartnerAppsAndOpsPages';
 import { PartnerCustomersPage } from '../pages/partner/PartnerCustomersPage';
 import { PartnerPixPage } from '../pages/partner/PartnerPixPage';
 import type { AuthUser } from '../types/api';
@@ -220,19 +220,20 @@ describe('NewLauncher v4.1 — Easy UX (nossacidade.site/CODIGO, Tutorial Intera
     // Painel simplificado sem jargões técnicos crus (reseller_owner / Tenant Isolado)
     const quickstart = await screen.findByTestId('partner-quickstart-card');
     expect(quickstart).toHaveTextContent(/Comece em 3 Passos Simples/i);
-    expect(quickstart).toHaveTextContent(/1\. Coloque seu App de TV/i);
-    expect(quickstart).toHaveTextContent(/2\. Deixe a TV com a sua cara/i);
-    expect(quickstart).toHaveTextContent(/3\. Cadastre o cliente e mande o link/i);
+    expect(quickstart).toHaveTextContent(/Passo 1: Envie seu App de TV/i);
+    expect(quickstart).toHaveTextContent(/Passo 2: Coloque seu WhatsApp e Chave PIX reais/i);
+    expect(quickstart).toHaveTextContent(/Passo 3: Cadastre seu 1º cliente/i);
     expect(screen.getByText('Dono da Revenda')).toBeInTheDocument();
     expect(screen.queryByText(/Tenant Isolado:/i)).not.toBeInTheDocument();
     expect(screen.queryByText('reseller_owner')).not.toBeInTheDocument();
     expect(screen.getByText(/Conexão Inteligente Ativa/i)).toBeInTheDocument();
 
-    // Abre guia ilustrado do Início
-    await user.click(screen.getByTestId('overview-help-guide-btn'));
-    const overviewHelpModal = await screen.findByTestId('overview-help-guide-btn-modal');
-    expect(overviewHelpModal).toHaveTextContent(/Envie o APK do seu App de TV/i);
-    await user.click(screen.getByRole('button', { name: /Entendi, fechar/i }));
+    // Link de Ajuda no cabeçalho do Início leva à Central de Ajuda (/partner/support) com guias ilustrados
+    const overviewHelpLink = screen.getByRole('link', { name: /^Ajuda$/i });
+    expect(overviewHelpLink).toHaveAttribute('href', '/partner/support');
+    await user.click(overviewHelpLink);
+    expect(await screen.findByRole('heading', { name: /Ajuda & Suporte/i })).toBeInTheDocument();
+    expect(screen.getByText(/1\. Enviar seu App de TV \(APK\)/i)).toBeInTheDocument();
 
     // Abre Tutorial Interativo pelo botão da topbar e percorre os 4 passos
     await user.click(screen.getByTestId('open-partner-tour-btn'));
@@ -370,7 +371,8 @@ describe('NewLauncher v4.1 — Easy UX (nossacidade.site/CODIGO, Tutorial Intera
       'nossacidade.site/654321',
     );
 
-    // Clicar no botão Link do Cliente abre o popup com o código 654321
+    // Clicar no botão Link do Cliente (dentro do menu Mais da linha) abre o popup com o código 654321
+    await user.click(screen.getByTestId('customer-more-actions-cust-existing-1'));
     await user.click(screen.getByTestId('customer-quick-link-btn-cust-existing-1'));
     expect(await screen.findByTestId('customer-quick-link-modal')).toBeInTheDocument();
     expect(screen.getByTestId('customer-quick-link-code')).toHaveTextContent('654321');
@@ -394,7 +396,8 @@ describe('NewLauncher v4.1 — Easy UX (nossacidade.site/CODIGO, Tutorial Intera
     expect(screen.getByTestId('customer-quick-link-code')).toHaveTextContent('482915');
     await user.click(screen.getByRole('button', { name: /^Fechar$/i }));
 
-    // Botão de ajuda visual na tela de Clientes
+    // Botão de ajuda visual na tela de Clientes (dentro do menu Mais do cabeçalho)
+    await user.click(screen.getByTestId('customers-header-more-menu'));
     await user.click(screen.getByTestId('customers-help-guide-btn'));
     expect(await screen.findByTestId('customers-help-guide-btn-modal')).toHaveTextContent(
       /Cadastre o cliente aqui/i,
@@ -432,36 +435,60 @@ describe('NewLauncher v4.1 — Easy UX (nossacidade.site/CODIGO, Tutorial Intera
 
     const { container, unmount } = render(<PartnerPixPage />);
 
+    // Link direto para Central de Ajuda no cabeçalho do PIX
+    const pixHelpLink = await screen.findByRole('link', { name: /Ver tutorial em Ajuda/i });
+    expect(pixHelpLink).toHaveAttribute('href', '/partner/support');
+
+    // Aba Baixa Automática (App PIX) com MacroDroid/iPhone e Simulador em linguagem simples
+    await user.click(screen.getByTestId('pix-tab-auto'));
+    await user.click(
+      screen.getByText(/Alternativa avançada: configurar via MacroDroid ou iPhone Atalhos/i),
+    );
     expect(await screen.findByTestId('pix-free-auto-card')).toHaveTextContent(
       /Link Secreto de Conexão \(só clicar em Copiar\)/i,
     );
     expect(screen.getByText(/Texto Pronto para Colar no Aplicativo/i)).toBeInTheDocument();
     expect(screen.getByText(/Testar Agora \(Simulação Segura\)/i)).toBeInTheDocument();
 
-    // Abre tutorial ilustrado no cabeçalho do PIX
-    await user.click(screen.getByTestId('pix-header-help-guide-btn'));
-    const pixGuideModal = await screen.findByTestId('pix-header-help-guide-btn-modal');
-    expect(within(pixGuideModal).getByRole('img')).toHaveAttribute('src', '/guides/guide-pix-auto.jpg');
-    expect(pixGuideModal).toHaveTextContent(/Salve sua chave PIX aqui no painel/i);
-    await user.click(screen.getByRole('button', { name: /Entendi, fechar/i }));
-
-    // Abre tutorial ilustrado dentro do card verde de PIX automático
-    await user.click(screen.getByTestId('pix-card-help-guide-btn'));
-    expect(await screen.findByTestId('pix-card-help-guide-btn-modal')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Entendi, fechar/i }));
-
     expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
     unmount();
 
-    // PartnerAppsPage simplificado + popup Como funciona? (Ver Guia)
+    // PartnerAppsPage simplificado + links para Central de Ajuda (/partner/support)
     const appsRender = render(<PartnerAppsPage />);
     expect(await screen.findByRole('heading', { name: /Meu App de TV \(APK\)/i })).toBeInTheDocument();
-    await user.click(screen.getByTestId('apps-help-guide-btn'));
-    const appsGuideModal = await screen.findByTestId('apps-help-guide-btn-modal');
-    expect(within(appsGuideModal).getByRole('img')).toHaveAttribute('src', '/guides/guide-step1-app.jpg');
-    expect(appsGuideModal).toHaveTextContent(/Download automático na TV Box do cliente/i);
-    await user.click(screen.getByRole('button', { name: /Entendi, fechar/i }));
+    expect(screen.getByRole('link', { name: /^Ajuda$/i })).toHaveAttribute('href', '/partner/support');
+    expect(screen.getByRole('link', { name: /Ver regras em Ajuda/i })).toHaveAttribute(
+      'href',
+      '/partner/support',
+    );
     expect(EMOJI_REGEX.test(appsRender.container.textContent || '')).toBe(false);
+    appsRender.unmount();
+
+    // Central de Ajuda (PartnerSupportPage) centraliza os guias ilustrados com imagens e linguagem simples
+    const supportUser: AuthUser = {
+      id: 'u-support-1',
+      email: 'dono@estrelatv.com.br',
+      role: 'reseller_owner',
+      tenant_id: 'tenant-easy-1',
+      brand_name: 'Estrela TV',
+    };
+    const supportRender = render(
+      <MemoryRouter initialEntries={['/partner/support']}>
+        <AuthProvider initialUser={supportUser}>
+          <PartnerSupportPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('heading', { name: /Ajuda & Suporte/i })).toBeInTheDocument();
+    const guideImgs = screen.getAllByRole('img');
+    const guideSrcs = guideImgs.map((img) => img.getAttribute('src'));
+    expect(guideSrcs).toContain('/guides/guide-step1-app.jpg');
+    expect(guideSrcs).toContain('/guides/guide-step2-customer-link.jpg');
+    expect(guideSrcs).toContain('/guides/guide-step3-tvbox-install.jpg');
+    expect(guideSrcs).toContain('/guides/guide-pix-auto.jpg');
+    expect(screen.getByText(/salve sua Chave PIX e seu WhatsApp/i)).toBeInTheDocument();
+    expect(screen.getByText(/baixarem automaticamente/i)).toBeInTheDocument();
+    expect(EMOJI_REGEX.test(supportRender.container.textContent || '')).toBe(false);
   }, 25_000);
 
   it('garante que PartnerOnboardingTourModal funciona isoladamente sem router e que todas as 4 imagens guias existem em web/public/guides', async () => {

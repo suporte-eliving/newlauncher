@@ -79,6 +79,7 @@ data class WhiteLabelProfile(
     val backgroundColorHex: String = "#090E1A",
     val autoOpenTvOnStart: Boolean = AutoOpenTvPolicy.DEFAULT_ENABLED,
     val autoOpenTvDelaySec: Int = AutoOpenTvPolicy.DEFAULT_DELAY_SEC,
+    val announcement: String = "",
     val updatedAtEpochMs: Long = 0L
 ) {
     companion object {
@@ -206,6 +207,14 @@ object WhiteLabelConfigParser {
         obj.put("promo_banner_url", profile.promoBannerImageUrl)
         obj.put("logo_url", profile.logoUrl)
         obj.put("background_url", profile.backgroundUrl)
+        obj.put("announcement", profile.announcement)
+        obj.put(
+            "layout",
+            JSONObject()
+                .put("announcement", profile.announcement)
+                .put("auto_open_tv_on_start", profile.autoOpenTvOnStart)
+                .put("auto_open_tv_delay_sec", AutoOpenTvPolicy.clampDelaySec(profile.autoOpenTvDelaySec))
+        )
         obj.put(
             "theme",
             JSONObject()
@@ -272,6 +281,22 @@ object WhiteLabelConfigParser {
             ?: obj.optString("theme_json", "").trim().takeIf { it.startsWith("{") && it.endsWith("}") }?.let {
                 try { JSONObject(it) } catch (_: Exception) { null }
             }
+        val layout = obj.optJSONObject("layout")
+            ?: obj.optJSONObject("layout_json")
+            ?: obj.optString("layout_json", "").trim().takeIf { it.startsWith("{") && it.endsWith("}") }?.let {
+                try { JSONObject(it) } catch (_: Exception) { null }
+            }
+        fun clearableFrom(src: JSONObject?, key: String): String? {
+            if (src == null || !src.has(key)) return null
+            if (src.isNull(key)) return ""
+            val raw = src.opt(key)
+            val v = if (raw is String) raw.trim() else src.optString(key, "").trim()
+            return if (v.equals("null", ignoreCase = true)) "" else v
+        }
+        val announcement = clearableFrom(layout, "announcement")
+            ?: clearableFrom(obj, "announcement")
+            ?: clearableFrom(theme, "announcement")
+            ?: fallback.announcement
         fun pickThemeColor(vararg keys: String, fallbackHex: String): String {
             if (theme != null) {
                 for (k in keys) {
@@ -412,6 +437,7 @@ object WhiteLabelConfigParser {
             backgroundColorHex = bgColor,
             autoOpenTvOnStart = autoOpenTvOnStart,
             autoOpenTvDelaySec = autoOpenTvDelaySec,
+            announcement = announcement,
             updatedAtEpochMs = obj.optLong("updated_at_epoch_ms", nowEpochMs)
         )
     }
@@ -435,6 +461,31 @@ object WhiteLabelConfigParser {
             parseProfileObject(profileObj, serverBaseUrl, fallbackProfile, nowEpochMs)
         } else {
             fallbackProfile
+        }
+
+        // Suporte defensivo a layout.announcement também no root de data (caso não esteja em launcher_profile)
+        val profileHasLayoutAnnouncement = profileObj?.let { p ->
+            val pLayout = p.optJSONObject("layout") ?: p.optJSONObject("layout_json")
+            p.has("announcement") || (pLayout?.has("announcement") == true)
+        } ?: false
+        if (!profileHasLayoutAnnouncement) {
+            val dataLayout = data.optJSONObject("layout")
+                ?: data.optJSONObject("layout_json")
+                ?: data.optString("layout_json", "").trim().takeIf { it.startsWith("{") && it.endsWith("}") }?.let {
+                    try { JSONObject(it) } catch (_: Exception) { null }
+                }
+            val dataAnnouncement = when {
+                dataLayout != null && dataLayout.has("announcement") ->
+                    if (dataLayout.isNull("announcement")) "" else dataLayout.optString("announcement", "").trim()
+                        .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+                data.has("announcement") ->
+                    if (data.isNull("announcement")) "" else data.optString("announcement", "").trim()
+                        .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+                else -> null
+            }
+            if (dataAnnouncement != null) {
+                profile = profile.copy(announcement = dataAnnouncement)
+            }
         }
 
         // Mescla assigned_apps (quando vindo do /device/enroll)
@@ -588,6 +639,20 @@ object WhiteLabelConfigParser {
             }
         }
 
+        fun extractTrustedCerts(src: JSONObject?): List<String> {
+            val arr = src?.optJSONArray("trusted_cert_sha256s") ?: return emptyList()
+            return buildList {
+                for (k in 0 until arr.length()) {
+                    val c = arr.optString(k, "").trim()
+                    if (c.isNotEmpty() && !c.equals("null", ignoreCase = true)) add(c)
+                }
+            }
+        }
+        val policyLevelPkg = obj.optString("package_name", "").trim()
+        val policyLevelTrustedCerts = (
+            extractTrustedCerts(obj) + extractTrustedCerts(obj.optJSONObject("diagnostic_profile"))
+            ).distinct()
+
         val allowedAppsArr = obj.optJSONArray("allowed_apps")
         val allowedApps: List<AuthorizedTvApp> = if (allowedAppsArr != null && allowedAppsArr.length() > 0) {
             buildList {
@@ -604,6 +669,14 @@ object WhiteLabelConfigParser {
                             }
                         }
                     }
+                    val itemTrusted = extractTrustedCerts(item)
+                    val appliesPolicyLevelTrusted =
+                        (policyLevelPkg.isNotEmpty() && pkg.equals(policyLevelPkg, ignoreCase = true)) ||
+                            allowedAppsArr.length() == 1
+                    val combinedTrusted = buildList {
+                        addAll(itemTrusted)
+                        if (appliesPolicyLevelTrusted) addAll(policyLevelTrustedCerts)
+                    }.distinct()
                     add(
                         AuthorizedTvApp(
                             packageName = pkg,
@@ -612,7 +685,8 @@ object WhiteLabelConfigParser {
                             displayName = item.optString("display_name", pkg).ifBlank { pkg },
                             vpnAuthorized = item.optBoolean("vpn_authorized", true),
                             isPrimaryTv = item.optBoolean("is_primary_tv", true),
-                            diagnosticEndpoints = diagEndpoints
+                            diagnosticEndpoints = diagEndpoints,
+                            trustedCertSha256s = combinedTrusted
                         )
                     )
                 }
@@ -639,7 +713,8 @@ object WhiteLabelConfigParser {
                         displayName = pkg,
                         vpnAuthorized = obj.optBoolean("enabled", true),
                         isPrimaryTv = diagProfile?.optBoolean("is_primary_tv", true) ?: true,
-                        diagnosticEndpoints = diagEndpoints
+                        diagnosticEndpoints = diagEndpoints,
+                        trustedCertSha256s = policyLevelTrustedCerts
                     )
                 )
             }

@@ -496,6 +496,7 @@ describe('v4.2 — Controle Total à Distância (Purge Apps, Instalar APK, Envia
     const custRender = render(<PartnerCustomersPage />);
     expect(await screen.findByText('Fabio')).toBeInTheDocument();
 
+    await user.click(screen.getByTestId('customer-more-actions-cust-fabio'));
     await user.click(screen.getByTestId('customer-remote-control-btn-cust-fabio'));
     const remotePanel = await screen.findByTestId('remote-total-control-panel');
     expect(remotePanel).toHaveTextContent(/Controle Total à Distância \(Sem Mexer na TV\)/i);

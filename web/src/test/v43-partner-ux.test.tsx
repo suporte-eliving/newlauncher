@@ -310,6 +310,7 @@ describe('v4.3 — Auditoria Final Partner UX ("Pronto para Vender Amanhã")', (
     // CustomersPage + botão 1-clique Limpar TV
     const custRender = render(<PartnerCustomersPage />);
     expect(await screen.findByText('Carlos Silva')).toBeInTheDocument();
+    await user.click(screen.getByTestId('customer-more-actions-cust-1'));
     await user.click(screen.getByTestId('customer-clean-tv-btn-cust-1'));
     await waitFor(() => {
       const cleanCall = fetchSpy.mock.calls.find(

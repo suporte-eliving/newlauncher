@@ -630,11 +630,17 @@ describe('NewLauncher v4.4.0 — Personalização Individual & Raio-X Remoto Int
     expect(EMOJI_REGEX.test(partnerDevRender.container.textContent || '')).toBe(false);
     partnerDevRender.unmount();
 
-    // 2. PartnerCustomersPage: atalhos Tela da TV e Raio-X
+    // 2. PartnerCustomersPage: atalhos Tela da TV e Raio-X via menu contextual Mais
     const partnerCustRender = render(<PartnerCustomersPage />);
+    await user.click(await screen.findByTestId('customer-more-actions-cust-fatima'));
     const screenBtn = await screen.findByTestId('customer-screen-override-btn-cust-fatima');
     expect(screenBtn).toHaveTextContent(/Tela da TV/i);
-    const diagBtn = screen.getByTestId('customer-diagnostics-btn-cust-fatima');
+    await user.click(screenBtn);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Fechar janela/i }));
+
+    await user.click(screen.getByTestId('customer-more-actions-cust-fatima'));
+    const diagBtn = await screen.findByTestId('customer-diagnostics-btn-cust-fatima');
     expect(diagBtn).toHaveTextContent(/Raio-X/i);
     await user.click(diagBtn);
     expect(await screen.findByTestId('device-diagnostics-modal')).toBeInTheDocument();

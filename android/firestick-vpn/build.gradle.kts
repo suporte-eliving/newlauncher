@@ -11,8 +11,8 @@ android {
         applicationId = "com.newlauncher.firevpn"
         minSdk = 23
         targetSdk = 35
-        versionCode = 10000
-        versionName = "1.0.0"
+        versionCode = 10001
+        versionName = "1.0.1"
 
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"https://nossacidade.site\"")
         buildConfigField("String", "DEFAULT_TV_PACKAGE", "\"com.global.unitviptv\"")

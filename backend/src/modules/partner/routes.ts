@@ -30,7 +30,7 @@ import {
 } from '../../shared/http.js';
 import { findTenantResourceOr404, requirePartner } from '../auth/guard.js';
 import { getCleanSummaryMapForDevices } from '../cleaner/service.js';
-import { issueSignedRemoteCommand } from '../commands/routes.js';
+import { enqueueSyncConfigForDevices, issueSignedRemoteCommand } from '../commands/routes.js';
 import {
   normalizeDeviceType,
   normalizeVpnOperationMode,
@@ -62,6 +62,7 @@ import {
 } from '../commercial/service.js';
 import { validateRemoteApkUrl } from '../vpn/isp-intelligence.js';
 import { enforceVpnPackageAllowed } from '../vpn/policy.js';
+import { dispatchCrmSyncEvent } from '../crm-sync/service.js';
 
 const DEFAULT_LAUNCHER_APK_PATH = '/downloads/newlauncher-tv-v5.1.0-release.apk';
 const ANDROID_PACKAGE_NAME_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
@@ -756,6 +757,13 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       'SELECT * FROM customers WHERE id = ? AND tenant_id = ?',
       [id, partner.tenantId],
     );
+    if (!markAsPaid) {
+      void dispatchCrmSyncEvent(app, {
+        tenantId: partner.tenantId,
+        event: 'customer.created',
+        customerId: id,
+      });
+    }
     sendJson(
       ctx.res,
       201,
@@ -961,6 +969,14 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
     const quotas = await getPartnerQuotaSummary(app.db, partner.tenantId);
     const planSummary = await getTenantPlanSummary(app.db, partner.tenantId);
 
+    if (createdRows.length > 0) {
+      void dispatchCrmSyncEvent(app, {
+        tenantId: partner.tenantId,
+        event: 'sync.batch',
+        customerIds: createdRows.map((row) => String(row.id)),
+      });
+    }
+
     sendJson(
       ctx.res,
       201,
@@ -1055,11 +1071,32 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
         ? optionalString(ctx.body, 'tv_username')
         : (existing.tv_username as string | null);
 
+    const existingTvPasswordPlain = decryptSensitive(
+      typeof existing.tv_password_enc === 'string' ? existing.tv_password_enc : null,
+      app.config.passwordPepper,
+    );
     let tvPasswordEnc = (existing.tv_password_enc as string | null) ?? null;
+    let tvPasswordChanged = false;
     if (ctx.body.tv_password !== undefined) {
       const plain = optionalString(ctx.body, 'tv_password');
       tvPasswordEnc = plain ? encryptSensitive(plain, app.config.passwordPepper) : null;
+      tvPasswordChanged = (plain ?? '') !== (existingTvPasswordPlain ?? '');
     }
+
+    const finalBillingDueDay =
+      billingDueDay !== undefined ? billingDueDay : (existing.billing_due_day as number | null);
+    const finalNextDueDate = nextDueDate !== undefined ? nextDueDate : existingNextDueIso;
+    const tvVisibleFieldsChanged =
+      (finalNextDueDate ? finalNextDueDate.slice(0, 10) : null) !== existingNextDueYmd ||
+      finalBillingDueDay !== existingBillingDueDay ||
+      (monthlyPriceBrl !== null &&
+        Math.abs(monthlyPriceBrl - asNumber(existing.monthly_price_brl, 0)) > 0.0001) ||
+      (showDueDateOnTv !== null &&
+        showDueDateOnTv !==
+          (existing.show_due_date_on_tv !== undefined ? asBool(existing.show_due_date_on_tv) : true)) ||
+      (ctx.body.tv_username !== undefined &&
+        (tvUsername ?? '') !== String(existing.tv_username ?? '')) ||
+      tvPasswordChanged;
 
     let protectedDocEnc = (existing.protected_doc_enc as string | null) ?? null;
     if (ctx.body.protected_doc !== undefined) {
@@ -1146,6 +1183,23 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
         linkOpts,
       );
     }
+    if (tvVisibleFieldsChanged && linked.length > 0) {
+      await enqueueSyncConfigForDevices(app, {
+        tenantId: partner.tenantId,
+        actorUserId: partner.id,
+        ipAddress: ctx.ip,
+        deviceIds: linked.map((d) => String(d.id)),
+        reason: 'CUSTOMER_UPDATED',
+        extraPayload: { customer_id: id },
+      });
+    }
+    if (!markAsPaid) {
+      void dispatchCrmSyncEvent(app, {
+        tenantId: partner.tenantId,
+        event: 'customer.updated',
+        customerId: id,
+      });
+    }
     sendJson(ctx.res, 200, formattedUpdated);
   });
 
@@ -1183,6 +1237,7 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
           message:
             optionalString(ctx.body, 'lock_message') ??
             'Cadastro encerrado. Entre em contato com seu atendimento para reativar.',
+          skipCrmSync: true,
         });
         lockedCount++;
       }
@@ -1229,6 +1284,14 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
         before: { id, name: existing.name, devices_count: linkedDevices.length },
         after: { deleted: true, locked_devices_count: lockedCount },
       });
+    });
+
+    // Regra de negócio: remover cliente da Launcher apenas desvincula a Launcher no CRM (NÃO cancela o serviço de TV!)
+    void dispatchCrmSyncEvent(app, {
+      tenantId: partner.tenantId,
+      event: 'customer.unlinked',
+      customerId: id,
+      customerSnapshot: existing,
     });
 
     sendJson(ctx.res, 200, {
@@ -1391,6 +1454,19 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       deviceSnapshot: existing,
     });
 
+    const previousCustomerId =
+      typeof existing.customer_id === 'string' && existing.customer_id.trim()
+        ? existing.customer_id.trim()
+        : null;
+    if (previousCustomerId) {
+      void dispatchCrmSyncEvent(app, {
+        tenantId: partner.tenantId,
+        event: 'customer.updated',
+        customerId: previousCustomerId,
+        force: true,
+      });
+    }
+
     sendJson(ctx.res, 200, deleted);
   });
 
@@ -1458,6 +1534,21 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
       id,
       partner.tenantId,
     ]);
+    const previousCustomerId =
+      typeof existing.customer_id === 'string' && existing.customer_id.trim()
+        ? existing.customer_id.trim()
+        : null;
+    const affectedCustomerIds = new Set<string>();
+    if (previousCustomerId) affectedCustomerIds.add(previousCustomerId);
+    if (nextCustomerId) affectedCustomerIds.add(nextCustomerId);
+    for (const cid of affectedCustomerIds) {
+      void dispatchCrmSyncEvent(app, {
+        tenantId: partner.tenantId,
+        event: 'customer.updated',
+        customerId: cid,
+        force: true,
+      });
+    }
     sendJson(ctx.res, 200, updated);
   });
 
@@ -1867,6 +1958,22 @@ export function registerPartnerRoutes(router: MiniRouter, app: AppContext): void
         show_overlay: true,
       },
     });
+
+    const previousCustomerId =
+      typeof device.customer_id === 'string' && device.customer_id.trim()
+        ? device.customer_id.trim()
+        : null;
+    const affectedCustomerIds = new Set<string>();
+    if (effectiveCustomerId) affectedCustomerIds.add(effectiveCustomerId);
+    if (previousCustomerId) affectedCustomerIds.add(previousCustomerId);
+    for (const cid of affectedCustomerIds) {
+      void dispatchCrmSyncEvent(app, {
+        tenantId: partner.tenantId,
+        event: 'customer.updated',
+        customerId: cid,
+        force: true,
+      });
+    }
 
     sendJson(ctx.res, 201, {
       id: command.id,

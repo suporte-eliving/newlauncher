@@ -9,11 +9,15 @@ import {
   Image as ImageIcon,
   Images,
   Lock,
+  Megaphone,
+  Palette,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
+  Send,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   Tv,
   Upload,
@@ -43,6 +47,7 @@ import {
   LoadingBlock,
   Modal,
   PageHeader,
+  SectionTabs,
   StatusBadge,
 } from '../../components/ui';
 import type {
@@ -62,6 +67,8 @@ import type {
   WhiteLabelPreviewCostResponse,
 } from '../../types/api';
 import { formatDateTime, parseJsonSafe } from '../../utils/format';
+
+type WhiteLabelTab = 'identidade' | 'banners' | 'comportamento' | 'avancado';
 
 const FRONT_APP_CATALOG: readonly FrontShortcutItem[] = [
   {
@@ -122,6 +129,60 @@ const FRONT_APP_CATALOG: readonly FrontShortcutItem[] = [
   },
 ];
 
+const PRIMARY_SWATCHES: ReadonlyArray<{ hex: string; name: string }> = [
+  { hex: '#0C5CAB', name: 'Azul Safira' },
+  { hex: '#1d4ed8', name: 'Azul Royal' },
+  { hex: '#7c3aed', name: 'Roxo Cinema' },
+  { hex: '#e11d48', name: 'Vermelho Rubi' },
+  { hex: '#059669', name: 'Verde Esmeralda' },
+  { hex: '#d97706', name: 'Âmbar Dourado' },
+  { hex: '#0284c7', name: 'Azul Celeste' },
+  { hex: '#0f766e', name: 'Verde Petróleo' },
+];
+
+const ACCENT_SWATCHES: ReadonlyArray<{ hex: string; name: string }> = [
+  { hex: '#10b981', name: 'Verde Esmeralda' },
+  { hex: '#0C5CAB', name: 'Azul Safira' },
+  { hex: '#7c3aed', name: 'Roxo Cinema' },
+  { hex: '#f43f5e', name: 'Coral Vivo' },
+  { hex: '#f59e0b', name: 'Dourado' },
+  { hex: '#14b8a6', name: 'Turquesa' },
+];
+
+const BACKGROUND_SWATCHES: ReadonlyArray<{ hex: string; name: string }> = [
+  { hex: '#09090b', name: 'Preto Cinema' },
+  { hex: '#0b1120', name: 'Azul Noite' },
+  { hex: '#111827', name: 'Grafite Escuro' },
+  { hex: '#18181b', name: 'Chumbo' },
+  { hex: '#1c1917', name: 'Escuro Quente' },
+];
+
+const BROADCAST_TEMPLATES: ReadonlyArray<{
+  label: string;
+  title: string;
+  body: string;
+  qrMode: 'WHATSAPP' | 'PIX' | 'NONE';
+}> = [
+  {
+    label: 'Lembrete de vencimento',
+    title: 'Lembrete da sua mensalidade',
+    body: 'Olá! Sua mensalidade da TV está próxima do vencimento. Escaneie o QR Code na tela para renovar rapidinho pelo PIX e continuar assistindo sem interrupção.',
+    qrMode: 'PIX',
+  },
+  {
+    label: 'Aviso rápido',
+    title: 'Aviso importante do suporte',
+    body: 'Estamos atualizando nossos canais para deixar sua TV ainda mais rápida e estável. Qualquer dúvida, fale com a gente no WhatsApp.',
+    qrMode: 'WHATSAPP',
+  },
+  {
+    label: 'Promoção',
+    title: 'Promoção Indique e Ganhe!',
+    body: 'Indique um amigo para instalar a TV e ganhe desconto especial na sua próxima mensalidade. Fale no nosso WhatsApp!',
+    qrMode: 'WHATSAPP',
+  },
+];
+
 function formatProfileScopeLabel(scopeValue?: string): string {
   if (scopeValue === 'GROUP') return 'Grupo específico';
   if (scopeValue === 'DEVICE') return '1 TV Box';
@@ -139,7 +200,16 @@ const MAX_CAROUSEL_SLIDES = 6;
 export const PartnerWhiteLabelPage: React.FC = () => {
   const inRouter = useInRouterContext();
   const waInputRef = useRef<HTMLInputElement | null>(null);
+  const mainFileInputRefs = useRef<Record<'LOGO' | 'BANNER' | 'BACKGROUND', HTMLInputElement | null>>({
+    LOGO: null,
+    BANNER: null,
+    BACKGROUND: null,
+  });
   const slideFileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const [activeTab, setActiveTab] = useState<WhiteLabelTab>('identidade');
+  const [selectedSlideId, setSelectedSlideId] = useState<string | null>(null);
+
   const [profiles, setProfiles] = useState<LauncherProfile[]>([]);
   const [devices, setDevices] = useState<DeviceItem[]>([]);
   const [apps, setApps] = useState<ApplicationItem[]>([]);
@@ -157,7 +227,16 @@ export const PartnerWhiteLabelPage: React.FC = () => {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [quotas, setQuotas] = useState<PartnerQuotaSummary | null>(null);
 
-  // Controles de visualização da Prévia 16:9 Cinema 4K (Normal vs Trava PIX + Semântica de Vencimento)
+  // Modal de envio de mensagem em massa para todas as TVs
+  const [broadcastModalOpen, setBroadcastModalOpen] = useState(false);
+  const [broadcastTitle, setBroadcastTitle] = useState(BROADCAST_TEMPLATES[0].title);
+  const [broadcastBody, setBroadcastBody] = useState(BROADCAST_TEMPLATES[0].body);
+  const [broadcastQrMode, setBroadcastQrMode] = useState<'WHATSAPP' | 'PIX' | 'NONE'>(
+    BROADCAST_TEMPLATES[0].qrMode,
+  );
+  const [sendingBroadcast, setSendingBroadcast] = useState(false);
+
+  // Controles de visualização da Prévia 16:9 (Normal vs Trava PIX + Semântica de Vencimento)
   const [previewLocked, setPreviewLocked] = useState(false);
   const [previewDueStatus, setPreviewDueStatus] = useState<CustomerDueStatus>('OK');
 
@@ -201,7 +280,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
   const [autoOpenTvOnStart, setAutoOpenTvOnStart] = useState(true);
   const [autoOpenTvDelaySec, setAutoOpenTvDelaySec] = useState<number>(3);
 
-  // Apps da Frente clicáveis + Carrossel de 1 a 5 slides (sem telefone/PIX falsos)
+  // Apps da Frente clicáveis + Carrossel de 1 a 6 slides
   const [frontShortcuts, setFrontShortcuts] = useState<FrontShortcutItem[]>(() => [
     ...DEFAULT_FRONT_SHORTCUTS,
   ]);
@@ -261,77 +340,76 @@ export const PartnerWhiteLabelPage: React.FC = () => {
       const rawWa = p.support_whatsapp || theme.support_whatsapp || p.support_contact || pixWhatsapp || '';
       const wa = isRealWhatsapp(rawWa) ? rawWa.trim() : '';
       setSupportWhatsapp(wa);
-    setShowDueDateOnTv(
-      p.show_due_date_on_tv !== undefined
-        ? p.show_due_date_on_tv
-        : theme.show_due_date_on_tv !== false,
-    );
-    const pixOn =
-      p.show_pix_on_tv !== undefined ? p.show_pix_on_tv : theme.show_pix_on_tv !== false;
-    setShowPixOnTv(pixOn);
-    setShowCommonApps(p.show_common_apps_section !== false);
-    setCleanerKeepStandardStreaming(
-      p.cleaner_keep_standard_streaming !== undefined
-        ? p.cleaner_keep_standard_streaming
-        : theme.cleaner_keep_standard_streaming !== false,
-    );
-    setCleanerAutoBoostOnTvLaunch(
-      p.cleaner_auto_boost_on_tv_launch !== undefined
-        ? p.cleaner_auto_boost_on_tv_launch
-        : theme.cleaner_auto_boost_on_tv_launch !== false,
-    );
-    setCleanerAutoBoostOnBoot(
-      p.cleaner_auto_boost_on_boot !== undefined
-        ? p.cleaner_auto_boost_on_boot
-        : theme.cleaner_auto_boost_on_boot !== false,
-    );
-    setAutoOpenTvOnStart(
-      p.auto_open_tv_on_start !== undefined
-        ? p.auto_open_tv_on_start
-        : theme.auto_open_tv_on_start !== undefined
-          ? theme.auto_open_tv_on_start
-          : layout.auto_open_tv_on_start !== false,
-    );
-    const hydratedAutoOpenDelay =
-      p.auto_open_tv_delay_sec ?? theme.auto_open_tv_delay_sec ?? layout.auto_open_tv_delay_sec;
-    setAutoOpenTvDelaySec(
-      hydratedAutoOpenDelay !== undefined &&
-        hydratedAutoOpenDelay !== null &&
-        Number.isFinite(Number(hydratedAutoOpenDelay))
-        ? Math.min(10, Math.max(0, Math.round(Number(hydratedAutoOpenDelay))))
-        : 3,
-    );
-    setPrimaryColor(theme.primaryColor || theme.primary || '#0C5CAB');
-    setAccentColor(theme.accentColor || theme.accent || '#10b981');
-    setBackgroundColor(theme.backgroundColor || theme.background || '#09090b');
-    setSurfaceColor(theme.surfaceColor || theme.surface || '#18181b');
-    setTextColor(theme.textColor || theme.text || '#fafafa');
-    setIconStyle(theme.iconStyle || 'rounded');
-    setLayoutMode(layout.mode || 'hero-cards');
-    setShowClock(layout.showClock !== false);
-    setShowNetworkBadge(layout.showNetworkBadge !== false);
-    setAnnouncement(layout.announcement || '');
-    setLogoAssetId(p.logo_asset_id ?? null);
-    setLogoUrl(p.logo_url ?? null);
-    setBannerAssetId(p.banner_image_asset_id ?? null);
-    setBannerUrl(p.banner_image_url ?? null);
-    setBgAssetId(p.background_asset_id ?? null);
-    setBgUrl(p.background_url ?? null);
+      setShowDueDateOnTv(
+        p.show_due_date_on_tv !== undefined
+          ? p.show_due_date_on_tv
+          : theme.show_due_date_on_tv !== false,
+      );
+      const pixOn =
+        p.show_pix_on_tv !== undefined ? p.show_pix_on_tv : theme.show_pix_on_tv !== false;
+      setShowPixOnTv(pixOn);
+      setShowCommonApps(p.show_common_apps_section !== false);
+      setCleanerKeepStandardStreaming(
+        p.cleaner_keep_standard_streaming !== undefined
+          ? p.cleaner_keep_standard_streaming
+          : theme.cleaner_keep_standard_streaming !== false,
+      );
+      setCleanerAutoBoostOnTvLaunch(
+        p.cleaner_auto_boost_on_tv_launch !== undefined
+          ? p.cleaner_auto_boost_on_tv_launch
+          : theme.cleaner_auto_boost_on_tv_launch !== false,
+      );
+      setCleanerAutoBoostOnBoot(
+        p.cleaner_auto_boost_on_boot !== undefined
+          ? p.cleaner_auto_boost_on_boot
+          : theme.cleaner_auto_boost_on_boot !== false,
+      );
+      setAutoOpenTvOnStart(
+        p.auto_open_tv_on_start !== undefined
+          ? p.auto_open_tv_on_start
+          : theme.auto_open_tv_on_start !== undefined
+            ? theme.auto_open_tv_on_start
+            : layout.auto_open_tv_on_start !== false,
+      );
+      const hydratedAutoOpenDelay =
+        p.auto_open_tv_delay_sec ?? theme.auto_open_tv_delay_sec ?? layout.auto_open_tv_delay_sec;
+      setAutoOpenTvDelaySec(
+        hydratedAutoOpenDelay !== undefined &&
+          hydratedAutoOpenDelay !== null &&
+          Number.isFinite(Number(hydratedAutoOpenDelay))
+          ? Math.min(10, Math.max(0, Math.round(Number(hydratedAutoOpenDelay))))
+          : 3,
+      );
+      setPrimaryColor(theme.primaryColor || theme.primary || '#0C5CAB');
+      setAccentColor(theme.accentColor || theme.accent || '#10b981');
+      setBackgroundColor(theme.backgroundColor || theme.background || '#09090b');
+      setSurfaceColor(theme.surfaceColor || theme.surface || '#18181b');
+      setTextColor(theme.textColor || theme.text || '#fafafa');
+      setIconStyle(theme.iconStyle || 'rounded');
+      setLayoutMode(layout.mode || 'hero-cards');
+      setShowClock(layout.showClock !== false);
+      setShowNetworkBadge(layout.showNetworkBadge !== false);
+      setAnnouncement(layout.announcement || '');
+      setLogoAssetId(p.logo_asset_id ?? null);
+      setLogoUrl(p.logo_url ?? null);
+      setBannerAssetId(p.banner_image_asset_id ?? null);
+      setBannerUrl(p.banner_image_url ?? null);
+      setBgAssetId(p.background_asset_id ?? null);
+      setBgUrl(p.background_url ?? null);
 
-    const savedSlides = p.carousel_slides ?? theme.carousel_slides;
-    if (Array.isArray(savedSlides) && savedSlides.length > 0) {
-      setCarouselSlides(
-        savedSlides.map((s) => ({
+      const savedSlides = p.carousel_slides ?? theme.carousel_slides;
+      if (Array.isArray(savedSlides) && savedSlides.length > 0) {
+        const nextSlides = savedSlides.map((s) => ({
           ...s,
           badge: typeof s.badge === 'string' ? s.badge : '',
           title: typeof s.title === 'string' ? s.title : '',
           subtitle: typeof s.subtitle === 'string' ? s.subtitle : '',
           show_text: typeof s.show_text === 'boolean' ? s.show_text : true,
-        })),
-      );
-    } else {
-      setCarouselSlides(
-        buildDefaultCarouselSlides({
+        }));
+        setCarouselSlides(nextSlides);
+        setSelectedSlideId(nextSlides[0]?.id ?? null);
+      } else {
+        const defaultSlides = buildDefaultCarouselSlides({
           whatsapp: wa,
           pixSampleBrcode: brcode,
           bannerTitle: p.banner_title,
@@ -339,17 +417,20 @@ export const PartnerWhiteLabelPage: React.FC = () => {
           bannerImageUrl: p.banner_image_url,
           brandName: p.display_brand,
           showPix: pixOn,
-        }),
-      );
-    }
+        });
+        setCarouselSlides(defaultSlides);
+        setSelectedSlideId(defaultSlides[0]?.id ?? null);
+      }
 
-    const savedShortcuts = p.front_shortcuts ?? theme.front_shortcuts;
-    if (Array.isArray(savedShortcuts) && savedShortcuts.length > 0) {
-      setFrontShortcuts(savedShortcuts.map(canonicalizeFrontShortcut));
-    } else {
-      setFrontShortcuts([...DEFAULT_FRONT_SHORTCUTS]);
-    }
-  }, []);
+      const savedShortcuts = p.front_shortcuts ?? theme.front_shortcuts;
+      if (Array.isArray(savedShortcuts) && savedShortcuts.length > 0) {
+        setFrontShortcuts(savedShortcuts.map(canonicalizeFrontShortcut));
+      } else {
+        setFrontShortcuts([...DEFAULT_FRONT_SHORTCUTS]);
+      }
+    },
+    [],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -376,7 +457,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
         hydrateFromProfile(active, pixCfg?.sample_brcode ?? null, pixCfg?.support_whatsapp ?? null);
       }
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Erro ao carregar perfis White Label.');
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao carregar perfis da TV.');
     } finally {
       setLoading(false);
     }
@@ -421,6 +502,16 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     });
   };
 
+  // Índice seguro do banner atualmente selecionado na barra seletora
+  const activeSlideIdx = useMemo(() => {
+    if (carouselSlides.length === 0) return -1;
+    if (!selectedSlideId) return 0;
+    const found = carouselSlides.findIndex((s) => s.id === selectedSlideId);
+    return found >= 0 ? found : 0;
+  }, [carouselSlides, selectedSlideId]);
+
+  const activeSlide = activeSlideIdx >= 0 ? carouselSlides[activeSlideIdx] : null;
+
   // Gerenciamento livre dos Banners da TV (até 6 banners — Banner 1, 2, 3, 4...)
   const updateSlide = (id: string, patch: Partial<CarouselSlide>) => {
     setCarouselSlides((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
@@ -434,35 +525,6 @@ export const PartnerWhiteLabelPage: React.FC = () => {
       [next[index], next[target]] = [next[target], next[index]];
       return next;
     });
-  };
-
-  const addCarouselSlide = () => {
-    setCarouselSlides((prev) => {
-      if (prev.length >= MAX_CAROUSEL_SLIDES) return prev;
-      const num = prev.length + 1;
-      return [
-        ...prev,
-        {
-          id: `slide-${Date.now()}-${num}`,
-          type: 'BANNER',
-          badge: '',
-          title: '',
-          subtitle: '',
-          image_asset_id: null,
-          image_url: null,
-          show_text: true,
-          duration_sec: 8,
-          enabled: true,
-        },
-      ];
-    });
-  };
-
-  const removeCarouselSlide = (id: string) => {
-    setCarouselSlides((prev) => prev.filter((s) => s.id !== id));
-    if (galleryPickerTarget === `slide:${id}`) {
-      setGalleryPickerTarget(null);
-    }
   };
 
   const resolvedSlides = useMemo(
@@ -523,39 +585,74 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     [computeVisibleSlideIds, resolvedSlides],
   );
 
-  const setupFourBanners = () => {
-    const hasRealWa = Boolean(buildWhatsappQrUrl(supportWhatsapp));
-    const hasRealPixNow = isRealPix(samplePixBrcode);
+  const addCarouselSlide = () => {
+    if (carouselSlides.length >= MAX_CAROUSEL_SLIDES) return;
+    const num = carouselSlides.length + 1;
+    const newSlide: CarouselSlide = {
+      id: `slide-${Date.now()}-${num}`,
+      type: 'BANNER',
+      badge: '',
+      title: '',
+      subtitle: '',
+      image_asset_id: null,
+      image_url: null,
+      show_text: true,
+      duration_sec: 8,
+      enabled: true,
+    };
+    const nextSlides = [...carouselSlides, newSlide];
+    setCarouselSlides(nextSlides);
+    setSelectedSlideId(newSlide.id);
+    focusSlideInPreview(newSlide.id, [...resolvedSlides, newSlide]);
+  };
+
+  const removeCarouselSlide = (id: string) => {
     setCarouselSlides((prev) => {
-      const next: CarouselSlide[] = prev.map((s) => {
-        if (s.type === 'WHATSAPP' && !hasRealWa && !s.image_url) {
-          return { ...s, type: 'BANNER', badge: '', title: '', subtitle: '', show_text: false };
-        }
-        if (s.type === 'PIX' && !hasRealPixNow && !s.image_url) {
-          return { ...s, type: 'BANNER', badge: '', title: '', subtitle: '', show_text: false };
-        }
-        return s;
-      });
-      const now = Date.now();
-      while (next.length < 4) {
-        const num = next.length + 1;
-        next.push({
-          id: `slide-banner-${now}-${num}`,
-          type: 'BANNER',
-          badge: '',
-          title: '',
-          subtitle: '',
-          image_asset_id: null,
-          image_url: null,
-          show_text: false,
-          duration_sec: 8,
-          enabled: true,
-        });
+      const idx = prev.findIndex((s) => s.id === id);
+      const next = prev.filter((s) => s.id !== id);
+      if (selectedSlideId === id) {
+        const fallback = next[Math.min(Math.max(idx, 0), next.length - 1)] ?? null;
+        setSelectedSlideId(fallback ? fallback.id : null);
       }
       return next;
     });
+    if (galleryPickerTarget === `slide:${id}`) {
+      setGalleryPickerTarget(null);
+    }
+  };
+
+  const setupFourBanners = () => {
+    const hasRealWa = Boolean(buildWhatsappQrUrl(supportWhatsapp));
+    const hasRealPixNow = isRealPix(samplePixBrcode);
+    const next: CarouselSlide[] = carouselSlides.map((s) => {
+      if (s.type === 'WHATSAPP' && !hasRealWa && !s.image_url) {
+        return { ...s, type: 'BANNER', badge: '', title: '', subtitle: '', show_text: false };
+      }
+      if (s.type === 'PIX' && !hasRealPixNow && !s.image_url) {
+        return { ...s, type: 'BANNER', badge: '', title: '', subtitle: '', show_text: false };
+      }
+      return s;
+    });
+    const now = Date.now();
+    while (next.length < 4) {
+      const num = next.length + 1;
+      next.push({
+        id: `slide-banner-${now}-${num}`,
+        type: 'BANNER',
+        badge: '',
+        title: '',
+        subtitle: '',
+        image_asset_id: null,
+        image_url: null,
+        show_text: false,
+        duration_sec: 8,
+        enabled: true,
+      });
+    }
+    setCarouselSlides(next);
+    setSelectedSlideId(next[0]?.id ?? null);
     setActivePreviewSlideIdx(0);
-    setFeedback('4 Banners prontos! Agora escolha a imagem de cada Banner 1, 2, 3 e 4.');
+    setFeedback('4 Banners prontos! Escolha o Banner 1, 2, 3 ou 4 acima para enviar a imagem de cada um.');
   };
 
   const upsertPartnerAsset = (asset: BrandingAssetItem) => {
@@ -716,6 +813,35 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     }
   };
 
+  const handleSendBroadcast = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!broadcastTitle.trim() || !broadcastBody.trim()) return;
+    setSendingBroadcast(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await apiClient.broadcastPartnerMessage({
+        title: broadcastTitle.trim(),
+        body: broadcastBody.trim(),
+        show_qr: broadcastQrMode !== 'NONE',
+        qr_mode: broadcastQrMode,
+      });
+      const total = res.sent_devices_count ?? res.sent_count ?? res.devices_count;
+      setFeedback(
+        typeof total === 'number'
+          ? `Mensagem enviada para ${total} TV${total === 1 ? '' : 's'} com sucesso!`
+          : 'Mensagem enviada para todas as TVs com sucesso!',
+      );
+      setBroadcastModalOpen(false);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? err.message : 'Erro ao enviar mensagem para as TVs.',
+      );
+    } finally {
+      setSendingBroadcast(false);
+    }
+  };
+
   const resolvedHeroBanners = useMemo<HeroBannerItem[]>(
     () =>
       bannerAssetId || bannerUrl
@@ -822,10 +948,10 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     try {
       if (editingId && !asNewVersion) {
         await apiClient.updatePartnerProfile(editingId, payload);
-        setFeedback('Perfil White Label publicado nas TVs! Carrossel, Apps da Frente e visual salvos no histórico.');
+        setFeedback('Visual da TV publicado! Banners, Apps da Frente e ajustes salvos no histórico.');
       } else {
         await apiClient.createPartnerProfile(payload);
-        setFeedback('Nova versão do perfil White Label publicada para suas TVs!');
+        setFeedback('Nova versão do visual da TV publicada para seus clientes!');
       }
       setConfirmPublish(null);
       emitQuotasUpdated();
@@ -840,7 +966,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
         });
         return;
       }
-      setError(err instanceof ApiClientError ? err.message : 'Erro ao salvar perfil White Label.');
+      setError(err instanceof ApiClientError ? err.message : 'Erro ao salvar visual da TV.');
     } finally {
       setSaving(false);
     }
@@ -851,10 +977,12 @@ export const PartnerWhiteLabelPage: React.FC = () => {
     setError(null);
     setFeedback(null);
     if (!displayBrand.trim() || !primaryButtonLabel.trim() || !profileName.trim()) {
+      setActiveTab('identidade');
       setError('Preencha o nome exibido na TV, o texto do botão principal e o nome do tema.');
       return;
     }
     if (scope !== 'TENANT_DEFAULT' && !targetId.trim()) {
+      setActiveTab('avancado');
       setError('Selecione o grupo ou aparelho de destino antes de publicar este tema.');
       return;
     }
@@ -958,11 +1086,16 @@ export const PartnerWhiteLabelPage: React.FC = () => {
   return (
     <>
       <PageHeader
-        title="Visual da Minha TV (Prévia 16:9 ao Vivo)"
-        subtitle="Tudo semi-preenchido e visual: escolha os apps da frente, personalize o carrossel lateral com QR Code WhatsApp/PIX e visualize a TV em tempo real."
+        title="Visual da Minha TV"
+        subtitle="Personalize a tela da TV Box, banners, modo fácil e mensagens com prévia ao vivo."
         actions={
-          <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
-            <RefreshCw size={15} aria-hidden="true" /> Recarregar
+          <button
+            type="button"
+            className="nl-btn nl-btn-secondary"
+            data-testid="whitelabel-broadcast-btn"
+            onClick={() => setBroadcastModalOpen(true)}
+          >
+            <Megaphone size={15} aria-hidden="true" /> Enviar Mensagem nas TVs
           </button>
         }
       />
@@ -999,8 +1132,11 @@ export const PartnerWhiteLabelPage: React.FC = () => {
               style={{ minHeight: 44 }}
               data-testid="whitelabel-configure-pix-wa-btn"
               onClick={() => {
-                waInputRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-                waInputRef.current?.focus();
+                setActiveTab('identidade');
+                requestAnimationFrame(() => {
+                  waInputRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+                  waInputRef.current?.focus();
+                });
               }}
             >
               Configurar WhatsApp e PIX Agora
@@ -1014,29 +1150,36 @@ export const PartnerWhiteLabelPage: React.FC = () => {
       {loading && profiles.length === 0 ? <LoadingBlock /> : null}
 
       <div className="nl-grid-2" style={{ alignItems: 'start' }}>
-        {/* Coluna Esquerda: Prévia 16:9 Interativa + Histórico */}
-        <div className="nl-wl-sticky-preview" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {/* Coluna Esquerda: Apenas Prévia 16:9 Sticky */}
+        <div className="nl-wl-sticky-preview">
           <section className="nl-card">
-            <div className="nl-between" style={{ marginBottom: 10 }}>
-              <h2 style={{ margin: 0, fontSize: 16 }}>Prévia 16:9 Cinema 4K ao Vivo (Smart TV)</h2>
+            <div className="nl-between" style={{ marginBottom: 10, gap: 8 }}>
+              <h2 className="nl-section-title">Prévia 16:9 ao Vivo</h2>
               <div className="nl-row" style={{ gap: 6 }}>
-                <button
-                  type="button"
-                  className={`nl-btn nl-btn-sm ${!previewLocked ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
-                  onClick={() => setPreviewLocked(false)}
-                >
-                  <Tv size={13} aria-hidden="true" /> Tela Inicial
-                </button>
-                <button
-                  type="button"
-                  className={`nl-btn nl-btn-sm ${previewLocked ? 'nl-btn-danger' : 'nl-btn-secondary'}`}
-                  onClick={() => setPreviewLocked(true)}
-                >
-                  <Lock size={13} aria-hidden="true" /> Trava PIX
-                </button>
+                <div className="nl-segmented" role="group" aria-label="Modo da prévia da TV">
+                  <button
+                    type="button"
+                    className={`nl-segmented-btn ${!previewLocked ? 'active' : ''}`}
+                    aria-pressed={!previewLocked}
+                    style={{ minHeight: 30, padding: '4px 10px', fontSize: 12 }}
+                    onClick={() => setPreviewLocked(false)}
+                  >
+                    <Tv size={13} aria-hidden="true" /> Tela Inicial
+                  </button>
+                  <button
+                    type="button"
+                    className={`nl-segmented-btn ${previewLocked ? 'active' : ''}`}
+                    aria-pressed={previewLocked}
+                    style={{ minHeight: 30, padding: '4px 10px', fontSize: 12 }}
+                    onClick={() => setPreviewLocked(true)}
+                  >
+                    <Lock size={13} aria-hidden="true" /> Trava PIX
+                  </button>
+                </div>
                 <StatusBadge tone="primary">{formatProfileScopeLabel(scope)}</StatusBadge>
               </div>
             </div>
+
             <TvLauncherPreview16x9
               profile={liveProfileDraft}
               deviceStatus="ONLINE"
@@ -1056,20 +1199,24 @@ export const PartnerWhiteLabelPage: React.FC = () => {
               resolvedHeroBannerUrl={bannerUrl}
               resolvedBackgroundUrl={bgUrl}
             />
-            <div className="nl-between" style={{ marginTop: 10 }}>
+
+            <div className="nl-between" style={{ marginTop: 10, gap: 8 }}>
               <div className="nl-row" style={{ gap: 6 }}>
-                <span className="nl-helper">Simular vencimento:</span>
-                {(['OK', 'DUE_SOON', 'OVERDUE'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    className={`nl-btn nl-btn-sm ${previewDueStatus === st ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
-                    style={{ minHeight: 28, padding: '0 8px', fontSize: 11.5 }}
-                    onClick={() => setPreviewDueStatus(st)}
-                  >
-                    {st === 'OK' ? 'Em dia' : st === 'DUE_SOON' ? 'Vence logo' : 'Vencido'}
-                  </button>
-                ))}
+                <span className="nl-helper">Simular:</span>
+                <div className="nl-segmented" role="group" aria-label="Simular situação de vencimento">
+                  {(['OK', 'DUE_SOON', 'OVERDUE'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      className={`nl-segmented-btn ${previewDueStatus === st ? 'active' : ''}`}
+                      aria-pressed={previewDueStatus === st}
+                      style={{ minHeight: 28, padding: '2px 9px', fontSize: 11.5 }}
+                      onClick={() => setPreviewDueStatus(st)}
+                    >
+                      {st === 'OK' ? 'Em dia' : st === 'DUE_SOON' ? 'Vence logo' : 'Vencido'}
+                    </button>
+                  ))}
+                </div>
               </div>
               {bannerUrl || bgUrl || logoUrl ? (
                 <button
@@ -1082,911 +1229,364 @@ export const PartnerWhiteLabelPage: React.FC = () => {
                     setBannerUrl(null);
                     setBgAssetId(null);
                     setBgUrl(null);
+                    setFeedback('Artes padrão restauradas na prévia.');
                   }}
                 >
-                  Restaurar Artes Padrão
+                  <RotateCcw size={13} aria-hidden="true" /> Restaurar Padrão
                 </button>
               ) : null}
             </div>
-            <div className="nl-banner nl-banner-info" style={{ marginTop: 10, padding: '10px 12px', fontSize: 12.5 }}>
-              <ShieldCheck size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+
+            <div className="nl-inline-note" style={{ marginTop: 10 }}>
+              <ShieldCheck size={14} aria-hidden="true" />
               <span>
-                <strong>Teste sem gastar nada:</strong> envie quantas imagens, cores, banners e slides quiser na prévia acima. Sua cota grátis ou crédito de alteração só é debitado ao confirmar em <strong>Publicar nas TVs</strong>.
+                Teste livremente na prévia — créditos ou cotas só são usados ao confirmar em{' '}
+                <strong>Publicar nas TVs</strong>.
               </span>
             </div>
           </section>
-
-          <section className="nl-card">
-            <div className="nl-between" style={{ marginBottom: 12 }}>
-              <h2 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <History size={16} aria-hidden="true" /> Histórico de Versões ({profiles.length})
-              </h2>
-            </div>
-
-            {profiles.length === 0 ? (
-              <EmptyState
-                title="Nenhuma versão publicada ainda"
-                description="Ajuste o visual ao lado e clique em Publicar Perfil para salvar a versão v1."
-              />
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {profiles.map((p) => (
-                  <div
-                    key={p.id}
-                    style={{
-                      padding: 12,
-                      borderRadius: 10,
-                      border: '1px solid var(--nl-border)',
-                      background: p.is_active ? 'rgba(12, 92, 171, 0.14)' : 'rgba(255,255,255,0.02)',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 10,
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 600 }}>
-                        {p.name} — {p.display_brand}{' '}
-                        <StatusBadge tone={p.is_active ? 'success' : 'neutral'}>
-                          v{p.version} {p.is_active ? '• Ativo' : ''}
-                        </StatusBadge>
-                      </div>
-                      <div className="nl-helper">
-                        {formatProfileScopeLabel(p.scope)} {p.target_id ? `(${p.target_id})` : ''} • {formatDateTime(p.updated_at || p.created_at)}
-                      </div>
-                    </div>
-                    <div className="nl-row" style={{ gap: 6 }}>
-                      <button
-                        type="button"
-                        className="nl-btn nl-btn-sm nl-btn-secondary"
-                        onClick={() => hydrateFromProfile(p, samplePixBrcode, savedPixWhatsapp)}
-                      >
-                        Carregar
-                      </button>
-                      <button
-                        type="button"
-                        className="nl-btn nl-btn-sm nl-btn-primary"
-                        disabled={restoringId === p.id}
-                        onClick={() => void handleRestore(p.id)}
-                      >
-                        <RotateCcw size={13} aria-hidden="true" />{' '}
-                        {restoringId === p.id ? 'Restaurando...' : 'Restaurar'}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
         </div>
 
-        {/* Coluna Direita: Editor Semi-Preenchido sem Jargão Técnico */}
+        {/* Coluna Direita: Editor Organizado em 4 Abas Limpas + Barra Fixa no Rodapé */}
         <form
           className="nl-card"
           onSubmit={(e) => void handleSave(e, false)}
           style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
         >
-          <h2 style={{ margin: 0, fontSize: 16 }}>1. Identidade & App Principal da TV</h2>
-
-          <div className="nl-grid-2">
-            <div className="nl-field">
-              <label htmlFor="wl-brand" className="nl-label">Nome exibido na TV</label>
-              <input id="wl-brand" required className="nl-input" value={displayBrand} onChange={(e) => setDisplayBrand(e.target.value)} />
-            </div>
-            <div className="nl-field">
-              <label htmlFor="wl-btn" className="nl-label">Texto do botão principal</label>
-              <input id="wl-btn" required className="nl-input" value={primaryButtonLabel} onChange={(e) => setPrimaryButtonLabel(e.target.value)} />
-            </div>
-          </div>
-
-          <div className="nl-grid-2">
-            <div className="nl-field">
-              <label htmlFor="wl-tvapp-select" className="nl-label">App Principal da TV</label>
-              {!customTvPackageMode ? (
-                <select
-                  id="wl-tvapp-select"
-                  className="nl-select"
-                  value={tvAppOptions.some((o) => o.pkg === tvAppPackage) ? tvAppPackage : '__custom__'}
-                  onChange={(e) => {
-                    if (e.target.value === '__custom__') {
-                      setCustomTvPackageMode(true);
-                    } else {
-                      setTvAppPackage(e.target.value);
-                    }
-                  }}
-                >
-                  {tvAppOptions.map((opt) => (
-                    <option key={opt.pkg} value={opt.pkg}>
-                      {opt.label}
-                    </option>
-                  ))}
-                  <option value="__custom__">Outro App de TV manualmente...</option>
-                </select>
-              ) : (
-                <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
-                  <input
-                    id="wl-tvapp-select"
-                    className="nl-input nl-mono"
-                    value={tvAppPackage}
-                    onChange={(e) => setTvAppPackage(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="nl-btn nl-btn-sm nl-btn-secondary"
-                    onClick={() => setCustomTvPackageMode(false)}
-                  >
-                    Lista
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="nl-field">
-              <label htmlFor="wl-wa" className="nl-label">WhatsApp de Atendimento</label>
-              <input
-                ref={waInputRef}
-                id="wl-wa"
-                className="nl-input"
-                placeholder="Ex.: (11) 98765-4321"
-                value={supportWhatsapp}
-                onChange={(e) => setSupportWhatsapp(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="nl-grid-2">
-            <div className="nl-field">
-              <label htmlFor="wl-name" className="nl-label">Nome interno deste tema</label>
-              <input id="wl-name" required className="nl-input" value={profileName} onChange={(e) => setProfileName(e.target.value)} />
-            </div>
-            <div className="nl-field">
-              <label htmlFor="wl-scope" className="nl-label">Aplicar para</label>
-              <select
-                id="wl-scope"
-                className="nl-select"
-                value={scope}
-                onChange={(e) => setScope(e.target.value as 'TENANT_DEFAULT' | 'GROUP' | 'DEVICE')}
-              >
-                <option value="TENANT_DEFAULT">Todas as minhas TVs</option>
-                <option value="GROUP">Grupo específico</option>
-                <option value="DEVICE">1 TV Box específica</option>
-              </select>
-            </div>
-          </div>
-
-          {scope === 'GROUP' ? (
-            <div className="nl-field">
-              <label htmlFor="wl-group" className="nl-label">Nome do Grupo</label>
-              <input id="wl-group" required className="nl-input" placeholder="ex.: sala-vip" value={targetId} onChange={(e) => setTargetId(e.target.value)} />
-            </div>
-          ) : null}
-
-          {scope === 'DEVICE' ? (
-            <div className="nl-field">
-              <label htmlFor="wl-device" className="nl-label">TV Box Alvo</label>
-              <select id="wl-device" required className="nl-select" value={targetId} onChange={(e) => setTargetId(e.target.value)}>
-                <option value="">Selecione a TV Box...</option>
-                {devices.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.alias || d.model} ({d.id})
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : null}
-
-          <div className="nl-row" style={{ gap: 18 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={showDueDateOnTv}
-                onChange={(e) => setShowDueDateOnTv(e.target.checked)}
-              />
-              Exibir dia de vencimento no topo da TV
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={showPixOnTv}
-                onChange={(e) => setShowPixOnTv(e.target.checked)}
-              />
-              Mostrar QR Code PIX na TV
-            </label>
-          </div>
-
-          {/* Abertura Direta na TV (Modo Fácil no Controle Remoto — v4.3) */}
-          <section
-            data-testid="auto-open-tv-section"
-            style={{
-              padding: '12px 14px',
-              borderRadius: 12,
-              border: autoOpenTvOnStart
-                ? '1px solid var(--nl-primary-ring)'
-                : '1px solid var(--nl-border)',
-              background: autoOpenTvOnStart
-                ? 'linear-gradient(135deg, rgba(12, 92, 171, 0.12), rgba(16, 185, 129, 0.08))'
-                : 'rgba(255, 255, 255, 0.025)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
+          <SectionTabs<WhiteLabelTab>
+            activeTab={activeTab}
+            onChange={(tab) => {
+              setActiveTab(tab);
+              setGalleryPickerTarget(null);
             }}
-          >
-            <div className="nl-between">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Tv size={16} aria-hidden="true" style={{ color: 'var(--nl-success)', flexShrink: 0 }} />
-                <h3 style={{ margin: 0, fontSize: 14.5 }}>
-                  Abertura Direta na TV (Modo Fácil no Controle Remoto)
-                </h3>
-              </div>
-              <StatusBadge tone={autoOpenTvOnStart ? 'success' : 'neutral'}>
-                {autoOpenTvOnStart
-                  ? autoOpenTvDelaySec === 0
-                    ? 'Ativo · Imediato'
-                    : `Ativo · ${autoOpenTvDelaySec}s`
-                  : 'Desligado'}
-              </StatusBadge>
-            </div>
+            ariaLabel="Seções de personalização da TV"
+            tabs={[
+              {
+                id: 'identidade',
+                label: 'Marca',
+                icon: <Palette size={15} />,
+                testId: 'wl-tab-identidade',
+              },
+              {
+                id: 'banners',
+                label: 'Banners',
+                icon: <Images size={15} />,
+                badge: carouselSlides.length,
+                testId: 'wl-tab-banners',
+              },
+              {
+                id: 'comportamento',
+                label: 'Modo Fácil',
+                icon: <Zap size={15} />,
+                testId: 'wl-tab-comportamento',
+              },
+              {
+                id: 'avancado',
+                label: 'Avançado',
+                icon: <SlidersHorizontal size={15} />,
+                badge: profiles.length > 0 ? profiles.length : undefined,
+                testId: 'wl-tab-avancado',
+              },
+            ]}
+          />
 
-            <label
-              htmlFor="wl-auto-open-tv"
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: 10,
-                cursor: 'pointer',
-              }}
+          {/* ABA 1: MARCA & TELA */}
+          {activeTab === 'identidade' ? (
+            <div
+              role="tabpanel"
+              aria-label="Marca e Tela"
+              data-testid="wl-panel-identidade"
+              style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
             >
-              <input
-                id="wl-auto-open-tv"
-                type="checkbox"
-                checked={autoOpenTvOnStart}
-                onChange={(e) => setAutoOpenTvOnStart(e.target.checked)}
-                style={{ marginTop: 3, flexShrink: 0 }}
-              />
-              <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
-                  Entrar direto no App de TV ao ligar a TV Box
-                </strong>
-                <span className="nl-helper">
-                  Perfeito para clientes que não sabem mexer no controle: ao ligar a TV Box, a tela da sua marca aparece e entra sozinha nos canais (basta apertar Voltar ou as setas para ficar no menu).
-                </span>
-              </span>
-            </label>
-
-            <fieldset
-              disabled={!autoOpenTvOnStart}
-              style={{
-                border: 'none',
-                margin: 0,
-                padding: 0,
-                opacity: autoOpenTvOnStart ? 1 : 0.55,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-              }}
-            >
-              <legend className="nl-label" style={{ marginBottom: 4 }}>
-                Tempo de espera antes de abrir a TV
-              </legend>
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-                  gap: 8,
-                }}
-              >
-                {[
-                  { value: 0, label: 'Imediato (0s)' },
-                  { value: 3, label: 'Rápido (3s — Recomendado)' },
-                  { value: 5, label: 'Calmo (5s)' },
-                ].map((opt) => {
-                  const isSelected = autoOpenTvDelaySec === opt.value;
-                  const inputId = `wl-auto-open-delay-${opt.value}`;
-                  return (
-                    <label
-                      key={opt.value}
-                      htmlFor={inputId}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        padding: '8px 10px',
-                        borderRadius: 10,
-                        cursor: autoOpenTvOnStart ? 'pointer' : 'not-allowed',
-                        border: isSelected
-                          ? '1px solid var(--nl-primary-ring)'
-                          : '1px solid var(--nl-border)',
-                        background: isSelected
-                          ? 'var(--nl-primary-soft)'
-                          : 'rgba(255, 255, 255, 0.02)',
-                        fontSize: 12.5,
-                        fontWeight: isSelected ? 600 : 500,
-                        color: 'var(--nl-text)',
-                      }}
-                    >
-                      <input
-                        id={inputId}
-                        name="auto_open_tv_delay_sec"
-                        type="radio"
-                        value={opt.value}
-                        checked={isSelected}
-                        onChange={() => setAutoOpenTvDelaySec(opt.value)}
-                      />
-                      <span>{opt.label}</span>
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="nl-grid-2">
+                  <div className="nl-field">
+                    <label htmlFor="wl-brand" className="nl-label">
+                      Nome exibido na TV
                     </label>
-                  );
-                })}
-              </div>
-            </fieldset>
-          </section>
-
-          {/* 2. Apps da Frente da TV (Botões Clicáveis Visuais!) */}
-          <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 14 }}>
-            <div className="nl-between" style={{ marginBottom: 8 }}>
-              <h3 style={{ margin: 0, fontSize: 15 }}>2. Apps da Frente da TV (escolha até 4)</h3>
-              <StatusBadge tone="primary">{frontShortcuts.length} / 4 selecionados</StatusBadge>
-            </div>
-            <p className="nl-helper" style={{ marginTop: 0, marginBottom: 10 }}>
-              Clique para ligar ou desligar os cartões exibidos na barra inferior da TV.
-            </p>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))',
-                gap: 8,
-              }}
-            >
-              {availableFrontApps.map((item) => {
-                const selected = frontShortcuts.some((s) => s.package_name === item.package_name);
-                return (
-                  <button
-                    key={item.package_name}
-                    type="button"
-                    aria-pressed={selected}
-                    className={`nl-btn nl-btn-sm ${selected ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
-                    style={{ justifyContent: 'space-between', width: '100%' }}
-                    onClick={() => toggleFrontShortcut(item)}
-                  >
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</span>
-                    {selected ? <Check size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* 3. Limpar TV Turbo & Velocidade da TV Box (Sem Root / Sem ADB) */}
-          <section
-            data-testid="cleaner-turbo-section"
-            style={{
-              borderTop: '1px solid var(--nl-border)',
-              paddingTop: 14,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-            }}
-          >
-            <div className="nl-between">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Zap size={16} aria-hidden="true" style={{ color: 'var(--nl-success)', flexShrink: 0 }} />
-                <h3 style={{ margin: 0, fontSize: 15 }}>
-                  3. Limpar TV Turbo &amp; Velocidade da TV Box (Sem Root / Sem ADB)
-                </h3>
-              </div>
-              <StatusBadge tone="success">100% Gratuito</StatusBadge>
-            </div>
-            <p className="nl-helper" style={{ margin: 0 }}>
-              Define o que o botão Limpar TV preserva na TV Box do cliente (sempre respeitando o seu app de TV principal e os atalhos marcados acima) e ativa aceleração automática de RAM.
-            </p>
-
-            <fieldset
-              style={{
-                border: 'none',
-                margin: 0,
-                padding: 0,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
-            >
-              <legend className="nl-label" style={{ marginBottom: 4 }}>
-                Modo de limpeza de aplicativos
-              </legend>
-
-              <label
-                htmlFor="wl-cleaner-mode-safe"
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 10,
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  cursor: 'pointer',
-                  border: cleanerKeepStandardStreaming
-                    ? '1px solid var(--nl-primary-ring)'
-                    : '1px solid var(--nl-border)',
-                  background: cleanerKeepStandardStreaming
-                    ? 'var(--nl-primary-soft)'
-                    : 'rgba(255, 255, 255, 0.02)',
-                }}
-              >
-                <input
-                  id="wl-cleaner-mode-safe"
-                  name="cleaner_mode"
-                  type="radio"
-                  checked={cleanerKeepStandardStreaming}
-                  onChange={() => setCleanerKeepStandardStreaming(true)}
-                  style={{ marginTop: 3, flexShrink: 0 }}
-                />
-                <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
-                    Modo Padrão Seguro
-                  </strong>
-                  <span className="nl-helper">
-                    Mantém seu App de TV, apps escolhidos e sistema protegidos, removendo vírus e apps suspeitos.
-                  </span>
-                </span>
-              </label>
-
-              <label
-                htmlFor="wl-cleaner-mode-lean"
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 10,
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  cursor: 'pointer',
-                  border: !cleanerKeepStandardStreaming
-                    ? '1px solid var(--nl-primary-ring)'
-                    : '1px solid var(--nl-border)',
-                  background: !cleanerKeepStandardStreaming
-                    ? 'var(--nl-primary-soft)'
-                    : 'rgba(255, 255, 255, 0.02)',
-                }}
-              >
-                <input
-                  id="wl-cleaner-mode-lean"
-                  name="cleaner_mode"
-                  type="radio"
-                  checked={!cleanerKeepStandardStreaming}
-                  onChange={() => setCleanerKeepStandardStreaming(false)}
-                  style={{ marginTop: 3, flexShrink: 0 }}
-                />
-                <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
-                    Modo Fábrica Enxuto (Somente Apps Escolhidos)
-                  </strong>
-                  <span className="nl-helper">
-                    Remove tudo o que não for sistema Android, seu app de TV principal ou os atalhos que você marcou acima.
-                  </span>
-                </span>
-              </label>
-            </fieldset>
-
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-                padding: '10px 12px',
-                borderRadius: 10,
-                border: '1px solid var(--nl-border)',
-                background: 'rgba(255, 255, 255, 0.02)',
-              }}
-            >
-              <label
-                htmlFor="wl-cleaner-boost-tv"
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 10,
-                  cursor: 'pointer',
-                }}
-              >
-                <input
-                  id="wl-cleaner-boost-tv"
-                  type="checkbox"
-                  checked={cleanerAutoBoostOnTvLaunch}
-                  onChange={(e) => setCleanerAutoBoostOnTvLaunch(e.target.checked)}
-                  style={{ marginTop: 3, flexShrink: 0 }}
-                />
-                <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
-                    Acelerar RAM automaticamente antes de abrir a TV
-                  </strong>
-                  <span className="nl-helper">
-                    Encerra processos ociosos em segundo plano em &lt; 150ms sem exigir nenhum clique do cliente.
-                  </span>
-                </span>
-              </label>
-
-              <label
-                htmlFor="wl-cleaner-boost-boot"
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 10,
-                  cursor: 'pointer',
-                  borderTop: '1px solid var(--nl-border)',
-                  paddingTop: 8,
-                }}
-              >
-                <input
-                  id="wl-cleaner-boost-boot"
-                  type="checkbox"
-                  checked={cleanerAutoBoostOnBoot}
-                  onChange={(e) => setCleanerAutoBoostOnBoot(e.target.checked)}
-                  style={{ marginTop: 3, flexShrink: 0 }}
-                />
-                <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
-                    Otimizar TV Box automaticamente ao ligar
-                  </strong>
-                  <span className="nl-helper">
-                    Libera memória e encerra tarefas secundárias silenciosamente assim que a TV Box inicia.
-                  </span>
-                </span>
-              </label>
-            </div>
-
-            <div
-              className="nl-banner nl-banner-info"
-              style={{ margin: 0, padding: '9px 12px', fontSize: 12.5 }}
-            >
-              <ShieldCheck size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
-              <span>
-                Ajustes do Limpar TV são 100% gratuitos (não consomem cota de imagem nem crédito de alteração).
-              </span>
-            </div>
-          </section>
-
-          {/* 4. Banners da TV — Banner 1, 2, 3, 4... (Livre até 6 banners) */}
-          <section
-            data-testid="banners-editor-section"
-            style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}
-          >
-            <div className="nl-between" style={{ gap: 8 }}>
-              <div>
-                <h3 style={{ margin: 0, fontSize: 15 }}>
-                  4. Banners da TV — Banner 1, 2, 3, 4 ({carouselSlides.length}/{MAX_CAROUSEL_SLIDES})
-                </h3>
-                <span className="sr-only">
-                  Carrossel Lateral da TV ({carouselSlides.length}/{Math.max(5, carouselSlides.length)} slides)
-                </span>
-                <p className="nl-helper" style={{ margin: '2px 0 0' }}>
-                  Escolha livremente uma imagem para cada Banner 1, 2, 3, 4 ou tire o texto para deixar só a sua arte limpa.
-                </p>
-              </div>
-              <div className="nl-row" style={{ gap: 6 }}>
-                {carouselSlides.length < 4 ? (
-                  <button
-                    type="button"
-                    className="nl-btn nl-btn-sm nl-btn-secondary"
-                    data-testid="setup-four-banners-btn"
-                    onClick={setupFourBanners}
-                  >
-                    <Images size={14} aria-hidden="true" /> Montar 4 Banners (1, 2, 3, 4)
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="nl-btn nl-btn-sm nl-btn-primary"
-                  data-testid="add-banner-slide-btn"
-                  disabled={carouselSlides.length >= MAX_CAROUSEL_SLIDES}
-                  onClick={addCarouselSlide}
-                >
-                  <Plus size={14} aria-hidden="true" /> Adicionar Banner
-                  <span className="sr-only"> (Adicionar Slide)</span>
-                </button>
-              </div>
-            </div>
-
-            {carouselSlides.length > 0 ? (
-              <div className="nl-row" style={{ gap: 6 }} aria-label="Atalhos rápidos de banners">
-                {carouselSlides.map((s, idx) => (
-                  <button
-                    key={`quick-tab-${s.id}`}
-                    type="button"
-                    className="nl-btn nl-btn-sm nl-btn-secondary"
-                    style={{ padding: '0 10px', fontSize: 12 }}
-                    onClick={() => focusSlideInPreview(s.id)}
-                  >
-                    Banner {idx + 1}
-                    {s.image_url ? ' • Com foto' : ''}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-
-            {carouselSlides.length === 0 ? (
-              <div
-                style={{
-                  padding: 16,
-                  borderRadius: 10,
-                  border: '1px dashed var(--nl-border-strong)',
-                  background: 'rgba(255,255,255,0.02)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  gap: 10,
-                  textAlign: 'center',
-                }}
-              >
-                <span className="nl-helper">
-                  Nenhum banner adicionado ainda. Clique abaixo para criar seus banners livres.
-                </span>
-                <div className="nl-row" style={{ gap: 8 }}>
-                  <button
-                    type="button"
-                    className="nl-btn nl-btn-sm nl-btn-primary"
-                    onClick={addCarouselSlide}
-                  >
-                    <Plus size={14} aria-hidden="true" /> Adicionar Banner 1
-                  </button>
-                  <button
-                    type="button"
-                    className="nl-btn nl-btn-sm nl-btn-secondary"
-                    onClick={setupFourBanners}
-                  >
-                    <Images size={14} aria-hidden="true" /> Montar 4 Banners (1, 2, 3, 4)
-                  </button>
+                    <input
+                      id="wl-brand"
+                      required
+                      className="nl-input"
+                      value={displayBrand}
+                      onChange={(e) => setDisplayBrand(e.target.value)}
+                    />
+                  </div>
+                  <div className="nl-field">
+                    <label htmlFor="wl-btn" className="nl-label">
+                      Texto do botão principal
+                    </label>
+                    <input
+                      id="wl-btn"
+                      required
+                      className="nl-input"
+                      value={primaryButtonLabel}
+                      onChange={(e) => setPrimaryButtonLabel(e.target.value)}
+                    />
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {carouselSlides.map((slide, idx) => {
-                  const bannerNum = idx + 1;
-                  const isShowText = slide.show_text !== false;
-                  const galleryOpen = galleryPickerTarget === `slide:${slide.id}`;
-                  return (
-                    <div
-                      key={slide.id}
-                      data-testid={`banner-slide-card-${bannerNum}`}
-                      style={{
-                        padding: 12,
-                        borderRadius: 12,
-                        border: '1px solid var(--nl-border)',
-                        background: 'rgba(255,255,255,0.025)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 10,
-                      }}
-                    >
-                      <div className="nl-between" style={{ gap: 8 }}>
-                        <div className="nl-row" style={{ gap: 8 }}>
-                          <StatusBadge
-                            tone={
-                              slide.type === 'PIX'
-                                ? 'success'
-                                : slide.type === 'WHATSAPP'
-                                  ? 'primary'
-                                  : 'warning'
-                            }
-                          >
-                            Banner {bannerNum} • {formatSlideTypeLabel(slide.type)}
-                          </StatusBadge>
-                          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer' }}>
-                            <input
-                              type="checkbox"
-                              checked={slide.enabled}
-                              onChange={(e) => updateSlide(slide.id, { enabled: e.target.checked })}
-                            />
-                            Ativo
-                          </label>
-                        </div>
-                        <div className="nl-row" style={{ gap: 4 }}>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-secondary"
-                            style={{ padding: '0 8px' }}
-                            aria-label={`Mover Banner ${bannerNum} para cima`}
-                            disabled={idx === 0}
-                            onClick={() => moveSlide(idx, -1)}
-                          >
-                            <ArrowUp size={13} aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-secondary"
-                            style={{ padding: '0 8px' }}
-                            aria-label={`Mover Banner ${bannerNum} para baixo`}
-                            disabled={idx === carouselSlides.length - 1}
-                            onClick={() => moveSlide(idx, 1)}
-                          >
-                            <ArrowDown size={13} aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            className="nl-btn nl-btn-sm nl-btn-danger"
-                            style={{ padding: '0 10px' }}
-                            aria-label={`Remover Banner ${bannerNum}`}
-                            data-testid={`banner-slide-remove-btn-${bannerNum}`}
-                            onClick={() => removeCarouselSlide(slide.id)}
-                          >
-                            <Trash2 size={13} aria-hidden="true" /> Remover
-                          </button>
-                        </div>
-                      </div>
 
-                      {/* Imagem individual deste Banner */}
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          flexWrap: 'wrap',
-                          padding: 10,
-                          borderRadius: 10,
-                          background: 'rgba(9, 9, 11, 0.5)',
-                          border: '1px solid rgba(255, 255, 255, 0.08)',
+                <div className="nl-grid-2">
+                  <div className="nl-field">
+                    <label htmlFor="wl-tvapp-select" className="nl-label">
+                      App Principal da TV
+                    </label>
+                    {!customTvPackageMode ? (
+                      <select
+                        id="wl-tvapp-select"
+                        className="nl-select"
+                        value={
+                          tvAppOptions.some((o) => o.pkg === tvAppPackage) ? tvAppPackage : '__custom__'
+                        }
+                        onChange={(e) => {
+                          if (e.target.value === '__custom__') {
+                            setCustomTvPackageMode(true);
+                          } else {
+                            setTvAppPackage(e.target.value);
+                          }
                         }}
                       >
+                        {tvAppOptions.map((opt) => (
+                          <option key={opt.pkg} value={opt.pkg}>
+                            {opt.label}
+                          </option>
+                        ))}
+                        <option value="__custom__">Outro App de TV manualmente...</option>
+                      </select>
+                    ) : (
+                      <div className="nl-row" style={{ flexWrap: 'nowrap' }}>
+                        <input
+                          id="wl-tvapp-select"
+                          className="nl-input nl-mono"
+                          value={tvAppPackage}
+                          onChange={(e) => setTvAppPackage(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="nl-btn nl-btn-sm nl-btn-secondary"
+                          onClick={() => setCustomTvPackageMode(false)}
+                        >
+                          Lista
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="nl-field">
+                    <label htmlFor="wl-wa" className="nl-label">
+                      WhatsApp de Atendimento
+                    </label>
+                    <input
+                      ref={waInputRef}
+                      id="wl-wa"
+                      className="nl-input"
+                      placeholder="Ex.: (11) 98765-4321"
+                      value={supportWhatsapp}
+                      onChange={(e) => setSupportWhatsapp(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="nl-field">
+                  <label htmlFor="wl-name" className="nl-label">
+                    Nome interno deste tema
+                  </label>
+                  <input
+                    id="wl-name"
+                    required
+                    className="nl-input"
+                    value={profileName}
+                    onChange={(e) => setProfileName(e.target.value)}
+                  />
+                </div>
+
+                <div className="nl-row" style={{ gap: 18 }}>
+                  <label
+                    htmlFor="wl-show-due-date"
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13.5 }}
+                  >
+                    <input
+                      id="wl-show-due-date"
+                      type="checkbox"
+                      checked={showDueDateOnTv}
+                      onChange={(e) => setShowDueDateOnTv(e.target.checked)}
+                    />
+                    Exibir dia de vencimento no topo da TV
+                  </label>
+                  <label
+                    htmlFor="wl-show-pix"
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13.5 }}
+                  >
+                    <input
+                      id="wl-show-pix"
+                      type="checkbox"
+                      checked={showPixOnTv}
+                      onChange={(e) => setShowPixOnTv(e.target.checked)}
+                    />
+                    Mostrar QR Code PIX na TV
+                  </label>
+                </div>
+              </section>
+
+              {/* Imagens Principais (Logo, Banner Principal, Fundo) */}
+              <section
+                style={{
+                  borderTop: '1px solid var(--nl-border-subtle)',
+                  paddingTop: 14,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                }}
+              >
+                <h3 className="nl-section-title" style={{ fontSize: 14.5 }}>
+                  Imagens Principais
+                </h3>
+
+                <div className="nl-grid-3">
+                  {(
+                    [
+                      {
+                        kind: 'LOGO' as const,
+                        inputId: 'wl-up-logo',
+                        label: 'Logo da Marca',
+                        url: logoUrl,
+                        assetId: logoAssetId,
+                      },
+                      {
+                        kind: 'BANNER' as const,
+                        inputId: 'wl-up-banner',
+                        label: 'Banner Principal',
+                        url: bannerUrl,
+                        assetId: bannerAssetId,
+                      },
+                      {
+                        kind: 'BACKGROUND' as const,
+                        inputId: 'wl-up-bg',
+                        label: 'Fundo da Tela',
+                        url: bgUrl,
+                        assetId: bgAssetId,
+                      },
+                    ] as const
+                  ).map((slot) => {
+                    const isGalleryOpen = galleryPickerTarget === slot.kind;
+                    return (
+                      <div
+                        key={slot.kind}
+                        className="nl-subcard"
+                        data-testid={`main-asset-card-${slot.kind.toLowerCase()}`}
+                        style={{
+                          padding: 10,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <label htmlFor={slot.inputId} className="nl-label">
+                          {slot.label}
+                        </label>
                         <div
                           style={{
-                            width: 92,
-                            height: 54,
+                            width: '100%',
+                            height: 68,
                             borderRadius: 8,
                             overflow: 'hidden',
-                            border: '1px solid var(--nl-border)',
-                            background: 'rgba(255, 255, 255, 0.04)',
+                            background: 'rgba(9, 9, 11, 0.55)',
                             display: 'grid',
                             placeItems: 'center',
-                            flexShrink: 0,
                           }}
                         >
-                          {slide.image_url ? (
+                          {slot.url ? (
                             <img
-                              src={slide.image_url}
-                              alt={`Miniatura do Banner ${bannerNum}`}
-                              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                              src={slot.url}
+                              alt={`Miniatura ${slot.label}`}
+                              style={{
+                                width: '100%',
+                                height: '100%',
+                                objectFit: slot.kind === 'LOGO' ? 'contain' : 'cover',
+                                display: 'block',
+                              }}
                             />
                           ) : (
-                            <div
-                              style={{
-                                display: 'flex',
-                                flexDirection: 'column',
-                                alignItems: 'center',
-                                gap: 2,
-                                color: 'var(--nl-text-muted)',
-                                fontSize: 10,
-                                textAlign: 'center',
-                                padding: 4,
-                              }}
-                            >
-                              <ImageIcon size={14} aria-hidden="true" />
-                              <span>Sem imagem</span>
-                            </div>
+                            <span className="nl-helper" style={{ fontSize: 11 }}>
+                              Arte padrão
+                            </span>
                           )}
                         </div>
-
-                        <div style={{ flex: 1, minWidth: 180, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                          <span className="nl-helper" style={{ margin: 0 }}>
-                            {slide.image_url
-                              ? `Imagem própria aplicada no Banner ${bannerNum}`
-                              : 'Sem imagem personalizada — envie ou escolha das suas imagens'}
-                          </span>
-                          <div className="nl-row" style={{ gap: 6 }}>
-                            <input
-                              ref={(el) => {
-                                slideFileInputRefs.current[slide.id] = el;
-                              }}
-                              id={`wl-slide-file-${bannerNum}`}
-                              data-testid={`banner-slide-file-input-${bannerNum}`}
-                              aria-label={`Enviar imagem do Banner ${bannerNum}`}
-                              type="file"
-                              accept="image/png,image/jpeg,image/webp"
-                              style={{ display: 'none' }}
-                              onChange={(e) => {
-                                const file = e.target.files?.[0] ?? null;
-                                e.currentTarget.value = '';
-                                void handleSlideImageUpload(slide.id, bannerNum, file);
-                              }}
-                            />
-                            <button
-                              type="button"
-                              className="nl-btn nl-btn-sm nl-btn-primary"
-                              data-testid={`banner-slide-upload-btn-${bannerNum}`}
-                              disabled={uploadingSlideId === slide.id}
-                              onClick={() => slideFileInputRefs.current[slide.id]?.click()}
-                            >
-                              <Upload size={13} aria-hidden="true" />
-                              {uploadingSlideId === slide.id
-                                ? 'Enviando...'
-                                : 'Escolher / Enviar Imagem'}
-                            </button>
-                            <button
-                              type="button"
-                              className="nl-btn nl-btn-sm nl-btn-secondary"
-                              data-testid={`banner-slide-gallery-btn-${bannerNum}`}
-                              aria-expanded={galleryOpen}
-                              onClick={() =>
-                                setGalleryPickerTarget((prev) =>
-                                  prev === `slide:${slide.id}` ? null : `slide:${slide.id}`,
-                                )
-                              }
-                            >
-                              <Images size={13} aria-hidden="true" /> Minhas Imagens
-                            </button>
-                            {slide.image_url || slide.image_asset_id ? (
-                              <button
-                                type="button"
-                                className="nl-btn nl-btn-sm nl-btn-secondary"
-                                data-testid={`banner-slide-clear-image-btn-${bannerNum}`}
-                                onClick={() => handleClearSlideImage(slide.id, bannerNum)}
-                              >
-                                <X size={13} aria-hidden="true" /> Tirar Imagem
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Seletor inline "Minhas Imagens" para este Banner */}
-                      {galleryOpen ? (
-                        <div
-                          data-testid={`banner-slide-gallery-${bannerNum}`}
-                          style={{
-                            padding: 10,
-                            borderRadius: 10,
-                            background: 'rgba(12, 92, 171, 0.10)',
-                            border: '1px solid rgba(59, 130, 246, 0.32)',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: 8,
+                        <input
+                          ref={(el) => {
+                            mainFileInputRefs.current[slot.kind] = el;
                           }}
-                        >
-                          <div className="nl-between">
-                            <strong style={{ fontSize: 12.5 }}>
-                              Escolha uma imagem já enviada para o Banner {bannerNum}:
-                            </strong>
+                          id={slot.inputId}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="sr-only"
+                          disabled={uploadingKind === slot.kind}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0] ?? null;
+                            e.currentTarget.value = '';
+                            void handleAssetUpload(slot.kind, file);
+                          }}
+                        />
+                        <div className="nl-row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-secondary"
+                            style={{ flex: '1 1 auto' }}
+                            disabled={uploadingKind === slot.kind}
+                            onClick={() => mainFileInputRefs.current[slot.kind]?.click()}
+                          >
+                            <Upload size={13} aria-hidden="true" />
+                            {uploadingKind === slot.kind ? 'Enviando...' : 'Enviar'}
+                          </button>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-secondary"
+                            aria-label={`Escolher ${slot.label} das suas imagens`}
+                            title="Minhas Imagens"
+                            data-testid={`main-asset-gallery-btn-${slot.kind.toLowerCase()}`}
+                            onClick={() =>
+                              setGalleryPickerTarget((prev) => (prev === slot.kind ? null : slot.kind))
+                            }
+                          >
+                            <Images size={13} aria-hidden="true" />
+                          </button>
+                          {slot.url || slot.assetId ? (
                             <button
                               type="button"
-                              className="nl-btn nl-btn-sm nl-btn-secondary"
-                              style={{ padding: '0 8px' }}
-                              onClick={() => setGalleryPickerTarget(null)}
+                              className="nl-btn nl-btn-sm nl-btn-danger"
+                              aria-label={`Remover ${slot.label}`}
+                              title="Remover imagem"
+                              data-testid={`main-asset-clear-btn-${slot.kind.toLowerCase()}`}
+                              onClick={() => handleClearMainAsset(slot.kind)}
                             >
-                              <X size={13} aria-hidden="true" /> Fechar
+                              <Trash2 size={13} aria-hidden="true" />
                             </button>
-                          </div>
-                          {partnerAssets.length === 0 ? (
-                            <span className="nl-helper">
-                              Você ainda não enviou imagens. Clique em Escolher / Enviar Imagem acima.
-                            </span>
-                          ) : (
-                            <div
-                              style={{
-                                display: 'grid',
-                                gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))',
-                                gap: 8,
-                              }}
-                            >
-                              {partnerAssets.map((asset) => {
+                          ) : null}
+                        </div>
+
+                        {isGalleryOpen ? (
+                          <div
+                            data-testid={`main-asset-gallery-${slot.kind.toLowerCase()}`}
+                            className="nl-v44-gallery-picker"
+                          >
+                            {partnerAssets.length === 0 ? (
+                              <span className="nl-helper" style={{ gridColumn: '1 / -1' }}>
+                                Nenhuma imagem enviada ainda.
+                              </span>
+                            ) : (
+                              partnerAssets.map((asset) => {
                                 const thumb = asset.signed_url || asset.url;
-                                const isChosen = slide.image_asset_id === asset.id;
                                 return (
                                   <button
-                                    key={asset.id}
+                                    key={`${slot.kind}-${asset.id}`}
                                     type="button"
-                                    data-testid={`gallery-pick-${bannerNum}-${asset.id}`}
-                                    onClick={() =>
-                                      handleSelectAssetForSlide(slide.id, bannerNum, asset)
+                                    className="nl-v44-gallery-item"
+                                    style={
+                                      slot.assetId === asset.id
+                                        ? { borderColor: '#10b981' }
+                                        : undefined
                                     }
-                                    style={{
-                                      padding: 4,
-                                      borderRadius: 8,
-                                      border: isChosen
-                                        ? '2px solid #10b981'
-                                        : '1px solid var(--nl-border-strong)',
-                                      background: 'rgba(9, 9, 11, 0.72)',
-                                      cursor: 'pointer',
-                                      display: 'flex',
-                                      flexDirection: 'column',
-                                      gap: 4,
-                                      color: 'var(--nl-text)',
-                                      minHeight: 44,
-                                    }}
+                                    onClick={() => handleSelectAssetForMain(slot.kind, asset)}
                                   >
                                     {thumb ? (
                                       <img
@@ -1994,87 +1594,646 @@ export const PartnerWhiteLabelPage: React.FC = () => {
                                         alt={asset.filename}
                                         style={{
                                           width: '100%',
-                                          height: 52,
+                                          height: 44,
                                           objectFit: 'cover',
-                                          borderRadius: 5,
+                                          borderRadius: 4,
                                           display: 'block',
                                         }}
                                       />
-                                    ) : null}
-                                    <span
-                                      style={{
-                                        fontSize: 10.5,
-                                        overflow: 'hidden',
-                                        textOverflow: 'ellipsis',
-                                        whiteSpace: 'nowrap',
-                                        width: '100%',
-                                        textAlign: 'left',
-                                      }}
-                                    >
-                                      {asset.filename}
-                                    </span>
+                                    ) : (
+                                      <span className="nl-helper">{asset.filename}</span>
+                                    )}
                                   </button>
                                 );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      ) : null}
+                              })
+                            )}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
 
-                      {/* Toggle Somente Imagem vs Mostrar Texto */}
-                      <label
-                        htmlFor={`wl-slide-show-text-${bannerNum}`}
-                        style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}
-                      >
+                {/* Texto do Banner Principal (Destaque da TV) */}
+                <div
+                  data-testid="hero-text-settings-box"
+                  style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+                >
+                  <label
+                    htmlFor="wl-show-hero-text"
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13.5 }}
+                  >
+                    <input
+                      id="wl-show-hero-text"
+                      data-testid="wl-show-hero-text"
+                      type="checkbox"
+                      checked={showHeroText}
+                      onChange={(e) => setShowHeroText(e.target.checked)}
+                    />
+                    <strong>Mostrar texto sobre o Banner Principal (Destaque da TV)</strong>
+                  </label>
+
+                  {!showHeroText ? (
+                    <div className="nl-inline-note" data-testid="hero-image-only-notice">
+                      <ImageIcon size={14} aria-hidden="true" />
+                      <span>
+                        Modo Somente Imagem ativo no Banner Principal: a TV exibe apenas a imagem limpa e o botão{' '}
+                        {primaryButtonLabel || 'Assistir TV'}.
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="nl-grid-2">
+                      <div className="nl-field">
+                        <label htmlFor="wl-banner-title" className="nl-label">
+                          Título do Destaque Principal (opcional)
+                        </label>
                         <input
-                          id={`wl-slide-show-text-${bannerNum}`}
-                          data-testid={`banner-slide-show-text-${bannerNum}`}
-                          type="checkbox"
-                          checked={isShowText}
-                          onChange={(e) => {
-                            updateSlide(slide.id, { show_text: e.target.checked });
-                            focusSlideInPreview(slide.id);
-                          }}
+                          id="wl-banner-title"
+                          data-testid="wl-banner-title"
+                          className="nl-input"
+                          placeholder="Deixe vazio para mostrar apenas a imagem"
+                          value={bannerTitle}
+                          onChange={(e) => setBannerTitle(e.target.value)}
                         />
-                        <strong>Mostrar texto sobre este banner</strong>
-                      </label>
+                      </div>
+                      <div className="nl-field">
+                        <label htmlFor="wl-banner-subtitle" className="nl-label">
+                          Subtítulo do Destaque Principal (opcional)
+                        </label>
+                        <input
+                          id="wl-banner-subtitle"
+                          data-testid="wl-banner-subtitle"
+                          className="nl-input"
+                          placeholder="Deixe vazio para mostrar apenas a imagem"
+                          value={bannerSubtitle}
+                          onChange={(e) => setBannerSubtitle(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
 
-                      {!isShowText ? (
-                        <div
-                          className="nl-banner nl-banner-info"
-                          data-testid={`banner-slide-image-only-notice-${bannerNum}`}
-                          style={{
-                            margin: 0,
-                            padding: '8px 10px',
-                            fontSize: 12,
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 8,
+              {/* Cores com Swatches Rápidos + Seletor Customizado */}
+              <section
+                style={{
+                  borderTop: '1px solid var(--nl-border-subtle)',
+                  paddingTop: 14,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                }}
+              >
+                <h3 className="nl-section-title" style={{ fontSize: 14.5 }}>
+                  Cores da TV
+                </h3>
+
+                <div className="nl-field">
+                  <label htmlFor="wl-c-prim" className="nl-label">
+                    Cor Principal
+                  </label>
+                  <div className="nl-v44-swatches">
+                    {PRIMARY_SWATCHES.map((swatch) => {
+                      const active = primaryColor.toLowerCase() === swatch.hex.toLowerCase();
+                      return (
+                        <button
+                          key={swatch.hex}
+                          type="button"
+                          className={`nl-v44-swatch-btn ${active ? 'active' : ''}`}
+                          style={{ backgroundColor: swatch.hex }}
+                          aria-label={`Cor principal ${swatch.name}`}
+                          aria-pressed={active}
+                          onClick={() => setPrimaryColor(swatch.hex)}
+                        >
+                          {active ? <Check size={15} color="#ffffff" aria-hidden="true" /> : null}
+                        </button>
+                      );
+                    })}
+                    <input
+                      id="wl-c-prim"
+                      type="color"
+                      aria-label="Cor Principal personalizada"
+                      value={primaryColor}
+                      onChange={(e) => setPrimaryColor(e.target.value)}
+                      style={{
+                        width: 36,
+                        height: 36,
+                        borderRadius: 8,
+                        border: '1px solid var(--nl-border-strong)',
+                        background: 'transparent',
+                        cursor: 'pointer',
+                        padding: 2,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="nl-grid-2">
+                  <div className="nl-field">
+                    <label htmlFor="wl-c-acc" className="nl-label">
+                      Cor de Destaque
+                    </label>
+                    <div className="nl-v44-swatches">
+                      {ACCENT_SWATCHES.map((swatch) => {
+                        const active = accentColor.toLowerCase() === swatch.hex.toLowerCase();
+                        return (
+                          <button
+                            key={swatch.hex}
+                            type="button"
+                            className={`nl-v44-swatch-btn ${active ? 'active' : ''}`}
+                            style={{ backgroundColor: swatch.hex }}
+                            aria-label={`Cor de destaque ${swatch.name}`}
+                            aria-pressed={active}
+                            onClick={() => setAccentColor(swatch.hex)}
+                          >
+                            {active ? <Check size={15} color="#ffffff" aria-hidden="true" /> : null}
+                          </button>
+                        );
+                      })}
+                      <input
+                        id="wl-c-acc"
+                        type="color"
+                        aria-label="Cor de Destaque personalizada"
+                        value={accentColor}
+                        onChange={(e) => setAccentColor(e.target.value)}
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: 8,
+                          border: '1px solid var(--nl-border-strong)',
+                          background: 'transparent',
+                          cursor: 'pointer',
+                          padding: 2,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="nl-field">
+                    <label htmlFor="wl-c-bg" className="nl-label">
+                      Cor de Fundo
+                    </label>
+                    <div className="nl-v44-swatches">
+                      {BACKGROUND_SWATCHES.map((swatch) => {
+                        const active = backgroundColor.toLowerCase() === swatch.hex.toLowerCase();
+                        return (
+                          <button
+                            key={swatch.hex}
+                            type="button"
+                            className={`nl-v44-swatch-btn ${active ? 'active' : ''}`}
+                            style={{ backgroundColor: swatch.hex }}
+                            aria-label={`Cor de fundo ${swatch.name}`}
+                            aria-pressed={active}
+                            onClick={() => setBackgroundColor(swatch.hex)}
+                          >
+                            {active ? <Check size={15} color="#ffffff" aria-hidden="true" /> : null}
+                          </button>
+                        );
+                      })}
+                      <input
+                        id="wl-c-bg"
+                        type="color"
+                        aria-label="Cor de Fundo personalizada"
+                        value={backgroundColor}
+                        onChange={(e) => setBackgroundColor(e.target.value)}
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: 8,
+                          border: '1px solid var(--nl-border-strong)',
+                          background: 'transparent',
+                          cursor: 'pointer',
+                          padding: 2,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          ) : null}
+
+          {/* ABA 2: BANNERS & AVISOS */}
+          {activeTab === 'banners' ? (
+            <div
+              role="tabpanel"
+              aria-label="Banners e Avisos"
+              data-testid="wl-panel-banners"
+              style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
+            >
+              <section
+                data-testid="banners-editor-section"
+                style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+              >
+                <div className="nl-between" style={{ gap: 8 }}>
+                  <div>
+                    <h3 className="nl-section-title" style={{ fontSize: 15 }}>
+                      Banners da TV ({carouselSlides.length}/{MAX_CAROUSEL_SLIDES})
+                    </h3>
+                    <span className="sr-only">
+                      Carrossel Lateral da TV ({carouselSlides.length}/{Math.max(5, carouselSlides.length)} slides)
+                    </span>
+                    <p className="nl-helper" style={{ margin: '2px 0 0' }}>
+                      Selecione um banner abaixo para editar a imagem, texto ou QR Code.
+                    </p>
+                  </div>
+                  <div className="nl-row" style={{ gap: 6 }}>
+                    {carouselSlides.length < 4 ? (
+                      <button
+                        type="button"
+                        className="nl-btn nl-btn-sm nl-btn-secondary"
+                        data-testid="setup-four-banners-btn"
+                        onClick={setupFourBanners}
+                      >
+                        <Images size={14} aria-hidden="true" /> Montar 4 Banners
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="nl-btn nl-btn-sm nl-btn-primary"
+                      data-testid="add-banner-slide-btn"
+                      disabled={carouselSlides.length >= MAX_CAROUSEL_SLIDES}
+                      onClick={addCarouselSlide}
+                    >
+                      <Plus size={14} aria-hidden="true" /> Adicionar Banner
+                      <span className="sr-only"> (Adicionar Slide)</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Barra seletora de Banner (1 card aberto por vez) */}
+                {carouselSlides.length > 0 ? (
+                  <div
+                    className="nl-segmented"
+                    role="group"
+                    aria-label="Selecionar banner para editar"
+                    style={{ flexWrap: 'wrap', width: '100%' }}
+                  >
+                    {carouselSlides.map((s, idx) => {
+                      const isSelected = idx === activeSlideIdx;
+                      return (
+                        <button
+                          key={`selector-${s.id}`}
+                          type="button"
+                          className={`nl-segmented-btn ${isSelected ? 'active' : ''}`}
+                          aria-pressed={isSelected}
+                          data-testid={`banner-selector-btn-${idx + 1}`}
+                          onClick={() => {
+                            setSelectedSlideId(s.id);
+                            setGalleryPickerTarget(null);
+                            focusSlideInPreview(s.id);
                           }}
                         >
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                            <ImageIcon size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
-                            {slide.type === 'BANNER'
-                              ? 'Modo Somente Imagem ativo: a TV exibe apenas a sua arte limpa, sem texto por cima.'
-                              : 'Texto oculto. Como o tipo ainda exibe QR Code, clique ao lado se quiser deixar SOMENTE a imagem limpa.'}
-                          </span>
-                          {slide.type !== 'BANNER' ? (
+                          <span>Banner {idx + 1}</span>
+                          {s.image_url ? (
+                            <span
+                              style={{
+                                width: 6,
+                                height: 6,
+                                borderRadius: '50%',
+                                background: '#10b981',
+                                display: 'inline-block',
+                              }}
+                              aria-label="Com imagem"
+                            />
+                          ) : s.type !== 'BANNER' ? (
+                            <span className="nl-tab-badge">{formatSlideTypeLabel(s.type)}</span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+
+                {carouselSlides.length === 0 || !activeSlide ? (
+                  <div
+                    className="nl-subcard"
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 10,
+                      textAlign: 'center',
+                      padding: 20,
+                    }}
+                  >
+                    <span className="nl-helper">
+                      Nenhum banner adicionado ainda. Crie um banner individual ou monte 4 de uma vez.
+                    </span>
+                    <div className="nl-row" style={{ gap: 8 }}>
+                      <button
+                        type="button"
+                        className="nl-btn nl-btn-sm nl-btn-primary"
+                        onClick={addCarouselSlide}
+                      >
+                        <Plus size={14} aria-hidden="true" /> Adicionar Banner 1
+                      </button>
+                      <button
+                        type="button"
+                        className="nl-btn nl-btn-sm nl-btn-secondary"
+                        onClick={setupFourBanners}
+                      >
+                        <Images size={14} aria-hidden="true" /> Montar 4 Banners
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  (() => {
+                    const slide = activeSlide;
+                    const idx = activeSlideIdx;
+                    const bannerNum = idx + 1;
+                    const isShowText = slide.show_text !== false;
+                    const galleryOpen = galleryPickerTarget === `slide:${slide.id}`;
+                    return (
+                      <div
+                        key={slide.id}
+                        className="nl-subcard"
+                        data-testid={`banner-slide-card-${bannerNum}`}
+                        style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+                      >
+                        <div className="nl-between" style={{ gap: 8 }}>
+                          <div className="nl-row" style={{ gap: 10 }}>
+                            <StatusBadge
+                              tone={
+                                slide.type === 'PIX'
+                                  ? 'success'
+                                  : slide.type === 'WHATSAPP'
+                                    ? 'primary'
+                                    : 'warning'
+                              }
+                            >
+                              Banner {bannerNum} • {formatSlideTypeLabel(slide.type)}
+                            </StatusBadge>
+                            <label
+                              htmlFor={`wl-slide-enabled-${bannerNum}`}
+                              style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer' }}
+                            >
+                              <input
+                                id={`wl-slide-enabled-${bannerNum}`}
+                                type="checkbox"
+                                checked={slide.enabled}
+                                onChange={(e) => updateSlide(slide.id, { enabled: e.target.checked })}
+                              />
+                              Ativo
+                            </label>
+                          </div>
+                          <div className="nl-row" style={{ gap: 4 }}>
                             <button
                               type="button"
                               className="nl-btn nl-btn-sm nl-btn-secondary"
-                              onClick={() => {
-                                updateSlide(slide.id, { type: 'BANNER', qr_content: null });
-                                focusSlideInPreview(slide.id);
-                              }}
+                              style={{ padding: '0 8px' }}
+                              aria-label={`Mover Banner ${bannerNum} para cima`}
+                              disabled={idx === 0}
+                              onClick={() => moveSlide(idx, -1)}
                             >
-                              Deixar só a imagem (sem QR)
+                              <ArrowUp size={13} aria-hidden="true" />
                             </button>
-                          ) : null}
+                            <button
+                              type="button"
+                              className="nl-btn nl-btn-sm nl-btn-secondary"
+                              style={{ padding: '0 8px' }}
+                              aria-label={`Mover Banner ${bannerNum} para baixo`}
+                              disabled={idx === carouselSlides.length - 1}
+                              onClick={() => moveSlide(idx, 1)}
+                            >
+                              <ArrowDown size={13} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              className="nl-btn nl-btn-sm nl-btn-danger"
+                              style={{ padding: '0 10px' }}
+                              aria-label={`Remover Banner ${bannerNum}`}
+                              data-testid={`banner-slide-remove-btn-${bannerNum}`}
+                              onClick={() => removeCarouselSlide(slide.id)}
+                            >
+                              <Trash2 size={13} aria-hidden="true" /> Remover
+                            </button>
+                          </div>
                         </div>
-                      ) : (
-                        <>
+
+                        {/* Imagem individual do Banner selecionado */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                          <div
+                            style={{
+                              width: 100,
+                              height: 58,
+                              borderRadius: 8,
+                              overflow: 'hidden',
+                              border: '1px solid var(--nl-border)',
+                              background: 'rgba(9, 9, 11, 0.55)',
+                              display: 'grid',
+                              placeItems: 'center',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {slide.image_url ? (
+                              <img
+                                src={slide.image_url}
+                                alt={`Miniatura do Banner ${bannerNum}`}
+                                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                              />
+                            ) : (
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  alignItems: 'center',
+                                  gap: 2,
+                                  color: 'var(--nl-text-muted)',
+                                  fontSize: 10,
+                                  textAlign: 'center',
+                                }}
+                              >
+                                <ImageIcon size={14} aria-hidden="true" />
+                                <span>Sem imagem</span>
+                              </div>
+                            )}
+                          </div>
+
+                          <div style={{ flex: 1, minWidth: 180, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            <span className="nl-helper" style={{ margin: 0 }}>
+                              {slide.image_url
+                                ? `Imagem própria aplicada no Banner ${bannerNum}`
+                                : 'Sem imagem personalizada — envie ou escolha das suas imagens'}
+                            </span>
+                            <div className="nl-row" style={{ gap: 6 }}>
+                              <input
+                                ref={(el) => {
+                                  slideFileInputRefs.current[slide.id] = el;
+                                }}
+                                id={`wl-slide-file-${bannerNum}`}
+                                data-testid={`banner-slide-file-input-${bannerNum}`}
+                                aria-label={`Enviar imagem do Banner ${bannerNum}`}
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                style={{ display: 'none' }}
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0] ?? null;
+                                  e.currentTarget.value = '';
+                                  void handleSlideImageUpload(slide.id, bannerNum, file);
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="nl-btn nl-btn-sm nl-btn-primary"
+                                data-testid={`banner-slide-upload-btn-${bannerNum}`}
+                                disabled={uploadingSlideId === slide.id}
+                                onClick={() => slideFileInputRefs.current[slide.id]?.click()}
+                              >
+                                <Upload size={13} aria-hidden="true" />
+                                {uploadingSlideId === slide.id
+                                  ? 'Enviando...'
+                                  : 'Escolher / Enviar Imagem'}
+                              </button>
+                              <button
+                                type="button"
+                                className="nl-btn nl-btn-sm nl-btn-secondary"
+                                data-testid={`banner-slide-gallery-btn-${bannerNum}`}
+                                aria-expanded={galleryOpen}
+                                onClick={() =>
+                                  setGalleryPickerTarget((prev) =>
+                                    prev === `slide:${slide.id}` ? null : `slide:${slide.id}`,
+                                  )
+                                }
+                              >
+                                <Images size={13} aria-hidden="true" /> Minhas Imagens
+                              </button>
+                              {slide.image_url || slide.image_asset_id ? (
+                                <button
+                                  type="button"
+                                  className="nl-btn nl-btn-sm nl-btn-secondary"
+                                  data-testid={`banner-slide-clear-image-btn-${bannerNum}`}
+                                  onClick={() => handleClearSlideImage(slide.id, bannerNum)}
+                                >
+                                  <X size={13} aria-hidden="true" /> Tirar Imagem
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Galeria inline "Minhas Imagens" */}
+                        {galleryOpen ? (
+                          <div
+                            data-testid={`banner-slide-gallery-${bannerNum}`}
+                            className="nl-v44-gallery-picker"
+                            style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+                          >
+                            <div className="nl-between">
+                              <strong style={{ fontSize: 12.5 }}>
+                                Escolha uma imagem para o Banner {bannerNum}:
+                              </strong>
+                              <button
+                                type="button"
+                                className="nl-btn nl-btn-sm nl-btn-secondary"
+                                style={{ padding: '0 8px' }}
+                                onClick={() => setGalleryPickerTarget(null)}
+                              >
+                                <X size={13} aria-hidden="true" /> Fechar
+                              </button>
+                            </div>
+                            {partnerAssets.length === 0 ? (
+                              <span className="nl-helper">
+                                Você ainda não enviou imagens. Clique em Escolher / Enviar Imagem acima.
+                              </span>
+                            ) : (
+                              <div
+                                style={{
+                                  display: 'grid',
+                                  gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))',
+                                  gap: 8,
+                                }}
+                              >
+                                {partnerAssets.map((asset) => {
+                                  const thumb = asset.signed_url || asset.url;
+                                  const isChosen = slide.image_asset_id === asset.id;
+                                  return (
+                                    <button
+                                      key={asset.id}
+                                      type="button"
+                                      className="nl-v44-gallery-item"
+                                      data-testid={`gallery-pick-${bannerNum}-${asset.id}`}
+                                      style={isChosen ? { borderColor: '#10b981' } : undefined}
+                                      onClick={() =>
+                                        handleSelectAssetForSlide(slide.id, bannerNum, asset)
+                                      }
+                                    >
+                                      {thumb ? (
+                                        <img
+                                          src={thumb}
+                                          alt={asset.filename}
+                                          style={{
+                                            width: '100%',
+                                            height: 52,
+                                            objectFit: 'cover',
+                                            borderRadius: 5,
+                                            display: 'block',
+                                          }}
+                                        />
+                                      ) : null}
+                                      <span
+                                        style={{
+                                          fontSize: 10.5,
+                                          overflow: 'hidden',
+                                          textOverflow: 'ellipsis',
+                                          whiteSpace: 'nowrap',
+                                          width: '100%',
+                                        }}
+                                      >
+                                        {asset.filename}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        ) : null}
+
+                        {/* Toggle Somente Imagem vs Mostrar Texto */}
+                        <label
+                          htmlFor={`wl-slide-show-text-${bannerNum}`}
+                          style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}
+                        >
+                          <input
+                            id={`wl-slide-show-text-${bannerNum}`}
+                            data-testid={`banner-slide-show-text-${bannerNum}`}
+                            type="checkbox"
+                            checked={isShowText}
+                            onChange={(e) => {
+                              updateSlide(slide.id, { show_text: e.target.checked });
+                              focusSlideInPreview(slide.id);
+                            }}
+                          />
+                          <strong>Mostrar texto sobre este banner</strong>
+                        </label>
+
+                        {!isShowText ? (
+                          <div
+                            className="nl-inline-note"
+                            data-testid={`banner-slide-image-only-notice-${bannerNum}`}
+                            style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              <ImageIcon size={14} aria-hidden="true" />
+                              {slide.type === 'BANNER'
+                                ? 'Modo Somente Imagem ativo: a TV exibe apenas a sua arte limpa, sem texto por cima.'
+                                : 'Texto oculto. Este tipo ainda exibe QR Code — clique ao lado para deixar somente a imagem.'}
+                            </span>
+                            {slide.type !== 'BANNER' ? (
+                              <button
+                                type="button"
+                                className="nl-btn nl-btn-sm nl-btn-secondary"
+                                onClick={() => {
+                                  updateSlide(slide.id, { type: 'BANNER', qr_content: null });
+                                  focusSlideInPreview(slide.id);
+                                }}
+                              >
+                                Deixar só a imagem (sem QR)
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : (
                           <div className="nl-grid-3">
                             <div className="nl-field">
                               <label htmlFor={`wl-slide-badge-${bannerNum}`} className="nl-label">
@@ -2084,7 +2243,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
                                 id={`wl-slide-badge-${bannerNum}`}
                                 aria-label={`Selo do slide ${bannerNum}`}
                                 className="nl-input"
-                                placeholder="Deixe vazio se não quiser etiqueta"
+                                placeholder="Opcional"
                                 value={slide.badge}
                                 onChange={(e) => updateSlide(slide.id, { badge: e.target.value })}
                               />
@@ -2097,7 +2256,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
                                 id={`wl-slide-title-${bannerNum}`}
                                 aria-label={`Título do slide ${bannerNum}`}
                                 className="nl-input"
-                                placeholder="Deixe vazio se não quiser título"
+                                placeholder="Opcional"
                                 value={slide.title}
                                 onChange={(e) => updateSlide(slide.id, { title: e.target.value })}
                               />
@@ -2110,356 +2269,712 @@ export const PartnerWhiteLabelPage: React.FC = () => {
                                 id={`wl-slide-sub-${bannerNum}`}
                                 aria-label={`Subtítulo do slide ${bannerNum}`}
                                 className="nl-input"
-                                placeholder="Deixe vazio se não quiser subtítulo"
+                                placeholder="Opcional"
                                 value={slide.subtitle}
                                 onChange={(e) => updateSlide(slide.id, { subtitle: e.target.value })}
                               />
                             </div>
                           </div>
-                        </>
-                      )}
+                        )}
 
-                      <div className="nl-grid-2">
-                        <div className="nl-field">
-                          <label htmlFor={`wl-slide-type-${bannerNum}`} className="nl-label">
-                            Tipo do Banner {bannerNum}
-                          </label>
-                          <select
-                            id={`wl-slide-type-${bannerNum}`}
-                            aria-label={`Tipo do slide ${bannerNum}`}
-                            className="nl-select"
-                            value={slide.type}
-                            onChange={(e) =>
-                              updateSlide(slide.id, { type: e.target.value as CarouselSlideType })
-                            }
-                          >
-                            <option value="BANNER">Banner / Promoção</option>
-                            <option value="WHATSAPP">WhatsApp (QR Code)</option>
-                            <option value="PIX">Pagamento PIX (QR Code)</option>
-                          </select>
-                        </div>
-                        <div className="nl-field">
-                          <label htmlFor={`wl-slide-dur-${bannerNum}`} className="nl-label">
-                            Tempo na tela (segundos)
-                          </label>
-                          <input
-                            id={`wl-slide-dur-${bannerNum}`}
-                            aria-label={`Duração em segundos do slide ${bannerNum}`}
-                            type="number"
-                            min={3}
-                            max={60}
-                            className="nl-input"
-                            value={slide.duration_sec}
-                            onChange={(e) =>
-                              updateSlide(slide.id, {
-                                duration_sec: Math.min(60, Math.max(3, Number(e.target.value) || 8)),
-                              })
-                            }
-                          />
+                        <div className="nl-grid-2">
+                          <div className="nl-field">
+                            <label htmlFor={`wl-slide-type-${bannerNum}`} className="nl-label">
+                              Tipo do Banner {bannerNum}
+                            </label>
+                            <select
+                              id={`wl-slide-type-${bannerNum}`}
+                              aria-label={`Tipo do slide ${bannerNum}`}
+                              className="nl-select"
+                              value={slide.type}
+                              onChange={(e) =>
+                                updateSlide(slide.id, { type: e.target.value as CarouselSlideType })
+                              }
+                            >
+                              <option value="BANNER">Banner / Promoção</option>
+                              <option value="WHATSAPP">WhatsApp (QR Code)</option>
+                              <option value="PIX">Pagamento PIX (QR Code)</option>
+                            </select>
+                          </div>
+                          <div className="nl-field">
+                            <label htmlFor={`wl-slide-dur-${bannerNum}`} className="nl-label">
+                              Tempo na tela (segundos)
+                            </label>
+                            <input
+                              id={`wl-slide-dur-${bannerNum}`}
+                              aria-label={`Duração em segundos do slide ${bannerNum}`}
+                              type="number"
+                              min={3}
+                              max={60}
+                              className="nl-input nl-tabular"
+                              value={slide.duration_sec}
+                              onChange={(e) =>
+                                updateSlide(slide.id, {
+                                  duration_sec: Math.min(60, Math.max(3, Number(e.target.value) || 8)),
+                                })
+                              }
+                            />
+                          </div>
                         </div>
                       </div>
+                    );
+                  })()
+                )}
+              </section>
+
+              {/* Aviso Fixo na TV + Envio de Mensagem para Todas as TVs */}
+              <section
+                style={{
+                  borderTop: '1px solid var(--nl-border-subtle)',
+                  paddingTop: 14,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                }}
+              >
+                <div className="nl-field">
+                  <label htmlFor="wl-announcement" className="nl-label">
+                    Aviso fixo na TV (opcional)
+                  </label>
+                  <input
+                    id="wl-announcement"
+                    data-testid="wl-announcement-input"
+                    className="nl-input"
+                    maxLength={140}
+                    placeholder="Ex.: Atendimento no WhatsApp todos os dias das 8h às 22h"
+                    value={announcement}
+                    onChange={(e) => setAnnouncement(e.target.value)}
+                  />
+                  <span className="nl-helper">
+                    Exibido discretamente no rodapé do cartão lateral dos banners com texto.
+                  </span>
+                </div>
+
+                <div className="nl-subcard nl-between" style={{ gap: 10 }}>
+                  <div>
+                    <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
+                      Mensagem instantânea na tela
+                    </strong>
+                    <div className="nl-helper">
+                      Envie um aviso com QR Code PIX ou WhatsApp para todas as TVs agora.
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+                  </div>
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-sm nl-btn-secondary"
+                    data-testid="whitelabel-banners-broadcast-btn"
+                    onClick={() => setBroadcastModalOpen(true)}
+                  >
+                    <Megaphone size={14} aria-hidden="true" /> Enviar Mensagem para Todas as TVs
+                  </button>
+                </div>
+              </section>
+            </div>
+          ) : null}
 
-          {/* 5. Imagens Principais (Logo, Destaque Principal, Fundo), Cores e Layout */}
-          <section style={{ borderTop: '1px solid var(--nl-border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <h3 style={{ margin: 0, fontSize: 15 }}>5. Imagens Principais, Destaque da TV, Cores e Layout</h3>
+          {/* ABA 3: MODO FÁCIL & LIMPAR TV */}
+          {activeTab === 'comportamento' ? (
+            <div
+              role="tabpanel"
+              aria-label="Modo Fácil e Limpar TV"
+              data-testid="wl-panel-comportamento"
+              style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
+            >
+              {/* Apps da Frente da TV */}
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div className="nl-between">
+                  <h3 className="nl-section-title" style={{ fontSize: 15 }}>
+                    Apps da Frente da TV (escolha até 4)
+                  </h3>
+                  <StatusBadge tone="primary">{frontShortcuts.length} / 4 selecionados</StatusBadge>
+                </div>
+                <div className="nl-between" style={{ gap: 8 }}>
+                  <p className="nl-helper" style={{ margin: 0 }}>
+                    Clique para ligar ou desligar os atalhos na barra inferior da TV.
+                  </p>
+                  <label
+                    htmlFor="wl-show-common-apps"
+                    style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer' }}
+                  >
+                    <input
+                      id="wl-show-common-apps"
+                      type="checkbox"
+                      checked={showCommonApps}
+                      onChange={(e) => setShowCommonApps(e.target.checked)}
+                    />
+                    Exibir apps da frente
+                  </label>
+                </div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))',
+                    gap: 8,
+                  }}
+                >
+                  {availableFrontApps.map((item) => {
+                    const selected = frontShortcuts.some((s) => s.package_name === item.package_name);
+                    return (
+                      <button
+                        key={item.package_name}
+                        type="button"
+                        aria-pressed={selected}
+                        className={`nl-btn nl-btn-sm ${selected ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
+                        style={{ justifyContent: 'space-between', width: '100%' }}
+                        onClick={() => toggleFrontShortcut(item)}
+                      >
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {item.label}
+                        </span>
+                        {selected ? (
+                          <Check size={14} aria-hidden="true" />
+                        ) : (
+                          <Plus size={14} aria-hidden="true" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
 
-            <div className="nl-grid-3">
-              {(
-                [
-                  {
-                    kind: 'LOGO' as const,
-                    inputId: 'wl-up-logo',
-                    label: 'Logo da Marca',
-                    url: logoUrl,
-                    assetId: logoAssetId,
-                  },
-                  {
-                    kind: 'BANNER' as const,
-                    inputId: 'wl-up-banner',
-                    label: 'Banner Principal (Destaque da TV)',
-                    url: bannerUrl,
-                    assetId: bannerAssetId,
-                  },
-                  {
-                    kind: 'BACKGROUND' as const,
-                    inputId: 'wl-up-bg',
-                    label: 'Fundo da Tela',
-                    url: bgUrl,
-                    assetId: bgAssetId,
-                  },
-                ] as const
-              ).map((slot) => {
-                const isGalleryOpen = galleryPickerTarget === slot.kind;
-                return (
+              {/* Abertura Direta na TV (Modo Fácil no Controle Remoto) */}
+              <section
+                data-testid="auto-open-tv-section"
+                className="nl-subcard"
+                style={{
+                  borderColor: autoOpenTvOnStart ? 'var(--nl-primary-ring)' : undefined,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div className="nl-between">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Tv size={16} aria-hidden="true" style={{ color: 'var(--nl-success)', flexShrink: 0 }} />
+                    <h3 style={{ margin: 0, fontSize: 14.5 }}>
+                      Abertura Direta na TV (Modo Fácil no Controle Remoto)
+                    </h3>
+                  </div>
+                  <StatusBadge tone={autoOpenTvOnStart ? 'success' : 'neutral'}>
+                    {autoOpenTvOnStart
+                      ? autoOpenTvDelaySec === 0
+                        ? 'Ativo · Imediato'
+                        : `Ativo · ${autoOpenTvDelaySec}s`
+                      : 'Desligado'}
+                  </StatusBadge>
+                </div>
+
+                <label
+                  htmlFor="wl-auto-open-tv"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 10,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    id="wl-auto-open-tv"
+                    type="checkbox"
+                    checked={autoOpenTvOnStart}
+                    onChange={(e) => setAutoOpenTvOnStart(e.target.checked)}
+                    style={{ marginTop: 3, flexShrink: 0 }}
+                  />
+                  <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
+                      Entrar direto no App de TV ao ligar a TV Box
+                    </strong>
+                    <span className="nl-helper">
+                      Ao ligar a TV Box, sua marca aparece e entra sozinha nos canais (basta apertar Voltar para ficar no menu).
+                    </span>
+                  </span>
+                </label>
+
+                <fieldset
+                  disabled={!autoOpenTvOnStart}
+                  style={{
+                    border: 'none',
+                    margin: 0,
+                    padding: 0,
+                    opacity: autoOpenTvOnStart ? 1 : 0.55,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <legend className="nl-label" style={{ marginBottom: 4 }}>
+                    Tempo de espera antes de abrir a TV
+                  </legend>
                   <div
-                    key={slot.kind}
-                    data-testid={`main-asset-card-${slot.kind.toLowerCase()}`}
                     style={{
-                      padding: 10,
-                      borderRadius: 10,
-                      border: '1px solid var(--nl-border)',
-                      background: 'rgba(255,255,255,0.025)',
-                      display: 'flex',
-                      flexDirection: 'column',
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
                       gap: 8,
                     }}
                   >
-                    <label htmlFor={slot.inputId} className="nl-label">
-                      {slot.label}
-                    </label>
-                    <div
-                      style={{
-                        width: '100%',
-                        height: 68,
-                        borderRadius: 8,
-                        overflow: 'hidden',
-                        border: '1px solid var(--nl-border)',
-                        background: 'rgba(9, 9, 11, 0.55)',
-                        display: 'grid',
-                        placeItems: 'center',
-                      }}
-                    >
-                      {slot.url ? (
-                        <img
-                          src={slot.url}
-                          alt={`Miniatura ${slot.label}`}
+                    {[
+                      { value: 0, label: 'Imediato (0s)' },
+                      { value: 3, label: 'Rápido (3s — Recomendado)' },
+                      { value: 5, label: 'Calmo (5s)' },
+                    ].map((opt) => {
+                      const isSelected = autoOpenTvDelaySec === opt.value;
+                      const inputId = `wl-auto-open-delay-${opt.value}`;
+                      return (
+                        <label
+                          key={opt.value}
+                          htmlFor={inputId}
                           style={{
-                            width: '100%',
-                            height: '100%',
-                            objectFit: slot.kind === 'LOGO' ? 'contain' : 'cover',
-                            display: 'block',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            padding: '8px 10px',
+                            borderRadius: 10,
+                            cursor: autoOpenTvOnStart ? 'pointer' : 'not-allowed',
+                            border: isSelected
+                              ? '1px solid var(--nl-primary-ring)'
+                              : '1px solid var(--nl-border)',
+                            background: isSelected
+                              ? 'var(--nl-primary-soft)'
+                              : 'rgba(255, 255, 255, 0.02)',
+                            fontSize: 12.5,
+                            fontWeight: isSelected ? 600 : 500,
+                            color: 'var(--nl-text)',
                           }}
-                        />
-                      ) : (
-                        <span className="nl-helper" style={{ fontSize: 11 }}>
-                          Usando arte padrão
-                        </span>
-                      )}
-                    </div>
-                    <input
-                      id={slot.inputId}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      className="nl-input"
-                      disabled={uploadingKind === slot.kind}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0] ?? null;
-                        e.currentTarget.value = '';
-                        void handleAssetUpload(slot.kind, file);
-                      }}
-                    />
-                    {uploadingKind === slot.kind ? (
-                      <span className="nl-helper">
-                        <Upload size={11} aria-hidden="true" /> Enviando...
-                      </span>
-                    ) : null}
-                    <div className="nl-row" style={{ gap: 6 }}>
-                      <button
-                        type="button"
-                        className="nl-btn nl-btn-sm nl-btn-secondary"
-                        data-testid={`main-asset-gallery-btn-${slot.kind.toLowerCase()}`}
-                        onClick={() =>
-                          setGalleryPickerTarget((prev) => (prev === slot.kind ? null : slot.kind))
-                        }
-                      >
-                        <Images size={13} aria-hidden="true" /> Minhas Imagens
-                      </button>
-                      {slot.url || slot.assetId ? (
-                        <button
-                          type="button"
-                          className="nl-btn nl-btn-sm nl-btn-danger"
-                          data-testid={`main-asset-clear-btn-${slot.kind.toLowerCase()}`}
-                          onClick={() => handleClearMainAsset(slot.kind)}
                         >
-                          <Trash2 size={13} aria-hidden="true" /> Remover
-                        </button>
-                      ) : null}
-                    </div>
-
-                    {isGalleryOpen ? (
-                      <div
-                        data-testid={`main-asset-gallery-${slot.kind.toLowerCase()}`}
-                        style={{
-                          padding: 8,
-                          borderRadius: 8,
-                          background: 'rgba(12, 92, 171, 0.12)',
-                          border: '1px solid rgba(59, 130, 246, 0.32)',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 6,
-                        }}
-                      >
-                        {partnerAssets.length === 0 ? (
-                          <span className="nl-helper">Nenhuma imagem enviada ainda.</span>
-                        ) : (
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
-                            {partnerAssets.map((asset) => {
-                              const thumb = asset.signed_url || asset.url;
-                              return (
-                                <button
-                                  key={`${slot.kind}-${asset.id}`}
-                                  type="button"
-                                  onClick={() => handleSelectAssetForMain(slot.kind, asset)}
-                                  style={{
-                                    padding: 3,
-                                    borderRadius: 6,
-                                    border:
-                                      slot.assetId === asset.id
-                                        ? '2px solid #10b981'
-                                        : '1px solid var(--nl-border)',
-                                    background: 'rgba(9, 9, 11, 0.72)',
-                                    cursor: 'pointer',
-                                    minHeight: 44,
-                                  }}
-                                >
-                                  {thumb ? (
-                                    <img
-                                      src={thumb}
-                                      alt={asset.filename}
-                                      style={{ width: '100%', height: 42, objectFit: 'cover', borderRadius: 4, display: 'block' }}
-                                    />
-                                  ) : (
-                                    <span className="nl-helper">{asset.filename}</span>
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    ) : null}
+                          <input
+                            id={inputId}
+                            name="auto_open_tv_delay_sec"
+                            type="radio"
+                            value={opt.value}
+                            checked={isSelected}
+                            onChange={() => setAutoOpenTvDelaySec(opt.value)}
+                          />
+                          <span>{opt.label}</span>
+                        </label>
+                      );
+                    })}
                   </div>
-                );
-              })}
-            </div>
+                </fieldset>
+              </section>
 
-            {/* Texto do Banner Principal (Destaque da TV — Cartão Assistir TV) */}
-            <div
-              data-testid="hero-text-settings-box"
-              style={{
-                padding: 12,
-                borderRadius: 10,
-                border: '1px solid var(--nl-border)',
-                background: 'rgba(255,255,255,0.025)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
-              }}
-            >
-              <label
-                htmlFor="wl-show-hero-text"
-                style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13.5 }}
+              {/* Limpar TV Turbo & Velocidade da TV Box */}
+              <section
+                data-testid="cleaner-turbo-section"
+                style={{
+                  borderTop: '1px solid var(--nl-border-subtle)',
+                  paddingTop: 14,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                }}
               >
-                <input
-                  id="wl-show-hero-text"
-                  data-testid="wl-show-hero-text"
-                  type="checkbox"
-                  checked={showHeroText}
-                  onChange={(e) => setShowHeroText(e.target.checked)}
-                />
-                <strong>Mostrar texto sobre o Banner Principal (Destaque da TV)</strong>
-              </label>
+                <div className="nl-between">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Zap size={16} aria-hidden="true" style={{ color: 'var(--nl-success)', flexShrink: 0 }} />
+                    <h3 style={{ margin: 0, fontSize: 15 }}>
+                      Limpar TV Turbo &amp; Velocidade da TV Box (Sem Root / Sem ADB)
+                    </h3>
+                  </div>
+                  <StatusBadge tone="success">100% Gratuito</StatusBadge>
+                </div>
 
-              {!showHeroText ? (
-                <div
-                  className="nl-banner nl-banner-info"
-                  data-testid="hero-image-only-notice"
-                  style={{ margin: 0, padding: '8px 10px', fontSize: 12 }}
+                <fieldset
+                  style={{
+                    border: 'none',
+                    margin: 0,
+                    padding: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
                 >
-                  <ImageIcon size={14} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+                  <legend className="nl-label" style={{ marginBottom: 4 }}>
+                    Modo de limpeza de aplicativos
+                  </legend>
+
+                  <label
+                    htmlFor="wl-cleaner-mode-safe"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      cursor: 'pointer',
+                      border: cleanerKeepStandardStreaming
+                        ? '1px solid var(--nl-primary-ring)'
+                        : '1px solid var(--nl-border)',
+                      background: cleanerKeepStandardStreaming
+                        ? 'var(--nl-primary-soft)'
+                        : 'rgba(255, 255, 255, 0.02)',
+                    }}
+                  >
+                    <input
+                      id="wl-cleaner-mode-safe"
+                      name="cleaner_mode"
+                      type="radio"
+                      checked={cleanerKeepStandardStreaming}
+                      onChange={() => setCleanerKeepStandardStreaming(true)}
+                      style={{ marginTop: 3, flexShrink: 0 }}
+                    />
+                    <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
+                        Modo Padrão Seguro
+                      </strong>
+                      <span className="nl-helper">
+                        Mantém seu App de TV, apps escolhidos e sistema protegidos, removendo vírus e apps suspeitos.
+                      </span>
+                    </span>
+                  </label>
+
+                  <label
+                    htmlFor="wl-cleaner-mode-lean"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      cursor: 'pointer',
+                      border: !cleanerKeepStandardStreaming
+                        ? '1px solid var(--nl-primary-ring)'
+                        : '1px solid var(--nl-border)',
+                      background: !cleanerKeepStandardStreaming
+                        ? 'var(--nl-primary-soft)'
+                        : 'rgba(255, 255, 255, 0.02)',
+                    }}
+                  >
+                    <input
+                      id="wl-cleaner-mode-lean"
+                      name="cleaner_mode"
+                      type="radio"
+                      checked={!cleanerKeepStandardStreaming}
+                      onChange={() => setCleanerKeepStandardStreaming(false)}
+                      style={{ marginTop: 3, flexShrink: 0 }}
+                    />
+                    <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
+                        Modo Fábrica Enxuto (Somente Apps Escolhidos)
+                      </strong>
+                      <span className="nl-helper">
+                        Remove tudo o que não for sistema Android, seu app de TV principal ou os atalhos que você marcou acima.
+                      </span>
+                    </span>
+                  </label>
+                </fieldset>
+
+                <div
+                  className="nl-subcard"
+                  style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px' }}
+                >
+                  <label
+                    htmlFor="wl-cleaner-boost-tv"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      id="wl-cleaner-boost-tv"
+                      type="checkbox"
+                      checked={cleanerAutoBoostOnTvLaunch}
+                      onChange={(e) => setCleanerAutoBoostOnTvLaunch(e.target.checked)}
+                      style={{ marginTop: 3, flexShrink: 0 }}
+                    />
+                    <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
+                        Acelerar RAM automaticamente antes de abrir a TV
+                      </strong>
+                      <span className="nl-helper">
+                        Encerra processos ociosos em segundo plano em &lt; 150ms sem exigir nenhum clique do cliente.
+                      </span>
+                    </span>
+                  </label>
+
+                  <label
+                    htmlFor="wl-cleaner-boost-boot"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      cursor: 'pointer',
+                      borderTop: '1px solid var(--nl-border-subtle)',
+                      paddingTop: 8,
+                    }}
+                  >
+                    <input
+                      id="wl-cleaner-boost-boot"
+                      type="checkbox"
+                      checked={cleanerAutoBoostOnBoot}
+                      onChange={(e) => setCleanerAutoBoostOnBoot(e.target.checked)}
+                      style={{ marginTop: 3, flexShrink: 0 }}
+                    />
+                    <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <strong style={{ fontSize: 13.5, color: 'var(--nl-text)' }}>
+                        Otimizar TV Box automaticamente ao ligar
+                      </strong>
+                      <span className="nl-helper">
+                        Libera memória e encerra tarefas secundárias silenciosamente assim que a TV Box inicia.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+
+                <div className="nl-inline-note">
+                  <ShieldCheck size={14} aria-hidden="true" />
                   <span>
-                    Modo Somente Imagem ativo no Banner Principal: a TV exibe apenas a imagem limpa e o botão {primaryButtonLabel || 'Assistir TV'}.
+                    Ajustes do Limpar TV são 100% gratuitos (não consomem cota de imagem nem crédito de alteração).
                   </span>
                 </div>
-              ) : (
+              </section>
+            </div>
+          ) : null}
+
+          {/* ABA 4: AVANÇADO & VERSÕES */}
+          {activeTab === 'avancado' ? (
+            <div
+              role="tabpanel"
+              aria-label="Avançado e Versões"
+              data-testid="wl-panel-avancado"
+              style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
+            >
+              {/* Escopo, Layout, Estilo e Barra Superior */}
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <h3 className="nl-section-title" style={{ fontSize: 15 }}>
+                  Escopo e Layout da Tela
+                </h3>
+
+                <div className="nl-field">
+                  <label htmlFor="wl-scope" className="nl-label">
+                    Aplicar para
+                  </label>
+                  <select
+                    id="wl-scope"
+                    className="nl-select"
+                    value={scope}
+                    onChange={(e) =>
+                      setScope(e.target.value as 'TENANT_DEFAULT' | 'GROUP' | 'DEVICE')
+                    }
+                  >
+                    <option value="TENANT_DEFAULT">Todas as minhas TVs</option>
+                    <option value="GROUP">Grupo específico</option>
+                    <option value="DEVICE">1 TV Box específica</option>
+                  </select>
+                </div>
+
+                {scope === 'GROUP' ? (
+                  <div className="nl-field">
+                    <label htmlFor="wl-group" className="nl-label">
+                      Nome do Grupo
+                    </label>
+                    <input
+                      id="wl-group"
+                      required
+                      className="nl-input"
+                      placeholder="ex.: sala-vip"
+                      value={targetId}
+                      onChange={(e) => setTargetId(e.target.value)}
+                    />
+                  </div>
+                ) : null}
+
+                {scope === 'DEVICE' ? (
+                  <div className="nl-field">
+                    <label htmlFor="wl-device" className="nl-label">
+                      TV Box Alvo
+                    </label>
+                    <select
+                      id="wl-device"
+                      required
+                      className="nl-select"
+                      value={targetId}
+                      onChange={(e) => setTargetId(e.target.value)}
+                    >
+                      <option value="">Selecione a TV Box...</option>
+                      {devices.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.alias || d.model} ({d.id})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+
                 <div className="nl-grid-2">
                   <div className="nl-field">
-                    <label htmlFor="wl-banner-title" className="nl-label">
-                      Título do Destaque Principal (opcional)
+                    <label htmlFor="wl-layout" className="nl-label">
+                      Organização da tela
                     </label>
-                    <input
-                      id="wl-banner-title"
-                      data-testid="wl-banner-title"
-                      className="nl-input"
-                      placeholder="Deixe vazio para mostrar apenas a imagem"
-                      value={bannerTitle}
-                      onChange={(e) => setBannerTitle(e.target.value)}
-                    />
+                    <select
+                      id="wl-layout"
+                      className="nl-select"
+                      value={layoutMode}
+                      onChange={(e) =>
+                        setLayoutMode(e.target.value as 'hero-cards' | 'grid' | 'compact')
+                      }
+                    >
+                      <option value="hero-cards">Destaque TV + Carrossel lateral (Padrão)</option>
+                      <option value="grid">Grade simétrica 50/50</option>
+                      <option value="compact">Modo TV focado (sem carrossel lateral)</option>
+                    </select>
                   </div>
                   <div className="nl-field">
-                    <label htmlFor="wl-banner-subtitle" className="nl-label">
-                      Subtítulo do Destaque Principal (opcional)
+                    <label htmlFor="wl-icons" className="nl-label">
+                      Estilo dos cartões
                     </label>
-                    <input
-                      id="wl-banner-subtitle"
-                      data-testid="wl-banner-subtitle"
-                      className="nl-input"
-                      placeholder="Deixe vazio para mostrar apenas a imagem"
-                      value={bannerSubtitle}
-                      onChange={(e) => setBannerSubtitle(e.target.value)}
-                    />
+                    <select
+                      id="wl-icons"
+                      className="nl-select"
+                      value={iconStyle}
+                      onChange={(e) =>
+                        setIconStyle(e.target.value as 'rounded' | 'sharp' | 'glass')
+                      }
+                    >
+                      <option value="rounded">Arredondado moderno</option>
+                      <option value="glass">Vidro amplo</option>
+                      <option value="sharp">Reto moderno</option>
+                    </select>
                   </div>
                 </div>
-              )}
-            </div>
 
-            <div className="nl-grid-3">
-              <div className="nl-field">
-                <label htmlFor="wl-c-prim" className="nl-label">Cor Principal</label>
-                <input id="wl-c-prim" type="color" className="nl-input" style={{ padding: 4 }} value={primaryColor} onChange={(e) => setPrimaryColor(e.target.value)} />
-              </div>
-              <div className="nl-field">
-                <label htmlFor="wl-c-acc" className="nl-label">Cor de Destaque</label>
-                <input id="wl-c-acc" type="color" className="nl-input" style={{ padding: 4 }} value={accentColor} onChange={(e) => setAccentColor(e.target.value)} />
-              </div>
-              <div className="nl-field">
-                <label htmlFor="wl-c-bg" className="nl-label">Cor de Fundo</label>
-                <input id="wl-c-bg" type="color" className="nl-input" style={{ padding: 4 }} value={backgroundColor} onChange={(e) => setBackgroundColor(e.target.value)} />
-              </div>
-            </div>
+                <div className="nl-row" style={{ gap: 18 }}>
+                  <label
+                    htmlFor="wl-show-clock"
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13.5 }}
+                  >
+                    <input
+                      id="wl-show-clock"
+                      type="checkbox"
+                      checked={showClock}
+                      onChange={(e) => setShowClock(e.target.checked)}
+                    />
+                    Relógio no topo
+                  </label>
+                  <label
+                    htmlFor="wl-show-network"
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13.5 }}
+                  >
+                    <input
+                      id="wl-show-network"
+                      type="checkbox"
+                      checked={showNetworkBadge}
+                      onChange={(e) => setShowNetworkBadge(e.target.checked)}
+                    />
+                    Indicador de rede
+                  </label>
+                </div>
+              </section>
 
-            <div className="nl-grid-2">
-              <div className="nl-field">
-                <label htmlFor="wl-layout" className="nl-label">Organização da tela</label>
-                <select id="wl-layout" className="nl-select" value={layoutMode} onChange={(e) => setLayoutMode(e.target.value as 'hero-cards' | 'grid' | 'compact')}>
-                  <option value="hero-cards">Destaque TV + Carrossel lateral (Padrão)</option>
-                  <option value="grid">Grade simétrica 50/50</option>
-                  <option value="compact">Modo TV focado (sem carrossel lateral)</option>
-                </select>
-              </div>
-              <div className="nl-field">
-                <label htmlFor="wl-icons" className="nl-label">Estilo dos cartões</label>
-                <select id="wl-icons" className="nl-select" value={iconStyle} onChange={(e) => setIconStyle(e.target.value as 'rounded' | 'sharp' | 'glass')}>
-                  <option value="rounded">Arredondado moderno</option>
-                  <option value="glass">Glass amplo</option>
-                  <option value="sharp">Reto moderno</option>
-                </select>
-              </div>
-            </div>
+              {/* Histórico de Versões (movido da coluna sticky para cá) */}
+              <section
+                data-testid="whitelabel-versions-section"
+                style={{
+                  borderTop: '1px solid var(--nl-border-subtle)',
+                  paddingTop: 14,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div className="nl-between">
+                  <h3
+                    className="nl-section-title"
+                    style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 6 }}
+                  >
+                    <History size={16} aria-hidden="true" /> Histórico de Versões ({profiles.length})
+                  </h3>
+                  <button
+                    type="button"
+                    className="nl-btn nl-btn-sm nl-btn-secondary"
+                    onClick={() => void load()}
+                  >
+                    <RefreshCw size={13} aria-hidden="true" /> Recarregar
+                  </button>
+                </div>
 
-            <div className="nl-row" style={{ gap: 18 }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <input type="checkbox" checked={showCommonApps} onChange={(e) => setShowCommonApps(e.target.checked)} />
-                Exibir apps da frente
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <input type="checkbox" checked={showClock} onChange={(e) => setShowClock(e.target.checked)} />
-                Relógio no topo
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <input type="checkbox" checked={showNetworkBadge} onChange={(e) => setShowNetworkBadge(e.target.checked)} />
-                Indicador de rede
-              </label>
+                {profiles.length === 0 ? (
+                  <EmptyState
+                    title="Nenhuma versão publicada ainda"
+                    description="Ajuste o visual e clique em Publicar nas TVs para salvar a primeira versão."
+                  />
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {profiles.map((p) => (
+                      <div
+                        key={p.id}
+                        className="nl-subcard"
+                        style={{
+                          padding: 12,
+                          borderColor: p.is_active ? 'var(--nl-primary-ring)' : undefined,
+                          background: p.is_active ? 'rgba(12, 92, 171, 0.12)' : undefined,
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 10,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                            {p.name} — {p.display_brand}{' '}
+                            <StatusBadge tone={p.is_active ? 'success' : 'neutral'}>
+                              v{p.version} {p.is_active ? '• Ativo' : ''}
+                            </StatusBadge>
+                          </div>
+                          <div className="nl-helper">
+                            {formatProfileScopeLabel(p.scope)} {p.target_id ? `(${p.target_id})` : ''} •{' '}
+                            {formatDateTime(p.updated_at || p.created_at)}
+                          </div>
+                        </div>
+                        <div className="nl-row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-secondary"
+                            onClick={() => {
+                              hydrateFromProfile(p, samplePixBrcode, savedPixWhatsapp);
+                              setFeedback(`Versão v${p.version} carregada na prévia.`);
+                            }}
+                          >
+                            Carregar
+                          </button>
+                          <button
+                            type="button"
+                            className="nl-btn nl-btn-sm nl-btn-primary"
+                            disabled={restoringId === p.id}
+                            onClick={() => void handleRestore(p.id)}
+                          >
+                            <RotateCcw size={13} aria-hidden="true" />{' '}
+                            {restoringId === p.id ? 'Restaurando...' : 'Restaurar'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
             </div>
-          </section>
+          ) : null}
 
-          <div className="nl-row" style={{ justifyContent: 'flex-end', marginTop: 6 }}>
+          {/* Barra de Ações Fixa no Rodapé (sempre visível em qualquer aba) */}
+          <div
+            data-testid="whitelabel-sticky-actions"
+            style={{
+              position: 'sticky',
+              bottom: 0,
+              zIndex: 5,
+              background: 'var(--nl-surface)',
+              borderTop: '1px solid var(--nl-border)',
+              paddingTop: 14,
+              paddingBottom: 2,
+              marginTop: 'auto',
+              display: 'flex',
+              justifyContent: 'flex-end',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}
+          >
             <button
               type="button"
               className="nl-btn nl-btn-secondary"
@@ -2474,6 +2989,96 @@ export const PartnerWhiteLabelPage: React.FC = () => {
           </div>
         </form>
       </div>
+
+      {/* Modal: Enviar Mensagem em Massa para Todas as TVs */}
+      <Modal
+        open={broadcastModalOpen}
+        title="Enviar Mensagem para Todas as TVs"
+        subtitle="Escolha um modelo pronto ou escreva o aviso que aparecerá na tela de todos os seus clientes."
+        onClose={() => setBroadcastModalOpen(false)}
+      >
+        <form
+          data-testid="whitelabel-broadcast-modal"
+          onSubmit={(e) => void handleSendBroadcast(e)}
+          style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+        >
+          <div className="nl-row" style={{ gap: 6 }}>
+            {BROADCAST_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.label}
+                type="button"
+                className="nl-btn nl-btn-sm nl-btn-secondary"
+                onClick={() => {
+                  setBroadcastTitle(tpl.title);
+                  setBroadcastBody(tpl.body);
+                  setBroadcastQrMode(tpl.qrMode);
+                }}
+              >
+                {tpl.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="nl-field">
+            <label htmlFor="wl-broadcast-title" className="nl-label">
+              Título da mensagem
+            </label>
+            <input
+              id="wl-broadcast-title"
+              required
+              className="nl-input"
+              value={broadcastTitle}
+              onChange={(e) => setBroadcastTitle(e.target.value)}
+            />
+          </div>
+
+          <div className="nl-field">
+            <label htmlFor="wl-broadcast-body" className="nl-label">
+              Texto exibido na TV
+            </label>
+            <textarea
+              id="wl-broadcast-body"
+              required
+              className="nl-textarea"
+              value={broadcastBody}
+              onChange={(e) => setBroadcastBody(e.target.value)}
+            />
+          </div>
+
+          <div className="nl-field">
+            <label htmlFor="wl-broadcast-qr" className="nl-label">
+              Incluir QR Code na mensagem
+            </label>
+            <select
+              id="wl-broadcast-qr"
+              className="nl-select"
+              value={broadcastQrMode}
+              onChange={(e) =>
+                setBroadcastQrMode(e.target.value as 'WHATSAPP' | 'PIX' | 'NONE')
+              }
+            >
+              <option value="PIX">QR Code PIX (Pagamento rápido)</option>
+              <option value="WHATSAPP">QR Code WhatsApp (Atendimento)</option>
+              <option value="NONE">Sem QR Code (somente texto)</option>
+            </select>
+          </div>
+
+          <div className="nl-row" style={{ justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className="nl-btn nl-btn-secondary"
+              disabled={sendingBroadcast}
+              onClick={() => setBroadcastModalOpen(false)}
+            >
+              Cancelar
+            </button>
+            <button type="submit" className="nl-btn nl-btn-primary" disabled={sendingBroadcast}>
+              <Send size={14} aria-hidden="true" />
+              {sendingBroadcast ? 'Enviando...' : 'Enviar para Todas as TVs'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Blindagem #2: Modal de Confirmação Antes de Debitar Cota Grátis ou Crédito */}
       <Modal
@@ -2549,7 +3154,7 @@ export const PartnerWhiteLabelPage: React.FC = () => {
         open={upgradeModal.open}
         onClose={() => setUpgradeModal((prev) => ({ ...prev, open: false }))}
         quotas={quotas}
-        blockedFeature="Publicação White Label nas TVs"
+        blockedFeature="Publicação do Visual nas TVs"
         blockedReason={upgradeModal.reason}
         defaultItemCode={upgradeModal.defaultItemCode}
         onOrderPaid={(nextQuotas) => {

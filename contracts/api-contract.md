@@ -1,6 +1,6 @@
-# NewLauncher — Contrato Canônico de API REST (`/api/v1` — 199 Rotas HTTP + 4 Aliases `HEAD` = 203 Handlers em 19 Módulos + 2 Canais WebSocket RFC 6455)
+# NewLauncher — Contrato Canônico de API REST (`/api/v1` — 208 Rotas HTTP + 4 Aliases `HEAD` = 212 Handlers em 20 Módulos + 2 Canais WebSocket RFC 6455)
 
-> **Auditado contra o código real (`backend/src/modules/*/routes.ts` + `backend/src/modules/whitelabel/override.ts` + `backend/src/modules/remote-assist/ws-server.ts`, release `v5.1.0` + `NewLauncher Fire VPN v1.0.0`).**  
+> **Auditado contra o código real (`backend/src/modules/*/routes.ts` + `backend/src/modules/whitelabel/override.ts` + `backend/src/modules/remote-assist/ws-server.ts`, release `v5.1.0` + `NewLauncher Fire VPN v1.0.0` + `CRM Sync Bidirecional v1`).**  
 > **Domínio de produção:** `https://nossacidade.site` (coexistência legada `https://newlauncher.d9v63q.easypanel.host`).
 
 Envelope padrão de sucesso:
@@ -77,6 +77,10 @@ Envelope padrão de erro:
   - `GET|POST /api/v1/master/applications`, `PATCH /api/v1/master/applications/:id`, `POST /api/v1/master/applications/test-endpoint`, `POST /api/v1/master/applications/:id/versions`, `POST /api/v1/master/applications/quick-upload`
   - `GET /api/v1/master/profiles`, `GET /api/v1/master/installation-jobs`, `GET /api/v1/master/update-jobs`
 - **Governança (`alerts`, `master`):** `GET /api/v1/master/alerts`, `PATCH /api/v1/master/alerts/:id`, `GET /api/v1/master/audit-logs`, `GET /api/v1/master/security-events`
+- **Integração Bidirecional CRM por Tenant (`crm-sync` — controle exclusivo `super_admin` + `audit_logs`):**
+  - `GET|PUT /api/v1/master/resellers/:id/crm-sync` — libera/bloqueia `allowed_by_master` (padrão `false` para todos os tenants) e configura URL do webhook, segredo compartilhado (cifrado em AES-256-GCM, nunca retornado em claro no `GET`) e toggles (`sync_outbound`, `sync_inbound`, `auto_unlock_on_crm_paid`, `auto_lock_on_crm_cancel` padrão `false`)
+  - `POST /api/v1/master/resellers/:id/crm-sync/test` — dispara `sync.ping` assinado via HMAC-SHA256 para o CRM
+  - `POST /api/v1/master/resellers/:id/crm-sync/sync-now` — sincroniza todos os clientes do tenant em lotes de 50 (`sync.batch`)
 
 ## 5. Painel Revendedor Multi-Tenant (`/api/v1/partner/*` — `tenant_id` exclusivamente do JWT; cross-tenant = HTTP `404`)
 - **Visão Geral & Plano (`metrics`, `commercial`):** `GET /api/v1/partner/overview`, `GET /api/v1/partner/plan`, `GET /api/v1/partner/quotas`, `GET|POST /api/v1/partner/upgrade-orders`, `GET /api/v1/partner/upgrade-orders/:id`
@@ -104,6 +108,11 @@ Envelope padrão de erro:
 - **Licenças & Créditos (`licensing`):** `GET /api/v1/partner/credits/transactions`, `POST /api/v1/partner/credits/purchase`, `GET|POST /api/v1/partner/licenses`, `POST /api/v1/partner/licenses/:id/{suspend,reactivate,transfer,entitlements}` (bloqueia VPN para os 127 apps protegidos com HTTP `422`)
 - **White Label & Assets (`whitelabel`):** `GET|POST /api/v1/partner/profiles`, `PATCH /api/v1/partner/profiles/:id`, `GET /api/v1/partner/profiles/:id/history`, `POST /api/v1/partner/profiles/:id/restore`, `GET|POST /api/v1/partner/assets` *(v4.4.0: teto rígido **4 MB** `IMAGE_TOO_LARGE` + validação de **magic bytes** PNG/JPEG/WebP `INVALID_IMAGE_MAGIC_BYTES` + bloqueio SVG XSS + rate-limit `30/min/tenant`)*, `DELETE /api/v1/partner/assets/:id`, `POST /api/v1/partner/white-label/preview-cost`, `GET|POST|PUT|PATCH /api/v1/partner/white-label`
 - **Aplicativos, Jobs & Alertas (`applications`, `partner`, `alerts`):** `GET|POST /api/v1/partner/applications`, `POST /api/v1/partner/applications/test-endpoint`, `PATCH /api/v1/partner/applications/:id`, `POST /api/v1/partner/applications/:id/versions`, `POST /api/v1/partner/applications/quick-upload`, `GET|POST /api/v1/partner/installation-jobs`, `PATCH /api/v1/partner/installation-jobs/:id`, `GET|POST /api/v1/partner/update-jobs`, `GET /api/v1/partner/alerts`, `PATCH /api/v1/partner/alerts/:id`
+- **Integração Bidirecional CRM (`crm-sync` — 5 rotas, protegidas por `allowed_by_master === true`, retornando `404` para revendedores não liberados):**
+  - `GET|PUT /api/v1/partner/crm-sync/config` — consulta e atualiza configuração do revendedor liberado pelo Master (segredo cifrado AES-256-GCM, jamais retornado em claro; retorna `incoming_webhook_url`)
+  - `POST /api/v1/partner/crm-sync/test` — envia `sync.ping` assinado via HMAC-SHA256 para validar conectividade com o CRM
+  - `POST /api/v1/partner/crm-sync/sync-now` — envia todos os clientes do tenant em lotes de 50 (`sync.batch`) e grava vínculos `crm_lead_id`/`crm_contact_id`
+  - `POST /api/v1/integrations/crm/sync/:tenantSlug` — receptor inbound autenticado exclusivamente por assinatura HMAC-SHA256 (`X-Sync-Origin`, `X-Sync-Delivery`, `X-Sync-Timestamp`, `X-Sync-Signature: t=<ts>,v1=<hex>`, tolerância ±300s, `404` se tenant inexistente ou não liberado pelo Master, `401` se assinatura/timestamp inválido); suporta `sync.ping`, `lead.created`, `lead.updated`, `lead.paid`, `lead.cancelled` (trava TV apenas se `auto_lock_on_crm_cancel === true && lead.lock_devices === true`) e `sync.batch` com trava anti-loop `computeSyncHash` e `recordAuditLog('CRM_SYNC_INBOUND')`
 
 ## 6. Arquivos Assinados, Saúde & Infraestrutura (`files`, `vpn`, `metrics`)
 - `GET /api/v1/health` — saúde do backend (`version: "5.1.0"`) + contagem de tabelas do banco (`39`)

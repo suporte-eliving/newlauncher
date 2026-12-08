@@ -265,7 +265,8 @@ describe('v4.3.5 — Auditoria Funcional Ponta a Ponta (Regressões Corrigidas)'
     render(<MasterMonetizationAiPage />);
     expect(await screen.findByText('Revenda Pendente 1')).toBeInTheDocument();
 
-    // Zera degustação IA no Trial e dias grátis de IA e salva — não deve voltar para 3 e 7!
+    // Navega para a aba Preços & Regras, zera degustação IA no Trial e dias grátis de IA e salva — não deve voltar para 3 e 7!
+    await user.click(screen.getByTestId('master-monetization-tab-precos'));
     const demoInput = screen.getByLabelText(/Degustação IA no Teste 2h/i);
     const aiFreeDaysInput = screen.getByLabelText(/Dias Grátis IA \(após entrada R\$ 100\)/i);
     fireEvent.change(demoInput, { target: { value: '0' } });
@@ -284,8 +285,11 @@ describe('v4.3.5 — Auditoria Funcional Ponta a Ponta (Regressões Corrigidas)'
       expect(body.trial_ai_demo_limit).toBe(0);
       expect(body.ai_free_days).toBe(0);
     });
+    expect(demoInput).toHaveValue(0);
+    expect(aiFreeDaysInput).toHaveValue(0);
 
-    // Muda filtro de pedidos para Confirmados (PAID) -> KPI "Pedidos PIX Pendentes" deve permanecer 2 (não zerar!)
+    // Volta para a aba Pedidos PIX e muda filtro para Confirmados (PAID) -> KPI "Pedidos PIX Pendentes" deve permanecer 2 (não zerar!)
+    await user.click(screen.getByTestId('master-monetization-tab-pedidos'));
     await user.click(screen.getByRole('button', { name: /^Confirmados$/i }));
     expect(await screen.findByText('Revenda Paga')).toBeInTheDocument();
     const metricsGrid = screen.getByTestId('master-ai-metrics-grid');
@@ -318,8 +322,11 @@ describe('v4.3.5 — Auditoria Funcional Ponta a Ponta (Regressões Corrigidas)'
     });
 
     render(<PartnerPixPage />);
+    await user.click(await screen.findByTestId('pix-tab-config'));
     const pixKeyInput = await screen.findByLabelText(/Sua Chave PIX/i);
-    expect(pixKeyInput).toHaveValue('chave-antiga@banco.com');
+    await waitFor(() => {
+      expect(pixKeyInput).toHaveValue('chave-antiga@banco.com');
+    });
 
     // Usuário começa a alterar a chave PIX antes de testar o simulador
     await user.clear(pixKeyInput);
@@ -328,14 +335,17 @@ describe('v4.3.5 — Auditoria Funcional Ponta a Ponta (Regressões Corrigidas)'
       String(u).includes('/api/v1/partner/pix-config'),
     ).length;
 
+    // Vai para a aba de Baixa Automática e edita o texto do simulador
+    await user.click(screen.getByTestId('pix-tab-auto'));
     const simInput = screen.getByLabelText(/Texto da notificação do banco/i);
     await user.type(simInput, ' teste');
 
-    // Não deve disparar novo GET pix-config nem apagar a chave editada!
+    // Não deve disparar novo GET pix-config nem apagar a chave editada ao voltar para a aba de configuração!
     expect(
       fetchSpy.mock.calls.filter(([u]) => String(u).includes('/api/v1/partner/pix-config')).length,
     ).toBe(callsBeforeSim);
-    expect(pixKeyInput).toHaveValue('nova-chave@banco.com');
+    await user.click(screen.getByTestId('pix-tab-config'));
+    expect(screen.getByLabelText(/Sua Chave PIX/i)).toHaveValue('nova-chave@banco.com');
   }, 15_000);
 
   it('PartnerInstallationsPage e MasterCreditsPage não refazem fetch ao trocar item selecionado no select', async () => {

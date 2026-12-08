@@ -11,6 +11,7 @@ import { registerAuthRoutes } from './modules/auth/routes.js';
 import { registerCleanerRoutes } from './modules/cleaner/routes.js';
 import { registerCommandRoutes } from './modules/commands/routes.js';
 import { registerCommercialRoutes } from './modules/commercial/routes.js';
+import { registerCrmSyncRoutes } from './modules/crm-sync/routes.js';
 import { registerDiagnosticsRoutes } from './modules/diagnostics/routes.js';
 import { registerEnrollmentAndDeviceRoutes } from './modules/enrollment/routes.js';
 import { registerFileAndHealthRoutes } from './modules/files/routes.js';
@@ -49,14 +50,19 @@ export interface NewLauncherAppInstance {
   router: MiniRouter;
   seedSummary: SeedSummary;
   setAiFetch: (fn: typeof fetch | null) => void;
+  setCrmSyncFetch: (fn: typeof fetch | null) => void;
   listen: (port?: number, host?: string) => Promise<{ port: number; baseUrl: string }>;
   close: () => Promise<void>;
 }
 
 export async function createNewLauncherApp(
-  overrides: Partial<AppConfig> & { aiFetch?: typeof fetch; r2Fetch?: typeof fetch } = {},
+  overrides: Partial<AppConfig> & {
+    aiFetch?: typeof fetch;
+    r2Fetch?: typeof fetch;
+    crmSyncFetch?: typeof fetch;
+  } = {},
 ): Promise<NewLauncherAppInstance> {
-  const { aiFetch, r2Fetch, ...configOverrides } = overrides;
+  const { aiFetch, r2Fetch, crmSyncFetch, ...configOverrides } = overrides;
   const config = loadConfig(configOverrides);
   const policy = loadSecurityPolicy(config.contractsDir);
   const db = createDbAdapter(config.databaseUrl, config.migrationsDir);
@@ -102,6 +108,7 @@ export async function createNewLauncherApp(
     httpMetrics,
     remoteAssistHub,
     aiFetch,
+    crmSyncFetch,
   };
   const router = new MiniRouter();
 
@@ -119,6 +126,7 @@ export async function createNewLauncherApp(
   registerRemoteAssistRoutes(router, appCtx);
   registerSupportRoutes(router, appCtx);
   registerCommercialRoutes(router, appCtx);
+  registerCrmSyncRoutes(router, appCtx);
   registerAiRoutes(router, appCtx);
   registerAlertRoutes(router, appCtx);
   registerMetricRoutes(router, appCtx);
@@ -235,5 +243,9 @@ export async function createNewLauncherApp(
     appCtx.aiFetch = fn ?? undefined;
   };
 
-  return { server, db, config, router, seedSummary, setAiFetch, listen, close };
+  const setCrmSyncFetch = (fn: typeof fetch | null): void => {
+    appCtx.crmSyncFetch = fn ?? undefined;
+  };
+
+  return { server, db, config, router, seedSummary, setAiFetch, setCrmSyncFetch, listen, close };
 }

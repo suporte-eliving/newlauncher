@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, Mail, ShieldCheck, Sparkles, UserPlus } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Eye, EyeOff, KeyRound, Lock, Mail, Sparkles, UserPlus } from 'lucide-react';
 import { ApiClientError } from '../api/client';
 import { getHomePathForRole, useAuth } from '../auth/AuthContext';
 import { StatusBadge } from '../components/ui';
@@ -223,23 +223,14 @@ export const LoginPage: React.FC = () => {
         <div
           role="tablist"
           aria-label="Modo de acesso"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: 6,
-            padding: 4,
-            borderRadius: 10,
-            background: 'rgba(255, 255, 255, 0.04)',
-            border: '1px solid var(--nl-border)',
-            marginBottom: 16,
-          }}
+          className="nl-segmented"
+          style={{ marginBottom: 16 }}
         >
           <button
             type="button"
             role="tab"
             aria-selected={mode === 'login'}
-            className={`nl-btn ${mode === 'login' ? 'nl-btn-primary' : 'nl-btn-secondary'}`}
-            style={{ width: '100%', minHeight: 44 }}
+            className={`nl-segmented-btn ${mode === 'login' ? 'active' : ''}`}
             onClick={() => switchMode('login')}
           >
             <Mail size={14} aria-hidden="true" /> Entrar
@@ -248,8 +239,7 @@ export const LoginPage: React.FC = () => {
             type="button"
             role="tab"
             aria-selected={mode === 'register'}
-            className={`nl-btn ${mode === 'register' ? 'nl-btn-success' : 'nl-btn-secondary'}`}
-            style={{ width: '100%', minHeight: 44 }}
+            className={`nl-segmented-btn ${mode === 'register' ? 'active' : ''}`}
             onClick={() => switchMode('register')}
           >
             <Sparkles size={14} aria-hidden="true" /> Testar Grátis (2h)
@@ -258,15 +248,11 @@ export const LoginPage: React.FC = () => {
 
         {mode === 'login' ? (
           <>
-            <div className="nl-row" style={{ marginBottom: 16 }}>
-              <StatusBadge tone="primary">
-                <ShieldCheck size={12} aria-hidden="true" /> Master: MFA TOTP
-              </StatusBadge>
-              <StatusBadge tone="success">Revendedor: Conta Isolada</StatusBadge>
-              {contextSlug ? (
+            {contextSlug ? (
+              <div className="nl-row" style={{ marginBottom: 14 }}>
                 <StatusBadge tone="primary">Portal: nossacidade.site/{contextSlug}</StatusBadge>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
 
             <form
               onSubmit={handleLoginSubmit}
@@ -287,7 +273,7 @@ export const LoginPage: React.FC = () => {
                     placeholder="admin@suaempresa.com.br"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    aria-invalid={Boolean(errorMessage && !email.trim())}
+                    aria-invalid={Boolean(errorMessage && (!email.trim() || !isValidEmail(email)))}
                     aria-describedby="login-email-help"
                   />
                 </div>
@@ -345,6 +331,7 @@ export const LoginPage: React.FC = () => {
                     value={totpCode}
                     onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     aria-required="true"
+                    aria-invalid={Boolean(errorMessage && !/^\d{6}$/.test(totpCode.trim()))}
                     aria-describedby="login-totp-help"
                   />
                   <span id="login-totp-help" className="nl-helper">
@@ -354,7 +341,8 @@ export const LoginPage: React.FC = () => {
               ) : (
                 <details className="nl-login-mfa-details">
                   <summary className="nl-details-summary nl-login-mfa-summary">
-                    Conta Master com código MFA? Informar agora (opcional)
+                    <ChevronDown size={15} className="nl-details-chevron" aria-hidden="true" />
+                    <span>Conta Master com código MFA? Informar agora (opcional)</span>
                   </summary>
                   <div className="nl-field" style={{ marginTop: 10 }}>
                     <label htmlFor="login-totp" className="nl-label">
@@ -370,6 +358,7 @@ export const LoginPage: React.FC = () => {
                       placeholder="000000"
                       value={totpCode}
                       onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      aria-invalid={Boolean(errorMessage && totpCode.trim().length > 0 && !/^\d{6}$/.test(totpCode.trim()))}
                       aria-describedby="login-totp-help"
                     />
                     <span id="login-totp-help" className="nl-helper">
@@ -405,10 +394,6 @@ export const LoginPage: React.FC = () => {
                 )}
               </button>
             </form>
-
-            <p className="nl-helper" style={{ marginTop: 16, textAlign: 'center' }}>
-              Proteção contra força bruta ativa (bloqueio temporário após 5 tentativas inválidas) e rotação automática de tokens.
-            </p>
           </>
         ) : (
           <>
@@ -442,6 +427,7 @@ export const LoginPage: React.FC = () => {
                       setRegSlug(formatSlugPreview(nextVal));
                     }
                   }}
+                  aria-invalid={Boolean(errorMessage && !regName.trim())}
                 />
               </div>
 
@@ -464,6 +450,12 @@ export const LoginPage: React.FC = () => {
                       setRegSlugTouched(true);
                       setRegSlug(formatSlugPreview(e.target.value));
                     }}
+                    aria-invalid={Boolean(
+                      errorMessage &&
+                        regSlugTouched &&
+                        regSlug.trim().replace(/-+$/, '').length > 0 &&
+                        regSlug.trim().replace(/-+$/, '').length < 3,
+                    )}
                   />
                 </div>
                 <span className="nl-helper">
@@ -484,6 +476,7 @@ export const LoginPage: React.FC = () => {
                   placeholder="voce@suarevenda.com.br"
                   value={regEmail}
                   onChange={(e) => setRegEmail(e.target.value)}
+                  aria-invalid={Boolean(errorMessage && (!regEmail.trim() || !isValidEmail(regEmail)))}
                 />
               </div>
 
@@ -543,7 +536,7 @@ export const LoginPage: React.FC = () => {
 
               <button
                 type="submit"
-                className="nl-btn nl-btn-success"
+                className="nl-btn nl-btn-primary"
                 disabled={submitting}
                 style={{ width: '100%', marginTop: 4 }}
               >

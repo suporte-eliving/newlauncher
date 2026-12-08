@@ -14,6 +14,19 @@ import {
 import { requireMaster } from '../auth/guard.js';
 import { listEligibleVpnServers, revokeDeviceVpnAccess, type VpnServerRow } from './policy.js';
 
+const VALID_VPN_HEALTH_STATUSES = ['HEALTHY', 'DEGRADED', 'OVERLOADED', 'OFFLINE'] as const;
+const VPN_ENDPOINT_HOST_REGEX = /^[a-zA-Z0-9.:_-]{2,253}$/;
+const VPN_SUBNET_CIDR_REGEX = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/;
+
+function isValidIpv4Cidr(cidr: string): boolean {
+  const m = VPN_SUBNET_CIDR_REGEX.exec(cidr);
+  if (!m) return false;
+  const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  const prefix = Number(m[5]);
+  if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return false;
+  return Number.isInteger(prefix) && prefix >= 8 && prefix <= 30;
+}
+
 function sanitizeServerForApi(row: VpnServerRow): Record<string, unknown> {
   const { agent_key_hash: _hidden, ...rest } = row;
   return {
@@ -137,11 +150,52 @@ export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
 
     const strFields = ['name', 'provider', 'region', 'city', 'endpoint_host', 'public_key', 'subnet_cidr', 'health_status'] as const;
     for (const f of strFields) {
-      const v = optionalString(ctx.body, f);
-      if (v !== null) {
-        updates.push(`${f} = ?`);
-        values.push(v);
+      if (!Object.prototype.hasOwnProperty.call(ctx.body, f) || ctx.body[f] === undefined) {
+        continue;
       }
+      const v = optionalString(ctx.body, f);
+      if (v === null) {
+        throw new BadRequestError(`O campo '${f}' não pode ser vazio.`, 'VALIDATION_ERROR');
+      }
+      if (f === 'endpoint_host') {
+        if (!VPN_ENDPOINT_HOST_REGEX.test(v) || v.includes('://')) {
+          throw new BadRequestError(
+            "endpoint_host inválido. Informe um IP ou domínio válido sem protocolo (ex.: 'sp1.vpn.seudominio.com').",
+            'VALIDATION_ERROR',
+          );
+        }
+      } else if (f === 'public_key') {
+        if (/\s/.test(v) || v.length < 16 || v.length > 128) {
+          throw new BadRequestError(
+            'public_key WireGuard inválida. Informe uma chave pública válida sem espaços.',
+            'VALIDATION_ERROR',
+          );
+        }
+      } else if (f === 'subnet_cidr') {
+        if (!isValidIpv4Cidr(v)) {
+          throw new BadRequestError(
+            "subnet_cidr inválido. Use formato CIDR IPv4 válido (ex.: '10.90.10.0/24').",
+            'VALIDATION_ERROR',
+          );
+        }
+      } else if (f === 'health_status') {
+        const upperHealth = v.toUpperCase();
+        if (
+          !VALID_VPN_HEALTH_STATUSES.includes(
+            upperHealth as (typeof VALID_VPN_HEALTH_STATUSES)[number],
+          )
+        ) {
+          throw new BadRequestError(
+            `health_status inválido. Use: ${VALID_VPN_HEALTH_STATUSES.join(', ')}.`,
+            'VALIDATION_ERROR',
+          );
+        }
+        updates.push(`${f} = ?`);
+        values.push(upperHealth);
+        continue;
+      }
+      updates.push(`${f} = ?`);
+      values.push(v);
     }
 
     const intFields = new Set<string>([
@@ -167,11 +221,45 @@ export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
       'priority',
     ] as const;
     for (const f of numFields) {
-      const v = optionalNumber(ctx.body, f);
-      if (v !== null) {
-        updates.push(`${f} = ?`);
-        values.push(intFields.has(f) ? Math.round(v) : v);
+      if (!Object.prototype.hasOwnProperty.call(ctx.body, f) || ctx.body[f] === undefined) {
+        continue;
       }
+      const v = optionalNumber(ctx.body, f);
+      if (v === null) {
+        throw new BadRequestError(`O campo '${f}' deve ser um número válido.`, 'VALIDATION_ERROR');
+      }
+      const finalVal = intFields.has(f) ? Math.round(v) : v;
+      if (f === 'wg_port' && (finalVal < 1 || finalVal > 65535)) {
+        throw new BadRequestError(
+          'wg_port inválido. Informe uma porta UDP entre 1 e 65535.',
+          'VALIDATION_ERROR',
+        );
+      }
+      if (f === 'nominal_capacity_devices' && finalVal < 1) {
+        throw new BadRequestError(
+          'nominal_capacity_devices deve ser maior ou igual a 1.',
+          'VALIDATION_ERROR',
+        );
+      }
+      if (f === 'operational_limit_percent' && (finalVal < 10 || finalVal > 100)) {
+        throw new BadRequestError(
+          'operational_limit_percent deve estar entre 10 e 100.',
+          'VALIDATION_ERROR',
+        );
+      }
+      if (
+        (f === 'active_devices_count' ||
+          f === 'latency_ms' ||
+          f === 'measured_capacity_mbps' ||
+          f === 'monthly_traffic_limit_gb' ||
+          f === 'current_bandwidth_mbps' ||
+          f === 'monthly_traffic_used_gb') &&
+        finalVal < 0
+      ) {
+        throw new BadRequestError(`O campo '${f}' não pode ser negativo.`, 'VALIDATION_ERROR');
+      }
+      updates.push(`${f} = ?`);
+      values.push(finalVal);
     }
 
     const en = optionalBoolean(ctx.body, 'enabled');
@@ -219,6 +307,48 @@ export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
     });
 
     sendJson(ctx.res, 200, updated ? sanitizeServerForApi(updated) : null);
+  });
+
+  // POST /api/v1/master/vpn-servers/:id/rotate-key
+  router.post('/api/v1/master/vpn-servers/:id/rotate-key', async (ctx) => {
+    const master = await requireMaster(app, ctx);
+    const id = ctx.params.id!;
+    const existing = await app.db.queryOne<VpnServerRow>('SELECT * FROM vpn_servers WHERE id = ?', [id]);
+    if (!existing) {
+      throw new NotFoundError('Servidor VPN não encontrado.');
+    }
+
+    const agentKey = `nl_vps_${randomToken(24)}`;
+    const agentKeyHash = sha256Hex(agentKey);
+    const now = nowIso();
+
+    await app.db.execute(
+      'UPDATE vpn_servers SET agent_key_hash = ?, last_check_at = ? WHERE id = ?',
+      [agentKeyHash, now, id],
+    );
+
+    await recordAuditLog(app.db, {
+      actorUserId: master.id,
+      actorRole: master.role,
+      action: 'ROTATE_VPN_SERVER_KEY',
+      entityType: 'vpn_server',
+      entityId: id,
+      justification:
+        optionalString(ctx.body, 'justification') ??
+        String(
+          ctx.headers['x-audit-justification'] ??
+            'Rotação da chave X-VPN-Server-Key do wg-agent',
+        ),
+      ipAddress: ctx.ip,
+      before: { id: existing.id, name: existing.name, rotated: false },
+      after: { id: existing.id, name: existing.name, rotated: true, rotated_at: now },
+    });
+
+    sendJson(ctx.res, 200, {
+      id: existing.id,
+      name: existing.name,
+      agent_key: agentKey,
+    });
   });
 
   // GET /api/v1/master/protected-apps

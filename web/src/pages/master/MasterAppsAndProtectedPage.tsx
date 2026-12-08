@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  Copy,
   Lock,
   Plus,
   RefreshCw,
@@ -21,10 +24,10 @@ import {
   PageHeader,
   ProtectedAppsRuleBanner,
   StatusBadge,
+  getStatusLabelPt,
 } from '../../components/ui';
 import {
   NEVER_ROUTE_PREFIXES,
-  VPN_ALLOWLIST_RULE,
   validatePackageForVpn,
 } from '../../security/protectedApps';
 import type {
@@ -32,9 +35,33 @@ import type {
   EndpointProbeTestResponse,
   ProtectedApplicationItem,
 } from '../../types/api';
-import { formatBytes, parseJsonSafe } from '../../utils/format';
+import { copyTextToClipboard, formatBytes, parseJsonSafe } from '../../utils/format';
 
 const MAX_MASTER_DIAGNOSTIC_ENDPOINTS = 5;
+
+const APP_CATEGORY_PT_MAP: Record<string, string> = {
+  COMMERCIAL_TV: 'TV Comercial',
+  STREAMING: 'Streaming Público',
+  BROWSER: 'Navegador',
+  SYSTEM: 'Sistema Android',
+  STORE: 'Loja / Play Store',
+  LAUNCHER: 'Launcher',
+  UTILITY: 'Utilitário',
+  TEST: 'Homologação',
+  PRODUCTION: 'Produção',
+  LOW: 'Baixo',
+  MEDIUM: 'Médio',
+  HIGH: 'Alto',
+  VERIFIED: 'Verificado',
+  SAFE: 'Seguro',
+};
+
+function formatAppTermPt(raw?: string | null): string {
+  if (!raw) return 'Sem dados';
+  const key = raw.trim().toUpperCase();
+  if (APP_CATEGORY_PT_MAP[key]) return APP_CATEGORY_PT_MAP[key];
+  return getStatusLabelPt(raw);
+}
 
 function parseMasterSmartVpnEndpoints(raw: string): { endpoints: string[]; overflow: number } {
   const seen = new Set<string>();
@@ -58,6 +85,7 @@ export const MasterProtectedAppsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [checkPkg, setCheckPkg] = useState('');
 
   const [openAdd, setOpenAdd] = useState(false);
   const [pkg, setPkg] = useState('');
@@ -82,6 +110,10 @@ export const MasterProtectedAppsPage: React.FC = () => {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const protectedCheckResult = checkPkg.trim()
+    ? validatePackageForVpn(checkPkg, apps.map((p) => p.package_name))
+    : null;
 
   const handleAdd = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -119,7 +151,7 @@ export const MasterProtectedAppsPage: React.FC = () => {
     <>
       <PageHeader
         title="Apps Protegidos (Fora da VPN — Imutável)"
-        subtitle={`Política ativa: ${VPN_ALLOWLIST_RULE} • Prefixos bloqueados: ${NEVER_ROUTE_PREFIXES.join(', ')}`}
+        subtitle="Lista de exclusão permanente que impede streaming público e pacotes do sistema de trafegarem pela VPN."
         actions={
           <>
             <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
@@ -132,7 +164,37 @@ export const MasterProtectedAppsPage: React.FC = () => {
         }
       />
 
-      <ProtectedAppsRuleBanner />
+      <ProtectedAppsRuleBanner compact />
+
+      <section className="nl-card" aria-label="Validador rápido de pacote protegido" style={{ padding: '12px 16px' }}>
+        <div className="nl-row" style={{ gap: 10 }}>
+          <label htmlFor="prot-pkg-validator" className="nl-label" style={{ whiteSpace: 'nowrap', margin: 0 }}>
+            Testar pacote:
+          </label>
+          <input
+            id="prot-pkg-validator"
+            className="nl-input nl-input-compact nl-mono"
+            style={{ flex: '1 1 240px' }}
+            placeholder="Ex.: com.netflix.mediaclient ou com.minhatv.player"
+            value={checkPkg}
+            onChange={(e) => setCheckPkg(e.target.value)}
+          />
+          {protectedCheckResult ? (
+            <StatusBadge tone={protectedCheckResult.allowed ? 'success' : 'danger'}>
+              {protectedCheckResult.allowed ? 'Elegível (fora da lista)' : 'Bloqueado na VPN'}
+            </StatusBadge>
+          ) : (
+            <span className="nl-helper" style={{ whiteSpace: 'nowrap' }}>
+              {NEVER_ROUTE_PREFIXES.length} prefixos bloqueados
+            </span>
+          )}
+        </div>
+        {protectedCheckResult && !protectedCheckResult.allowed ? (
+          <div className="nl-error-text" style={{ marginTop: 8 }} role="status">
+            {protectedCheckResult.reason}
+          </div>
+        ) : null}
+      </section>
 
       {feedback ? <div className="nl-banner nl-banner-success" role="status">{feedback}</div> : null}
       {error ? <ErrorBanner message={error} onRetry={() => void load()} /> : null}
@@ -163,7 +225,7 @@ export const MasterProtectedAppsPage: React.FC = () => {
                   <tr key={app.id || app.package_name}>
                     <td style={{ fontWeight: 600 }}>{app.display_name}</td>
                     <td className="nl-mono">{app.package_name}</td>
-                    <td><StatusBadge tone="neutral">{app.category}</StatusBadge></td>
+                    <td><StatusBadge tone="neutral">{formatAppTermPt(app.category)}</StatusBadge></td>
                     <td style={{ color: 'var(--nl-text-muted)' }}>{app.reason}</td>
                     <td>
                       <StatusBadge tone="danger">
@@ -225,6 +287,7 @@ export const MasterApplicationsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [copiedHashId, setCopiedHashId] = useState<string | null>(null);
 
   const [quickUploadOpen, setQuickUploadOpen] = useState(false);
   const [uploadTarget, setUploadTarget] = useState<ApplicationItem | null>(null);
@@ -271,6 +334,16 @@ export const MasterApplicationsPage: React.FC = () => {
   const checkResult = checkPkg.trim()
     ? validatePackageForVpn(checkPkg, protectedApps.map((p) => p.package_name))
     : null;
+
+  const handleCopySha = async (appId: string, hash: string) => {
+    const ok = await copyTextToClipboard(hash);
+    if (ok) {
+      setCopiedHashId(appId);
+      window.setTimeout(() => {
+        setCopiedHashId((curr) => (curr === appId ? null : curr));
+      }, 2000);
+    }
+  };
 
   const openMasterSmartVpnModal = (app: ApplicationItem) => {
     const validation = validatePackageForVpn(
@@ -433,24 +506,29 @@ export const MasterApplicationsPage: React.FC = () => {
         }
       />
 
-      <section className="nl-card" aria-label="Validador rápido de pacote para política VPN">
-        <h2 style={{ margin: '0 0 8px', fontSize: 15 }}>Validador Instantâneo de Elegibilidade VPN</h2>
-        <div className="nl-filter-bar">
-          <div className="nl-field" style={{ flex: '1 1 320px' }}>
-            <label htmlFor="pkg-validator" className="nl-label">Pacote Android</label>
-            <input
-              id="pkg-validator"
-              className="nl-input nl-mono"
-              placeholder="Ex.: com.netflix.mediaclient ou com.minhatv.player"
-              value={checkPkg}
-              onChange={(e) => setCheckPkg(e.target.value)}
-            />
-          </div>
+      <section className="nl-card" aria-label="Validador rápido de pacote para política VPN" style={{ padding: '12px 16px' }}>
+        <div className="nl-row" style={{ gap: 10 }}>
+          <label htmlFor="pkg-validator" className="nl-label" style={{ whiteSpace: 'nowrap', margin: 0 }}>
+            Validar elegibilidade VPN:
+          </label>
+          <input
+            id="pkg-validator"
+            className="nl-input nl-input-compact nl-mono"
+            style={{ flex: '1 1 260px' }}
+            placeholder="Ex.: com.netflix.mediaclient ou com.minhatv.player"
+            value={checkPkg}
+            onChange={(e) => setCheckPkg(e.target.value)}
+          />
+          {checkResult ? (
+            <StatusBadge tone={checkResult.allowed ? 'success' : 'danger'}>
+              {checkResult.allowed ? 'Elegível (fora da lista protegida)' : 'Bloqueado pela política'}
+            </StatusBadge>
+          ) : null}
         </div>
         {checkResult ? (
           <div
             className={`nl-banner ${checkResult.allowed ? 'nl-banner-success' : 'nl-banner-danger'}`}
-            style={{ marginTop: 12 }}
+            style={{ marginTop: 10 }}
             role="status"
           >
             {checkResult.allowed
@@ -489,13 +567,19 @@ export const MasterApplicationsPage: React.FC = () => {
                   const latest = app.versions?.[0];
                   const abis = latest?.supported_abis ?? parseJsonSafe<string[]>(latest?.supported_abis_json, []);
                   const risk = latest?.risk_report ?? parseJsonSafe<Record<string, unknown>>(latest?.risk_report_json, {});
+                  const rawRisk = String(risk.risk_level || risk.level || risk.status || 'VERIFIED');
                   return (
                     <tr key={app.id}>
-                      <td style={{ fontWeight: 600 }}>{app.name}</td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{app.name}</div>
+                        {app.status ? (
+                          <div className="nl-helper">{getStatusLabelPt(app.status)}</div>
+                        ) : null}
+                      </td>
                       <td className="nl-mono">{app.package_name}</td>
                       <td>
                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 5 }}>
-                          <StatusBadge tone="primary">{app.category}</StatusBadge>
+                          <StatusBadge tone="primary">{formatAppTermPt(app.category)}</StatusBadge>
                           <StatusBadge tone={app.default_vpn_eligible ? 'success' : 'neutral'}>
                             {app.default_vpn_eligible ? (
                               <>
@@ -514,13 +598,42 @@ export const MasterApplicationsPage: React.FC = () => {
                       </td>
                       <td>
                         {latest ? (
-                          <div style={{ fontSize: 12 }}>
+                          <div style={{ fontSize: 12, display: 'flex', flexDirection: 'column', gap: 3 }}>
                             <div>
-                              <strong>v{latest.version_name}</strong> ({latest.version_code}) • {latest.channel} • {formatBytes(latest.size_bytes)}
+                              <strong>v{latest.version_name}</strong> ({latest.version_code}) • {formatAppTermPt(latest.channel)} • {formatBytes(latest.size_bytes)}
                             </div>
-                            <div className="nl-mono nl-helper">SHA-256: {latest.file_sha256 || '—'}</div>
+                            <div className="nl-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                              <span className="nl-helper">SHA-256:</span>
+                              {latest.file_sha256 ? (
+                                <>
+                                  <span
+                                    className="nl-truncate-mono"
+                                    style={{ maxWidth: 150 }}
+                                    title={latest.file_sha256}
+                                  >
+                                    {latest.file_sha256}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="nl-btn nl-btn-ghost"
+                                    style={{ minHeight: 26, padding: '0 6px', fontSize: 11.5 }}
+                                    aria-label={`Copiar SHA-256 de ${app.name}`}
+                                    onClick={() => void handleCopySha(app.id, latest.file_sha256!)}
+                                  >
+                                    {copiedHashId === app.id ? (
+                                      <Check size={12} aria-hidden="true" />
+                                    ) : (
+                                      <Copy size={12} aria-hidden="true" />
+                                    )}
+                                    <span>{copiedHashId === app.id ? 'Copiado' : 'Copiar'}</span>
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="nl-helper">—</span>
+                              )}
+                            </div>
                             <div className="nl-helper">
-                              ABIs: {abis.length ? abis.join(', ') : '—'} • Risco: {String(risk.risk_level || risk.level || risk.status || 'Verificado')}
+                              ABIs: {abis.length ? abis.join(', ') : '—'} • Risco: {formatAppTermPt(rawRisk)}
                             </div>
                           </div>
                         ) : (
@@ -555,17 +668,49 @@ export const MasterApplicationsPage: React.FC = () => {
         </div>
       ) : null}
 
-      <section className="nl-card">
-        <h2 style={{ margin: '0 0 8px', fontSize: 15 }}>
-          Resumo da Lista Imutável de Apps Protegidos ({protectedApps.length} pacotes)
-        </h2>
-        <div className="nl-row" style={{ gap: 6 }}>
-          {protectedApps.slice(0, 18).map((p) => (
-            <StatusBadge key={p.id || p.package_name} tone="danger">
-              {p.display_name} ({p.package_name})
-            </StatusBadge>
-          ))}
-        </div>
+      <section className="nl-card" style={{ padding: '10px 16px' }}>
+        <details>
+          <summary className="nl-details-summary">
+            <ChevronDown size={15} className="nl-details-chevron" aria-hidden="true" />
+            <Lock size={14} aria-hidden="true" />
+            <span>
+              Ver {protectedApps.length} apps protegidos bloqueados permanentemente na VPN
+            </span>
+          </summary>
+          {protectedApps.length === 0 ? (
+            <p className="nl-helper" style={{ margin: '8px 0 4px' }}>
+              Nenhum pacote protegido retornado pela API.
+            </p>
+          ) : (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(min(260px, 100%), 1fr))',
+                gap: 6,
+                marginTop: 10,
+              }}
+            >
+              {protectedApps.map((p) => (
+                <div
+                  key={p.id || p.package_name}
+                  className="nl-subcard"
+                  style={{
+                    padding: '6px 10px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                  }}
+                >
+                  <span style={{ fontWeight: 600, fontSize: 12.5 }}>{p.display_name}</span>
+                  <span className="nl-truncate-mono nl-helper" title={p.package_name}>
+                    {p.package_name}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </details>
       </section>
 
       <QuickApkUploadModal

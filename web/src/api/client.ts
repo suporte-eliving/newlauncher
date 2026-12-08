@@ -21,6 +21,9 @@ import type {
   CleanReportRecord,
   CreateResellerPayload,
   CreditTransaction,
+  CrmSyncConfig,
+  CrmSyncNowResponse,
+  CrmSyncTestResponse,
   CustomerItem,
   DeviceAttentionLevel,
   DeviceCleanHistoryResponse,
@@ -62,6 +65,7 @@ import type {
   MarkCustomerPaidResponse,
   MasterAiMetrics,
   MasterAiTestConnectionResponse,
+  MasterCrmSyncConfig,
   MasterOverview,
   MasterQuotaActionPayload,
   MfaSetupResponse,
@@ -88,6 +92,7 @@ import type {
   PublicResellerPortal,
   PurgeDeviceAppsPayload,
   QuotaLedgerEntry,
+  UpdateCrmSyncConfigPayload,
   RegisterPartnerPayload,
   RegisterPartnerResponseData,
   RemoteActionResponse,
@@ -1066,6 +1071,7 @@ export function normalizePlanSummary(rawInput: unknown, fallbackActiveClients = 
     trial_expired: trialExpired,
     plan_expired: planExpired,
     remaining_seconds: remainingSeconds,
+    crm_sync_allowed: raw.crm_sync_allowed === true,
   };
 }
 
@@ -1116,6 +1122,8 @@ export function normalizeReseller(rawInput: unknown): ResellerItem {
     ai_cycle_registrations_used: asNum(raw.ai_cycle_registrations_used, 0),
     ai_total_registrations: asNum(raw.ai_total_registrations, 0),
     quota_summary: raw.quota_summary ? normalizePartnerQuotaSummary(raw.quota_summary) : undefined,
+    crm_sync_allowed: raw.crm_sync_allowed === true,
+    crm_sync_enabled: raw.crm_sync_enabled === true,
   };
 }
 
@@ -1928,7 +1936,7 @@ class NewLauncherApiClient {
     return extractList<VpnServerItem>(res, ['servers', 'vpn_servers', 'items']);
   }
 
-  public createMasterVpnServer(payload: {
+  public async createMasterVpnServer(payload: {
     name: string;
     provider: string;
     region: string;
@@ -1943,21 +1951,58 @@ class NewLauncherApiClient {
     operational_limit_percent: number;
     priority: number;
     enabled: boolean;
-  }): Promise<VpnServerItem> {
-    return this.request<VpnServerItem>('/api/v1/master/vpn-servers', {
-      method: 'POST',
-      body: payload,
-    });
+  }): Promise<VpnServerItem & { agent_key?: string }> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>('/api/v1/master/vpn-servers', {
+        method: 'POST',
+        body: payload,
+      }),
+    );
+    const serverSource =
+      raw.server && typeof raw.server === 'object' ? asRecord(raw.server) : raw;
+    const server = serverSource as unknown as VpnServerItem;
+    const agentKey =
+      typeof raw.agent_key === 'string' && raw.agent_key.trim()
+        ? raw.agent_key.trim()
+        : typeof serverSource.agent_key === 'string' && serverSource.agent_key.trim()
+          ? serverSource.agent_key.trim()
+          : undefined;
+    return agentKey ? { ...server, agent_key: agentKey } : { ...server };
   }
 
   public updateMasterVpnServer(
     id: string,
-    payload: Partial<VpnServerItem>,
+    payload: Partial<VpnServerItem> & {
+      endpoint_host?: string;
+      wg_port?: number;
+      public_key?: string;
+      subnet_cidr?: string;
+      justification?: string;
+    },
   ): Promise<VpnServerItem> {
     return this.request<VpnServerItem>(`/api/v1/master/vpn-servers/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: payload,
     });
+  }
+
+  public async rotateMasterVpnServerKey(
+    id: string,
+  ): Promise<{ id: string; name: string; agent_key: string }> {
+    const raw = asRecord(
+      await this.request<Record<string, unknown>>(
+        `/api/v1/master/vpn-servers/${encodeURIComponent(id)}/rotate-key`,
+        {
+          method: 'POST',
+          body: {},
+        },
+      ),
+    );
+    return {
+      id: String(raw.id ?? id),
+      name: String(raw.name ?? ''),
+      agent_key: String(raw.agent_key ?? ''),
+    };
   }
 
   public async getMasterProtectedApps(): Promise<ProtectedApplicationItem[]> {
@@ -2130,7 +2175,7 @@ class NewLauncherApiClient {
   public sendMasterDeviceCommand(
     deviceId: string,
     payload: { command_type: string; payload?: Record<string, unknown> },
-  ): Promise<{ id: string; nonce: string; status: string; expires_at?: string }> {
+  ): Promise<RemoteActionResponse & { id: string; nonce: string; status: string; expires_at?: string }> {
     return this.request(`/api/v1/master/devices/${encodeURIComponent(deviceId)}/commands`, {
       method: 'POST',
       body: payload,
@@ -4092,6 +4137,71 @@ class NewLauncherApiClient {
       method: 'PATCH',
       body: { slug },
     });
+  }
+
+  // ===================== INTEGRAÇÃO BIDIRECIONAL CRM SYNC =====================
+  public getPartnerCrmSyncConfig(): Promise<CrmSyncConfig> {
+    return this.request<CrmSyncConfig>('/api/v1/partner/crm-sync/config');
+  }
+
+  public updatePartnerCrmSyncConfig(payload: UpdateCrmSyncConfigPayload): Promise<CrmSyncConfig> {
+    return this.request<CrmSyncConfig>('/api/v1/partner/crm-sync/config', {
+      method: 'PUT',
+      body: payload,
+    });
+  }
+
+  public testPartnerCrmSync(): Promise<CrmSyncTestResponse> {
+    return this.request<CrmSyncTestResponse>('/api/v1/partner/crm-sync/test', {
+      method: 'POST',
+      body: {},
+    });
+  }
+
+  public triggerPartnerCrmSyncNow(): Promise<CrmSyncNowResponse> {
+    return this.request<CrmSyncNowResponse>('/api/v1/partner/crm-sync/sync-now', {
+      method: 'POST',
+      body: {},
+    });
+  }
+
+  public getMasterResellerCrmSync(tenantId: string): Promise<MasterCrmSyncConfig> {
+    return this.request<MasterCrmSyncConfig>(
+      `/api/v1/master/resellers/${encodeURIComponent(tenantId)}/crm-sync`,
+    );
+  }
+
+  public updateMasterResellerCrmSync(
+    tenantId: string,
+    payload: UpdateCrmSyncConfigPayload,
+  ): Promise<MasterCrmSyncConfig> {
+    return this.request<MasterCrmSyncConfig>(
+      `/api/v1/master/resellers/${encodeURIComponent(tenantId)}/crm-sync`,
+      {
+        method: 'PUT',
+        body: payload,
+      },
+    );
+  }
+
+  public testMasterResellerCrmSync(tenantId: string): Promise<CrmSyncTestResponse> {
+    return this.request<CrmSyncTestResponse>(
+      `/api/v1/master/resellers/${encodeURIComponent(tenantId)}/crm-sync/test`,
+      {
+        method: 'POST',
+        body: {},
+      },
+    );
+  }
+
+  public triggerMasterResellerCrmSyncNow(tenantId: string): Promise<CrmSyncNowResponse> {
+    return this.request<CrmSyncNowResponse>(
+      `/api/v1/master/resellers/${encodeURIComponent(tenantId)}/crm-sync/sync-now`,
+      {
+        method: 'POST',
+        body: {},
+      },
+    );
   }
 }
 

@@ -75,7 +75,7 @@ class FireVpnActivity : AppCompatActivity() {
         runtime.publishUiState()
         if (runtime.store.isEnrolled()) {
             runtime.syncConfigNow(applyRemoteMode = true)
-            if (runtime.canRunGuardian()) {
+            if (runtime.canKeepGuardianServiceAlive()) {
                 FireVpnGuardianService.startIfEligible(applicationContext, "ACTIVITY_RESUME")
             }
         }

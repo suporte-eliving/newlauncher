@@ -22,7 +22,8 @@ export {
   pickRealWhatsapp,
 };
 import type { ParsedBankPixNotification } from '../../shared/pix-notification-parser.js';
-import { issueSignedRemoteCommand } from '../commands/routes.js';
+import { enqueueSyncConfigForDevices, issueSignedRemoteCommand } from '../commands/routes.js';
+import { dispatchCrmSyncEvent } from '../crm-sync/service.js';
 
 export type BillingMode = 'TRIAL' | 'FIXED_PLAN' | 'CREDITS';
 
@@ -1014,6 +1015,7 @@ export async function setDeviceLauncherLock(
     ipAddress: string;
     locked: boolean;
     message?: string | null;
+    skipCrmSync?: boolean;
   },
 ): Promise<{
   device_id: string;
@@ -1047,6 +1049,25 @@ export async function setDeviceLauncherLock(
     },
   });
 
+  if (!params.skipCrmSync) {
+    const devRow = await app.db.queryOne<{ customer_id: string | null }>(
+      'SELECT customer_id FROM devices WHERE id = ? AND tenant_id = ?',
+      [params.deviceId, params.tenantId],
+    );
+    if (devRow?.customer_id) {
+      void dispatchCrmSyncEvent(app, {
+        tenantId: params.tenantId,
+        event: 'device.status_changed',
+        customerId: devRow.customer_id,
+        deviceEvent: {
+          device_id: params.deviceId,
+          locked: params.locked,
+          lock_message: lockMsg,
+        },
+      });
+    }
+  }
+
   return {
     device_id: params.deviceId,
     launcher_locked: params.locked,
@@ -1068,6 +1089,8 @@ export async function markCustomerPaidAndAutoUnlock(
     source: 'MANUAL_CONFIRM' | 'WEBHOOK';
     existingPaymentId?: string | null;
     explicitNextDueDate?: string | null;
+    skipCrmSync?: boolean;
+    autoUnlockOverride?: boolean;
   },
 ): Promise<{
   payment: Record<string, unknown>;
@@ -1190,9 +1213,19 @@ export async function markCustomerPaidAndAutoUnlock(
     [newDueDate, now, customer.id, params.tenantId],
   );
 
+  // Captura TVs já destravadas antes do auto-unlock para propagar o novo vencimento/status em tempo real via SYNC_CONFIG
+  const alreadyUnlockedDevices = await app.db.query<{ id: string }>(
+    `SELECT id FROM devices WHERE tenant_id = ? AND customer_id = ? AND launcher_locked = ?`,
+    [params.tenantId, customer.id, false],
+  );
+
   // Destrava automaticamente TVs travadas deste cliente
   let unlockedCount = 0;
-  if (pixCfg.auto_unlock_on_payment !== false) {
+  const shouldAutoUnlock =
+    params.autoUnlockOverride !== undefined
+      ? params.autoUnlockOverride
+      : pixCfg.auto_unlock_on_payment !== false;
+  if (shouldAutoUnlock) {
     const lockedDevices = await app.db.query<{ id: string }>(
       `SELECT id FROM devices WHERE tenant_id = ? AND customer_id = ? AND launcher_locked = ?`,
       [params.tenantId, customer.id, true],
@@ -1205,6 +1238,7 @@ export async function markCustomerPaidAndAutoUnlock(
           actorUserId: params.actorUserId,
           ipAddress: params.ipAddress,
           locked: false,
+          skipCrmSync: true,
         });
       } else {
         await app.db.execute(
@@ -1218,11 +1252,40 @@ export async function markCustomerPaidAndAutoUnlock(
     }
   }
 
+  if (alreadyUnlockedDevices.length > 0) {
+    await enqueueSyncConfigForDevices(app, {
+      tenantId: params.tenantId,
+      actorUserId: params.actorUserId,
+      ipAddress: params.ipAddress,
+      deviceIds: alreadyUnlockedDevices.map((d) => d.id),
+      reason: 'CUSTOMER_PAYMENT_CONFIRMED',
+      extraPayload: {
+        customer_id: customer.id,
+        next_due_date: newDueDate.slice(0, 10),
+      },
+    });
+  }
+
   const paymentRow = await app.db.queryOne<Record<string, unknown>>(
     'SELECT * FROM pix_payments WHERE id = ?',
     [paymentId],
   );
   const dueInfo = computeDueStatus(newDueDate, customer.billing_due_day);
+
+  if (!params.skipCrmSync) {
+    void dispatchCrmSyncEvent(app, {
+      tenantId: params.tenantId,
+      event: 'customer.paid',
+      customerId: customer.id,
+      payment: {
+        amount_brl: amount,
+        source: params.source,
+        paid_at: now,
+        unlocked_devices_count: unlockedCount,
+        next_due_date: newDueDate.slice(0, 10),
+      },
+    });
+  }
 
   return {
     payment: paymentRow ?? { id: paymentId, status: 'PAID', amount_brl: amount, paid_at: now },

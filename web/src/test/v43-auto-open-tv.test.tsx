@@ -98,6 +98,7 @@ describe('v4.3.0 — Abertura Direta na TV (Modo Fácil) & Prévia 16:9 Renovada
     const { container } = render(<PartnerWhiteLabelPage />);
 
     expect(await screen.findByLabelText(/Nome exibido na TV/i)).toHaveValue('Estrela Cinema TV');
+    await user.click(screen.getByTestId('wl-tab-comportamento'));
     expect(
       screen.getByRole('heading', {
         name: /Abertura Direta na TV \(Modo Fácil no Controle Remoto\)/i,

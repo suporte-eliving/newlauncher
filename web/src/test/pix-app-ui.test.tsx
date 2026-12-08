@@ -95,6 +95,7 @@ describe('App Próprio NewLauncher PIX — Painel Master, Painel Partner e Pági
 
     const { container } = render(<MasterMonetizationAiPage />);
 
+    await user.click(await screen.findByTestId('master-monetization-tab-apps-downloader'));
     const card = await screen.findByTestId('master-pix-app-card');
     expect(card).toHaveTextContent(/App Próprio NewLauncher PIX \(1 Botão · Taxa R\$ 0,00\)/i);
     expect(card).toHaveTextContent(/RECOMENDADO · TAXA R\$ 0,00 · 40\+ BANCOS/i);
@@ -191,6 +192,7 @@ describe('App Próprio NewLauncher PIX — Painel Master, Painel Partner e Pági
 
     const { container } = render(<PartnerPixPage />);
 
+    await user.click(await screen.findByTestId('pix-tab-auto'));
     const card = await screen.findByTestId('pix-free-auto-card');
     expect(card).toHaveTextContent(/RECOMENDADO · TAXA R\$ 0,00 · 40\+ BANCOS/i);
     expect(card).toHaveTextContent(/Ativar Baixa Automática/i);
@@ -204,12 +206,6 @@ describe('App Próprio NewLauncher PIX — Painel Master, Painel Partner e Pági
 
     const pairingQr = await screen.findByTestId('pix-app-pairing-qr');
     expect(pairingQr).toHaveAttribute('data-qr-value', expectedPairingUri);
-
-    // Preserva o QR Code PIX de prévia separado sem colisão de testId
-    expect(screen.getByTestId('nl-qrcode-svg')).toHaveAttribute(
-      'data-qr-value',
-      expect.stringContaining('BR.GOV.BCB.PIX'),
-    );
 
     await user.click(screen.getByTestId('copy-pix-app-pairing-btn'));
     expect(writeText).toHaveBeenCalledWith(expectedPairingUri);
@@ -247,6 +243,14 @@ describe('App Próprio NewLauncher PIX — Painel Master, Painel Partner e Pági
       /Alternativa avançada: configurar via MacroDroid ou iPhone Atalhos/i,
     );
 
+    expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
+
+    // Preserva o QR Code PIX de prévia separado na aba Chave PIX & TV sem colisão de testId
+    await user.click(screen.getByTestId('pix-tab-config'));
+    expect(await screen.findByTestId('nl-qrcode-svg')).toHaveAttribute(
+      'data-qr-value',
+      expect.stringContaining('BR.GOV.BCB.PIX'),
+    );
     expect(EMOJI_REGEX.test(container.textContent || '')).toBe(false);
   });
 

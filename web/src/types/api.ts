@@ -11,6 +11,7 @@ export interface AuthUser {
   status?: string;
   permissions?: string[];
   brand_name?: string;
+  crm_sync_allowed?: boolean;
 }
 
 export interface ApiSuccessEnvelope<T> {
@@ -108,6 +109,7 @@ export interface PlanSummary {
   trial_expired?: boolean;
   plan_expired?: boolean;
   remaining_seconds?: number | null;
+  crm_sync_allowed?: boolean;
 }
 
 export interface CreateResellerPayload {
@@ -225,6 +227,8 @@ export interface ResellerItem {
   ai_cycle_registrations_used?: number;
   ai_total_registrations?: number;
   quota_summary?: PartnerQuotaSummary;
+  crm_sync_allowed?: boolean;
+  crm_sync_enabled?: boolean;
 }
 
 export interface CustomerDeviceSummary {
@@ -2085,4 +2089,60 @@ export interface PublicFireVpnInfo {
   never_route_prefixes_count: number;
   default_operation_mode: VpnOperationMode;
   compatible_models: PublicFireVpnCompatibleModel[];
+}
+
+// ===================== INTEGRAÇÃO BIDIRECIONAL CRM SYNC (MIGRATION 012) =====================
+
+export interface CrmSyncConfig {
+  allowed_by_master?: boolean;
+  crm_sync_allowed_by_master?: boolean;
+  enabled: boolean;
+  crm_webhook_url: string;
+  has_shared_secret: boolean;
+  shared_secret_masked: string | null;
+  incoming_webhook_url: string;
+  sync_outbound: boolean;
+  sync_inbound: boolean;
+  auto_unlock_on_crm_paid: boolean;
+  auto_lock_on_crm_cancel: boolean;
+  last_sync_at: string | null;
+  last_sync_status: 'ok' | 'error' | null;
+  last_sync_error: string | null;
+  last_sync_direction: 'outbound' | 'inbound' | null;
+  synced_count: number;
+}
+
+export interface MasterCrmSyncConfig extends CrmSyncConfig {
+  tenant_id: string;
+  tenant_slug: string;
+  tenant_name: string;
+}
+
+export interface UpdateCrmSyncConfigPayload {
+  allowed_by_master?: boolean;
+  enabled?: boolean;
+  crm_webhook_url?: string;
+  shared_secret?: string | null;
+  sync_outbound?: boolean;
+  sync_inbound?: boolean;
+  auto_unlock_on_crm_paid?: boolean;
+  auto_lock_on_crm_cancel?: boolean;
+  justification?: string;
+}
+
+export interface CrmSyncTestResponse {
+  ok: boolean;
+  reachable: boolean;
+  http_status: number | null;
+  latency_ms: number;
+  message: string;
+  remote_response?: Record<string, unknown> | null;
+  error?: string | null;
+}
+
+export interface CrmSyncNowResponse {
+  total: number;
+  synced: number;
+  failed: number;
+  errors: string[];
 }

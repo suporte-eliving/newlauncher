@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   BellRing,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Monitor,
   Wrench,
@@ -20,6 +22,8 @@ export interface HelpRequestsBannerProps {
   onResolve: (request: HelpRequestItem) => void | Promise<void>;
 }
 
+const INITIAL_VISIBLE_COUNT = 2;
+
 function formatAutoRepairStep(step: HelpRequestAutoRepairStep): string {
   if (typeof step === 'string') return step;
   if (step.label && step.detail) return `${step.label}: ${step.detail}`;
@@ -35,37 +39,70 @@ export const HelpRequestsBanner: React.FC<HelpRequestsBannerProps> = ({
   onViewScreen,
   onResolve,
 }) => {
+  const [expanded, setExpanded] = useState(false);
+
   if (!requests || requests.length === 0) {
     return null;
   }
 
+  const hiddenCount = Math.max(0, requests.length - INITIAL_VISIBLE_COUNT);
+  const visibleRequests = expanded ? requests : requests.slice(0, INITIAL_VISIBLE_COUNT);
+
   return (
     <section
-      className="nl-v51-help-banner"
+      className="nl-card"
       role="region"
       aria-label="Pedidos de ajuda enviados pela TV"
       data-testid="help-requests-banner"
+      style={{
+        padding: '14px 16px',
+        borderColor: 'rgba(239, 68, 68, 0.3)',
+        borderLeft: '3px solid var(--nl-danger)',
+        background: 'linear-gradient(180deg, rgba(239, 68, 68, 0.07), var(--nl-surface) 60%)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10,
+      }}
     >
-      <div className="nl-v51-help-header">
-        <div className="nl-row" style={{ gap: 10, alignItems: 'center' }}>
-          <span className="nl-v51-help-icon" aria-hidden="true">
-            <BellRing size={18} />
+      <div className="nl-between" style={{ gap: 10, alignItems: 'center' }}>
+        <div className="nl-row" style={{ gap: 10, alignItems: 'center', minWidth: 0 }}>
+          <span
+            aria-hidden="true"
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: 'var(--nl-radius-sm)',
+              background: 'var(--nl-danger-soft)',
+              color: '#fca5a5',
+              display: 'grid',
+              placeItems: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <BellRing size={16} />
           </span>
           <div style={{ minWidth: 0 }}>
-            <h2 className="nl-v51-help-title">
+            <h2
+              style={{
+                margin: 0,
+                fontSize: 14.5,
+                fontWeight: 700,
+                color: 'var(--nl-text)',
+                lineHeight: 1.3,
+              }}
+            >
               Clientes pedindo ajuda pela TV ({requests.length})
             </h2>
-            <p className="nl-v51-help-subtitle">
-              Quem clicou em &quot;Preciso de Ajuda&quot; na TV Box aparece aqui na hora com
-              diagnóstico pronto.
+            <p className="nl-helper" style={{ margin: '2px 0 0' }}>
+              Quem clicou em &quot;Preciso de Ajuda&quot; na TV aparece aqui com diagnóstico pronto.
             </p>
           </div>
         </div>
         <StatusBadge tone="danger">Atendimento rápido</StatusBadge>
       </div>
 
-      <div className="nl-v51-help-list">
-        {requests.map((req) => {
+      <div style={{ display: 'flex', flexDirection: 'column' }}>
+        {visibleRequests.map((req, index) => {
           const isFixing = fixingDeviceId === req.device_id;
           const isResolving = resolvingId === req.id;
           const displayName =
@@ -77,12 +114,29 @@ export const HelpRequestsBanner: React.FC<HelpRequestsBannerProps> = ({
           return (
             <article
               key={req.id}
-              className="nl-v51-help-item"
               data-testid={`help-request-item-${req.id}`}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+                padding: index === 0 ? '10px 0 8px' : '10px 0 8px',
+                borderTop: '1px solid var(--nl-border)',
+                minWidth: 0,
+              }}
             >
-              <div className="nl-v51-help-item-info">
+              <div
+                style={{
+                  flex: '1 1 260px',
+                  minWidth: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
                 <div className="nl-row" style={{ gap: 8, alignItems: 'center' }}>
-                  <strong style={{ fontSize: 14.5 }}>{displayName}</strong>
+                  <strong style={{ fontSize: 14, color: 'var(--nl-text)' }}>{displayName}</strong>
                   {req.device_alias && req.device_alias !== displayName ? (
                     <span className="nl-helper">{req.device_alias}</span>
                   ) : null}
@@ -102,22 +156,28 @@ export const HelpRequestsBanner: React.FC<HelpRequestsBannerProps> = ({
                 </div>
 
                 {req.reason ? (
-                  <p className="nl-v51-help-reason">
-                    <strong>Relato:</strong> {req.reason}
+                  <p
+                    style={{
+                      margin: 0,
+                      fontSize: 13,
+                      color: 'var(--nl-text)',
+                      lineHeight: 1.4,
+                      overflowWrap: 'anywhere',
+                    }}
+                  >
+                    <span style={{ color: 'var(--nl-text-muted)' }}>Relato:</span> {req.reason}
                   </p>
                 ) : null}
 
                 {req.auto_repair_attempted ? (
-                  <div className="nl-v51-help-autorepair">
-                    <span>
-                      Auto-reparo na TV:{' '}
-                      <strong>
-                        {req.auto_repair_resolved
-                          ? 'concluído na TV'
-                          : 'tentou corrigir sozinho e pediu apoio'}
-                      </strong>
-                      {stepLabels.length > 0 ? ` (${stepLabels.join(' • ')})` : ''}
-                    </span>
+                  <div className="nl-helper" style={{ fontSize: 12, lineHeight: 1.4 }}>
+                    Auto-reparo na TV:{' '}
+                    <strong style={{ color: 'var(--nl-text)' }}>
+                      {req.auto_repair_resolved
+                        ? 'concluído na TV'
+                        : 'tentou corrigir sozinho e pediu apoio'}
+                    </strong>
+                    {stepLabels.length > 0 ? ` (${stepLabels.join(' • ')})` : ''}
                   </div>
                 ) : null}
               </div>
@@ -125,7 +185,7 @@ export const HelpRequestsBanner: React.FC<HelpRequestsBannerProps> = ({
               <div className="nl-v51-help-actions">
                 <button
                   type="button"
-                  className="nl-btn nl-btn-sm nl-btn-one-click-fix"
+                  className="nl-btn nl-btn-sm nl-btn-primary"
                   disabled={isFixing || isResolving}
                   aria-busy={isFixing}
                   data-testid={`help-req-fix-btn-${req.id}`}
@@ -136,7 +196,7 @@ export const HelpRequestsBanner: React.FC<HelpRequestsBannerProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="nl-btn nl-btn-sm nl-btn-remote-assist"
+                  className="nl-btn nl-btn-sm nl-btn-secondary"
                   disabled={isResolving}
                   data-testid={`help-req-screen-btn-${req.id}`}
                   onClick={() => onViewScreen(req)}
@@ -146,7 +206,7 @@ export const HelpRequestsBanner: React.FC<HelpRequestsBannerProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="nl-btn nl-btn-sm nl-btn-success"
+                  className="nl-btn nl-btn-sm nl-btn-secondary"
                   disabled={isResolving}
                   aria-busy={isResolving}
                   data-testid={`help-req-resolve-btn-${req.id}`}
@@ -160,6 +220,36 @@ export const HelpRequestsBanner: React.FC<HelpRequestsBannerProps> = ({
           );
         })}
       </div>
+
+      {hiddenCount > 0 ? (
+        <div
+          style={{
+            borderTop: '1px solid var(--nl-border)',
+            paddingTop: 8,
+            display: 'flex',
+            justifyContent: 'flex-start',
+          }}
+        >
+          <button
+            type="button"
+            className="nl-btn nl-btn-ghost nl-btn-sm"
+            aria-expanded={expanded}
+            data-testid="help-requests-toggle-more-btn"
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            {expanded ? (
+              <>
+                <ChevronUp size={14} aria-hidden="true" /> Mostrar menos chamados
+              </>
+            ) : (
+              <>
+                <ChevronDown size={14} aria-hidden="true" /> Ver mais {hiddenCount}{' '}
+                {hiddenCount === 1 ? 'chamado' : 'chamados'}
+              </>
+            )}
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 };

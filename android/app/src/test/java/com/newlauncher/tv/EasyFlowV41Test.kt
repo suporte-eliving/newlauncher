@@ -15,8 +15,8 @@ class EasyFlowV41Test {
 
     @Test
     fun buildConfigTargetsV440AndNossacidadeProductionServer() {
-        assertEquals(50100, BuildConfig.VERSION_CODE)
-        assertEquals("5.1.0", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
+        assertEquals(50101, BuildConfig.VERSION_CODE)
+        assertEquals("5.1.1", BuildConfig.VERSION_NAME.removeSuffix("-debug"))
         assertEquals("https://nossacidade.site", BuildConfig.DEFAULT_SERVER_URL)
         assertEquals(
             "https://nossacidade.site",

@@ -894,6 +894,30 @@ object CommercialV3Parser {
     }
 
     /**
+     * Decide de forma pura se uma mensagem direta/broadcast pendente deve abrir o modal agora:
+     * - Nunca abre em background ([isActivityForeground] == false), preservando o aviso para `onResume()`;
+     * - Nunca abre quando o launcher está bloqueado ([isLauncherLocked] == true);
+     * - Nunca duplica se o mesmo `msg.id` já está aberto em tela ([currentlyDisplayedMessageId] == msg.id);
+     * - Nunca reexibe se já foi confirmado pelo usuário ([lastSeenMessageId] == msg.id).
+     */
+    fun canDisplayDirectMessageNow(
+        msg: DirectSupportMessage?,
+        lastSeenMessageId: String,
+        isLauncherLocked: Boolean,
+        isActivityForeground: Boolean,
+        currentlyDisplayedMessageId: String?
+    ): Boolean {
+        if (isLauncherLocked || !isActivityForeground) return false
+        if (!shouldShowDirectMessage(msg, lastSeenMessageId)) return false
+        val id = msg?.id?.trim().orEmpty()
+        if (id.isEmpty()) return false
+        if (!currentlyDisplayedMessageId.isNullOrBlank() && currentlyDisplayedMessageId.trim() == id) {
+            return false
+        }
+        return true
+    }
+
+    /**
      * Extrai as chaves HMAC derivadas por dispositivo enviadas pelo backend em `POST /api/v1/device/enroll`.
      */
     fun parseSigningKeys(data: JSONObject?): DeviceSigningKeys {

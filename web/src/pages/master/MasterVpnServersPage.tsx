@@ -24,7 +24,12 @@ import {
   getStatusLabelPt,
 } from '../../components/ui';
 import type { VpnServerItem } from '../../types/api';
-import { copyTextToClipboard, formatDateTime } from '../../utils/format';
+import {
+  copyTextToClipboard,
+  formatDateTime,
+  formatGbPtBr,
+  formatTrafficQuotaPercent,
+} from '../../utils/format';
 
 function suggestNextVpnSubnet(servers: VpnServerItem[]): string {
   const usedOctets = new Set<number>([1]);
@@ -72,7 +77,7 @@ export const MasterVpnServersPage: React.FC = () => {
   const [capacityDevices, setCapacityDevices] = useState('150');
   const [capacityMbps, setCapacityMbps] = useState('500');
   const [monthlyLimitGb, setMonthlyLimitGb] = useState('4000');
-  const [opLimitPercent, setOpLimitPercent] = useState('80');
+  const [opLimitPercent, setOpLimitPercent] = useState('85');
   const [priority, setPriority] = useState('10');
   const [saving, setSaving] = useState(false);
 
@@ -137,7 +142,7 @@ export const MasterVpnServersPage: React.FC = () => {
         nominal_capacity_devices: Number(capacityDevices) || 100,
         measured_capacity_mbps: Number(capacityMbps) || 500,
         monthly_traffic_limit_gb: Number(monthlyLimitGb) || 4000,
-        operational_limit_percent: Number(opLimitPercent) || 80,
+        operational_limit_percent: Number(opLimitPercent) || 85,
         priority: Number(priority) || 10,
         enabled: true,
       });
@@ -256,14 +261,24 @@ export const MasterVpnServersPage: React.FC = () => {
       {servers.length > 0 ? (
         <div className="nl-grid-2">
           {servers.map((srv) => {
+            const opLimit =
+              srv.operational_limit_percent > 0 ? srv.operational_limit_percent : 85;
             const loadPct =
               srv.nominal_capacity_devices > 0
                 ? Math.min(100, Math.round((srv.active_devices_count / srv.nominal_capacity_devices) * 100))
                 : 0;
-            const trafficPct =
-              srv.monthly_traffic_limit_gb > 0
-                ? Math.min(100, Math.round((srv.monthly_traffic_used_gb / srv.monthly_traffic_limit_gb) * 100))
-                : 0;
+            const trafficQuota = formatTrafficQuotaPercent(
+              srv.monthly_traffic_used_gb,
+              srv.monthly_traffic_limit_gb,
+            );
+            const trafficBarColor =
+              trafficQuota.rawPct >= 95
+                ? 'var(--nl-danger)'
+                : trafficQuota.rawPct >= opLimit
+                  ? 'var(--nl-warning)'
+                  : 'var(--nl-primary)';
+            const trafficUsedLabel = formatGbPtBr(srv.monthly_traffic_used_gb);
+            const trafficLimitLabel = formatGbPtBr(srv.monthly_traffic_limit_gb);
 
             const isBusy = busyServerId === srv.id;
             const menuItems: ActionMenuItem[] = [
@@ -336,13 +351,21 @@ export const MasterVpnServersPage: React.FC = () => {
                       {srv.active_devices_count} / {srv.nominal_capacity_devices} ({loadPct}%)
                     </strong>
                   </div>
-                  <div className="nl-progress-track">
+                  <div
+                    className="nl-progress-track"
+                    role="progressbar"
+                    aria-label={`Aparelhos ativos em ${srv.name}`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={loadPct}
+                    aria-valuetext={`${srv.active_devices_count} de ${srv.nominal_capacity_devices} aparelhos (${loadPct}%)`}
+                  >
                     <div
                       className="nl-progress-fill"
                       style={{
                         width: `${loadPct}%`,
                         background:
-                          loadPct >= srv.operational_limit_percent
+                          loadPct >= opLimit
                             ? 'var(--nl-danger)'
                             : loadPct >= 65
                               ? 'var(--nl-warning)'
@@ -364,21 +387,34 @@ export const MasterVpnServersPage: React.FC = () => {
                 <div>
                   <div className="nl-between" style={{ fontSize: 12.5, marginBottom: 4 }}>
                     <span>Tráfego mensal</span>
-                    <strong className="nl-tabular">
-                      {srv.monthly_traffic_used_gb} / {srv.monthly_traffic_limit_gb} GB ({trafficPct}%)
+                    <strong
+                      className="nl-tabular"
+                      style={{
+                        color:
+                          trafficQuota.rawPct >= 95
+                            ? '#fca5a5'
+                            : trafficQuota.rawPct >= opLimit
+                              ? '#fcd34d'
+                              : undefined,
+                      }}
+                    >
+                      {trafficUsedLabel} / {trafficLimitLabel} ({trafficQuota.label})
                     </strong>
                   </div>
-                  <div className="nl-progress-track">
+                  <div
+                    className="nl-progress-track"
+                    role="progressbar"
+                    aria-label={`Tráfego mensal em ${srv.name}`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(trafficQuota.barPct)}
+                    aria-valuetext={`${trafficUsedLabel} de ${trafficLimitLabel} (${trafficQuota.label})`}
+                  >
                     <div
                       className="nl-progress-fill"
                       style={{
-                        width: `${trafficPct}%`,
-                        background:
-                          trafficPct >= 90
-                            ? 'var(--nl-danger)'
-                            : trafficPct >= 75
-                              ? 'var(--nl-warning)'
-                              : 'var(--nl-primary)',
+                        width: `${trafficQuota.barPct}%`,
+                        background: trafficBarColor,
                       }}
                     />
                   </div>

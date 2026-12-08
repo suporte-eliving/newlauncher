@@ -222,11 +222,23 @@ export const MasterOverviewPage: React.FC = () => {
             </div>
 
             <BandwidthSavingsPanel
-              measuredBytes={bandwidth?.measured_vpn_total_bytes ?? overview.measured_vpn_total_bytes}
-              estimatedSavedBytes={bandwidth?.estimated_saved_bytes ?? overview.estimated_saved_bytes}
+              measuredBytes={
+                bandwidth &&
+                (bandwidth.measured_vpn_total_bytes > 0 || overview.measured_vpn_total_bytes === 0)
+                  ? bandwidth.measured_vpn_total_bytes
+                  : overview.measured_vpn_total_bytes
+              }
+              estimatedSavedBytes={
+                bandwidth &&
+                (bandwidth.estimated_saved_bytes > 0 || overview.estimated_saved_bytes === 0)
+                  ? bandwidth.estimated_saved_bytes
+                  : overview.estimated_saved_bytes
+              }
               directCount={bandwidth?.direct_sessions_count ?? overview.direct_connections_count}
               vpnCount={bandwidth?.vpn_sessions_count ?? overview.vpn_active_count}
-              disclaimer={bandwidth?.estimation_disclaimer}
+              disclaimer={bandwidth?.estimation_disclaimer ?? overview.estimated_saved_label}
+              periodMonth={bandwidth?.period_month ?? overview.period_month}
+              periodScope={bandwidth?.period_scope ?? overview.period_scope}
             />
           </section>
         </>

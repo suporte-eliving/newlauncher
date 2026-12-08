@@ -45,6 +45,7 @@ export function loadConfigFromEnv(): AgentConfig {
     },
     stateFilePath:
       process.env.NL_STATE_FILE?.trim() || '/var/lib/newlauncher-wg-agent/traffic-state.json',
+    timeZone: envString('NL_TIMEZONE', 'America/Sao_Paulo'),
     syncNftables: (process.env.NL_SYNC_NFTABLES ?? 'true').toLowerCase() === 'true',
     peerMaxMbps: Math.max(0, envNumber('NL_WG_PEER_MAX_MBPS', 0)),
     metricsHost: process.env.NL_METRICS_HOST?.trim() || '127.0.0.1',

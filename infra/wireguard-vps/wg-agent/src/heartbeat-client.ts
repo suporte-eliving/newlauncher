@@ -7,7 +7,7 @@ import type {
   AuthorizedPeer,
   HeartbeatPayload,
   HeartbeatResponseData,
-  ServerCapacityConfig,
+  HeartbeatServerLimits,
 } from './types.ts';
 
 export interface HeartbeatClientOptions {
@@ -160,7 +160,7 @@ export class HeartbeatClient {
 
     const rawLimits =
       dataObj.server_limits && typeof dataObj.server_limits === 'object'
-        ? (dataObj.server_limits as Partial<ServerCapacityConfig>)
+        ? (dataObj.server_limits as HeartbeatServerLimits)
         : undefined;
 
     return {

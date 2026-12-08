@@ -151,6 +151,7 @@ export interface HeartbeatPayload {
   current_bandwidth_mbps: number;
   monthly_traffic_used_gb: number;
   monthly_traffic_limit_gb: number;
+  month_key: string;
   operational_limit_percent: number;
   latency_ms: number | null;
   health_status: HealthStatus;
@@ -171,10 +172,15 @@ export interface HeartbeatPayload {
   agent_version: string;
 }
 
+export interface HeartbeatServerLimits extends Partial<ServerCapacityConfig> {
+  monthly_traffic_used_gb?: number;
+  monthly_traffic_month?: string | null;
+}
+
 export interface HeartbeatResponseData {
   server_id?: string;
   sync_interval_seconds?: number;
-  server_limits?: Partial<ServerCapacityConfig>;
+  server_limits?: HeartbeatServerLimits;
   authorized_peers: AuthorizedPeer[];
   revoked_peers: string[];
 }
@@ -208,6 +214,7 @@ export interface AgentConfig {
   httpTimeoutMs: number;
   capacity: ServerCapacityConfig;
   stateFilePath?: string;
+  timeZone?: string;
   syncNftables: boolean;
   peerMaxMbps?: number;
   metricsHost?: string;

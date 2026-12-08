@@ -23,10 +23,11 @@ const PG_MIGRATION_FILES = [
   '011_firevpn_device_type.sql',
   '012_crm_sync_integration.sql',
   '013_super_admin_own_tenant.sql',
+  '014_traffic_metrics_accuracy.sql',
 ] as const;
 
 /**
- * Executa todas as migrations oficiais PostgreSQL 16 (001..013) de forma 100% idempotente,
+ * Executa todas as migrations oficiais PostgreSQL 16 (001..014) de forma 100% idempotente,
  * garantindo compatibilidade tanto com bancos novos quanto com bancos PG16 já em produção.
  */
 export async function runPostgresMigrations(
@@ -494,4 +495,101 @@ export function runSqliteSuperAdminOwnTenantMigration(db: SqliteRawDb): void {
     CREATE INDEX IF NOT EXISTS idx_users_home_tenant_id
       ON users (home_tenant_id) WHERE home_tenant_id IS NOT NULL;
   `);
+}
+
+/**
+ * Aplica a Migration 014 (Precisão de Tráfego Mensal — `vpn_servers.monthly_traffic_month`,
+ * consolidação de duplicatas e índices únicos parciais em `traffic_metrics`) de forma 100%
+ * idempotente em bancos SQLite novos ou existentes, espelhando 1:1 PG16 sem criar novas tabelas
+ * (mantém exatamente 39 tabelas).
+ */
+export function runSqliteTrafficMetricsAccuracyMigration(db: SqliteRawDb): void {
+  const existingTables = new Set(
+    db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((r) => String(r.name).toLowerCase()),
+  );
+
+  if (existingTables.has('vpn_servers')) {
+    addSqliteColumnIfMissing(db, 'vpn_servers', 'monthly_traffic_month', 'TEXT');
+  }
+
+  if (existingTables.has('traffic_metrics')) {
+    db.exec(`
+      UPDATE traffic_metrics
+      SET
+        measured_vpn_rx_bytes = agg.sum_rx,
+        measured_vpn_tx_bytes = agg.sum_tx,
+        direct_sessions_count = agg.sum_direct,
+        vpn_sessions_count    = agg.sum_vpn,
+        estimated_saved_bytes = agg.sum_saved,
+        updated_at            = agg.max_updated_at
+      FROM (
+        SELECT
+          MIN(id)                    AS keep_id,
+          SUM(measured_vpn_rx_bytes) AS sum_rx,
+          SUM(measured_vpn_tx_bytes) AS sum_tx,
+          SUM(direct_sessions_count) AS sum_direct,
+          SUM(vpn_sessions_count)    AS sum_vpn,
+          SUM(estimated_saved_bytes) AS sum_saved,
+          MAX(updated_at)            AS max_updated_at
+        FROM traffic_metrics
+        WHERE vpn_server_id IS NOT NULL
+        GROUP BY tenant_id, vpn_server_id, device_id, period_bucket
+        HAVING COUNT(*) > 1
+      ) AS agg
+      WHERE traffic_metrics.id = agg.keep_id;
+
+      DELETE FROM traffic_metrics
+      WHERE vpn_server_id IS NOT NULL
+        AND id NOT IN (
+          SELECT MIN(id)
+          FROM traffic_metrics
+          WHERE vpn_server_id IS NOT NULL
+          GROUP BY tenant_id, vpn_server_id, device_id, period_bucket
+        );
+
+      UPDATE traffic_metrics
+      SET
+        measured_vpn_rx_bytes = agg.sum_rx,
+        measured_vpn_tx_bytes = agg.sum_tx,
+        direct_sessions_count = agg.sum_direct,
+        vpn_sessions_count    = agg.sum_vpn,
+        estimated_saved_bytes = agg.sum_saved,
+        updated_at            = agg.max_updated_at
+      FROM (
+        SELECT
+          MIN(id)                    AS keep_id,
+          SUM(measured_vpn_rx_bytes) AS sum_rx,
+          SUM(measured_vpn_tx_bytes) AS sum_tx,
+          SUM(direct_sessions_count) AS sum_direct,
+          SUM(vpn_sessions_count)    AS sum_vpn,
+          SUM(estimated_saved_bytes) AS sum_saved,
+          MAX(updated_at)            AS max_updated_at
+        FROM traffic_metrics
+        WHERE vpn_server_id IS NULL
+        GROUP BY tenant_id, device_id, period_bucket
+        HAVING COUNT(*) > 1
+      ) AS agg
+      WHERE traffic_metrics.id = agg.keep_id;
+
+      DELETE FROM traffic_metrics
+      WHERE vpn_server_id IS NULL
+        AND id NOT IN (
+          SELECT MIN(id)
+          FROM traffic_metrics
+          WHERE vpn_server_id IS NULL
+          GROUP BY tenant_id, device_id, period_bucket
+        );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_traffic_metrics_vpn_bucket
+        ON traffic_metrics (tenant_id, vpn_server_id, device_id, period_bucket)
+        WHERE vpn_server_id IS NOT NULL;
+
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_traffic_metrics_direct_bucket
+        ON traffic_metrics (tenant_id, device_id, period_bucket)
+        WHERE vpn_server_id IS NULL;
+    `);
+  }
 }

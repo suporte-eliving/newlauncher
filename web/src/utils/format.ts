@@ -12,6 +12,108 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${value.toLocaleString('pt-BR', { maximumFractionDigits: idx >= 2 ? 2 : 0 })} ${units[idx]}`;
 }
 
+/**
+ * Formata tráfego de rede em base decimal SI (1000) para bater 1:1 com
+ * os GB contabilizados pelo wg-agent e pela franquia mensal das VPS.
+ */
+export function formatNetworkBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) {
+    return '0 B';
+  }
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let idx = 0;
+  while (value >= 1000 && idx < units.length - 1) {
+    value /= 1000;
+    idx += 1;
+  }
+  if (idx === 1 && Number(value.toFixed(1)) >= 1000 && idx < units.length - 1) {
+    value /= 1000;
+    idx += 1;
+  } else if (idx >= 2 && idx < units.length - 1 && Number(value.toFixed(2)) >= 1000) {
+    value /= 1000;
+    idx += 1;
+  }
+  if (idx === 0) {
+    return `${Math.round(value).toLocaleString('pt-BR', { maximumFractionDigits: 0 })} ${units[idx]}`;
+  }
+  if (idx === 1) {
+    return `${value.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} ${units[idx]}`;
+  }
+  return `${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${units[idx]}`;
+}
+
+/**
+ * Formata volumes em GB com leitura natural PT-BR (ex.: "0,08 GB", "12,4 GB", "4.000 GB").
+ */
+export function formatGbPtBr(gb: number | null | undefined): string {
+  if (gb === null || gb === undefined || !Number.isFinite(gb) || gb <= 0) {
+    return '0 GB';
+  }
+  if (gb < 0.01) {
+    return '< 0,01 GB';
+  }
+  if (gb < 1) {
+    return `${gb.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} GB`;
+  }
+  if (gb < 10) {
+    return `${gb.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} GB`;
+  }
+  if (gb < 1000) {
+    return `${gb.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} GB`;
+  }
+  return `${gb.toLocaleString('pt-BR', { maximumFractionDigits: 0 })} GB`;
+}
+
+/**
+ * Calcula percentual real de uso da franquia mensal preservando estouros > 100% no texto
+ * e exibindo "< 0,1%" para consumos positivos muito pequenos (evitando "(0%)" enganoso).
+ */
+export function formatTrafficQuotaPercent(
+  usedGb: number | null | undefined,
+  limitGb: number | null | undefined,
+): { rawPct: number; barPct: number; label: string } {
+  const used = typeof usedGb === 'number' && Number.isFinite(usedGb) && usedGb > 0 ? usedGb : 0;
+  const limit = typeof limitGb === 'number' && Number.isFinite(limitGb) && limitGb > 0 ? limitGb : 0;
+  if (limit <= 0 || used <= 0) {
+    return { rawPct: 0, barPct: 0, label: '0%' };
+  }
+  const rawPct = Number(((used * 100) / limit).toFixed(6));
+  const barPct = Math.min(100, Math.max(0, rawPct));
+  if (rawPct < 0.1) {
+    return { rawPct, barPct, label: '< 0,1%' };
+  }
+  if (rawPct < 10) {
+    return {
+      rawPct,
+      barPct,
+      label: `${rawPct.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`,
+    };
+  }
+  return {
+    rawPct,
+    barPct,
+    label: `${Math.round(rawPct).toLocaleString('pt-BR')}%`,
+  };
+}
+
+/**
+ * Converte "YYYY-MM" (ex.: "2026-12") para "MM/YYYY" (ex.: "12/2026").
+ */
+export function formatPeriodMonthPtBr(periodMonth: string | null | undefined): string | null {
+  if (!periodMonth) return null;
+  const trimmed = periodMonth.trim();
+  const isoMatch = trimmed.match(/^(\d{4})-(\d{2})$/);
+  if (isoMatch) {
+    return `${isoMatch[2]}/${isoMatch[1]}`;
+  }
+  const brMatch = trimmed.match(/^(\d{2})\/(\d{4})$/);
+  if (brMatch) {
+    return `${brMatch[1]}/${brMatch[2]}`;
+  }
+  return null;
+}
+
 export function formatCurrencyBRL(cents: number | null | undefined): string {
   const val = (cents ?? 0) / 100;
   return val.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });

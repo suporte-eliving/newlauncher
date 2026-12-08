@@ -18,6 +18,7 @@ import {
   toEpochMsSafe,
   toIsoStringSafe,
 } from '../../shared/crypto.js';
+import { getLocalDateBucket } from '../../shared/date.js';
 import {
   BadRequestError,
   ConflictError,
@@ -1667,6 +1668,11 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           optionalBoolean(rawCapabilities, 'is_device_owner')
         : null);
 
+    const prevDeviceSeen = await app.db.queryOne<{ last_seen_at: string | Date | null }>(
+      'SELECT last_seen_at FROM devices WHERE id = ? AND tenant_id = ?',
+      [dev.deviceId, dev.tenantId],
+    );
+
     await app.db.execute(
       `INSERT INTO device_heartbeats (
         id, device_id, tenant_id, state, is_playing, network_type, wifi_rssi,
@@ -1859,35 +1865,34 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
       }
     }
 
-    // Atualiza métricas de sessão direta (economia estimada explícita quando isPlaying && directOk && !vpnActive!)
+    // Atualiza métricas de sessão direta (economia estimada proporcional ao intervalo real desde last_seen_at,
+    // evitando inflação de 12x durante Fast-Poll de 5s)
     if (isPlaying && directOk && !vpnActive) {
-      const periodBucket = now.slice(0, 10);
-      const estimatedChunkBytes = 15 * 1024 * 1024; // estimativa conservadora por intervalo de playback direto
-      const existingMetric = await app.db.queryOne<{ id: string }>(
-        `SELECT id FROM traffic_metrics
-         WHERE tenant_id = ? AND device_id = ? AND period_bucket = ? AND vpn_server_id IS NULL`,
-        [dev.tenantId, dev.deviceId, periodBucket],
+      const periodBucket = getLocalDateBucket(new Date(nowMs));
+      const prevSeenMs = prevDeviceSeen?.last_seen_at
+        ? toEpochMsSafe(prevDeviceSeen.last_seen_at, 0)
+        : 0;
+      const elapsedSeconds =
+        prevSeenMs > 0
+          ? Math.max(1, Math.min(300, Math.round((nowMs - prevSeenMs) / 1000)))
+          : 60;
+      const estimatedChunkBytes = elapsedSeconds * 256_000; // ~2 Mbps proporcional ao tempo real
+
+      await app.db.execute(
+        `INSERT INTO traffic_metrics (
+          id, tenant_id, vpn_server_id, device_id, period_bucket,
+          measured_vpn_rx_bytes, measured_vpn_tx_bytes, direct_sessions_count,
+          vpn_sessions_count, estimated_saved_bytes, is_estimate_saved, updated_at
+        ) VALUES (?, ?, NULL, ?, ?, 0, 0, 1, 0, ?, ?, ?)
+        ON CONFLICT (tenant_id, device_id, period_bucket)
+        WHERE vpn_server_id IS NULL
+        DO UPDATE SET
+          direct_sessions_count = traffic_metrics.direct_sessions_count + 1,
+          estimated_saved_bytes = traffic_metrics.estimated_saved_bytes + EXCLUDED.estimated_saved_bytes,
+          is_estimate_saved = EXCLUDED.is_estimate_saved,
+          updated_at = EXCLUDED.updated_at`,
+        [randomId(), dev.tenantId, dev.deviceId, periodBucket, estimatedChunkBytes, true, now],
       );
-      if (existingMetric) {
-        await app.db.execute(
-          `UPDATE traffic_metrics
-           SET direct_sessions_count = direct_sessions_count + 1,
-               estimated_saved_bytes = estimated_saved_bytes + ?,
-               is_estimate_saved = ?,
-               updated_at = ?
-           WHERE id = ?`,
-          [estimatedChunkBytes, true, now, existingMetric.id],
-        );
-      } else {
-        await app.db.execute(
-          `INSERT INTO traffic_metrics (
-            id, tenant_id, vpn_server_id, device_id, period_bucket,
-            measured_vpn_rx_bytes, measured_vpn_tx_bytes, direct_sessions_count,
-            vpn_sessions_count, estimated_saved_bytes, is_estimate_saved, updated_at
-          ) VALUES (?, ?, NULL, ?, ?, 0, 0, 1, 0, ?, ?, ?)`,
-          [randomId(), dev.tenantId, dev.deviceId, periodBucket, estimatedChunkBytes, true, now],
-        );
-      }
     }
 
     // Expira comandos vencidos e entrega comandos PENDING válidos assinados
@@ -2520,42 +2525,22 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           [recoveryConfirmed, now, dev.deviceId, dev.tenantId],
         );
 
-        const periodBucket = now.slice(0, 10);
-        const existingMetric = await tx.queryOne<{ id: string }>(
-          `SELECT id FROM traffic_metrics
-           WHERE tenant_id = ? AND vpn_server_id = ? AND device_id = ? AND period_bucket = ?`,
-          [dev.tenantId, session.vpn_server_id, dev.deviceId, periodBucket],
+        // Contabiliza apenas a contagem de sessões VPN em traffic_metrics;
+        // os bytes medidos reais têm fonte única no wg-agent (evita dupla contagem com rx/tx do Android).
+        const periodBucket = getLocalDateBucket(new Date(now));
+        await tx.execute(
+          `INSERT INTO traffic_metrics (
+            id, tenant_id, vpn_server_id, device_id, period_bucket,
+            measured_vpn_rx_bytes, measured_vpn_tx_bytes, direct_sessions_count,
+            vpn_sessions_count, estimated_saved_bytes, is_estimate_saved, updated_at
+          ) VALUES (?, ?, ?, ?, ?, 0, 0, 0, 1, 0, ?, ?)
+          ON CONFLICT (tenant_id, vpn_server_id, device_id, period_bucket)
+          WHERE vpn_server_id IS NOT NULL
+          DO UPDATE SET
+            vpn_sessions_count = traffic_metrics.vpn_sessions_count + 1,
+            updated_at = EXCLUDED.updated_at`,
+          [randomId(), dev.tenantId, session.vpn_server_id, dev.deviceId, periodBucket, true, now],
         );
-        if (existingMetric) {
-          await tx.execute(
-            `UPDATE traffic_metrics
-             SET measured_vpn_rx_bytes = measured_vpn_rx_bytes + ?,
-                 measured_vpn_tx_bytes = measured_vpn_tx_bytes + ?,
-                 vpn_sessions_count = vpn_sessions_count + 1,
-                 updated_at = ?
-             WHERE id = ?`,
-            [rxBytes, txBytes, now, existingMetric.id],
-          );
-        } else {
-          await tx.execute(
-            `INSERT INTO traffic_metrics (
-              id, tenant_id, vpn_server_id, device_id, period_bucket,
-              measured_vpn_rx_bytes, measured_vpn_tx_bytes, direct_sessions_count,
-              vpn_sessions_count, estimated_saved_bytes, is_estimate_saved, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, 0, ?, ?)`,
-            [
-              randomId(),
-              dev.tenantId,
-              session.vpn_server_id,
-              dev.deviceId,
-              periodBucket,
-              rxBytes,
-              txBytes,
-              true,
-              now,
-            ],
-          );
-        }
       });
     }
 

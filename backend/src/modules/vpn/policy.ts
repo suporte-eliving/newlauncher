@@ -33,6 +33,7 @@ export interface VpnServerRow {
   active_devices_count: number;
   current_bandwidth_mbps: number;
   monthly_traffic_used_gb: number;
+  monthly_traffic_month?: string | null;
   latency_ms: number;
   health_status: 'HEALTHY' | 'DEGRADED' | 'OVERLOADED' | 'OFFLINE';
   access_policy_json: string;

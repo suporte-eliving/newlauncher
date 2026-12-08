@@ -2,6 +2,7 @@ import { asBool, asNumber, nowIso } from '../../db/types.js';
 import { recordAuditLog, recordSecurityEvent, upsertGroupedAlert } from '../../shared/audit.js';
 import type { AppContext } from '../../shared/context.js';
 import { randomId, randomToken, sha256Hex } from '../../shared/crypto.js';
+import { getLocalDateBucket, getLocalMonthKey, isValidMonthKey } from '../../shared/date.js';
 import { BadRequestError, NotFoundError, UnauthorizedError } from '../../shared/errors.js';
 import {
   optionalBoolean,
@@ -27,6 +28,12 @@ function isValidIpv4Cidr(cidr: string): boolean {
   return Number.isInteger(prefix) && prefix >= 8 && prefix <= 30;
 }
 
+function nonNegativeInt(value: unknown): number {
+  const n = asNumber(value, 0);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.floor(n);
+}
+
 function sanitizeServerForApi(row: VpnServerRow): Record<string, unknown> {
   const { agent_key_hash: _hidden, ...rest } = row;
   return {
@@ -36,6 +43,8 @@ function sanitizeServerForApi(row: VpnServerRow): Record<string, unknown> {
 }
 
 export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
+  // Baseline em memória (por instância de app) para fallback seguro de wg-agents legados sem rx_delta_bytes/tx_delta_bytes
+  const legacyPeerCounters = new Map<string, { rx: number; tx: number }>();
   // GET /api/v1/master/vpn-servers
   router.get('/api/v1/master/vpn-servers', async (ctx) => {
     await requireMaster(app, ctx);
@@ -454,6 +463,9 @@ export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
       throw new UnauthorizedError('Chave X-VPN-Server-Key não reconhecida.');
     }
 
+    const nowDate = new Date();
+    const now = nowDate.toISOString();
+
     const activeDevices = Math.max(
       0,
       Math.round(optionalNumber(ctx.body, 'active_devices_count') ?? asNumber(server.active_devices_count, 0)),
@@ -462,44 +474,71 @@ export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
       0,
       optionalNumber(ctx.body, 'current_bandwidth_mbps') ?? asNumber(server.current_bandwidth_mbps, 0),
     );
-    const monthlyUsedGb = Math.max(
-      0,
-      optionalNumber(ctx.body, 'monthly_traffic_used_gb') ?? asNumber(server.monthly_traffic_used_gb, 0),
-    );
+    const rawMonthKey = optionalString(ctx.body, 'month_key');
+    const currentMonth = isValidMonthKey(rawMonthKey) ? rawMonthKey.trim() : getLocalMonthKey(nowDate);
+    const storedMonth =
+      typeof server.monthly_traffic_month === 'string' && server.monthly_traffic_month.trim()
+        ? server.monthly_traffic_month.trim()
+        : null;
+    const storedUsedGb = Math.max(0, asNumber(server.monthly_traffic_used_gb, 0));
+    const incomingRawGb = optionalNumber(ctx.body, 'monthly_traffic_used_gb');
+    const incomingUsedGb =
+      incomingRawGb !== null
+        ? Math.max(0, incomingRawGb)
+        : storedMonth === currentMonth || storedMonth === null
+          ? storedUsedGb
+          : 0;
+    // Proteção contra reset acidental dentro do mesmo mês (ex.: perda/corrupção de traffic-state.json)
+    const effectiveUsedGb =
+      storedMonth === currentMonth ? Math.max(storedUsedGb, incomingUsedGb) : incomingUsedGb;
+
     const latencyMs = Math.max(
       0,
       Math.round(optionalNumber(ctx.body, 'latency_ms') ?? asNumber(server.latency_ms, 15)),
     );
     const reportedHealth = optionalString(ctx.body, 'health_status') as VpnServerRow['health_status'] | null;
 
-    // Recalcula saúde caso a carga exceda o limite operacional
+    // Recalcula saúde caso carga de devices, banda ou franquia mensal exceda os limiares unificados
     const nominal = Math.max(1, asNumber(server.nominal_capacity_devices, 100));
     const limitPct = asNumber(server.operational_limit_percent, 85);
+    const limitGb = asNumber(server.monthly_traffic_limit_gb, 2000);
+    const trafficPercent = limitGb > 0 ? (effectiveUsedGb / limitGb) * 100 : 0;
+    const warnThreshold = limitPct;
+    const trafficCritical = trafficPercent >= 95;
+    const trafficWarning = !trafficCritical && trafficPercent >= warnThreshold;
+
     const computedOverloaded =
       activeDevices >= nominal ||
       (activeDevices / nominal) * 100 >= limitPct ||
       (asNumber(server.measured_capacity_mbps, 250) > 0 &&
-        (currentBw / asNumber(server.measured_capacity_mbps, 250)) * 100 >= limitPct);
+        (currentBw / asNumber(server.measured_capacity_mbps, 250)) * 100 >= limitPct) ||
+      trafficCritical;
+
+    const validReportedHealth =
+      reportedHealth && ['HEALTHY', 'DEGRADED', 'OVERLOADED', 'OFFLINE'].includes(reportedHealth)
+        ? reportedHealth
+        : null;
 
     const finalHealth: VpnServerRow['health_status'] =
-      reportedHealth && ['HEALTHY', 'DEGRADED', 'OVERLOADED', 'OFFLINE'].includes(reportedHealth)
-        ? computedOverloaded && reportedHealth === 'HEALTHY'
-          ? 'OVERLOADED'
-          : reportedHealth
+      validReportedHealth === 'OFFLINE'
+        ? 'OFFLINE'
         : computedOverloaded
           ? 'OVERLOADED'
-          : 'HEALTHY';
+          : validReportedHealth === 'OVERLOADED'
+            ? 'OVERLOADED'
+            : trafficWarning
+              ? 'DEGRADED'
+              : validReportedHealth ?? 'HEALTHY';
 
-    const now = nowIso();
     await app.db.execute(
       `UPDATE vpn_servers
        SET active_devices_count = ?, current_bandwidth_mbps = ?, monthly_traffic_used_gb = ?,
-           latency_ms = ?, health_status = ?, last_check_at = ?
+           monthly_traffic_month = ?, latency_ms = ?, health_status = ?, last_check_at = ?
        WHERE id = ?`,
-      [activeDevices, currentBw, monthlyUsedGb, latencyMs, finalHealth, now, server.id],
+      [activeDevices, currentBw, effectiveUsedGb, currentMonth, latencyMs, finalHealth, now, server.id],
     );
 
-    if (finalHealth === 'OVERLOADED' || finalHealth === 'OFFLINE') {
+    if (finalHealth === 'OVERLOADED' || finalHealth === 'OFFLINE' || trafficCritical) {
       await upsertGroupedAlert(app.db, {
         tenantId: null,
         vpnServerId: server.id,
@@ -507,55 +546,207 @@ export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
         category: 'INFRA_VPN',
         fingerprint: `wg_agent_health:${server.id}:${finalHealth}`,
         title: `Servidor WireGuard ${server.name} reportou ${finalHealth}`,
-        message: `Ativos: ${activeDevices}/${nominal}, Banda: ${currentBw} Mbps, Consumo mês: ${monthlyUsedGb} GB.`,
+        message: `Ativos: ${activeDevices}/${nominal}, Banda: ${currentBw} Mbps, Consumo mês: ${effectiveUsedGb} GB/${limitGb} GB (${trafficPercent.toFixed(1)}%).`,
+        webhookUrl: app.config.alertWebhookUrl,
+      });
+    } else if (trafficWarning) {
+      await upsertGroupedAlert(app.db, {
+        tenantId: null,
+        vpnServerId: server.id,
+        severity: 'WARNING',
+        category: 'INFRA_VPN',
+        fingerprint: `vpn_traffic_warn:${server.id}:${currentMonth}`,
+        title: `Franquia mensal da VPS ${server.name} em ${trafficPercent.toFixed(1)}% (${currentMonth})`,
+        message: `Consumo mensal atingiu ${effectiveUsedGb} GB de ${limitGb} GB (limiar operacional: ${warnThreshold}%).`,
         webhookUrl: app.config.alertWebhookUrl,
       });
     }
 
-    // Registra métricas reais reportadas por peer (suporta tanto `client_public_key` do wg-agent quanto `public_key`!)
+    // Fonte única de verdade por deltas de peers (suporta `client_public_key` e `public_key`):
+    // - Ignora peers ociosos (rx_delta_bytes=0 && tx_delta_bytes=0) -> zero inflação em dias ociosos e zero N+1.
+    // - Resolve peers em 1 única query e acumula traffic_metrics no fuso America/Sao_Paulo em 1 única transação.
     const peerTelemetry = Array.isArray(ctx.body.peers)
       ? (ctx.body.peers as Array<{
           client_public_key?: string;
           public_key?: string;
           rx_bytes?: number;
           tx_bytes?: number;
+          rx_delta_bytes?: number;
+          tx_delta_bytes?: number;
         }>)
       : [];
 
-    const periodBucket = now.slice(0, 10);
-    for (const pt of peerTelemetry) {
-      const peerPubKey = pt.client_public_key ?? pt.public_key;
-      if (!peerPubKey) continue;
-      const peerRow = await app.db.queryOne<{ id: string; tenant_id: string; device_id: string }>(
-        `SELECT id, tenant_id, device_id FROM vpn_peers WHERE vpn_server_id = ? AND client_public_key = ? LIMIT 1`,
-        [server.id, peerPubKey],
-      );
-      if (!peerRow) continue;
-      const rx = Math.max(0, Math.floor(asNumber(pt.rx_bytes, 0)));
-      const tx = Math.max(0, Math.floor(asNumber(pt.tx_bytes, 0)));
+    const deltaByPubKey = new Map<string, { rx: number; tx: number }>();
+    const pendingLegacyBootstrap = new Map<string, { rawRx: number; rawTx: number }>();
 
-      const existingMetric = await app.db.queryOne<{ id: string }>(
-        `SELECT id FROM traffic_metrics
-         WHERE tenant_id = ? AND vpn_server_id = ? AND device_id = ? AND period_bucket = ?`,
-        [peerRow.tenant_id, server.id, peerRow.device_id, periodBucket],
-      );
-      if (existingMetric) {
-        await app.db.execute(
-          `UPDATE traffic_metrics
-           SET measured_vpn_rx_bytes = CASE WHEN ? > measured_vpn_rx_bytes THEN ? ELSE measured_vpn_rx_bytes END,
-               measured_vpn_tx_bytes = CASE WHEN ? > measured_vpn_tx_bytes THEN ? ELSE measured_vpn_tx_bytes END,
-               updated_at = ?
-           WHERE id = ?`,
-          [rx, rx, tx, tx, now, existingMetric.id],
-        );
+    for (const pt of peerTelemetry) {
+      const peerPubKey = (pt.client_public_key ?? pt.public_key ?? '').trim();
+      if (!peerPubKey) continue;
+
+      const hasExplicitDelta =
+        pt.rx_delta_bytes !== undefined || pt.tx_delta_bytes !== undefined;
+
+      if (hasExplicitDelta) {
+        const rxDelta = nonNegativeInt(pt.rx_delta_bytes);
+        const txDelta = nonNegativeInt(pt.tx_delta_bytes);
+        if (rxDelta === 0 && txDelta === 0) continue;
+        const acc = deltaByPubKey.get(peerPubKey);
+        if (acc) {
+          acc.rx += rxDelta;
+          acc.tx += txDelta;
+        } else {
+          deltaByPubKey.set(peerPubKey, { rx: rxDelta, tx: txDelta });
+        }
+        continue;
+      }
+
+      // Fallback seguro para wg-agent muito antigo sem rx_delta_bytes/tx_delta_bytes:
+      // deriva delta contra o último contador visto em memória sem inflar dia a dia.
+      const rawRx = nonNegativeInt(pt.rx_bytes);
+      const rawTx = nonNegativeInt(pt.tx_bytes);
+      if (rawRx === 0 && rawTx === 0) continue;
+
+      const cacheKey = `${server.id}:${peerPubKey}`;
+      const prev = legacyPeerCounters.get(cacheKey);
+      if (prev) {
+        const rxDelta = rawRx >= prev.rx ? rawRx - prev.rx : rawRx;
+        const txDelta = rawTx >= prev.tx ? rawTx - prev.tx : rawTx;
+        legacyPeerCounters.set(cacheKey, { rx: rawRx, tx: rawTx });
+        if (rxDelta === 0 && txDelta === 0) continue;
+        const acc = deltaByPubKey.get(peerPubKey);
+        if (acc) {
+          acc.rx += rxDelta;
+          acc.tx += txDelta;
+        } else {
+          deltaByPubKey.set(peerPubKey, { rx: rxDelta, tx: txDelta });
+        }
       } else {
-        await app.db.execute(
-          `INSERT INTO traffic_metrics (
-            id, tenant_id, vpn_server_id, device_id, period_bucket,
-            measured_vpn_rx_bytes, measured_vpn_tx_bytes, direct_sessions_count,
-            vpn_sessions_count, estimated_saved_bytes, is_estimate_saved, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, 0, ?, ?)`,
-          [randomId(), peerRow.tenant_id, server.id, peerRow.device_id, periodBucket, rx, tx, true, now],
+        pendingLegacyBootstrap.set(peerPubKey, { rawRx, rawTx });
+      }
+    }
+
+    const candidateKeys = Array.from(
+      new Set([...deltaByPubKey.keys(), ...pendingLegacyBootstrap.keys()]),
+    );
+
+    if (candidateKeys.length > 0) {
+      const placeholders = candidateKeys.map(() => '?').join(', ');
+      const peerRows = await app.db.query<{
+        id: string;
+        tenant_id: string;
+        device_id: string;
+        client_public_key: string;
+        status: string;
+      }>(
+        `SELECT id, tenant_id, device_id, client_public_key, status
+         FROM vpn_peers
+         WHERE vpn_server_id = ? AND client_public_key IN (${placeholders})
+         ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, created_at DESC`,
+        [server.id, ...candidateKeys],
+      );
+
+      const peerByPubKey = new Map<string, { id: string; tenant_id: string; device_id: string }>();
+      for (const row of peerRows) {
+        if (!peerByPubKey.has(row.client_public_key)) {
+          peerByPubKey.set(row.client_public_key, row);
+        }
+      }
+
+      if (pendingLegacyBootstrap.size > 0) {
+        const legacyDeviceIds = Array.from(
+          new Set(
+            Array.from(pendingLegacyBootstrap.keys())
+              .map((k) => peerByPubKey.get(k)?.device_id)
+              .filter((id): id is string => Boolean(id)),
+          ),
+        );
+        const devicesWithPriorMetrics = new Set<string>();
+        if (legacyDeviceIds.length > 0) {
+          const devPlaceholders = legacyDeviceIds.map(() => '?').join(', ');
+          const priorRows = await app.db.query<{ device_id: string }>(
+            `SELECT DISTINCT device_id
+             FROM traffic_metrics
+             WHERE vpn_server_id = ? AND device_id IN (${devPlaceholders})`,
+            [server.id, ...legacyDeviceIds],
+          );
+          for (const r of priorRows) {
+            devicesWithPriorMetrics.add(r.device_id);
+          }
+        }
+
+        for (const [pubKey, counters] of pendingLegacyBootstrap.entries()) {
+          const cacheKey = `${server.id}:${pubKey}`;
+          legacyPeerCounters.set(cacheKey, { rx: counters.rawRx, tx: counters.rawTx });
+          const peer = peerByPubKey.get(pubKey);
+          if (!peer) continue;
+          if (devicesWithPriorMetrics.has(peer.device_id)) {
+            continue;
+          }
+          const acc = deltaByPubKey.get(pubKey);
+          if (acc) {
+            acc.rx += counters.rawRx;
+            acc.tx += counters.rawTx;
+          } else {
+            deltaByPubKey.set(pubKey, { rx: counters.rawRx, tx: counters.rawTx });
+          }
+        }
+      }
+
+      const deviceDeltas = new Map<
+        string,
+        { tenantId: string; deviceId: string; rx: number; tx: number }
+      >();
+      for (const [pubKey, delta] of deltaByPubKey.entries()) {
+        if (delta.rx === 0 && delta.tx === 0) continue;
+        const peer = peerByPubKey.get(pubKey);
+        if (!peer) continue;
+        const composite = `${peer.tenant_id}:${peer.device_id}`;
+        const existing = deviceDeltas.get(composite);
+        if (existing) {
+          existing.rx += delta.rx;
+          existing.tx += delta.tx;
+        } else {
+          deviceDeltas.set(composite, {
+            tenantId: peer.tenant_id,
+            deviceId: peer.device_id,
+            rx: delta.rx,
+            tx: delta.tx,
+          });
+        }
+      }
+
+      if (deviceDeltas.size > 0) {
+        const periodBucket = getLocalDateBucket(nowDate);
+        await app.db.transaction(
+          async (tx) => {
+            for (const entry of deviceDeltas.values()) {
+              await tx.execute(
+                `INSERT INTO traffic_metrics (
+                  id, tenant_id, vpn_server_id, device_id, period_bucket,
+                  measured_vpn_rx_bytes, measured_vpn_tx_bytes, direct_sessions_count,
+                  vpn_sessions_count, estimated_saved_bytes, is_estimate_saved, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?)
+                ON CONFLICT (tenant_id, vpn_server_id, device_id, period_bucket)
+                WHERE vpn_server_id IS NOT NULL
+                DO UPDATE SET
+                  measured_vpn_rx_bytes = traffic_metrics.measured_vpn_rx_bytes + EXCLUDED.measured_vpn_rx_bytes,
+                  measured_vpn_tx_bytes = traffic_metrics.measured_vpn_tx_bytes + EXCLUDED.measured_vpn_tx_bytes,
+                  updated_at = EXCLUDED.updated_at`,
+                [
+                  randomId(),
+                  entry.tenantId,
+                  server.id,
+                  entry.deviceId,
+                  periodBucket,
+                  entry.rx,
+                  entry.tx,
+                  true,
+                  now,
+                ],
+              );
+            }
+          },
+          { role: 'super_admin', tenantId: null },
         );
       }
     }
@@ -597,6 +788,8 @@ export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
         measured_capacity_mbps: asNumber(server.measured_capacity_mbps, 250),
         monthly_traffic_limit_gb: asNumber(server.monthly_traffic_limit_gb, 2000),
         operational_limit_percent: asNumber(server.operational_limit_percent, 85),
+        monthly_traffic_used_gb: effectiveUsedGb,
+        monthly_traffic_month: currentMonth,
       },
       authorized_peers: activePeers,
       revoked_peers: filteredRevokedPeers,

@@ -24,7 +24,15 @@ import type {
   ResellerItem,
   UpdateJobItem,
 } from '../../types/api';
-import { formatBytes, formatCurrencyBRL, formatDateTime, generateIdempotencyKey } from '../../utils/format';
+import {
+  formatCurrencyBRL,
+  formatDateTime,
+  formatGbPtBr,
+  formatNetworkBytes,
+  formatPeriodMonthPtBr,
+  formatTrafficQuotaPercent,
+  generateIdempotencyKey,
+} from '../../utils/format';
 
 function formatChannelPt(channel?: string | null): string {
   const key = (channel || '').trim().toUpperCase();
@@ -457,11 +465,17 @@ export const MasterBandwidthPage: React.FC = () => {
     void load();
   }, [load]);
 
+  const formattedMonth = formatPeriodMonthPtBr(metrics?.period_month);
+  const bandwidthSubtitle =
+    metrics?.period_scope === 'all'
+      ? 'Histórico acumulado por servidor VPN e por revendedor — distinguindo sempre dados medidos de estimativas.'
+      : `Telemetria do mês atual${formattedMonth ? ` (Mês ${formattedMonth})` : ''} por servidor VPN e por revendedor — distinguindo sempre dados medidos de estimativas.`;
+
   return (
     <>
       <PageHeader
         title="Banda Medida & Economia Estimada"
-        subtitle="Telemetria por servidor VPN e por revendedor — distinguindo sempre dados medidos de estimativas."
+        subtitle={bandwidthSubtitle}
         actions={
           <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
             <RefreshCw size={15} aria-hidden="true" /> Atualizar
@@ -479,6 +493,8 @@ export const MasterBandwidthPage: React.FC = () => {
             directCount={metrics.direct_sessions_count}
             vpnCount={metrics.vpn_sessions_count}
             disclaimer={metrics.estimation_disclaimer}
+            periodMonth={metrics.period_month}
+            periodScope={metrics.period_scope}
           />
 
           <div className="nl-grid-2">
@@ -491,27 +507,68 @@ export const MasterBandwidthPage: React.FC = () => {
                   <table className="nl-table">
                     <thead>
                       <tr>
-                        <th>Servidor</th>
-                        <th>RX/TX Medido</th>
-                        <th>Economia (Estimativa)</th>
+                        <th scope="col">Servidor</th>
+                        <th scope="col">RX/TX Medido</th>
+                        <th scope="col">Franquia Mensal</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {metrics.by_server.map((s) => (
-                        <tr key={s.vpn_server_id}>
-                          <td>
-                            {s.server_name ? (
-                              s.server_name
-                            ) : (
-                              <span className="nl-truncate-mono" title={s.vpn_server_id}>
-                                {s.vpn_server_id}
-                              </span>
-                            )}
-                          </td>
-                          <td className="nl-tabular">{formatBytes(s.measured_vpn_rx_bytes + s.measured_vpn_tx_bytes)}</td>
-                          <td className="nl-tabular">{formatBytes(s.estimated_saved_bytes)}</td>
-                        </tr>
-                      ))}
+                      {metrics.by_server.map((s) => {
+                        const hasQuota =
+                          typeof s.monthly_traffic_used_gb === 'number' &&
+                          typeof s.monthly_traffic_limit_gb === 'number' &&
+                          s.monthly_traffic_limit_gb > 0;
+                        const quota = hasQuota
+                          ? formatTrafficQuotaPercent(
+                              s.monthly_traffic_used_gb,
+                              s.monthly_traffic_limit_gb,
+                            )
+                          : null;
+                        const opLimit =
+                          typeof s.operational_limit_percent === 'number' &&
+                          s.operational_limit_percent > 0
+                            ? s.operational_limit_percent
+                            : 85;
+                        const quotaColor =
+                          quota && quota.rawPct >= 95
+                            ? '#fca5a5'
+                            : quota && quota.rawPct >= opLimit
+                              ? '#fcd34d'
+                              : undefined;
+                        return (
+                          <tr key={s.vpn_server_id}>
+                            <td>
+                              {s.server_name ? (
+                                s.server_name
+                              ) : (
+                                <span className="nl-truncate-mono" title={s.vpn_server_id}>
+                                  {s.vpn_server_id}
+                                </span>
+                              )}
+                            </td>
+                            <td className="nl-tabular">
+                              {formatNetworkBytes(s.measured_vpn_rx_bytes + s.measured_vpn_tx_bytes)}
+                            </td>
+                            <td className="nl-tabular">
+                              {hasQuota && quota ? (
+                                <span
+                                  style={{
+                                    color: quotaColor,
+                                    fontWeight: quota.rawPct >= opLimit ? 600 : undefined,
+                                  }}
+                                >
+                                  {formatGbPtBr(s.monthly_traffic_used_gb)} /{' '}
+                                  {formatGbPtBr(s.monthly_traffic_limit_gb)} ({quota.label})
+                                </span>
+                              ) : (
+                                <span className="nl-helper" aria-label="Franquia mensal não informada">
+                                  -
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -527,9 +584,9 @@ export const MasterBandwidthPage: React.FC = () => {
                   <table className="nl-table">
                     <thead>
                       <tr>
-                        <th>Revendedor</th>
-                        <th>VPN Medido</th>
-                        <th>Economia (Estimativa)</th>
+                        <th scope="col">Revendedor</th>
+                        <th scope="col">VPN Medido</th>
+                        <th scope="col">Economia (Estimativa)</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -544,8 +601,12 @@ export const MasterBandwidthPage: React.FC = () => {
                               </span>
                             )}
                           </td>
-                          <td className="nl-tabular">{formatBytes(r.measured_vpn_rx_bytes + r.measured_vpn_tx_bytes)}</td>
-                          <td className="nl-tabular">{formatBytes(r.estimated_saved_bytes)}</td>
+                          <td className="nl-tabular">
+                            {formatNetworkBytes(r.measured_vpn_rx_bytes + r.measured_vpn_tx_bytes)}
+                          </td>
+                          <td className="nl-tabular">
+                            {formatNetworkBytes(r.estimated_saved_bytes)}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

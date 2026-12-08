@@ -213,6 +213,33 @@ function asNum(value: unknown, fallback = 0): number {
   return fallback;
 }
 
+function asOptionalNum(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === '') return undefined;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+function asOptionalBool(value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') return value;
+  if (value === 1 || value === '1' || value === 'true') return true;
+  if (value === 0 || value === '0' || value === 'false') return false;
+  return undefined;
+}
+
+function asOptionalNonEmptyString(value: unknown): string | undefined {
+  if (typeof value === 'string' && value.trim() !== '') return value.trim();
+  return undefined;
+}
+
+function normalizePeriodScope(value: unknown): 'month' | 'all' | undefined {
+  if (value === 'month' || value === 'all') return value;
+  return undefined;
+}
+
 function resolveSignedUrl(url: unknown): string | null {
   if (typeof url !== 'string' || !url.trim()) return null;
   if (/^(https?:|blob:|data:)/i.test(url)) return url;
@@ -1869,6 +1896,8 @@ class NewLauncherApiClient {
         typeof bandwidth.estimated_saved_label === 'string'
           ? bandwidth.estimated_saved_label
           : undefined,
+      period_month: asOptionalNonEmptyString(bandwidth.period_month ?? raw.period_month),
+      period_scope: normalizePeriodScope(bandwidth.period_scope ?? raw.period_scope),
       vpn_capacity_total_devices: capTotal,
       vpn_capacity_used_devices: capUsed,
       vpn_capacity_available_devices: asNum(
@@ -2213,8 +2242,33 @@ class NewLauncherApiClient {
     const raw = asRecord(
       await this.request<Record<string, unknown>>('/api/v1/master/metrics/bandwidth'),
     );
-    const byServer = Array.isArray(raw.by_server)
-      ? (raw.by_server as BandwidthMetricsResponse['by_server'])
+    const byServer: BandwidthMetricsResponse['by_server'] = Array.isArray(raw.by_server)
+      ? raw.by_server.map((item) => {
+          const rec = asRecord(item);
+          const enabled = asOptionalBool(rec.enabled);
+          const monthlyUsedGb = asOptionalNum(rec.monthly_traffic_used_gb);
+          const monthlyLimitGb = asOptionalNum(rec.monthly_traffic_limit_gb);
+          const operationalLimitPct = asOptionalNum(rec.operational_limit_percent);
+          const vpnSessionsCount = asOptionalNum(rec.vpn_sessions_count);
+          return {
+            ...(rec as unknown as BandwidthMetricsResponse['by_server'][number]),
+            vpn_server_id: String(rec.vpn_server_id ?? ''),
+            server_name: asOptionalNonEmptyString(rec.server_name),
+            city: asOptionalNonEmptyString(rec.city),
+            health_status: asOptionalNonEmptyString(rec.health_status),
+            ...(enabled !== undefined ? { enabled } : {}),
+            ...(monthlyUsedGb !== undefined ? { monthly_traffic_used_gb: monthlyUsedGb } : {}),
+            ...(monthlyLimitGb !== undefined ? { monthly_traffic_limit_gb: monthlyLimitGb } : {}),
+            ...(operationalLimitPct !== undefined
+              ? { operational_limit_percent: operationalLimitPct }
+              : {}),
+            measured_vpn_rx_bytes: asNum(rec.measured_vpn_rx_bytes, 0),
+            measured_vpn_tx_bytes: asNum(rec.measured_vpn_tx_bytes, 0),
+            ...(vpnSessionsCount !== undefined ? { vpn_sessions_count: vpnSessionsCount } : {}),
+            estimated_saved_bytes: asNum(rec.estimated_saved_bytes, 0),
+            is_estimate_saved: rec.is_estimate_saved !== false,
+          };
+        })
       : [];
     const byReseller = Array.isArray(raw.by_reseller)
       ? (raw.by_reseller as BandwidthMetricsResponse['by_reseller'])
@@ -2234,6 +2288,8 @@ class NewLauncherApiClient {
     const measuredTx = asNum(raw.measured_vpn_tx_bytes, sumTx);
 
     return {
+      period_month: asOptionalNonEmptyString(raw.period_month),
+      period_scope: normalizePeriodScope(raw.period_scope),
       measured_vpn_rx_bytes: measuredRx,
       measured_vpn_tx_bytes: measuredTx,
       measured_vpn_total_bytes: asNum(raw.measured_vpn_total_bytes, measuredRx + measuredTx),
@@ -2341,6 +2397,8 @@ class NewLauncherApiClient {
       ),
       estimated_saved_bytes: asNum(bandwidth.estimated_saved_bytes ?? raw.estimated_saved_bytes, 0),
       is_estimate_saved: (bandwidth.is_estimate_saved ?? raw.is_estimate_saved) !== false,
+      period_month: asOptionalNonEmptyString(bandwidth.period_month ?? raw.period_month),
+      period_scope: normalizePeriodScope(bandwidth.period_scope ?? raw.period_scope),
       updates_pending: asNum(raw.updates_pending, 0),
       installation_failures: asNum(raw.installation_failures, 0),
       alerts_open: asNum(raw.open_alerts ?? raw.alerts_open, 0),

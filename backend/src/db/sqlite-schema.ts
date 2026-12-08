@@ -162,6 +162,7 @@ CREATE TABLE IF NOT EXISTS vpn_servers (
     active_devices_count        INTEGER NOT NULL DEFAULT 0 CHECK (active_devices_count >= 0),
     current_bandwidth_mbps      REAL NOT NULL DEFAULT 0,
     monthly_traffic_used_gb     REAL NOT NULL DEFAULT 0,
+    monthly_traffic_month       TEXT,
     latency_ms                  INTEGER NOT NULL DEFAULT 15 CHECK (latency_ms >= 0),
     health_status               TEXT NOT NULL DEFAULT 'HEALTHY'
                                 CHECK (health_status IN ('HEALTHY', 'DEGRADED', 'OVERLOADED', 'OFFLINE')),
@@ -611,6 +612,8 @@ CREATE INDEX IF NOT EXISTS idx_vpn_sessions_tenant_device ON vpn_sessions (tenan
 CREATE INDEX IF NOT EXISTS idx_connectivity_events_tenant_device ON connectivity_events (tenant_id, device_id, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_network_diagnostics_tenant_device ON network_diagnostics (tenant_id, device_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_traffic_metrics_tenant_bucket ON traffic_metrics (tenant_id, period_bucket, vpn_server_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_traffic_metrics_vpn_bucket ON traffic_metrics (tenant_id, vpn_server_id, device_id, period_bucket) WHERE vpn_server_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_traffic_metrics_direct_bucket ON traffic_metrics (tenant_id, device_id, period_bucket) WHERE vpn_server_id IS NULL;
 CREATE INDEX IF NOT EXISTS idx_installation_jobs_tenant_status ON installation_jobs (tenant_id, status, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_update_jobs_tenant_device ON update_jobs (tenant_id, device_id, status);
 CREATE INDEX IF NOT EXISTS idx_remote_commands_tenant_device ON remote_commands (tenant_id, device_id, status, expires_at);

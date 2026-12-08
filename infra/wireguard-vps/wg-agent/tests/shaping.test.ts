@@ -64,22 +64,29 @@ describe('shaping econômico (NL_WG_PEER_MAX_MBPS) — CAKE / fq_codel idempoten
     assert.ok(res.warning && res.warning.length > 0);
   });
 
-  it('loadConfigFromEnv lê NL_WG_PEER_MAX_MBPS e NL_HANDSHAKE_ACTIVE_SECONDS corretamente', () => {
+  it('loadConfigFromEnv lê NL_WG_PEER_MAX_MBPS, NL_HANDSHAKE_ACTIVE_SECONDS e NL_TIMEZONE corretamente', () => {
     const saved = {
       NL_API_BASE_URL: process.env.NL_API_BASE_URL,
       NL_VPN_SERVER_KEY: process.env.NL_VPN_SERVER_KEY,
       NL_WG_PEER_MAX_MBPS: process.env.NL_WG_PEER_MAX_MBPS,
       NL_HANDSHAKE_ACTIVE_SECONDS: process.env.NL_HANDSHAKE_ACTIVE_SECONDS,
+      NL_TIMEZONE: process.env.NL_TIMEZONE,
     };
     try {
       process.env.NL_API_BASE_URL = 'http://127.0.0.1:3333';
       process.env.NL_VPN_SERVER_KEY = 'secret-key-test';
       process.env.NL_WG_PEER_MAX_MBPS = '12';
       process.env.NL_HANDSHAKE_ACTIVE_SECONDS = '180';
+      delete process.env.NL_TIMEZONE;
 
-      const cfg = loadConfigFromEnv();
-      assert.equal(cfg.peerMaxMbps, 12);
-      assert.equal(cfg.handshakeActiveWindowSeconds, 180);
+      const cfgDefault = loadConfigFromEnv();
+      assert.equal(cfgDefault.peerMaxMbps, 12);
+      assert.equal(cfgDefault.handshakeActiveWindowSeconds, 180);
+      assert.equal(cfgDefault.timeZone, 'America/Sao_Paulo');
+
+      process.env.NL_TIMEZONE = 'America/Manaus';
+      const cfgCustom = loadConfigFromEnv();
+      assert.equal(cfgCustom.timeZone, 'America/Manaus');
     } finally {
       for (const [k, v] of Object.entries(saved)) {
         if (v === undefined) delete process.env[k];

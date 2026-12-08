@@ -2,7 +2,7 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'reac
 import { createPortal } from 'react-dom';
 import { Link, useInRouterContext } from 'react-router-dom';
 import { AlertTriangle, Inbox, Info, MoreHorizontal, RefreshCw, ShieldAlert, X } from 'lucide-react';
-import { formatBytes } from '../utils/format';
+import { formatNetworkBytes, formatPeriodMonthPtBr } from '../utils/format';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -282,46 +282,73 @@ export const BandwidthSavingsPanel: React.FC<{
   directCount?: number;
   vpnCount?: number;
   disclaimer?: string;
-}> = ({ measuredBytes, estimatedSavedBytes, directCount, vpnCount, disclaimer }) => (
-  <section className="nl-card" aria-label="Consumo de banda medido versus economia estimada">
-    <div className="nl-card-header">
-      <div>
-        <h2 style={{ margin: 0, fontSize: 16 }}>Tráfego Medido vs. Economia Estimada</h2>
-        <p className="nl-page-subtitle">
-          Separação auditável entre tráfego real no túnel WireGuard e economia por conexão direta.
-        </p>
-      </div>
-      <StatusBadge tone="warning">Economia = Estimativa</StatusBadge>
-    </div>
+  periodMonth?: string;
+  periodScope?: 'month' | 'all';
+}> = ({
+  measuredBytes,
+  estimatedSavedBytes,
+  directCount,
+  vpnCount,
+  disclaimer,
+  periodMonth,
+  periodScope,
+}) => {
+  const formattedMonth = formatPeriodMonthPtBr(periodMonth);
+  const isAllHistory = periodScope === 'all';
+  const periodLabel = isAllHistory
+    ? 'Histórico Total'
+    : formattedMonth
+      ? `Mês ${formattedMonth}`
+      : 'Mês Atual';
 
-    <div className="nl-grid-2">
-      <div className="nl-kpi-card" style={{ borderTop: '2px solid var(--nl-primary)' }}>
-        <div className="nl-kpi-label">
-          <span>Consumo Medido na VPN</span>
-          <StatusBadge tone="primary">Medido (Real)</StatusBadge>
+  return (
+    <section className="nl-card" aria-label="Consumo de banda medido versus economia estimada">
+      <div className="nl-card-header">
+        <div>
+          <h2 style={{ margin: 0, fontSize: 16 }}>
+            Tráfego Medido vs. Economia Estimada ({periodLabel})
+          </h2>
+          <p className="nl-page-subtitle">
+            {isAllHistory
+              ? 'Acumulado histórico — separação auditável entre tráfego real no túnel WireGuard e economia por conexão direta.'
+              : `Consolidado do mês atual${formattedMonth ? ` (${formattedMonth})` : ''} — separação auditável entre tráfego real no túnel WireGuard e economia por conexão direta.`}
+          </p>
         </div>
-        <div className="nl-kpi-value">{formatBytes(measuredBytes)}</div>
-        <div className="nl-kpi-hint">
-          Bytes efetivamente contabilizados pelos agentes WireGuard nas VPS.
-          {vpnCount !== undefined ? ` Sessões/ativos na VPN: ${vpnCount}.` : ''}
+        <div className="nl-row" style={{ gap: 6 }}>
+          <StatusBadge tone="neutral">{periodLabel}</StatusBadge>
+          <StatusBadge tone="warning">Economia = Estimativa</StatusBadge>
         </div>
       </div>
 
-      <div className="nl-kpi-card" style={{ borderTop: '2px solid var(--nl-warning)' }}>
-        <div className="nl-kpi-label">
-          <span>Economia de Banda (Estimativa)</span>
-          <StatusBadge tone="warning">Estimativa</StatusBadge>
+      <div className="nl-grid-2">
+        <div className="nl-kpi-card" style={{ borderTop: '2px solid var(--nl-primary)' }}>
+          <div className="nl-kpi-label">
+            <span>Consumo Medido na VPN</span>
+            <StatusBadge tone="primary">Medido (Real)</StatusBadge>
+          </div>
+          <div className="nl-kpi-value nl-tabular">{formatNetworkBytes(measuredBytes)}</div>
+          <div className="nl-kpi-hint">
+            Tráfego real contabilizado pelos agentes WireGuard nas VPS ({isAllHistory ? 'acumulado' : 'mês atual'}).
+            {vpnCount !== undefined ? ` Sessões/ativos na VPN: ${vpnCount}.` : ''}
+          </div>
         </div>
-        <div className="nl-kpi-value">{formatBytes(estimatedSavedBytes)}</div>
-        <div className="nl-kpi-hint">
-          {disclaimer ||
-            'Estimativa baseada em sessões mantidas em Internet Direta e apps protegidos fora do túnel.'}
-          {directCount !== undefined ? ` Conexões diretas: ${directCount}.` : ''}
+
+        <div className="nl-kpi-card" style={{ borderTop: '2px solid var(--nl-warning)' }}>
+          <div className="nl-kpi-label">
+            <span>Economia de Banda (Estimativa)</span>
+            <StatusBadge tone="warning">Estimativa</StatusBadge>
+          </div>
+          <div className="nl-kpi-value nl-tabular">{formatNetworkBytes(estimatedSavedBytes)}</div>
+          <div className="nl-kpi-hint">
+            {disclaimer ||
+              'Estimativa baseada em sessões mantidas em Internet Direta e apps protegidos fora do túnel.'}
+            {directCount !== undefined ? ` Conexões diretas: ${directCount}.` : ''}
+          </div>
         </div>
       </div>
-    </div>
-  </section>
-);
+    </section>
+  );
+};
 
 export const ProtectedAppsRuleBanner: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   if (compact) {

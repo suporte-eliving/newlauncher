@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { WgControlAgent } from '../src/agent.ts';
 import type {
@@ -263,6 +266,156 @@ describe('sync-e2e — Sincronização ponta a ponta com endpoint HTTP real loca
       assert.match(prom, /newlauncher_wg_current_bandwidth_mbps\{server_id="vps-sp-01",interface="wg0"\} 88/);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('envia month_key em America/Sao_Paulo, auto-hidrata consumo mensal do backend e reutiliza last_server_limits após restart', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'nl-wg-e2e-hydrate-'));
+    const stateFile = join(tmpDir, 'traffic-state.json');
+    const expectedServerKey = 'nl_vps_hydrate_secret_key';
+    const peerA = genKey();
+
+    // 2026-12-01T00:30:00Z = 2026-11-30 21:30:00 em Brasília -> month_key = '2026-11'
+    let currentEpoch = Date.UTC(2026, 11, 1, 0, 30, 0) / 1000;
+    const receivedPayloads: HeartbeatPayload[] = [];
+
+    const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+      if (req.method === 'POST' && req.url === '/api/v1/infra/wg-agent/heartbeat') {
+        const payload = (await readJsonBody(req)) as HeartbeatPayload;
+        receivedPayloads.push(payload);
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            success: true,
+            data: {
+              server_id: 'vps-br-sp-01',
+              server_limits: {
+                nominal_capacity_devices: 150,
+                measured_capacity_mbps: 500,
+                monthly_traffic_limit_gb: 2000,
+                operational_limit_percent: 85,
+                monthly_traffic_used_gb: 1640, // 82% de 2000 GB -> HEALTHY com limite 85% (seria DEGRADED em 80%!)
+                monthly_traffic_month: '2026-11',
+              },
+              authorized_peers: [
+                {
+                  client_public_key: peerA,
+                  assigned_ip_v4: '10.90.1.10',
+                  persistent_keepalive: 25,
+                  status: 'ACTIVE',
+                },
+              ],
+              revoked_peers: [],
+            },
+            meta: {},
+          })
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const apiBaseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const kernel = new InMemoryWgKernel();
+      kernel.peers.set(peerA, {
+        allowedIps: ['10.90.1.10/32'],
+        keepalive: 25,
+        rx: 50_000_000,
+        tx: 50_000_000,
+        handshakeEpoch: currentEpoch - 10,
+      });
+
+      const baseEnvConfig = {
+        apiBaseUrl,
+        serverId: 'vps-br-sp-01',
+        serverKey: expectedServerKey,
+        wgInterface: 'wg0',
+        wgSubnetV4: '10.90.1.0/24',
+        syncIntervalSeconds: 2,
+        handshakeActiveWindowSeconds: 180,
+        httpTimeoutMs: 5000,
+        // Valores desatualizados no .env local (o banco tem 2000 GB e 85%)
+        capacity: {
+          nominal_capacity_devices: 120,
+          measured_capacity_mbps: 250,
+          monthly_traffic_limit_gb: 1000,
+          operational_limit_percent: 80,
+        },
+        stateFilePath: stateFile,
+        timeZone: 'America/Sao_Paulo',
+        syncNftables: false,
+      };
+
+      const agent1 = new WgControlAgent(baseEnvConfig, {
+        executor: kernel,
+        nowProvider: () => currentEpoch,
+        systemStatsProvider: () => ({
+          cpu_load_1m: 0.2,
+          cpu_cores: 2,
+          memory_used_percent: 30,
+          uptime_seconds: 3600,
+        }),
+      });
+
+      // Ciclo 1 (traffic-state.json começava ausente/zerado): envia month_key='2026-11' e auto-hidrata 1640 GB
+      await agent1.runOnce();
+      assert.equal(receivedPayloads[0]!.month_key, '2026-11');
+      assert.equal(receivedPayloads[0]!.monthly_traffic_used_gb, 0);
+
+      // Prometheus já reflete os 1640 GB hidratados do PostgreSQL
+      assert.match(agent1.getPrometheusMetrics(), /newlauncher_wg_monthly_traffic_used_gb\{[^}]+\} 1640/);
+
+      // Disco já contém consumo hidratado e last_server_limits do banco
+      const persisted = JSON.parse(readFileSync(stateFile, 'utf8')) as {
+        monthly_traffic_used_bytes: number;
+        last_server_limits?: { monthly_traffic_limit_gb: number; operational_limit_percent: number };
+      };
+      assert.equal(persisted.monthly_traffic_used_bytes, 1_640_000_000_000);
+      assert.equal(persisted.last_server_limits?.monthly_traffic_limit_gb, 2000);
+      assert.equal(persisted.last_server_limits?.operational_limit_percent, 85);
+
+      // Ciclo 2: +100 MB no kernel -> 1640.1 GB (sem recontar os 100 MB históricos pré-restart)
+      currentEpoch += 10;
+      const peerState = kernel.peers.get(peerA)!;
+      peerState.rx += 50_000_000;
+      peerState.tx += 50_000_000;
+      peerState.handshakeEpoch = currentEpoch - 2;
+
+      const c2 = await agent1.runOnce();
+      assert.equal(receivedPayloads[1]!.monthly_traffic_used_gb, 1640.1);
+      assert.equal(receivedPayloads[1]!.monthly_traffic_limit_gb, 2000);
+      assert.equal(receivedPayloads[1]!.operational_limit_percent, 85);
+      // 1640.1 / 2000 = 82.01% < 85% -> HEALTHY!
+      assert.equal(c2.health.health_status, 'HEALTHY');
+
+      // Simula restart do processo: novo WgControlAgent recebe o mesmo .env antigo (1000 GB / 80%),
+      // mas já no 1º tick usa os last_server_limits persistidos do banco (2000 GB / 85%)!
+      currentEpoch += 10;
+      const agent2 = new WgControlAgent(baseEnvConfig, {
+        executor: kernel,
+        nowProvider: () => currentEpoch,
+        systemStatsProvider: () => ({
+          cpu_load_1m: 0.2,
+          cpu_cores: 2,
+          memory_used_percent: 30,
+          uptime_seconds: 10,
+        }),
+      });
+
+      const c3 = await agent2.runOnce();
+      assert.equal(receivedPayloads[2]!.monthly_traffic_limit_gb, 2000);
+      assert.equal(receivedPayloads[2]!.operational_limit_percent, 85);
+      assert.equal(receivedPayloads[2]!.monthly_traffic_used_gb, 1640.1);
+      assert.equal(c3.health.health_status, 'HEALTHY');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

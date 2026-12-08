@@ -11,6 +11,7 @@ import {
   runSqliteMonetizationV4Migration,
   runSqliteQuickLinkV41Migration,
   runSqliteSuperAdminOwnTenantMigration,
+  runSqliteTrafficMetricsAccuracyMigration,
   runSqliteV500ShieldAndRemoteAssistMigration,
   runSqliteV510HelpRequestsAndDownloaderMigration,
   runSqliteVisualOverrideAndDiagnosticsV44Migration,
@@ -123,6 +124,7 @@ export class SqliteAdapter implements DbAdapter {
     runSqliteFireVpnV1Migration(this.db);
     runSqliteCrmSyncMigration(this.db);
     runSqliteSuperAdminOwnTenantMigration(this.db);
+    runSqliteTrafficMetricsAccuracyMigration(this.db);
   }
 
   private getDb(): NodeSqliteDatabase {

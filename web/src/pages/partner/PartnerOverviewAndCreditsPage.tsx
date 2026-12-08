@@ -526,6 +526,8 @@ export const PartnerOverviewPage: React.FC = () => {
                 estimatedSavedBytes={overview.estimated_saved_bytes}
                 directCount={overview.direct_connections_count}
                 vpnCount={overview.vpn_active_count}
+                periodMonth={overview.period_month}
+                periodScope={overview.period_scope}
               />
             </div>
           </details>

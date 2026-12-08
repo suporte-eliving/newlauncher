@@ -245,10 +245,11 @@ describe('wg-agent v4.3.2 — syncIntervalSeconds=2 (sem piso de 5s) e POST /rec
       assert.equal(r2.status, 200);
       assert.equal(r3.status, 200);
 
-      const [j1, j2, j3] = (await Promise.all([r1.json(), r2.json(), r3.json()])) as Array<{
-        ok: boolean;
-        reconcile: unknown;
-      }>;
+      const [j1, j2, j3] = (await Promise.all([r1.json(), r2.json(), r3.json()])) as [
+        { ok: boolean; reconcile: unknown },
+        { ok: boolean; reconcile: unknown },
+        { ok: boolean; reconcile: unknown },
+      ];
       assert.equal(j1.ok, true);
       assert.equal(j2.ok, true);
       assert.equal(j3.ok, true);

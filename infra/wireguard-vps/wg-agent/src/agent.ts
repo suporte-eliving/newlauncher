@@ -78,7 +78,6 @@ export class WgControlAgent {
 
   constructor(config: AgentConfig, deps: WgControlAgentDeps = {}) {
     this.config = { ...config };
-    this.capacity = { ...config.capacity };
     this.executor = deps.executor ?? new SystemWgCommandExecutor();
     this.heartbeatClient =
       deps.heartbeatClient ??
@@ -94,7 +93,10 @@ export class WgControlAgent {
       new TrafficTracker({
         stateFilePath: config.stateFilePath,
         initialEpochSeconds: this.nowProvider(),
+        timeZone: config.timeZone,
       });
+    const persistedLimits = this.trafficTracker.getLastServerLimits();
+    this.capacity = persistedLimits ? { ...persistedLimits } : { ...config.capacity };
     this.systemStatsProvider =
       deps.systemStatsProvider ??
       (() => {
@@ -193,6 +195,7 @@ export class WgControlAgent {
       current_bandwidth_mbps: traffic.current_bandwidth_mbps,
       monthly_traffic_used_gb: traffic.monthly_traffic_used_gb,
       monthly_traffic_limit_gb: this.capacity.monthly_traffic_limit_gb,
+      month_key: traffic.month_key,
       operational_limit_percent: this.capacity.operational_limit_percent,
       latency_ms: this.lastLatencyMs,
       health_status: health.health_status,
@@ -228,21 +231,50 @@ export class WgControlAgent {
     this.lastLatencyMs = hbResult.latency_ms;
 
     // Atualiza limites operacionais remotamente se o Painel Master ajustar a VPS
+    // e auto-hidrata consumo mensal caso o estado local tenha sido perdido/zerado
     if (hbResult.data.server_limits) {
-      this.capacity = {
+      const limits = hbResult.data.server_limits;
+      const nextCapacity: ServerCapacityConfig = {
         nominal_capacity_devices:
-          hbResult.data.server_limits.nominal_capacity_devices ??
-          this.capacity.nominal_capacity_devices,
+          typeof limits.nominal_capacity_devices === 'number' &&
+          Number.isFinite(limits.nominal_capacity_devices) &&
+          limits.nominal_capacity_devices > 0
+            ? limits.nominal_capacity_devices
+            : this.capacity.nominal_capacity_devices,
         measured_capacity_mbps:
-          hbResult.data.server_limits.measured_capacity_mbps ??
-          this.capacity.measured_capacity_mbps,
+          typeof limits.measured_capacity_mbps === 'number' &&
+          Number.isFinite(limits.measured_capacity_mbps) &&
+          limits.measured_capacity_mbps > 0
+            ? limits.measured_capacity_mbps
+            : this.capacity.measured_capacity_mbps,
         monthly_traffic_limit_gb:
-          hbResult.data.server_limits.monthly_traffic_limit_gb ??
-          this.capacity.monthly_traffic_limit_gb,
+          typeof limits.monthly_traffic_limit_gb === 'number' &&
+          Number.isFinite(limits.monthly_traffic_limit_gb) &&
+          limits.monthly_traffic_limit_gb > 0
+            ? limits.monthly_traffic_limit_gb
+            : this.capacity.monthly_traffic_limit_gb,
         operational_limit_percent:
-          hbResult.data.server_limits.operational_limit_percent ??
-          this.capacity.operational_limit_percent,
+          typeof limits.operational_limit_percent === 'number' &&
+          Number.isFinite(limits.operational_limit_percent) &&
+          limits.operational_limit_percent > 0
+            ? limits.operational_limit_percent
+            : this.capacity.operational_limit_percent,
       };
+      this.capacity = nextCapacity;
+      this.trafficTracker.setLastServerLimits(nextCapacity);
+
+      if (
+        typeof limits.monthly_traffic_month === 'string' &&
+        limits.monthly_traffic_month.trim().length > 0 &&
+        typeof limits.monthly_traffic_used_gb === 'number' &&
+        Number.isFinite(limits.monthly_traffic_used_gb) &&
+        limits.monthly_traffic_used_gb > 0
+      ) {
+        this.trafficTracker.hydrateMonthlyUsedGb(
+          limits.monthly_traffic_month.trim(),
+          limits.monthly_traffic_used_gb,
+        );
+      }
     }
 
     const diff = computePeerDiff(
@@ -388,7 +420,7 @@ export class WgControlAgent {
       current_bandwidth_mbps: s?.traffic.current_bandwidth_mbps ?? 0,
       measured_capacity_mbps:
         s?.health.measured_capacity_mbps ?? this.capacity.measured_capacity_mbps,
-      monthly_traffic_used_gb: s?.traffic.monthly_traffic_used_gb ?? 0,
+      monthly_traffic_used_gb: this.trafficTracker.getMonthlyTrafficUsedGb(),
       monthly_traffic_limit_gb: this.capacity.monthly_traffic_limit_gb,
       reconciled_added_total: this.reconciledAddedTotal,
       reconciled_removed_total: this.reconciledRemovedTotal,

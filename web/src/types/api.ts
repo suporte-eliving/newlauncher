@@ -83,6 +83,8 @@ export interface MasterOverview {
   estimated_saved_bytes: number;
   is_estimate_saved: boolean;
   estimated_saved_label?: string;
+  period_month?: string;
+  period_scope?: 'month' | 'all';
   vpn_capacity_total_devices: number;
   vpn_capacity_used_devices: number;
   vpn_capacity_available_devices: number;
@@ -179,6 +181,8 @@ export interface PartnerOverview {
   measured_vpn_bytes: number;
   estimated_saved_bytes: number;
   is_estimate_saved: boolean;
+  period_month?: string;
+  period_scope?: 'month' | 'all';
   updates_pending: number;
   installation_failures: number;
   alerts_open: number;
@@ -1133,6 +1137,8 @@ export interface SecurityEventItem {
 }
 
 export interface BandwidthMetricsResponse {
+  period_month?: string;
+  period_scope?: 'month' | 'all';
   measured_vpn_rx_bytes: number;
   measured_vpn_tx_bytes: number;
   measured_vpn_total_bytes: number;
@@ -1146,6 +1152,10 @@ export interface BandwidthMetricsResponse {
     server_name?: string;
     city?: string;
     health_status?: string;
+    enabled?: boolean;
+    monthly_traffic_used_gb?: number;
+    monthly_traffic_limit_gb?: number;
+    operational_limit_percent?: number;
     measured_vpn_rx_bytes: number;
     measured_vpn_tx_bytes: number;
     vpn_sessions_count?: number;

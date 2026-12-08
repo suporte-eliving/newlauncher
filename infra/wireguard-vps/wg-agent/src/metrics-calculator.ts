@@ -10,24 +10,166 @@ import type {
   HealthEvaluationInput,
   HealthEvaluationResult,
   HealthStatus,
+  ServerCapacityConfig,
   TrafficMeasurement,
   WgPeerDump,
 } from './types.ts';
 
 const BYTES_PER_GB = 1_000_000_000; // Base decimal padrão de franquia de VPS (1 GB = 10^9 bytes)
+export const DEFAULT_TIME_ZONE = 'America/Sao_Paulo';
+
+const monthFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
 interface PersistedTrafficState {
   month_key: string;
   monthly_traffic_used_bytes: number;
   last_sample_epoch: number;
   peer_counters: Record<string, { rx_bytes: number; tx_bytes: number }>;
+  last_server_limits?: ServerCapacityConfig;
 }
 
-function getMonthKey(epochSeconds: number): string {
-  const dt = new Date(epochSeconds * 1000);
+export interface TrafficTrackerOptions {
+  stateFilePath?: string;
+  initialEpochSeconds?: number;
+  timeZone?: string;
+}
+
+function getMonthKeyUtc(dt: Date): string {
   const year = dt.getUTCFullYear();
   const month = String(dt.getUTCMonth() + 1).padStart(2, '0');
   return `${year}-${month}`;
+}
+
+/**
+ * Resolve a chave mensal (`YYYY-MM`) no fuso horário configurado (padrão `America/Sao_Paulo`).
+ * Caso o `timeZone` informado seja inválido, faz fallback seguro para UTC sem interromper o agente.
+ */
+export function getMonthKey(
+  epochSeconds: number,
+  timeZone: string = DEFAULT_TIME_ZONE
+): string {
+  const dt = new Date(epochSeconds * 1000);
+  const normalizedTz = typeof timeZone === 'string' ? timeZone.trim() : '';
+
+  if (normalizedTz.length > 0) {
+    try {
+      let formatter = monthFormatterCache.get(normalizedTz);
+      if (!formatter) {
+        formatter = new Intl.DateTimeFormat('en-CA', {
+          timeZone: normalizedTz,
+          year: 'numeric',
+          month: '2-digit',
+        });
+        if (monthFormatterCache.size < 64) {
+          monthFormatterCache.set(normalizedTz, formatter);
+        }
+      }
+      const formatted = formatter.format(dt);
+      if (/^\d{4}-\d{2}$/.test(formatted)) {
+        return formatted;
+      }
+      const parts = formatter.formatToParts(dt);
+      const year = parts.find((p) => p.type === 'year')?.value;
+      const month = parts.find((p) => p.type === 'month')?.value;
+      if (year && month) {
+        return `${year}-${month.padStart(2, '0')}`;
+      }
+    } catch {
+      // Fallback seguro para UTC quando o fuso informado for inválido
+    }
+  }
+
+  return getMonthKeyUtc(dt);
+}
+
+function parseServerLimits(raw: unknown): ServerCapacityConfig | undefined {
+  if (!raw || typeof raw !== 'object') {
+    return undefined;
+  }
+  const obj = raw as Record<string, unknown>;
+  const nominal = obj.nominal_capacity_devices;
+  const measured = obj.measured_capacity_mbps;
+  const monthly = obj.monthly_traffic_limit_gb;
+  const opLimit = obj.operational_limit_percent;
+
+  if (
+    typeof nominal === 'number' &&
+    Number.isFinite(nominal) &&
+    nominal > 0 &&
+    typeof measured === 'number' &&
+    Number.isFinite(measured) &&
+    measured > 0 &&
+    typeof monthly === 'number' &&
+    Number.isFinite(monthly) &&
+    monthly > 0 &&
+    typeof opLimit === 'number' &&
+    Number.isFinite(opLimit) &&
+    opLimit > 0
+  ) {
+    return {
+      nominal_capacity_devices: nominal,
+      measured_capacity_mbps: measured,
+      monthly_traffic_limit_gb: monthly,
+      operational_limit_percent: opLimit,
+    };
+  }
+  return undefined;
+}
+
+function areServerLimitsEqual(
+  a: ServerCapacityConfig | undefined,
+  b: ServerCapacityConfig
+): boolean {
+  if (!a) return false;
+  return (
+    a.nominal_capacity_devices === b.nominal_capacity_devices &&
+    a.measured_capacity_mbps === b.measured_capacity_mbps &&
+    a.monthly_traffic_limit_gb === b.monthly_traffic_limit_gb &&
+    a.operational_limit_percent === b.operational_limit_percent
+  );
+}
+
+function parsePeerCounters(
+  raw: unknown
+): Record<string, { rx_bytes: number; tx_bytes: number }> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const result: Record<string, { rx_bytes: number; tx_bytes: number }> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') continue;
+    const entry = value as Record<string, unknown>;
+    if (
+      typeof entry.rx_bytes === 'number' &&
+      Number.isFinite(entry.rx_bytes) &&
+      entry.rx_bytes >= 0 &&
+      typeof entry.tx_bytes === 'number' &&
+      Number.isFinite(entry.tx_bytes) &&
+      entry.tx_bytes >= 0
+    ) {
+      result[key] = { rx_bytes: entry.rx_bytes, tx_bytes: entry.tx_bytes };
+    }
+  }
+  return result;
+}
+
+function havePeerCountersChanged(
+  prev: Record<string, { rx_bytes: number; tx_bytes: number }>,
+  next: Record<string, { rx_bytes: number; tx_bytes: number }>
+): boolean {
+  const prevKeys = Object.keys(prev);
+  const nextKeys = Object.keys(next);
+  if (prevKeys.length !== nextKeys.length) {
+    return true;
+  }
+  for (const key of nextKeys) {
+    const p = prev[key];
+    const n = next[key];
+    if (!p || !n || p.rx_bytes !== n.rx_bytes || p.tx_bytes !== n.tx_bytes) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function round(value: number, decimals = 2): number {
@@ -37,14 +179,16 @@ function round(value: number, decimals = 2): number {
 
 export class TrafficTracker {
   private readonly stateFilePath: string | null;
+  private readonly timeZone: string;
   private state: PersistedTrafficState;
 
-  constructor(options: { stateFilePath?: string; initialEpochSeconds?: number } = {}) {
+  constructor(options: TrafficTrackerOptions = {}) {
     this.stateFilePath = options.stateFilePath ?? null;
+    this.timeZone = options.timeZone?.trim() || DEFAULT_TIME_ZONE;
     const nowEpoch = options.initialEpochSeconds ?? Math.floor(Date.now() / 1000);
 
     this.state = {
-      month_key: getMonthKey(nowEpoch),
+      month_key: getMonthKey(nowEpoch, this.timeZone),
       monthly_traffic_used_bytes: 0,
       last_sample_epoch: 0,
       peer_counters: {},
@@ -63,21 +207,41 @@ export class TrafficTracker {
       if (
         typeof parsed.month_key === 'string' &&
         typeof parsed.monthly_traffic_used_bytes === 'number' &&
+        Number.isFinite(parsed.monthly_traffic_used_bytes) &&
         parsed.monthly_traffic_used_bytes >= 0
       ) {
+        const persistedLimits = parseServerLimits(parsed.last_server_limits);
         this.state = {
           month_key: parsed.month_key,
           monthly_traffic_used_bytes: parsed.monthly_traffic_used_bytes,
           last_sample_epoch:
-            typeof parsed.last_sample_epoch === 'number' ? parsed.last_sample_epoch : 0,
-          peer_counters:
-            parsed.peer_counters && typeof parsed.peer_counters === 'object'
-              ? parsed.peer_counters
-              : {},
+            typeof parsed.last_sample_epoch === 'number' &&
+            Number.isFinite(parsed.last_sample_epoch)
+              ? parsed.last_sample_epoch
+              : 0,
+          peer_counters: parsePeerCounters(parsed.peer_counters),
+          ...(persistedLimits ? { last_server_limits: persistedLimits } : {}),
         };
+      } else {
+        console.error(
+          JSON.stringify({
+            level: 'error',
+            event: 'wg_traffic_state_invalid_schema',
+            state_file: this.stateFilePath,
+            message: 'Arquivo traffic-state.json possui estrutura inválida; continuando com estado limpo.',
+          })
+        );
       }
-    } catch {
-      // Se arquivo de estado estiver corrompido, continua com estado limpo sem derrubar o agente
+    } catch (err) {
+      // Se arquivo de estado estiver corrompido ou ilegível, registra erro estruturado e continua com estado limpo
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          event: 'wg_traffic_state_load_failed',
+          state_file: this.stateFilePath,
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
     }
   }
 
@@ -90,8 +254,16 @@ export class TrafficTracker {
       const tmpPath = `${this.stateFilePath}.tmp.${process.pid}`;
       writeFileSync(tmpPath, JSON.stringify(this.state, null, 2), { mode: 0o640 });
       renameSync(tmpPath, this.stateFilePath);
-    } catch {
-      // Falha de persistência não interrompe controle WireGuard
+    } catch (err) {
+      // Falha de persistência não interrompe controle WireGuard, mas precisa ficar visível nos logs
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          event: 'wg_traffic_state_save_failed',
+          state_file: this.stateFilePath,
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
     }
   }
 
@@ -99,11 +271,13 @@ export class TrafficTracker {
    * Processa uma amostra real de peers do `wg show dump`, computando:
    *  - deltas RX/TX por peer (tratando corretamente reset de contadores após reboot)
    *  - banda atual medida em Mbps
-   *  - consumo mensal acumulado em GB com virada automática de mês UTC
+   *  - consumo mensal acumulado em GB com virada automática de mês no fuso configurado
+   *  - persistência econômica em disco (somente quando há alteração real de estado)
    */
   recordSample(peers: WgPeerDump[], sampleEpochSeconds: number): TrafficMeasurement {
-    const currentMonth = getMonthKey(sampleEpochSeconds);
-    if (this.state.month_key !== currentMonth) {
+    const currentMonth = getMonthKey(sampleEpochSeconds, this.timeZone);
+    const monthChanged = this.state.month_key !== currentMonth;
+    if (monthChanged) {
       this.state.month_key = currentMonth;
       this.state.monthly_traffic_used_bytes = 0;
     }
@@ -116,10 +290,11 @@ export class TrafficTracker {
     let totalDeltaRx = 0;
     let totalDeltaTx = 0;
     const peerDeltas = new Map<string, { rx_delta_bytes: number; tx_delta_bytes: number }>();
+    const previousCounters = this.state.peer_counters;
     const nextCounters: Record<string, { rx_bytes: number; tx_bytes: number }> = {};
 
     for (const peer of peers) {
-      const prev = this.state.peer_counters[peer.client_public_key];
+      const prev = previousCounters[peer.client_public_key];
       let deltaRx = 0;
       let deltaTx = 0;
 
@@ -146,10 +321,16 @@ export class TrafficTracker {
     }
 
     const totalDeltaBytes = totalDeltaRx + totalDeltaTx;
+    const countersChanged = havePeerCountersChanged(previousCounters, nextCounters);
+    const shouldPersist = monthChanged || isFirstSample || totalDeltaBytes > 0 || countersChanged;
+
     this.state.monthly_traffic_used_bytes += totalDeltaBytes;
     this.state.last_sample_epoch = sampleEpochSeconds;
     this.state.peer_counters = nextCounters;
-    this.saveState();
+
+    if (shouldPersist) {
+      this.saveState();
+    }
 
     const currentBandwidthMbps =
       elapsedSeconds > 0 ? round((totalDeltaBytes * 8) / (elapsedSeconds * 1_000_000), 3) : 0;
@@ -165,6 +346,64 @@ export class TrafficTracker {
       month_key: currentMonth,
       peer_deltas: peerDeltas,
     };
+  }
+
+  /**
+   * Auto-hidrata o acumulado mensal em bytes a partir do valor persistido no backend
+   * quando o `month_key` coincide e o servidor possui um consumo maior (ex.: após perda
+   * ou exclusão de `traffic-state.json`). Persiste em disco somente quando hidrata.
+   */
+  hydrateMonthlyUsedGb(monthKey: string, serverUsedGb: number): boolean {
+    if (
+      typeof monthKey !== 'string' ||
+      monthKey.trim().length === 0 ||
+      typeof serverUsedGb !== 'number' ||
+      !Number.isFinite(serverUsedGb) ||
+      serverUsedGb <= 0
+    ) {
+      return false;
+    }
+
+    if (this.state.month_key !== monthKey.trim()) {
+      return false;
+    }
+
+    const serverUsedBytes = Math.round(serverUsedGb * BYTES_PER_GB);
+    if (
+      serverUsedBytes > this.state.monthly_traffic_used_bytes &&
+      serverUsedGb > this.getMonthlyTrafficUsedGb()
+    ) {
+      this.state.monthly_traffic_used_bytes = serverUsedBytes;
+      this.saveState();
+      return true;
+    }
+
+    return false;
+  }
+
+  getLastServerLimits(): ServerCapacityConfig | undefined {
+    return this.state.last_server_limits ? { ...this.state.last_server_limits } : undefined;
+  }
+
+  setLastServerLimits(limits: ServerCapacityConfig): boolean {
+    const parsed = parseServerLimits(limits);
+    if (!parsed) {
+      return false;
+    }
+    if (areServerLimitsEqual(this.state.last_server_limits, parsed)) {
+      return false;
+    }
+    this.state.last_server_limits = parsed;
+    this.saveState();
+    return true;
+  }
+
+  getMonthKey(): string {
+    return this.state.month_key;
+  }
+
+  getTimeZone(): string {
+    return this.timeZone;
   }
 
   getMonthlyTrafficUsedGb(): number {
@@ -264,8 +503,10 @@ export function evaluateServerHealth(input: HealthEvaluationInput): HealthEvalua
   if (bandwidthUtilPct >= degradedThresholdPct) {
     degradedReasons.push(`Uso de banda em faixa de atenção (${bandwidthUtilPct}%)`);
   }
-  if (monthlyUtilPct >= 80) {
-    degradedReasons.push(`Franquia mensal acima de 80% (${monthlyUtilPct}%)`);
+  if (monthlyUtilPct >= operationalLimitPct) {
+    degradedReasons.push(
+      `Franquia mensal (${monthly_traffic_used_gb}/${monthlyLimitGb} GB = ${monthlyUtilPct}%) atingiu o limite operacional (>= ${operationalLimitPct}%)`
+    );
   }
   if (latency_ms !== null && latency_ms > 120) {
     degradedReasons.push(`Latência elevada para o control plane (${round(latency_ms, 1)} ms)`);

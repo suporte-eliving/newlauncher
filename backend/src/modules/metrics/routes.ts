@@ -1,6 +1,7 @@
-import { asNumber, parseJsonSafe } from '../../db/types.js';
+import { asBool, asNumber, parseJsonSafe, type SqlParam } from '../../db/types.js';
 import type { AppContext } from '../../shared/context.js';
-import { UnauthorizedError } from '../../shared/errors.js';
+import { getLocalMonthKey, getMonthRange, isValidMonthKey } from '../../shared/date.js';
+import { BadRequestError, UnauthorizedError } from '../../shared/errors.js';
 import { sendJson, type MiniRouter } from '../../shared/http.js';
 import { isRealPixKey, pickRealWhatsapp } from '../../shared/pix-brcode.js';
 import { requireMaster, requirePartner } from '../auth/guard.js';
@@ -15,11 +16,50 @@ function escapePromLabel(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
 }
 
+interface TrafficPeriodFilter {
+  scope: 'month' | 'all';
+  month: string | null;
+  startDate: string | null;
+  endDateExclusive: string | null;
+}
+
+function resolveTrafficPeriodFilter(query: URLSearchParams): TrafficPeriodFilter {
+  const rawPeriod = query.get('period')?.trim().toLowerCase() ?? '';
+  if (rawPeriod === 'all') {
+    return { scope: 'all', month: null, startDate: null, endDateExclusive: null };
+  }
+  const rawMonth = query.get('month')?.trim() ?? '';
+  if (rawMonth) {
+    if (!isValidMonthKey(rawMonth)) {
+      throw new BadRequestError(
+        "Parâmetro 'month' inválido. Use o formato YYYY-MM (ex.: '2026-04').",
+        'VALIDATION_ERROR',
+      );
+    }
+    const range = getMonthRange(rawMonth);
+    return {
+      scope: 'month',
+      month: rawMonth,
+      startDate: range.startDate,
+      endDateExclusive: range.endDateExclusive,
+    };
+  }
+  const currentMonth = getLocalMonthKey();
+  const range = getMonthRange(currentMonth);
+  return {
+    scope: 'month',
+    month: currentMonth,
+    startDate: range.startDate,
+    endDateExclusive: range.endDateExclusive,
+  };
+}
+
 export function registerMetricRoutes(router: MiniRouter, app: AppContext): void {
   // GET /api/v1/master/overview (campos aninhados + campos planos na raiz para o frontend)
   router.get('/api/v1/master/overview', async (ctx) => {
     await requireMaster(app, ctx);
     await reconcileStaleDevicesOffline(app.db);
+    const period = resolveTrafficPeriodFilter(ctx.query);
 
     const deviceCounts = await app.db.queryOne<Record<string, unknown>>(`
       SELECT
@@ -34,25 +74,36 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
       FROM devices
     `);
 
-    const traffic = await app.db.queryOne<Record<string, unknown>>(`
-      SELECT
+    const trafficWhereSql =
+      period.scope === 'month' ? 'WHERE period_bucket >= ? AND period_bucket < ?' : '';
+    const trafficParams: SqlParam[] =
+      period.scope === 'month' ? [period.startDate, period.endDateExclusive] : [];
+
+    const traffic = await app.db.queryOne<Record<string, unknown>>(
+      `SELECT
         COALESCE(SUM(measured_vpn_rx_bytes), 0) AS measured_vpn_rx_bytes,
         COALESCE(SUM(measured_vpn_tx_bytes), 0) AS measured_vpn_tx_bytes,
         COALESCE(SUM(direct_sessions_count), 0) AS direct_sessions_count,
         COALESCE(SUM(vpn_sessions_count), 0) AS vpn_sessions_count,
         COALESCE(SUM(estimated_saved_bytes), 0) AS estimated_saved_bytes
       FROM traffic_metrics
-    `);
+      ${trafficWhereSql}`,
+      trafficParams,
+    );
 
     // [B-09] Usa parâmetro booleano `enabled = ?` para 100% compatibilidade PostgreSQL 16 BOOLEAN + SQLite INTEGER
+    // Capacidade e franquia somam apenas servidores habilitados (`enabled = true`) para não inflar com failovers desativados
     const capacity = await app.db.queryOne<Record<string, unknown>>(
       `SELECT
         COUNT(*) AS total_servers,
+        SUM(CASE WHEN enabled = ? THEN 1 ELSE 0 END) AS enabled_servers,
         SUM(CASE WHEN health_status = 'HEALTHY' AND enabled = ? THEN 1 ELSE 0 END) AS healthy_servers,
-        COALESCE(SUM(nominal_capacity_devices), 0) AS nominal_capacity_devices,
-        COALESCE(SUM(active_devices_count), 0) AS active_vpn_devices
+        COALESCE(SUM(CASE WHEN enabled = ? THEN nominal_capacity_devices ELSE 0 END), 0) AS nominal_capacity_devices,
+        COALESCE(SUM(CASE WHEN enabled = ? THEN active_devices_count ELSE 0 END), 0) AS active_vpn_devices,
+        COALESCE(SUM(CASE WHEN enabled = ? THEN monthly_traffic_used_gb ELSE 0 END), 0) AS monthly_traffic_used_gb,
+        COALESCE(SUM(CASE WHEN enabled = ? THEN monthly_traffic_limit_gb ELSE 0 END), 0) AS monthly_traffic_limit_gb
       FROM vpn_servers`,
-      [true],
+      [true, true, true, true, true, true],
     );
 
     const resellers = await app.db.queryOne<{ total: number; active: number }>(`
@@ -107,6 +158,8 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
     const nominalCap = asNumber(capacity?.nominal_capacity_devices, 0);
     const usedCap = asNumber(capacity?.active_vpn_devices, 0);
     const availCap = Math.max(0, nominalCap - usedCap);
+    const monthlyTrafficUsedGb = asNumber(capacity?.monthly_traffic_used_gb, 0);
+    const monthlyTrafficLimitGb = asNumber(capacity?.monthly_traffic_limit_gb, 0);
 
     const resellersTotal = asNumber(resellers?.total, 0);
     const resellersActive = asNumber(resellers?.active, 0);
@@ -123,6 +176,8 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
 
     sendJson(ctx.res, 200, {
       // [B-04] Campos planos na raiz para consumo direto no frontend
+      period_month: period.month,
+      period_scope: period.scope,
       master_pix_configured: masterPixConfigured,
       ai_api_key_configured: aiApiKeyConfigured,
       devices_total: devicesTotal,
@@ -144,6 +199,8 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
       vpn_capacity_total_devices: nominalCap,
       vpn_capacity_used_devices: usedCap,
       vpn_capacity_available_devices: availCap,
+      monthly_traffic_used_gb: monthlyTrafficUsedGb,
+      monthly_traffic_limit_gb: monthlyTrafficLimitGb,
       resellers_total: resellersTotal,
       resellers_active: resellersActive,
       licenses_active: licensesActive,
@@ -164,6 +221,8 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
         vpn_active: devicesVpn,
       },
       bandwidth: {
+        period_month: period.month,
+        period_scope: period.scope,
         measured_vpn_rx_bytes: measuredRx,
         measured_vpn_tx_bytes: measuredTx,
         measured_vpn_total_bytes: measuredTotal,
@@ -175,10 +234,13 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
       },
       vpn_capacity: {
         total_servers: asNumber(capacity?.total_servers, 0),
+        enabled_servers: asNumber(capacity?.enabled_servers, 0),
         healthy_servers: asNumber(capacity?.healthy_servers, 0),
         nominal_capacity_devices: nominalCap,
         active_vpn_devices: usedCap,
         available_capacity_devices: availCap,
+        monthly_traffic_used_gb: monthlyTrafficUsedGb,
+        monthly_traffic_limit_gb: monthlyTrafficLimitGb,
       },
       business: {
         total_resellers: resellersTotal,
@@ -200,34 +262,52 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
   // GET /api/v1/master/metrics/bandwidth (totais na raiz + detalhamento; distingue medido vs estimativa)
   router.get('/api/v1/master/metrics/bandwidth', async (ctx) => {
     await requireMaster(app, ctx);
+    const period = resolveTrafficPeriodFilter(ctx.query);
+    const wherePeriodSql =
+      period.scope === 'month' ? 'WHERE period_bucket >= ? AND period_bucket < ?' : '';
+    const joinPeriodSql =
+      period.scope === 'month' ? 'AND tm.period_bucket >= ? AND tm.period_bucket < ?' : '';
+    const periodParams: SqlParam[] =
+      period.scope === 'month' ? [period.startDate, period.endDateExclusive] : [];
 
-    const totals = await app.db.queryOne<Record<string, unknown>>(`
-      SELECT
+    const totals = await app.db.queryOne<Record<string, unknown>>(
+      `SELECT
         COALESCE(SUM(measured_vpn_rx_bytes), 0) AS measured_vpn_rx_bytes,
         COALESCE(SUM(measured_vpn_tx_bytes), 0) AS measured_vpn_tx_bytes,
         COALESCE(SUM(direct_sessions_count), 0) AS direct_sessions_count,
         COALESCE(SUM(vpn_sessions_count), 0) AS vpn_sessions_count,
         COALESCE(SUM(estimated_saved_bytes), 0) AS estimated_saved_bytes
       FROM traffic_metrics
-    `);
+      ${wherePeriodSql}`,
+      periodParams,
+    );
 
-    const byServer = await app.db.query<Record<string, unknown>>(`
-      SELECT
+    const byServer = await app.db.query<Record<string, unknown>>(
+      `SELECT
         vs.id AS vpn_server_id,
         vs.name AS server_name,
         vs.city,
         vs.health_status,
+        vs.enabled,
+        vs.monthly_traffic_used_gb,
+        vs.monthly_traffic_limit_gb,
+        vs.monthly_traffic_month,
+        vs.operational_limit_percent,
         COALESCE(SUM(tm.measured_vpn_rx_bytes), 0) AS measured_vpn_rx_bytes,
         COALESCE(SUM(tm.measured_vpn_tx_bytes), 0) AS measured_vpn_tx_bytes,
         COALESCE(SUM(tm.vpn_sessions_count), 0) AS vpn_sessions_count,
         COALESCE(SUM(tm.estimated_saved_bytes), 0) AS estimated_saved_bytes
       FROM vpn_servers vs
-      LEFT JOIN traffic_metrics tm ON tm.vpn_server_id = vs.id
-      GROUP BY vs.id, vs.name, vs.city, vs.health_status
-    `);
+      LEFT JOIN traffic_metrics tm ON tm.vpn_server_id = vs.id ${joinPeriodSql}
+      GROUP BY
+        vs.id, vs.name, vs.city, vs.health_status, vs.enabled,
+        vs.monthly_traffic_used_gb, vs.monthly_traffic_limit_gb,
+        vs.monthly_traffic_month, vs.operational_limit_percent`,
+      periodParams,
+    );
 
-    const byTenant = await app.db.query<Record<string, unknown>>(`
-      SELECT
+    const byTenant = await app.db.query<Record<string, unknown>>(
+      `SELECT
         t.id AS tenant_id,
         t.name AS reseller_name,
         COALESCE(SUM(tm.measured_vpn_rx_bytes), 0) AS measured_vpn_rx_bytes,
@@ -236,12 +316,13 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
         COALESCE(SUM(tm.vpn_sessions_count), 0) AS vpn_sessions_count,
         COALESCE(SUM(tm.estimated_saved_bytes), 0) AS estimated_saved_bytes
       FROM tenants t
-      LEFT JOIN traffic_metrics tm ON tm.tenant_id = t.id
-      GROUP BY t.id, t.name
-    `);
+      LEFT JOIN traffic_metrics tm ON tm.tenant_id = t.id ${joinPeriodSql}
+      GROUP BY t.id, t.name`,
+      periodParams,
+    );
 
-    const byDevice = await app.db.query<Record<string, unknown>>(`
-      SELECT
+    const byDevice = await app.db.query<Record<string, unknown>>(
+      `SELECT
         d.id AS device_id,
         d.tenant_id,
         d.alias,
@@ -251,11 +332,12 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
         COALESCE(SUM(tm.vpn_sessions_count), 0) AS vpn_sessions_count,
         COALESCE(SUM(tm.estimated_saved_bytes), 0) AS estimated_saved_bytes
       FROM devices d
-      LEFT JOIN traffic_metrics tm ON tm.device_id = d.id
+      LEFT JOIN traffic_metrics tm ON tm.device_id = d.id ${joinPeriodSql}
       GROUP BY d.id, d.tenant_id, d.alias
-      ORDER BY measured_vpn_rx_bytes DESC
-      LIMIT 100
-    `);
+      ORDER BY (COALESCE(SUM(tm.measured_vpn_rx_bytes), 0) + COALESCE(SUM(tm.measured_vpn_tx_bytes), 0)) DESC
+      LIMIT 100`,
+      periodParams,
+    );
 
     const rxTotal = asNumber(totals?.measured_vpn_rx_bytes, 0);
     const txTotal = asNumber(totals?.measured_vpn_tx_bytes, 0);
@@ -264,6 +346,8 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
       'measured_vpn_rx_bytes e measured_vpn_tx_bytes são bytes reais medidos no túnel WireGuard; estimated_saved_bytes é uma estimativa de economia por reprodução em internet direta.';
 
     sendJson(ctx.res, 200, {
+      period_month: period.month,
+      period_scope: period.scope,
       measured_vpn_rx_bytes: rxTotal,
       measured_vpn_tx_bytes: txTotal,
       measured_vpn_total_bytes: rxTotal + txTotal,
@@ -276,6 +360,11 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
       note: disclaimer,
       by_server: byServer.map((r) => ({
         ...r,
+        enabled: asBool(r.enabled),
+        monthly_traffic_used_gb: asNumber(r.monthly_traffic_used_gb, 0),
+        monthly_traffic_limit_gb: asNumber(r.monthly_traffic_limit_gb, 0),
+        monthly_traffic_month: (r.monthly_traffic_month as string | null) ?? null,
+        operational_limit_percent: asNumber(r.operational_limit_percent, 85),
         measured_vpn_rx_bytes: asNumber(r.measured_vpn_rx_bytes, 0),
         measured_vpn_tx_bytes: asNumber(r.measured_vpn_tx_bytes, 0),
         vpn_sessions_count: asNumber(r.vpn_sessions_count, 0),
@@ -307,6 +396,7 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
   router.get('/api/v1/partner/overview', async (ctx) => {
     const partner = await requirePartner(app, ctx);
     await reconcileStaleDevicesOffline(app.db, undefined, partner.tenantId);
+    const period = resolveTrafficPeriodFilter(ctx.query);
 
     const tenantRow = await app.db.queryOne<{
       slug: string;
@@ -359,6 +449,13 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
       [partner.tenantId],
     );
 
+    const partnerTrafficPeriodSql =
+      period.scope === 'month' ? 'AND period_bucket >= ? AND period_bucket < ?' : '';
+    const partnerTrafficParams: SqlParam[] =
+      period.scope === 'month'
+        ? [partner.tenantId, period.startDate, period.endDateExclusive]
+        : [partner.tenantId];
+
     const traffic = await app.db.queryOne<Record<string, unknown>>(
       `SELECT
         COALESCE(SUM(measured_vpn_rx_bytes), 0) AS measured_vpn_rx_bytes,
@@ -366,8 +463,8 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
         COALESCE(SUM(direct_sessions_count), 0) AS direct_sessions_count,
         COALESCE(SUM(vpn_sessions_count), 0) AS vpn_sessions_count,
         COALESCE(SUM(estimated_saved_bytes), 0) AS estimated_saved_bytes
-      FROM traffic_metrics WHERE tenant_id = ?`,
-      [partner.tenantId],
+      FROM traffic_metrics WHERE tenant_id = ? ${partnerTrafficPeriodSql}`,
+      partnerTrafficParams,
     );
 
     const ops = await app.db.queryOne<{
@@ -448,6 +545,8 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
     };
 
     sendJson(ctx.res, 200, {
+      period_month: period.month,
+      period_scope: period.scope,
       tenant_id: partner.tenantId,
       tenant_slug: tenantSlug,
       public_page_url: publicPageUrl,
@@ -496,6 +595,8 @@ export function registerMetricRoutes(router: MiniRouter, app: AppContext): void 
         suspended: licensesSuspended,
       },
       bandwidth: {
+        period_month: period.month,
+        period_scope: period.scope,
         measured_vpn_rx_bytes: measuredRx,
         measured_vpn_tx_bytes: measuredTx,
         measured_vpn_total_bytes: measuredTotal,

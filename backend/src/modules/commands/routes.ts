@@ -20,7 +20,12 @@ import {
   sendJson,
   type MiniRouter,
 } from '../../shared/http.js';
-import { findTenantResourceOr404, requireMaster, requirePartner } from '../auth/guard.js';
+import {
+  findTenantResourceOr404,
+  requireMaster,
+  requirePartner,
+  resolveTenantActorUserId,
+} from '../auth/guard.js';
 import { normalizeDeviceType } from '../diagnostics/analyzer.js';
 import { activateSupportFastPoll } from '../diagnostics/fast-poll.js';
 import { validateRemoteApkUrl } from '../vpn/isp-intelligence.js';
@@ -486,23 +491,8 @@ export async function enqueueSyncConfigForDevices(
   },
 ): Promise<number> {
   try {
-    let effectiveActorUserId = params.actorUserId;
-    if (!effectiveActorUserId) {
-      const ownerRow = await app.db.queryOne<{ id: string }>(
-        `SELECT id FROM users
-         WHERE tenant_id = ? AND status = 'ACTIVE'
-         ORDER BY CASE WHEN role = 'reseller_owner' THEN 0 ELSE 1 END, created_at ASC
-         LIMIT 1`,
-        [params.tenantId],
-      );
-      effectiveActorUserId = ownerRow?.id ?? null;
-    }
-    if (!effectiveActorUserId) {
-      const adminRow = await app.db.queryOne<{ id: string }>(
-        `SELECT id FROM users WHERE role = 'super_admin' ORDER BY created_at ASC LIMIT 1`,
-      );
-      effectiveActorUserId = adminRow?.id ?? null;
-    }
+    const effectiveActorUserId =
+      params.actorUserId ?? (await resolveTenantActorUserId(app.db, params.tenantId));
     if (!effectiveActorUserId) {
       return 0;
     }

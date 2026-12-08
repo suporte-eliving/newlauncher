@@ -43,6 +43,7 @@ import {
   findTenantResourceOr404,
   requireMaster,
   requirePartner,
+  resolveTenantActorUserId,
 } from '../auth/guard.js';
 import { ensureCustomerQuickInstallCode } from '../partner/routes.js';
 import {
@@ -620,14 +621,7 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         customerId = quickCustomer.id;
         planType = 'MONTHLY';
 
-        const ownerUser = await tx.queryOne<{ id: string }>(
-          `SELECT id FROM users
-           WHERE tenant_id = ? AND status = 'ACTIVE'
-           ORDER BY CASE WHEN role = 'reseller_owner' THEN 0 ELSE 1 END, created_at ASC
-           LIMIT 1`,
-          [tenantId],
-        );
-        actorUserId = ownerUser?.id ?? null;
+        actorUserId = await resolveTenantActorUserId(tx, tenantId);
 
         const defaultProfile = await tx.queryOne<{ id: string; tv_app_package: string | null }>(
           `SELECT id, tv_app_package FROM launcher_profiles

@@ -14,6 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import { apiClient, ApiClientError, suggestUpgradeItemFromError } from '../../api/client';
+import { useOptionalAuth } from '../../auth/AuthContext';
 import { PartnerSlugCard } from '../../components/PartnerSlugCard';
 import { QuickApkUploadModal } from '../../components/QuickApkUploadModal';
 import { isRealPix, isRealWhatsapp } from '../../components/TvLauncherPreview16x9';
@@ -58,6 +59,8 @@ function formatCreditTxType(type: CreditTransaction['type']): string {
 }
 
 export const PartnerOverviewPage: React.FC = () => {
+  const auth = useOptionalAuth();
+  const isMasterOwner = Boolean(auth?.isMaster);
   const [overview, setOverview] = useState<PartnerOverview | null>(null);
   const [apps, setApps] = useState<ApplicationItem[]>([]);
   const [pixConfig, setPixConfig] = useState<PixConfig | null>(null);
@@ -80,7 +83,7 @@ export const PartnerOverviewPage: React.FC = () => {
         apiClient.getPartnerOverview(),
         apiClient.getPartnerApplications().catch(() => []),
         apiClient.getPartnerPixConfig().catch(() => null),
-        apiClient.getPartnerQuotas().catch(() => null),
+        isMasterOwner ? Promise.resolve(null) : apiClient.getPartnerQuotas().catch(() => null),
       ]);
       setOverview(data);
       setApps(appList);
@@ -91,7 +94,7 @@ export const PartnerOverviewPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isMasterOwner]);
 
   useEffect(() => {
     void load();
@@ -354,7 +357,8 @@ export const PartnerOverviewPage: React.FC = () => {
         <>
           <PartnerSlugCard initialSlug={overview.tenant_slug} brandName={overview.brand_name} />
 
-          {overview.plan_summary &&
+          {!isMasterOwner &&
+          overview.plan_summary &&
           (overview.plan_summary.billing_mode === 'FIXED_PLAN' ||
             overview.plan_summary.billing_mode === 'TRIAL' ||
             overview.plan_summary.is_trial) ? (

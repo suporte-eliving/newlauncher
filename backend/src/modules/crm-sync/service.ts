@@ -17,6 +17,7 @@ import {
 import { BadRequestError, ForbiddenError } from '../../shared/errors.js';
 import { optionalBoolean, optionalNumber, optionalString } from '../../shared/http.js';
 import { logStructured } from '../../shared/logger.js';
+import { resolveTenantActorUserId } from '../auth/guard.js';
 import { issueSignedRemoteCommand } from '../commands/routes.js';
 import {
   allocateUniquePixCentCode,
@@ -867,15 +868,7 @@ export async function testCrmSyncConnection(
 }
 
 async function resolveSystemActorUserId(db: DbExecutor, tenantId: string): Promise<string | null> {
-  const ownerUser = await db.queryOne<{ id: string }>(
-    `SELECT id FROM users WHERE tenant_id = ? ORDER BY created_at ASC LIMIT 1`,
-    [tenantId],
-  );
-  if (ownerUser?.id) return ownerUser.id;
-  const superAdmin = await db.queryOne<{ id: string }>(
-    `SELECT id FROM users WHERE role = 'super_admin' ORDER BY created_at ASC LIMIT 1`,
-  );
-  return superAdmin?.id ?? null;
+  return resolveTenantActorUserId(db, tenantId);
 }
 
 async function findCustomerForIncomingLead(

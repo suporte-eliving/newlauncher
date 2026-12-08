@@ -48,6 +48,125 @@ const REFRESH_TOKEN_TTL_SEC = 30 * 24 * 60 * 60; // 30 dias
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_BASE_MINUTES = 15;
 
+const MASTER_PERMISSIONS = [
+  'master:overview',
+  'master:resellers',
+  'master:credits',
+  'master:vpn-servers',
+  'master:protected-apps',
+  'master:devices',
+  'master:alerts',
+  'master:audit',
+  'master:security',
+  'master:metrics',
+] as const;
+
+const PARTNER_OWNER_PERMISSIONS = [
+  'partner:overview',
+  'partner:customers',
+  'partner:devices',
+  'partner:commands',
+  'partner:licenses',
+  'partner:credits',
+  'partner:profiles',
+  'partner:assets',
+  'partner:applications',
+  'partner:installations',
+  'partner:updates',
+  'partner:alerts',
+] as const;
+
+const PARTNER_TECH_PERMISSIONS = [
+  'partner:overview',
+  'partner:customers',
+  'partner:devices',
+  'partner:commands',
+  'partner:installations',
+  'partner:alerts',
+] as const;
+
+interface EffectiveTenantAuthContext {
+  effectiveTenantId: string | null;
+  homeTenantId: string | null;
+  hasActiveHomeTenant: boolean;
+  tenantSlug: string | null;
+  brandName: string | null;
+  publicPageUrl: string | null;
+  crmSyncAllowed: boolean;
+  resellerProfile: Record<string, unknown> | null;
+}
+
+async function resolveEffectiveTenantContext(
+  app: AppContext,
+  params: { tenantId: string | null; homeTenantId: string | null },
+): Promise<EffectiveTenantAuthContext> {
+  const candidateTenantId = params.tenantId ?? params.homeTenantId ?? null;
+  if (!candidateTenantId) {
+    return {
+      effectiveTenantId: null,
+      homeTenantId: null,
+      hasActiveHomeTenant: false,
+      tenantSlug: null,
+      brandName: null,
+      publicPageUrl: null,
+      crmSyncAllowed: false,
+      resellerProfile: null,
+    };
+  }
+
+  const isFromHomeTenant = !params.tenantId && Boolean(params.homeTenantId);
+  const tRow = await app.db.queryOne<{
+    id: string;
+    slug: string;
+    name: string;
+    status: string;
+    crm_sync_config_json: string | null;
+  }>('SELECT id, slug, name, status, crm_sync_config_json FROM tenants WHERE id = ?', [
+    candidateTenantId,
+  ]);
+
+  // Se for home_tenant_id do super_admin e a revenda estiver suspensa/inativa/inexistente,
+  // nunca bloqueia o login/sessão Master — apenas omite o contexto de revenda ativa.
+  if (isFromHomeTenant && (!tRow || tRow.status !== 'ACTIVE')) {
+    return {
+      effectiveTenantId: null,
+      homeTenantId: null,
+      hasActiveHomeTenant: false,
+      tenantSlug: null,
+      brandName: null,
+      publicPageUrl: null,
+      crmSyncAllowed: false,
+      resellerProfile: null,
+    };
+  }
+
+  const resellerProfile = await app.db.queryOne<Record<string, unknown>>(
+    'SELECT brand_name, support_whatsapp, support_email, credit_balance, unit_price_cents, default_offline_grace_hours FROM reseller_profiles WHERE tenant_id = ?',
+    [candidateTenantId],
+  );
+
+  const tenantSlug = tRow?.slug ?? null;
+  const profileBrand =
+    typeof resellerProfile?.brand_name === 'string' && resellerProfile.brand_name.trim()
+      ? resellerProfile.brand_name.trim()
+      : null;
+  const brandName = profileBrand ?? tRow?.name ?? null;
+  const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+  const publicPageUrl = tenantSlug ? `${basePublicUrl}/${encodeURIComponent(tenantSlug)}` : null;
+  const crmSyncAllowed = isTenantCrmSyncAllowed(tRow?.crm_sync_config_json);
+
+  return {
+    effectiveTenantId: candidateTenantId,
+    homeTenantId: isFromHomeTenant ? candidateTenantId : (params.homeTenantId ?? null),
+    hasActiveHomeTenant: isFromHomeTenant,
+    tenantSlug,
+    brandName,
+    publicPageUrl,
+    crmSyncAllowed,
+    resellerProfile,
+  };
+}
+
 function parseTokenState(raw: string | null | undefined): UserTokenState {
   const parsed = parseJsonSafe<UserTokenState>(raw, { active_jtis: [], revoked_jtis: [] });
   return {
@@ -259,6 +378,7 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
           email,
           role: 'reseller_owner' as const,
           tenant_id: tenantId,
+          home_tenant_id: null,
           mfa_enabled: false,
           brand_name: brandName,
           crm_sync_allowed: false,
@@ -295,6 +415,7 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
     const user = await app.db.queryOne<{
       id: string;
       tenant_id: string | null;
+      home_tenant_id: string | null;
       email: string;
       password_hash: string;
       role: 'super_admin' | 'reseller_owner' | 'reseller_tech';
@@ -399,6 +520,7 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
             email: user.email,
             role: user.role,
             tenant_id: user.tenant_id,
+            home_tenant_id: user.home_tenant_id ?? null,
             mfa_enabled: true,
           },
         });
@@ -474,14 +596,10 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
       });
     }
 
-    let loginCrmSyncAllowed = false;
-    if (user.tenant_id) {
-      const tSyncRow = await app.db.queryOne<{ crm_sync_config_json: string | null }>(
-        'SELECT crm_sync_config_json FROM tenants WHERE id = ?',
-        [user.tenant_id],
-      );
-      loginCrmSyncAllowed = isTenantCrmSyncAllowed(tSyncRow?.crm_sync_config_json);
-    }
+    const tenantCtx = await resolveEffectiveTenantContext(app, {
+      tenantId: user.tenant_id,
+      homeTenantId: user.home_tenant_id ?? null,
+    });
 
     sendJson(ctx.res, 200, {
       mfa_required: false,
@@ -492,9 +610,14 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
         id: user.id,
         email: user.email,
         role: user.role,
-        tenant_id: user.tenant_id,
+        tenant_id: tenantCtx.effectiveTenantId,
+        home_tenant_id: tenantCtx.homeTenantId,
+        tenant_slug: tenantCtx.tenantSlug,
+        brand_name: tenantCtx.brandName,
+        public_page_url: tenantCtx.publicPageUrl,
         mfa_enabled: mfaEnabled,
-        crm_sync_allowed: loginCrmSyncAllowed,
+        crm_sync_allowed: tenantCtx.crmSyncAllowed,
+        reseller_profile: tenantCtx.resellerProfile,
       },
     });
   });
@@ -669,72 +792,33 @@ export function registerAuthRoutes(router: MiniRouter, app: AppContext): void {
   // GET /api/v1/auth/me
   router.get('/api/v1/auth/me', async (ctx) => {
     const user = await authenticateUser(app, ctx);
-    let resellerProfile: Record<string, unknown> | null = null;
-    let tenantSlug: string | null = null;
-    let crmSyncAllowed = false;
-    if (user.tenantId) {
-      resellerProfile = await app.db.queryOne(
-        'SELECT brand_name, support_whatsapp, support_email, credit_balance, unit_price_cents, default_offline_grace_hours FROM reseller_profiles WHERE tenant_id = ?',
-        [user.tenantId],
-      );
-      const tRow = await app.db.queryOne<{ slug: string; crm_sync_config_json: string | null }>(
-        'SELECT slug, crm_sync_config_json FROM tenants WHERE id = ?',
-        [user.tenantId],
-      );
-      tenantSlug = tRow?.slug ?? null;
-      crmSyncAllowed = isTenantCrmSyncAllowed(tRow?.crm_sync_config_json);
-    }
+    const tenantCtx = await resolveEffectiveTenantContext(app, {
+      tenantId: user.tenantId,
+      homeTenantId: user.homeTenantId,
+    });
 
     const permissions =
       user.role === 'super_admin'
-        ? [
-            'master:overview',
-            'master:resellers',
-            'master:credits',
-            'master:vpn-servers',
-            'master:protected-apps',
-            'master:devices',
-            'master:alerts',
-            'master:audit',
-            'master:security',
-            'master:metrics',
-          ]
+        ? tenantCtx.hasActiveHomeTenant
+          ? Array.from(new Set([...MASTER_PERMISSIONS, ...PARTNER_OWNER_PERMISSIONS]))
+          : [...MASTER_PERMISSIONS]
         : user.role === 'reseller_owner'
-          ? [
-              'partner:overview',
-              'partner:customers',
-              'partner:devices',
-              'partner:commands',
-              'partner:licenses',
-              'partner:credits',
-              'partner:profiles',
-              'partner:assets',
-              'partner:applications',
-              'partner:installations',
-              'partner:updates',
-              'partner:alerts',
-            ]
-          : [
-              'partner:overview',
-              'partner:customers',
-              'partner:devices',
-              'partner:commands',
-              'partner:installations',
-              'partner:alerts',
-            ];
+          ? [...PARTNER_OWNER_PERMISSIONS]
+          : [...PARTNER_TECH_PERMISSIONS];
 
-    const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
     sendJson(ctx.res, 200, {
       id: user.id,
       email: user.email,
       role: user.role,
-      tenant_id: user.tenantId,
-      tenant_slug: tenantSlug,
-      public_page_url: tenantSlug ? `${basePublicUrl}/${encodeURIComponent(tenantSlug)}` : null,
+      tenant_id: tenantCtx.effectiveTenantId,
+      home_tenant_id: tenantCtx.homeTenantId,
+      tenant_slug: tenantCtx.tenantSlug,
+      brand_name: tenantCtx.brandName,
+      public_page_url: tenantCtx.publicPageUrl,
       mfa_enabled: user.mfaEnabled,
-      crm_sync_allowed: crmSyncAllowed,
+      crm_sync_allowed: tenantCtx.crmSyncAllowed,
       permissions,
-      reseller_profile: resellerProfile,
+      reseller_profile: tenantCtx.resellerProfile,
     });
   });
 }

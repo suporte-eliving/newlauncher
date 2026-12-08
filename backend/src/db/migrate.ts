@@ -22,10 +22,11 @@ const PG_MIGRATION_FILES = [
   '010_v510_help_requests_and_downloader.sql',
   '011_firevpn_device_type.sql',
   '012_crm_sync_integration.sql',
+  '013_super_admin_own_tenant.sql',
 ] as const;
 
 /**
- * Executa todas as migrations oficiais PostgreSQL 16 (001..012) de forma 100% idempotente,
+ * Executa todas as migrations oficiais PostgreSQL 16 (001..013) de forma 100% idempotente,
  * garantindo compatibilidade tanto com bancos novos quanto com bancos PG16 já em produção.
  */
 export async function runPostgresMigrations(
@@ -473,5 +474,24 @@ export function runSqliteCrmSyncMigration(db: SqliteRawDb): void {
       ON customers (tenant_id, crm_lead_id);
     CREATE INDEX IF NOT EXISTS idx_customers_tenant_tv_username
       ON customers (tenant_id, tv_username);
+  `);
+}
+
+/**
+ * Aplica a Migration 013 (Unificação Painel Master + Revenda Própria — `users.home_tenant_id`)
+ * de forma 100% idempotente em bancos SQLite novos ou existentes, espelhando 1:1 PG16
+ * sem criar novas tabelas (mantém exatamente 39 tabelas).
+ */
+export function runSqliteSuperAdminOwnTenantMigration(db: SqliteRawDb): void {
+  addSqliteColumnIfMissing(
+    db,
+    'users',
+    'home_tenant_id',
+    'TEXT REFERENCES tenants(id) ON DELETE SET NULL',
+  );
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_users_home_tenant_id
+      ON users (home_tenant_id) WHERE home_tenant_id IS NOT NULL;
   `);
 }

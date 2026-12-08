@@ -5,6 +5,7 @@ export interface AuthUser {
   email: string;
   role: UserRole;
   tenant_id: string | null;
+  home_tenant_id?: string | null;
   tenant_slug?: string | null;
   public_page_url?: string | null;
   mfa_enabled?: boolean;

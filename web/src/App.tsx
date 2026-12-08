@@ -108,11 +108,11 @@ export const AppRoutes: React.FC = () => (
       <Route path="settings" element={<MasterSettingsPage />} />
     </Route>
 
-    {/* Painel Partner — Isolamento estrito no tenant_id do JWT */}
+    {/* Painel Partner — Isolamento estrito no tenant_id do JWT (ou home_tenant_id do Master) */}
     <Route
       path="/partner"
       element={
-        <ProtectedRoute allowedRoles={['reseller_owner', 'reseller_tech']}>
+        <ProtectedRoute allowedRoles={['reseller_owner', 'reseller_tech']} allowMasterWithTenant>
           <PartnerLayout />
         </ProtectedRoute>
       }

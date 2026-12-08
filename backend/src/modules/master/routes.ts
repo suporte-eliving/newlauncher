@@ -46,6 +46,19 @@ import {
   type BillingMode,
 } from '../commercial/service.js';
 
+const OWNER_EMAIL_SUBQUERY = `(SELECT u.email
+  FROM users u
+  WHERE (u.tenant_id = t.id AND u.role = 'reseller_owner')
+     OR (u.home_tenant_id = t.id AND u.role = 'super_admin' AND u.status = 'ACTIVE')
+  ORDER BY
+    CASE
+      WHEN u.role = 'reseller_owner' AND u.status = 'ACTIVE' THEN 0
+      WHEN u.role = 'super_admin' AND u.status = 'ACTIVE' THEN 1
+      ELSE 2
+    END,
+    u.created_at ASC
+  LIMIT 1) AS owner_email`;
+
 export function registerMasterRoutes(router: MiniRouter, app: AppContext): void {
   // GET /api/v1/master/resellers & alias /api/v1/master/tenants
   const listResellersHandler = async (ctx: Parameters<Parameters<MiniRouter['get']>[1]>[0]) => {
@@ -64,7 +77,7 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
         t.created_at, t.updated_at,
         rp.id AS profile_id, rp.brand_name, rp.support_whatsapp, rp.support_email,
         rp.credit_balance, rp.unit_price_cents, rp.default_offline_grace_hours,
-        (SELECT u.email FROM users u WHERE u.tenant_id = t.id AND u.role = 'reseller_owner' ORDER BY u.created_at ASC LIMIT 1) AS owner_email,
+        ${OWNER_EMAIL_SUBQUERY},
         (SELECT COUNT(*) FROM devices d WHERE d.tenant_id = t.id) AS devices_count,
         (SELECT COUNT(*) FROM customers c WHERE c.tenant_id = t.id AND c.status = 'ACTIVE') AS active_clients_count,
         (SELECT COUNT(*) FROM customers c WHERE c.tenant_id = t.id) AS customers_count,
@@ -565,7 +578,7 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
         ? await app.db.query<Record<string, unknown>>(
             `SELECT o.*, t.name AS tenant_name, t.slug AS tenant_slug,
                     rp.brand_name,
-                    (SELECT u.email FROM users u WHERE u.tenant_id = t.id AND u.role = 'reseller_owner' ORDER BY u.created_at ASC LIMIT 1) AS owner_email
+                    ${OWNER_EMAIL_SUBQUERY}
              FROM reseller_upgrade_orders o
              LEFT JOIN tenants t ON t.id = o.tenant_id
              LEFT JOIN reseller_profiles rp ON rp.tenant_id = o.tenant_id
@@ -577,7 +590,7 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
         : await app.db.query<Record<string, unknown>>(
             `SELECT o.*, t.name AS tenant_name, t.slug AS tenant_slug,
                     rp.brand_name,
-                    (SELECT u.email FROM users u WHERE u.tenant_id = t.id AND u.role = 'reseller_owner' ORDER BY u.created_at ASC LIMIT 1) AS owner_email
+                    ${OWNER_EMAIL_SUBQUERY}
              FROM reseller_upgrade_orders o
              LEFT JOIN tenants t ON t.id = o.tenant_id
              LEFT JOIN reseller_profiles rp ON rp.tenant_id = o.tenant_id

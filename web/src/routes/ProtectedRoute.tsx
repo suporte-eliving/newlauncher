@@ -1,20 +1,26 @@
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { getHomePathForRole, useAuth } from '../auth/AuthContext';
+import { getHomePathForRole, hasOwnPartnerTenant, useAuth } from '../auth/AuthContext';
 import type { UserRole } from '../types/api';
 
 interface ProtectedRouteProps {
   allowedRoles: readonly UserRole[];
+  allowMasterWithTenant?: boolean;
   children: React.ReactNode;
 }
 
 /**
  * Isolamento estrito de painéis no frontend:
- * - Master (`super_admin`) acessa exclusivamente `/master/*`
+ * - Master (`super_admin`) acessa `/master/*` e, quando possui revenda própria (`home_tenant_id`/`tenant_id`),
+ *   também pode acessar `/partner/*` quando `allowMasterWithTenant` estiver habilitado
  * - Revendedores (`reseller_owner` / `reseller_tech`) acessam exclusivamente `/partner/*`
  * - Usuários não autenticados são redirecionados para `/login`
  */
-export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, children }) => {
+export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
+  allowedRoles,
+  allowMasterWithTenant = false,
+  children,
+}) => {
   const { user, loading } = useAuth();
   const location = useLocation();
 
@@ -35,7 +41,10 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ allowedRoles, ch
     return <Navigate to="/login" state={{ from: location.pathname }} replace />;
   }
 
-  if (!allowedRoles.includes(user.role)) {
+  const allowedByRole = allowedRoles.includes(user.role);
+  const allowedAsMasterOwnTenant = allowMasterWithTenant && hasOwnPartnerTenant(user);
+
+  if (!allowedByRole && !allowedAsMasterOwnTenant) {
     return <Navigate to={getHomePathForRole(user.role)} replace />;
   }
 

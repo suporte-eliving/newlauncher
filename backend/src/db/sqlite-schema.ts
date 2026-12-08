@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS tenants (
 CREATE TABLE IF NOT EXISTS users (
     id                TEXT PRIMARY KEY,
     tenant_id         TEXT REFERENCES tenants(id) ON DELETE RESTRICT,
+    home_tenant_id    TEXT REFERENCES tenants(id) ON DELETE SET NULL,
     email             TEXT NOT NULL UNIQUE,
     password_hash     TEXT NOT NULL,
     role              TEXT NOT NULL
@@ -588,6 +589,7 @@ CREATE TABLE IF NOT EXISTS device_help_requests (
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_tenant_role ON users (tenant_id, role);
+CREATE INDEX IF NOT EXISTS idx_users_home_tenant_id ON users (home_tenant_id) WHERE home_tenant_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_customers_tenant_status ON customers (tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_devices_tenant_status ON devices (tenant_id, online_status, vpn_status);
 CREATE INDEX IF NOT EXISTS idx_devices_tenant_customer ON devices (tenant_id, customer_id);

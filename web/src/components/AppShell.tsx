@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { LogOut, Menu, ShieldCheck, X } from 'lucide-react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { ArrowLeftRight, Globe, LogOut, Menu, ShieldCheck, Store, X } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { StatusBadge } from './ui';
 
@@ -22,10 +22,11 @@ interface AppShellProps {
   topbarRightText?: string;
 }
 
-function getFriendlyRoleLabel(role?: string): string {
+export function getFriendlyRoleLabel(role?: string): string {
+  if (role === 'super_admin') return 'Dono da Plataforma';
   if (role === 'reseller_owner') return 'Dono da Revenda';
   if (role === 'reseller_tech') return 'Técnico';
-  return role || 'Revendedor';
+  return 'Revendedor';
 }
 
 export const AppShell: React.FC<AppShellProps> = ({
@@ -37,12 +38,17 @@ export const AppShell: React.FC<AppShellProps> = ({
   headerActions,
   topbarRightText,
 }) => {
-  const { user, logout } = useAuth();
+  const { user, canAccessOwnPartner, ownBrandName, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const menuBtnRef = useRef<HTMLButtonElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const wasOpenRef = useRef(false);
+
+  const isInPartnerArea = location.pathname.startsWith('/partner');
+  const isInMasterArea = !isInPartnerArea;
+  const trimmedBrand = (user?.brand_name || '').trim();
 
   useEffect(() => {
     if (!sidebarOpen) {
@@ -121,6 +127,39 @@ export const AppShell: React.FC<AppShellProps> = ({
           </button>
         </div>
 
+        {canAccessOwnPartner ? (
+          <nav
+            className="nl-context-switcher"
+            aria-label="Alternar ambiente"
+            data-testid="sidebar-context-switcher"
+          >
+            <div className="nl-segmented nl-context-segmented">
+              <Link
+                to="/master"
+                className={`nl-segmented-btn nl-context-btn ${isInMasterArea ? 'active' : ''}`}
+                aria-current={isInMasterArea ? 'page' : undefined}
+                data-testid="context-switch-master"
+                title="Gestão global de revendedores, planos, VPS e licenças"
+                onClick={() => setSidebarOpen(false)}
+              >
+                <Globe size={14} aria-hidden="true" />
+                <span className="nl-context-btn-label">Plataforma</span>
+              </Link>
+              <Link
+                to="/partner"
+                className={`nl-segmented-btn nl-context-btn ${isInPartnerArea ? 'active' : ''}`}
+                aria-current={isInPartnerArea ? 'page' : undefined}
+                data-testid="context-switch-partner"
+                title={`Clientes, TVs, launcher, CRM e PIX de ${ownBrandName}`}
+                onClick={() => setSidebarOpen(false)}
+              >
+                <Store size={14} aria-hidden="true" />
+                <span className="nl-context-btn-label">{ownBrandName}</span>
+              </Link>
+            </div>
+          </nav>
+        ) : null}
+
         <nav aria-label="Menu principal" style={{ flex: 1 }}>
           <ul className="nl-nav-list">
             {navItems.map((item) => {
@@ -152,14 +191,21 @@ export const AppShell: React.FC<AppShellProps> = ({
           <div className="nl-sidebar-user">
             <div className="nl-sidebar-user-email">{user?.email}</div>
             <div>
-              Perfil:{' '}
-              <strong>
-                {user?.role === 'super_admin' ? user.role : getFriendlyRoleLabel(user?.role)}
-              </strong>
+              Perfil: <strong>{getFriendlyRoleLabel(user?.role)}</strong>
             </div>
-            {user?.role === 'super_admin' && user?.tenant_id ? (
-              <div className="nl-mono" style={{ fontSize: 11, marginTop: 2 }}>
-                Tenant: {user.tenant_id}
+            {user?.role === 'super_admin' ? (
+              <div className="nl-sidebar-user-context">
+                {canAccessOwnPartner ? (
+                  <>
+                    Revenda: <strong>{ownBrandName}</strong>
+                  </>
+                ) : (
+                  <strong>Painel Global</strong>
+                )}
+              </div>
+            ) : trimmedBrand ? (
+              <div className="nl-sidebar-user-context">
+                Revenda: <strong>{trimmedBrand}</strong>
               </div>
             ) : null}
           </div>
@@ -195,8 +241,30 @@ export const AppShell: React.FC<AppShellProps> = ({
             </StatusBadge>
           </div>
 
-          {headerActions || topbarRightText?.trim() || user?.mfa_enabled ? (
+          {canAccessOwnPartner || headerActions || topbarRightText?.trim() || user?.mfa_enabled ? (
             <div className="nl-row nl-topbar-meta">
+              {canAccessOwnPartner ? (
+                <Link
+                  to={isInPartnerArea ? '/master' : '/partner'}
+                  className="nl-context-quick-pill"
+                  data-testid="topbar-context-switch"
+                  aria-label={
+                    isInPartnerArea
+                      ? 'Alternar para Plataforma'
+                      : `Alternar para ${ownBrandName}`
+                  }
+                  title={
+                    isInPartnerArea
+                      ? 'Voltar para o Painel Master (Plataforma)'
+                      : `Abrir sua revenda ${ownBrandName}`
+                  }
+                >
+                  <ArrowLeftRight size={14} aria-hidden="true" />
+                  <span className="nl-context-quick-pill-label">
+                    {isInPartnerArea ? 'Plataforma' : ownBrandName}
+                  </span>
+                </Link>
+              ) : null}
               {headerActions}
               {topbarRightText?.trim() ? (
                 <span className="nl-topbar-hint">{topbarRightText.trim()}</span>

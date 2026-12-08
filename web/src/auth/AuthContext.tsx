@@ -13,6 +13,8 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   isMaster: boolean;
   isPartner: boolean;
+  canAccessOwnPartner: boolean;
+  ownBrandName: string;
   login: (email: string, password: string, totpCode?: string) => Promise<LoginResponseData>;
   registerPartner: (payload: RegisterPartnerPayload) => Promise<RegisterPartnerResponseData>;
   logout: () => Promise<void>;
@@ -23,6 +25,15 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function getHomePathForRole(role: AuthUser['role']): string {
   return role === 'super_admin' ? '/master' : '/partner';
+}
+
+export function hasOwnPartnerTenant(user?: AuthUser | null): boolean {
+  return Boolean(user?.role === 'super_admin' && (user.home_tenant_id || user.tenant_id));
+}
+
+export function getOwnBrandLabel(user?: AuthUser | null): string {
+  const raw = (user?.brand_name || '').trim();
+  return raw || 'Minha Revenda';
 }
 
 export const AuthProvider: React.FC<{
@@ -131,6 +142,8 @@ export const AuthProvider: React.FC<{
       isAuthenticated: Boolean(user),
       isMaster: user?.role === 'super_admin',
       isPartner: user?.role === 'reseller_owner' || user?.role === 'reseller_tech',
+      canAccessOwnPartner: hasOwnPartnerTenant(user),
+      ownBrandName: getOwnBrandLabel(user),
       login,
       registerPartner,
       logout,
@@ -141,6 +154,10 @@ export const AuthProvider: React.FC<{
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
+
+export function useOptionalAuth(): AuthContextValue | null {
+  return useContext(AuthContext);
+}
 
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);

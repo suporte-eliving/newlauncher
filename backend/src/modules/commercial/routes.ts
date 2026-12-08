@@ -1,4 +1,4 @@
-import { runWithRlsContext } from '../../db/adapter.js';
+import { runWithRlsContext, setCurrentRlsContext } from '../../db/adapter.js';
 import { asNumber, nowIso } from '../../db/types.js';
 import { recordAuditLog, recordSecurityEvent } from '../../shared/audit.js';
 import type { AppContext } from '../../shared/context.js';
@@ -23,6 +23,7 @@ import {
   requireMaster,
   requirePartner,
   requirePartnerOwner,
+  resolveTenantActorUserId,
 } from '../auth/guard.js';
 import { enqueueSyncConfigForDevices, issueSignedRemoteCommand } from '../commands/routes.js';
 import { isTenantCrmSyncAllowed } from '../crm-sync/service.js';
@@ -789,18 +790,8 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
         };
       }
 
-      // [A-04] Lookup dinâmico do usuário emissor (owner do tenant ou super_admin real do banco, sem ID hardcoded)
-      const ownerUser = await app.db.queryOne<{ id: string }>(
-        `SELECT id FROM users WHERE tenant_id = ? ORDER BY created_at ASC LIMIT 1`,
-        [tenant.id],
-      );
-      let actorUserId: string | null = ownerUser?.id ?? null;
-      if (!actorUserId) {
-        const superAdmin = await app.db.queryOne<{ id: string }>(
-          `SELECT id FROM users WHERE role = 'super_admin' ORDER BY created_at ASC LIMIT 1`,
-        );
-        actorUserId = superAdmin?.id ?? null;
-      }
+      // [A-04] Lookup dinâmico do usuário emissor (owner ativo do tenant, super_admin dono via home_tenant_id ou fallback)
+      const actorUserId = await resolveTenantActorUserId(app.db, tenant.id);
 
       // [v3.2.0] Fluxo de Notificação Bancária Grátis (MacroDroid / iOS Atalhos)
       const notifText =
@@ -1117,8 +1108,9 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
   router.get('/api/v1/pix-app/bootstrap', async (ctx) => {
     const user = await authenticateUser(app, ctx);
     const basePublicUrl = app.config.publicApiBaseUrl.replace(/\/+$/, '');
+    const requestedScope = (ctx.query.get('scope') ?? '').trim().toLowerCase();
 
-    if (user.role === 'super_admin') {
+    if (user.role === 'super_admin' && requestedScope !== 'partner') {
       const settings = await getPlatformMonetizationSettings(app.db);
       sendJson(ctx.res, 200, {
         role: 'MASTER',
@@ -1131,13 +1123,24 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
       return;
     }
 
-    if (user.role !== 'reseller_owner') {
+    let effectiveTenantId: string | null = null;
+    if (user.role === 'super_admin') {
+      if (!user.homeTenantId) {
+        throw new ForbiddenError(
+          'Conta Master sem revenda própria vinculada para o escopo partner.',
+          'HOME_TENANT_REQUIRED',
+        );
+      }
+      effectiveTenantId = user.homeTenantId;
+    } else if (user.role === 'reseller_owner') {
+      effectiveTenantId = user.tenantId;
+    } else {
       throw new ForbiddenError(
         'Apenas o administrador Master ou o dono da revenda pode vincular o app de baixa automática PIX.',
       );
     }
 
-    if (!user.tenantId) {
+    if (!effectiveTenantId) {
       throw new ForbiddenError('Conta autenticada sem revendedor associado.');
     }
 
@@ -1145,17 +1148,30 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
       id: string;
       slug: string;
       name: string;
+      status: string;
       pix_config_json: string;
-    }>('SELECT id, slug, name, pix_config_json FROM tenants WHERE id = ?', [user.tenantId]);
+    }>('SELECT id, slug, name, status, pix_config_json FROM tenants WHERE id = ?', [
+      effectiveTenantId,
+    ]);
     if (!tenant) {
       throw new NotFoundError('Revendedor não encontrado.');
+    }
+    if (tenant.status !== 'ACTIVE') {
+      throw new ForbiddenError('Conta de revendedor suspensa ou inativa.', 'TENANT_INACTIVE');
+    }
+
+    if (user.role === 'super_admin') {
+      setCurrentRlsContext({
+        role: 'reseller_owner',
+        tenantId: effectiveTenantId,
+      });
     }
 
     const profile = await app.db.queryOne<{
       brand_name: string | null;
       support_whatsapp: string | null;
     }>('SELECT brand_name, support_whatsapp FROM reseller_profiles WHERE tenant_id = ?', [
-      user.tenantId,
+      effectiveTenantId,
     ]);
 
     let pixCfg = parseTenantPixConfig(tenant.pix_config_json, {
@@ -1168,7 +1184,7 @@ export function registerCommercialRoutes(router: MiniRouter, app: AppContext): v
       await app.db.execute('UPDATE tenants SET pix_config_json = ?, updated_at = ? WHERE id = ?', [
         JSON.stringify(pixCfg),
         nowIso(),
-        user.tenantId,
+        effectiveTenantId,
       ]);
     }
 

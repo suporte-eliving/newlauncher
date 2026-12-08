@@ -59,6 +59,8 @@ body {
   .nl-link-pill:active,
   .nl-tab:active,
   .nl-segmented-btn:active,
+  .nl-context-btn:active,
+  .nl-context-quick-pill:active,
   .nl-action-menu-item:active,
   .nl-tv-carousel-nav-btn:active {
     transform: none !important;
@@ -169,6 +171,107 @@ body {
   font-weight: 600;
   word-break: break-word;
   overflow-wrap: anywhere;
+}
+
+.nl-sidebar-user-context {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--nl-text-muted);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* Seletor de contexto Plataforma <-> Revenda Própria (exclusivo super_admin com home_tenant_id) */
+.nl-context-switcher {
+  margin-bottom: var(--nl-space-3);
+}
+
+.nl-context-segmented {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  gap: 3px;
+  padding: 3px;
+  background: var(--nl-bg);
+  border-color: var(--nl-border);
+}
+
+.nl-context-btn {
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  text-decoration: none;
+}
+
+.nl-context-btn svg {
+  flex-shrink: 0;
+}
+
+.nl-context-btn-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nl-context-btn.active,
+.nl-context-btn[aria-current='page'] {
+  background: var(--nl-primary-soft);
+  border-color: rgba(96, 165, 250, 0.36);
+  color: #ffffff;
+}
+
+/* Pill de troca rápida na topbar (1 toque no mobile e desktop) */
+.nl-context-quick-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--nl-radius-pill);
+  border: 1px solid rgba(96, 165, 250, 0.34);
+  background: var(--nl-primary-soft);
+  color: #dbeafe;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  max-width: 210px;
+  transition:
+    background-color var(--nl-dur-fast) var(--nl-ease-out),
+    border-color var(--nl-dur-fast) var(--nl-ease-out),
+    color var(--nl-dur-fast) var(--nl-ease-out),
+    transform var(--nl-dur-fast) var(--nl-ease-out);
+}
+
+.nl-context-quick-pill svg {
+  flex-shrink: 0;
+}
+
+.nl-context-quick-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nl-context-quick-pill:active {
+  transform: scale(0.97);
+}
+
+.nl-owner-partner-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border-radius: var(--nl-radius-md);
+  border: 1px solid rgba(96, 165, 250, 0.24);
+  background: rgba(37, 99, 235, 0.08);
+  color: #dbeafe;
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 .nl-brand-mark {
@@ -2661,6 +2764,16 @@ details[open] > .nl-details-summary .nl-details-chevron {
     padding: 0;
   }
 
+  .nl-context-quick-pill {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+  }
+
+  .nl-context-btn {
+    min-height: 44px;
+  }
+
   .nl-grid-2,
   .nl-grid-3 {
     grid-template-columns: 1fr;
@@ -4264,9 +4377,15 @@ details[open] > .nl-details-summary .nl-details-chevron {
   }
 
   .nl-tab:hover:not(.active):not([aria-selected='true']),
-  .nl-segmented-btn:hover:not(.active):not([aria-pressed='true']):not([aria-selected='true']) {
+  .nl-segmented-btn:hover:not(.active):not([aria-pressed='true']):not([aria-selected='true']):not([aria-current='page']) {
     color: var(--nl-text);
     background: rgba(255, 255, 255, 0.045);
+  }
+
+  .nl-context-quick-pill:hover {
+    background: rgba(37, 99, 235, 0.26);
+    border-color: rgba(147, 197, 253, 0.5);
+    color: #ffffff;
   }
 
   .nl-action-menu-item:hover:not(:disabled):not([aria-disabled='true']) {
@@ -4331,6 +4450,12 @@ details[open] > .nl-details-summary .nl-details-chevron {
   .nl-topbar-meta {
     font-size: 12px;
     gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .nl-context-quick-pill {
+    max-width: 148px;
+    padding: 0 10px;
   }
 
   .nl-content {

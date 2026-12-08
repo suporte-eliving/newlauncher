@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AppWindow,
+  ArrowLeft,
   ArrowLeftRight,
   BellRing,
   BookOpen,
@@ -12,6 +14,7 @@ import {
   LifeBuoy,
   Palette,
   QrCode,
+  ShieldCheck,
   Tv,
   Users,
 } from 'lucide-react';
@@ -64,22 +67,22 @@ function shouldAutoOpenOnboardingTour(): boolean {
 }
 
 export const PartnerLayout: React.FC = () => {
-  const { user } = useAuth();
+  const { user, isMaster, ownBrandName } = useAuth();
   const [plan, setPlan] = useState<PlanSummary | null>(null);
   const [quotas, setQuotas] = useState<PartnerQuotaSummary | null>(null);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [upgradeDefaultItem, setUpgradeDefaultItem] = useState<UpgradeItemCode>('CHANGE_CREDITS_3');
   const [upgradeReason, setUpgradeReason] = useState<string | undefined>(undefined);
-  const [tourOpen, setTourOpen] = useState<boolean>(() => shouldAutoOpenOnboardingTour());
+  const [tourOpen, setTourOpen] = useState<boolean>(() => !isMaster && shouldAutoOpenOnboardingTour());
 
   const loadPlanAndQuotas = useCallback(async () => {
     const [planRes, quotasRes] = await Promise.all([
       apiClient.getPartnerPlan().catch(() => null),
-      apiClient.getPartnerQuotas().catch(() => null),
+      isMaster ? Promise.resolve(null) : apiClient.getPartnerQuotas().catch(() => null),
     ]);
     if (planRes) setPlan(planRes);
     if (quotasRes) setQuotas(quotasRes);
-  }, []);
+  }, [isMaster]);
 
   useEffect(() => {
     void loadPlanAndQuotas();
@@ -92,23 +95,55 @@ export const PartnerLayout: React.FC = () => {
     };
   }, [loadPlanAndQuotas]);
 
-  const isTrial = Boolean(plan && (plan.is_trial || plan.billing_mode === 'TRIAL'));
+  const isTrial = !isMaster && Boolean(plan && (plan.is_trial || plan.billing_mode === 'TRIAL'));
   const crmSyncAllowed = user?.crm_sync_allowed === true || plan?.crm_sync_allowed === true;
   const visibleNavItems = useMemo(
     () => (crmSyncAllowed ? [...PARTNER_NAV_ITEMS, PARTNER_CRM_SYNC_NAV_ITEM] : PARTNER_NAV_ITEMS),
     [crmSyncAllowed],
   );
-  const badgeText = isTrial && plan
-    ? `Teste Grátis 2h: ${plan.active_clients_count}/${plan.max_clients} clientes`
-    : plan && plan.billing_mode === 'FIXED_PLAN'
-      ? `${user?.brand_name || 'Sua Revenda'} • ${plan.active_clients_count}/${plan.max_clients} clientes`
-      : user?.brand_name || 'Sua Revenda';
+  const badgeText = isMaster
+    ? `${ownBrandName} • Sua Revenda`
+    : isTrial && plan
+      ? `Teste Grátis 2h: ${plan.active_clients_count}/${plan.max_clients} clientes`
+      : plan && plan.billing_mode === 'FIXED_PLAN'
+        ? `${user?.brand_name || 'Sua Revenda'} • ${plan.active_clients_count}/${plan.max_clients} clientes`
+        : user?.brand_name || 'Sua Revenda';
+
+  const topBanner = isMaster ? (
+    <div className="nl-owner-partner-bar" role="status" data-testid="owner-partner-context-bar">
+      <div className="nl-row" style={{ gap: 8, minWidth: 0, flex: '1 1 240px' }}>
+        <ShieldCheck size={16} aria-hidden="true" style={{ flexShrink: 0, color: '#93c5fd' }} />
+        <span>
+          Você está gerenciando sua revenda própria: <strong>{ownBrandName}</strong>
+        </span>
+      </div>
+      <Link
+        to="/master"
+        className="nl-btn nl-btn-sm nl-btn-secondary"
+        data-testid="owner-back-to-master-btn"
+      >
+        <ArrowLeft size={14} aria-hidden="true" /> Voltar ao Painel Master
+      </Link>
+    </div>
+  ) : (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <TrialCountdownBanner plan={plan} />
+      <PartnerQuotaBar
+        quotas={quotas}
+        onOpenUpgrade={(itemCode, reason) => {
+          setUpgradeDefaultItem(itemCode || 'CHANGE_CREDITS_3');
+          setUpgradeReason(reason);
+          setUpgradeOpen(true);
+        }}
+      />
+    </div>
+  );
 
   return (
     <>
       <AppShell
         panelTitle="NewLauncher Partner"
-        panelSubtitle={user?.brand_name || 'Painel do Revendedor'}
+        panelSubtitle={isMaster ? ownBrandName : user?.brand_name || 'Painel do Revendedor'}
         badgeText={badgeText}
         navItems={visibleNavItems}
         topbarRightText="Conexão Inteligente Ativa"
@@ -122,19 +157,7 @@ export const PartnerLayout: React.FC = () => {
             <BookOpen size={14} aria-hidden="true" /> Ajuda / Tutorial
           </button>
         }
-        topBanner={
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <TrialCountdownBanner plan={plan} />
-            <PartnerQuotaBar
-              quotas={quotas}
-              onOpenUpgrade={(itemCode, reason) => {
-                setUpgradeDefaultItem(itemCode || 'CHANGE_CREDITS_3');
-                setUpgradeReason(reason);
-                setUpgradeOpen(true);
-              }}
-            />
-          </div>
-        }
+        topBanner={topBanner}
       />
 
       <PartnerOnboardingTourModal

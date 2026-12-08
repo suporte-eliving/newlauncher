@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, RefreshCw, Store } from 'lucide-react';
 import { apiClient, ApiClientError } from '../../api/client';
+import { useOptionalAuth } from '../../auth/AuthContext';
 import {
   BandwidthSavingsPanel,
   ErrorBanner,
@@ -21,6 +22,7 @@ const kpiLinkStyle: React.CSSProperties = {
 };
 
 export const MasterOverviewPage: React.FC = () => {
+  const auth = useOptionalAuth();
   const [overview, setOverview] = useState<MasterOverview | null>(null);
   const [bandwidth, setBandwidth] = useState<BandwidthMetricsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -60,9 +62,21 @@ export const MasterOverviewPage: React.FC = () => {
         title="Visão Geral — NewLauncher Master"
         subtitle="Telemetria global em tempo real, capacidade das VPS Brasil e saúde operacional."
         actions={
-          <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
-            <RefreshCw size={15} aria-hidden="true" /> Atualizar
-          </button>
+          <>
+            {auth?.canAccessOwnPartner ? (
+              <Link
+                to="/partner"
+                className="nl-btn nl-btn-primary"
+                data-testid="master-open-own-partner-btn"
+              >
+                <Store size={15} aria-hidden="true" /> Abrir {auth.ownBrandName}
+                <ArrowUpRight size={15} aria-hidden="true" />
+              </Link>
+            ) : null}
+            <button type="button" className="nl-btn nl-btn-secondary" onClick={() => void load()}>
+              <RefreshCw size={15} aria-hidden="true" /> Atualizar
+            </button>
+          </>
         }
       />
 

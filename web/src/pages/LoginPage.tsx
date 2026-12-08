@@ -2,15 +2,20 @@ import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ChevronDown, Eye, EyeOff, KeyRound, Lock, Mail, Sparkles, UserPlus } from 'lucide-react';
 import { ApiClientError } from '../api/client';
-import { getHomePathForRole, useAuth } from '../auth/AuthContext';
+import { getHomePathForRole, hasOwnPartnerTenant, useAuth } from '../auth/AuthContext';
 import { StatusBadge } from '../components/ui';
+import type { AuthUser } from '../types/api';
 import { isValidEmail } from '../utils/format';
 
-function resolvePostLoginPath(role: 'super_admin' | 'reseller_owner' | 'reseller_tech', from: unknown): string {
-  const home = getHomePathForRole(role);
+function resolvePostLoginPath(user: AuthUser, from: unknown): string {
+  const home = getHomePathForRole(user.role);
   if (typeof from !== 'string' || !from.startsWith('/')) return home;
-  if (role === 'super_admin' && from.startsWith('/master')) return from;
-  if ((role === 'reseller_owner' || role === 'reseller_tech') && from.startsWith('/partner')) {
+  if (user.role === 'super_admin') {
+    if (from.startsWith('/master')) return from;
+    if (from.startsWith('/partner') && hasOwnPartnerTenant(user)) return from;
+    return home;
+  }
+  if ((user.role === 'reseller_owner' || user.role === 'reseller_tech') && from.startsWith('/partner')) {
     return from;
   }
   return home;
@@ -37,7 +42,7 @@ export const LoginPage: React.FC = () => {
 
   useEffect(() => {
     if (!authLoading && user) {
-      navigate(resolvePostLoginPath(user.role, fromPath), { replace: true });
+      navigate(resolvePostLoginPath(user, fromPath), { replace: true });
     }
   }, [authLoading, user, fromPath, navigate]);
 
@@ -118,7 +123,7 @@ export const LoginPage: React.FC = () => {
       }
 
       if (response.user) {
-        navigate(resolvePostLoginPath(response.user.role, fromPath), { replace: true });
+        navigate(resolvePostLoginPath(response.user, fromPath), { replace: true });
       }
     } catch (err) {
       if (err instanceof ApiClientError) {

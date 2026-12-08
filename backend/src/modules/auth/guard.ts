@@ -11,12 +11,13 @@ export interface AuthenticatedUser {
   email: string;
   role: 'super_admin' | 'reseller_owner' | 'reseller_tech';
   tenantId: string | null;
+  homeTenantId: string | null;
   jti: string;
   mfaEnabled: boolean;
 }
 
 export interface AuthenticatedPartner extends AuthenticatedUser {
-  role: 'reseller_owner' | 'reseller_tech';
+  role: 'super_admin' | 'reseller_owner' | 'reseller_tech';
   tenantId: string;
 }
 
@@ -58,13 +59,14 @@ export async function authenticateUser(
   const userRow = await app.db.queryOne<{
     id: string;
     tenant_id: string | null;
+    home_tenant_id: string | null;
     email: string;
     role: 'super_admin' | 'reseller_owner' | 'reseller_tech';
     mfa_enabled: unknown;
     status: string;
     token_state_json: string;
   }>(
-    'SELECT id, tenant_id, email, role, mfa_enabled, status, token_state_json FROM users WHERE id = ?',
+    'SELECT id, tenant_id, home_tenant_id, email, role, mfa_enabled, status, token_state_json FROM users WHERE id = ?',
     [payload.sub],
   );
 
@@ -112,6 +114,7 @@ export async function authenticateUser(
     email: userRow.email,
     role: userRow.role,
     tenantId: userRow.tenant_id,
+    homeTenantId: userRow.home_tenant_id ?? null,
     jti: payload.jti,
     mfaEnabled: asBool(userRow.mfa_enabled),
   };
@@ -141,22 +144,61 @@ export async function requirePartner(
   ctx: HttpRequestContext,
 ): Promise<AuthenticatedPartner> {
   const user = await authenticateUser(app, ctx);
-  if (user.role !== 'reseller_owner' && user.role !== 'reseller_tech') {
-    throw new ForbiddenError('Rota exclusiva para contas de revendedor.');
+
+  if (user.role === 'reseller_owner' || user.role === 'reseller_tech') {
+    if (!user.tenantId) {
+      throw new ForbiddenError('Conta de revendedor sem tenant_id válido no token.');
+    }
+    return {
+      ...user,
+      role: user.role,
+      tenantId: user.tenantId,
+    };
   }
-  if (!user.tenantId) {
-    throw new ForbiddenError('Conta de revendedor sem tenant_id válido no token.');
+
+  if (user.role === 'super_admin') {
+    if (!user.homeTenantId) {
+      throw new ForbiddenError('Rota exclusiva para contas de revendedor.');
+    }
+
+    const effectiveTenantId = user.homeTenantId;
+    const homeTenant = await app.db.queryOne<{ status: string }>(
+      'SELECT status FROM tenants WHERE id = ?',
+      [effectiveTenantId],
+    );
+    if (!homeTenant || homeTenant.status !== 'ACTIVE') {
+      throw new ForbiddenError('Conta de revendedor suspensa ou inativa.', 'TENANT_INACTIVE');
+    }
+
+    const isRemoteAssistRoute = ctx.path.includes('/remote-assist');
+    if (isRemoteAssistRoute) {
+      app.rateLimiter.check(`tenant-ra:${effectiveTenantId}`, 3000, 60_000);
+    } else {
+      app.rateLimiter.check(`tenant:${effectiveTenantId}`, 1000, 60_000);
+    }
+
+    // CRÍTICO (RLS PostgreSQL 16): rebaixa explicitamente o contexto RLS da requisição
+    // para `reseller_owner` restrito ao `effectiveTenantId`, garantindo que nem o super_admin
+    // consiga consultar ou alterar registros de outro tenant nas rotas `/api/v1/partner/*`.
+    setCurrentRlsContext({
+      role: 'reseller_owner',
+      tenantId: effectiveTenantId,
+    });
+
+    return {
+      ...user,
+      role: 'super_admin',
+      tenantId: effectiveTenantId,
+    };
   }
-  return {
-    ...user,
-    role: user.role,
-    tenantId: user.tenantId,
-  };
+
+  throw new ForbiddenError('Rota exclusiva para contas de revendedor.');
 }
 
 /**
  * Restringe operações sensíveis (financeiro/créditos, gestão de licenças, White Label,
- * gestão/upload de APKs e troca de app de TV) exclusivamente ao dono da revenda (`reseller_owner`),
+ * gestão/upload de APKs e troca de app de TV) exclusivamente ao dono da revenda
+ * (`reseller_owner` ou `super_admin` operando sua revenda própria via `home_tenant_id`),
  * impedindo que técnicos (`reseller_tech`) façam gastos ou alterações comerciais indevidas.
  */
 export async function requirePartnerOwner(
@@ -164,7 +206,7 @@ export async function requirePartnerOwner(
   ctx: HttpRequestContext,
 ): Promise<AuthenticatedPartner> {
   const partner = await requirePartner(app, ctx);
-  if (partner.role !== 'reseller_owner') {
+  if (partner.role !== 'reseller_owner' && partner.role !== 'super_admin') {
     await recordSecurityEvent(app.db, {
       tenantId: partner.tenantId,
       actorUserId: partner.id,
@@ -179,6 +221,50 @@ export async function requirePartnerOwner(
     );
   }
   return partner;
+}
+
+/**
+ * Resolve o usuário ator canônico de um tenant (para webhooks PIX, CRM Sync,
+ * quick-install e enqueueSyncConfigForDevices), cobrindo também o modelo
+ * unificado em que o `super_admin` opera sua revenda própria via `home_tenant_id`
+ * quando o eventual `reseller_owner` legado está `DISABLED`.
+ */
+export async function resolveTenantActorUserId(
+  db: DbExecutor,
+  tenantId: string,
+): Promise<string | null> {
+  const activeScoped = await db.queryOne<{ id: string }>(
+    `SELECT id FROM users
+     WHERE status = 'ACTIVE'
+       AND (
+         tenant_id = ?
+         OR (home_tenant_id = ? AND role = 'super_admin')
+       )
+     ORDER BY
+       CASE
+         WHEN role = 'reseller_owner' AND tenant_id = ? THEN 0
+         WHEN role = 'super_admin' AND home_tenant_id = ? THEN 1
+         ELSE 2
+       END,
+       created_at ASC
+     LIMIT 1`,
+    [tenantId, tenantId, tenantId, tenantId],
+  );
+  if (activeScoped?.id) return activeScoped.id;
+
+  const fallbackAdmin = await db.queryOne<{ id: string }>(
+    `SELECT id FROM users
+     WHERE role = 'super_admin' AND status = 'ACTIVE'
+     ORDER BY created_at ASC
+     LIMIT 1`,
+  );
+  if (fallbackAdmin?.id) return fallbackAdmin.id;
+
+  const anyTenantUser = await db.queryOne<{ id: string }>(
+    `SELECT id FROM users WHERE tenant_id = ? ORDER BY created_at ASC LIMIT 1`,
+    [tenantId],
+  );
+  return anyTenantUser?.id ?? null;
 }
 
 /**

@@ -26,6 +26,7 @@ import {
   isUpgradeRequiredError,
   suggestUpgradeItemFromError,
 } from '../../api/client';
+import { useOptionalAuth } from '../../auth/AuthContext';
 import { emitQuotasUpdated } from '../../components/PartnerQuotaBar';
 import { QrCodeSvg } from '../../components/QrCodeSvg';
 import { isRealPix, isRealWhatsapp } from '../../components/TvLauncherPreview16x9';
@@ -196,6 +197,8 @@ function buildPartnerPixAppPairingUri(cfg: PixConfig | null, merchantLabel: stri
 }
 
 export const PartnerPixPage: React.FC = () => {
+  const auth = useOptionalAuth();
+  const isMasterOwner = Boolean(auth?.isMaster);
   const [config, setConfig] = useState<PixConfig | null>(null);
   const [paymentsData, setPaymentsData] = useState<PixPaymentsResponse | null>(null);
   const [customers, setCustomers] = useState<CustomerItem[]>([]);
@@ -1382,6 +1385,15 @@ export const PartnerPixPage: React.FC = () => {
                     ? 'No app do celular, toque em "Ler QR Code do Painel" ou copie o código de pareamento abaixo em 1 clique.'
                     : 'Salve sua chave PIX na aba "Chave PIX & TV" para gerar o QR Code de pareamento automático.'}
                 </p>
+                {isMasterOwner ? (
+                  <p
+                    className="nl-helper"
+                    data-testid="partner-pix-master-scope-hint"
+                    style={{ margin: 0, fontSize: 12, lineHeight: 1.45, color: '#93c5fd' }}
+                  >
+                    Este QR pareia o app NL PIX exclusivamente com sua revenda ({auth?.ownBrandName || 'Minha Revenda'}), separado do PIX Master.
+                  </p>
+                ) : null}
                 <button
                   type="button"
                   data-testid="copy-pix-app-pairing-btn"

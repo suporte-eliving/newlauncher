@@ -860,7 +860,7 @@ export function registerRemoteAssistRoutes(router: MiniRouter, app: AppContext):
         deviceId: current.device_id,
         tenantId: current.tenant_id,
         actorUserId: actor.id,
-        role: actor.role,
+        role: !scope.isMaster && actor.role === 'super_admin' ? 'reseller_owner' : actor.role,
       },
       nowMs,
     );

@@ -1522,7 +1522,11 @@ export const PartnerCustomersPage: React.FC = () => {
         subtitle="Preencha apenas o que quiser e clique em Salvar. Campos extras são 100% opcionais."
         onClose={() => setFormOpen(false)}
       >
-        <form onSubmit={handleSaveCustomer} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <form
+          onSubmit={handleSaveCustomer}
+          autoComplete="off"
+          style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
+        >
           <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <h3 style={{ margin: 0, fontSize: 14.5 }}>1. Dados Básicos</h3>
             <div className="nl-grid-2">
@@ -1678,13 +1682,26 @@ export const PartnerCustomersPage: React.FC = () => {
             <div className="nl-grid-3">
               <div className="nl-field">
                 <label htmlFor="c-tv-user" className="nl-label">Usuário do app de TV</label>
-                <input id="c-tv-user" className="nl-input" placeholder="Ex.: joao123" value={tvUsername} onChange={(e) => setTvUsername(e.target.value)} />
+                <input
+                  id="c-tv-user"
+                  name="nl_tv_app_username"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="nl-input"
+                  placeholder="Ex.: joao123"
+                  value={tvUsername}
+                  onChange={(e) => setTvUsername(e.target.value)}
+                />
               </div>
               <div className="nl-field">
                 <label htmlFor="c-tv-pass" className="nl-label">Senha do app de TV</label>
                 <div className="nl-row" style={{ gap: 6, flexWrap: 'nowrap' }}>
                   <input
                     id="c-tv-pass"
+                    name="nl_tv_app_password"
+                    autoComplete="new-password"
                     type={showFormPassword ? 'text' : 'password'}
                     className="nl-input"
                     placeholder="Opcional"
@@ -1713,7 +1730,15 @@ export const PartnerCustomersPage: React.FC = () => {
               </div>
               <div className="nl-field">
                 <label htmlFor="c-doc" className="nl-label">CPF / Documento protegido</label>
-                <input id="c-doc" className="nl-input" placeholder="Opcional" value={protectedDoc} onChange={(e) => setProtectedDoc(e.target.value)} />
+                <input
+                  id="c-doc"
+                  name="nl_protected_doc"
+                  autoComplete="off"
+                  className="nl-input"
+                  placeholder="Opcional"
+                  value={protectedDoc}
+                  onChange={(e) => setProtectedDoc(e.target.value)}
+                />
               </div>
             </div>
           </section>

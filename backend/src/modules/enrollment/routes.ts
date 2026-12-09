@@ -48,6 +48,7 @@ import {
 } from '../auth/guard.js';
 import { ensureCustomerQuickInstallCode } from '../partner/routes.js';
 import {
+  compareSemver,
   computeStorageDropPercent7d,
   detectHardwareSpoofing,
   LATEST_FIREVPN_VERSION,
@@ -2060,6 +2061,73 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
           webhookUrl: app.config.alertWebhookUrl,
         });
       }
+
+      // Auto-resolve instabilidade de conectividade quando o aparelho voltou a ficar estável (0 falhas em 2h)
+      if (directOk || vpnActive) {
+        const twoHoursAgoIso = new Date(nowMs - 2 * 60 * 60 * 1000).toISOString();
+        const recentFails = await app.db.queryOne<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt FROM connectivity_events
+           WHERE tenant_id = ? AND device_id = ? AND occurred_at >= ?
+             AND (
+               new_state IN ('VPN_FAILED', 'ROUTE_FAILURE_SUSPECTED', 'DNS_FAILURE', 'DIRECT_DEGRADED', 'NETWORK_OFFLINE')
+               OR reason_code = 'NO_AUTHORIZED_ENDPOINTS'
+             )`,
+          [dev.tenantId, dev.deviceId, twoHoursAgoIso],
+        );
+        if (asNumber(recentFails?.cnt, 0) === 0) {
+          await app.db.execute(
+            `UPDATE alerts SET status = 'RESOLVED', last_seen_at = ?
+             WHERE tenant_id = ? AND device_id = ? AND category = 'DEVICE_CONNECTIVITY_INSTABILITY' AND status != 'RESOLVED'`,
+            [now, dev.tenantId, dev.deviceId],
+          );
+        }
+      }
+
+      // Auto-conclui update_jobs pendentes quando o heartbeat confirma que a versão alvo já está instalada
+      if ((tvAppPackage && tvAppVersion && tvAppInstalled !== false) || launcherVersion) {
+        const openJobs = await app.db.query<{
+          id: string;
+          package_name: string;
+          version_name: string;
+        }>(
+          `SELECT uj.id, a.package_name, av.version_name
+           FROM update_jobs uj
+           JOIN applications a ON a.id = uj.application_id
+           JOIN application_versions av ON av.id = uj.target_version_id
+           WHERE uj.tenant_id = ? AND uj.device_id = ?
+             AND uj.status IN ('PENDING', 'DOWNLOADING', 'DEFERRED')`,
+          [dev.tenantId, dev.deviceId],
+        );
+        for (const job of openJobs) {
+          const jobPkg = String(job.package_name ?? '').trim().toLowerCase();
+          const targetVer = String(job.version_name ?? '').trim();
+          if (!jobPkg || !targetVer) continue;
+
+          let installedVer: string | null = null;
+          if (
+            tvAppPackage &&
+            tvAppVersion &&
+            tvAppInstalled !== false &&
+            tvAppPackage.trim().toLowerCase() === jobPkg
+          ) {
+            installedVer = tvAppVersion.trim();
+          } else if (
+            launcherVersion &&
+            (jobPkg === 'com.newlauncher.tv' || jobPkg === 'com.newlauncher.firevpn')
+          ) {
+            installedVer = launcherVersion.trim();
+          }
+
+          if (installedVer && compareSemver(installedVer, targetVer) >= 0) {
+            await app.db.execute(
+              `UPDATE update_jobs
+               SET status = 'INSTALLED', error_message = NULL, updated_at = ?
+               WHERE id = ? AND tenant_id = ?`,
+              [now, job.id, dev.tenantId],
+            );
+          }
+        }
+      }
     } catch {
       // Alertas proativos nunca devem derrubar o ACK do heartbeat
     }
@@ -2645,6 +2713,28 @@ export function registerEnrollmentAndDeviceRoutes(router: MiniRouter, app: AppCo
         }
       } catch {
         // Melhor esforço: não quebra o registro do evento
+      }
+    } else if (newState.toUpperCase() === 'DIRECT_OK' || newState.toUpperCase() === 'VPN_ACTIVE') {
+      try {
+        const twoHoursAgoIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+        const cntRow = await app.db.queryOne<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt FROM connectivity_events
+           WHERE tenant_id = ? AND device_id = ? AND occurred_at >= ?
+             AND (
+               new_state IN ('VPN_FAILED', 'ROUTE_FAILURE_SUSPECTED', 'DNS_FAILURE', 'DIRECT_DEGRADED', 'NETWORK_OFFLINE')
+               OR reason_code = 'NO_AUTHORIZED_ENDPOINTS'
+             )`,
+          [dev.tenantId, dev.deviceId, twoHoursAgoIso],
+        );
+        if (asNumber(cntRow?.cnt, 0) === 0) {
+          await app.db.execute(
+            `UPDATE alerts SET status = 'RESOLVED', last_seen_at = ?
+             WHERE tenant_id = ? AND device_id = ? AND category = 'DEVICE_CONNECTIVITY_INSTABILITY' AND status != 'RESOLVED'`,
+            [now, dev.tenantId, dev.deviceId],
+          );
+        }
+      } catch {
+        // Melhor esforço
       }
     }
 

@@ -574,6 +574,25 @@ export function computeTrialAndExpiryMetrics(
   };
 }
 
+export async function isSuperAdminOwnTenant(
+  db: DbExecutor,
+  tenantId: string,
+): Promise<boolean> {
+  try {
+    const owner = await runWithRlsContext({ role: 'super_admin', tenantId: null }, () =>
+      db.queryOne<{ id: string }>(
+        `SELECT id FROM users
+         WHERE home_tenant_id = ? AND role = 'super_admin' AND status = 'ACTIVE'
+         LIMIT 1`,
+        [tenantId],
+      ),
+    );
+    return Boolean(owner);
+  } catch {
+    return false;
+  }
+}
+
 export async function getTenantPlanSummary(
   db: DbExecutor,
   tenantId: string,
@@ -601,7 +620,10 @@ export async function getTenantPlanSummary(
   const defaultMax = billingMode === 'TRIAL' ? TRIAL_MAX_CLIENTS : 100;
   const maxClients = Math.max(1, asNumber(t?.max_clients, defaultMax));
   const activeClients = asNumber(cnt?.active_count, 0);
-  const timing = computeTrialAndExpiryMetrics(billingMode, t?.plan_expires_at);
+  const superAdminOwnTenant = await isSuperAdminOwnTenant(db, tenantId);
+  const effectiveExpiresAt =
+    superAdminOwnTenant && billingMode === 'FIXED_PLAN' ? null : t?.plan_expires_at;
+  const timing = computeTrialAndExpiryMetrics(billingMode, effectiveExpiresAt);
 
   return {
     billing_mode: billingMode,
@@ -746,7 +768,14 @@ export async function deleteDeviceSafely(
       await tx.execute('UPDATE installation_jobs SET device_id = NULL WHERE device_id = ?', [
         params.deviceId,
       ]);
-      await tx.execute('UPDATE alerts SET device_id = NULL WHERE device_id = ?', [params.deviceId]);
+      await tx.execute(
+        `UPDATE alerts
+         SET device_id = NULL,
+             status = CASE WHEN status IN ('OPEN', 'ACKNOWLEDGED') THEN 'RESOLVED' ELSE status END,
+             last_seen_at = ?
+         WHERE device_id = ?`,
+        [nowIso(), params.deviceId],
+      );
       await tx.execute('UPDATE security_events SET device_id = NULL WHERE device_id = ?', [
         params.deviceId,
       ]);

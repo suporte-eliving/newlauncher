@@ -288,17 +288,27 @@ export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
     await app.db.execute(`UPDATE vpn_servers SET ${updates.join(', ')} WHERE id = ?`, values);
     const updated = await app.db.queryOne<VpnServerRow>('SELECT * FROM vpn_servers WHERE id = ?', [id]);
 
-    if (updated && (updated.health_status === 'OVERLOADED' || updated.health_status === 'OFFLINE')) {
-      await upsertGroupedAlert(app.db, {
-        tenantId: null,
-        vpnServerId: id,
-        severity: 'CRITICAL',
-        category: 'INFRA_VPN',
-        fingerprint: `vpn_server_health:${id}:${updated.health_status}`,
-        title: `VPS VPN ${updated.name} em estado ${updated.health_status}`,
-        message: `Failover automático acionado para evitar novas sessões em ${updated.name} (${updated.city}).`,
-        webhookUrl: app.config.alertWebhookUrl,
-      });
+    if (updated) {
+      const updatedEnabled = asBool(updated.enabled);
+      if (!updatedEnabled || updated.health_status === 'HEALTHY') {
+        await app.db.execute(
+          `UPDATE alerts
+           SET status = 'RESOLVED', last_seen_at = ?
+           WHERE vpn_server_id = ? AND category = 'INFRA_VPN' AND status IN ('OPEN', 'ACKNOWLEDGED')`,
+          [nowIso(), id],
+        );
+      } else if (updated.health_status === 'OVERLOADED' || updated.health_status === 'OFFLINE') {
+        await upsertGroupedAlert(app.db, {
+          tenantId: null,
+          vpnServerId: id,
+          severity: 'CRITICAL',
+          category: 'INFRA_VPN',
+          fingerprint: `vpn_server_health:${id}:${updated.health_status}`,
+          title: `VPS VPN ${updated.name} em estado ${updated.health_status}`,
+          message: `Failover automático acionado para evitar novas sessões em ${updated.name} (${updated.city}).`,
+          webhookUrl: app.config.alertWebhookUrl,
+        });
+      }
     }
 
     await recordAuditLog(app.db, {
@@ -538,7 +548,15 @@ export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
       [activeDevices, currentBw, effectiveUsedGb, currentMonth, latencyMs, finalHealth, now, server.id],
     );
 
-    if (finalHealth === 'OVERLOADED' || finalHealth === 'OFFLINE' || trafficCritical) {
+    const serverEnabled = asBool(server.enabled);
+    if (!serverEnabled) {
+      await app.db.execute(
+        `UPDATE alerts
+         SET status = 'RESOLVED', last_seen_at = ?
+         WHERE vpn_server_id = ? AND category = 'INFRA_VPN' AND status IN ('OPEN', 'ACKNOWLEDGED')`,
+        [now, server.id],
+      );
+    } else if (finalHealth === 'OVERLOADED' || finalHealth === 'OFFLINE' || trafficCritical) {
       await upsertGroupedAlert(app.db, {
         tenantId: null,
         vpnServerId: server.id,
@@ -550,6 +568,12 @@ export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
         webhookUrl: app.config.alertWebhookUrl,
       });
     } else if (trafficWarning) {
+      await app.db.execute(
+        `UPDATE alerts
+         SET status = 'RESOLVED', last_seen_at = ?
+         WHERE vpn_server_id = ? AND category = 'INFRA_VPN' AND severity = 'CRITICAL' AND status IN ('OPEN', 'ACKNOWLEDGED')`,
+        [now, server.id],
+      );
       await upsertGroupedAlert(app.db, {
         tenantId: null,
         vpnServerId: server.id,
@@ -560,6 +584,13 @@ export function registerVpnRoutes(router: MiniRouter, app: AppContext): void {
         message: `Consumo mensal atingiu ${effectiveUsedGb} GB de ${limitGb} GB (limiar operacional: ${warnThreshold}%).`,
         webhookUrl: app.config.alertWebhookUrl,
       });
+    } else if (finalHealth === 'HEALTHY') {
+      await app.db.execute(
+        `UPDATE alerts
+         SET status = 'RESOLVED', last_seen_at = ?
+         WHERE vpn_server_id = ? AND category = 'INFRA_VPN' AND status IN ('OPEN', 'ACKNOWLEDGED')`,
+        [now, server.id],
+      );
     }
 
     // Fonte única de verdade por deltas de peers (suporta `client_public_key` e `public_key`):

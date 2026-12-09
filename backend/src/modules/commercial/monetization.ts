@@ -29,6 +29,7 @@ import {
   canonicalizeFrontShortcutsList,
   computeTrialAndExpiryMetrics,
   DEFAULT_FRONT_SHORTCUTS,
+  isSuperAdminOwnTenant,
   type BillingMode,
 } from './service.js';
 
@@ -778,7 +779,10 @@ export async function getPartnerQuotaSummary(
     billingMode === 'TRIAL' ? settings.trial_max_clients : settings.base_plan_max_clients;
   const maxClients = Math.max(1, Math.floor(asNumber(t.max_clients, defaultMax)));
   const activeClients = Math.floor(asNumber(cnt?.active_count, 0));
-  const timing = computeTrialAndExpiryMetrics(billingMode, t.plan_expires_at, nowMs);
+  const superAdminOwnTenant = await isSuperAdminOwnTenant(db, tenantId);
+  const effectivePlanExpiresAt =
+    superAdminOwnTenant && billingMode === 'FIXED_PLAN' ? null : t.plan_expires_at;
+  const timing = computeTrialAndExpiryMetrics(billingMode, effectivePlanExpiresAt, nowMs);
 
   const freeImageTotal = Math.max(0, Math.floor(asNumber(t.free_image_quota_total, 0)));
   const freeImageUsed = Math.max(0, Math.floor(asNumber(t.free_image_quota_used, 0)));

@@ -94,8 +94,8 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       const rawMode = String(r.billing_mode ?? 'FIXED_PLAN').toUpperCase();
       const mode: BillingMode =
         rawMode === 'TRIAL' ? 'TRIAL' : rawMode === 'CREDITS' ? 'CREDITS' : 'FIXED_PLAN';
-      const timing = computeTrialAndExpiryMetrics(mode, r.plan_expires_at);
       const quotaSummary = await getPartnerQuotaSummary(app.db, String(r.id), { settings });
+      const timing = computeTrialAndExpiryMetrics(mode, quotaSummary.plan_expires_at);
       const crmSyncCfg = parseTenantCrmSyncConfig(r.crm_sync_config_json, app.config.passwordPepper);
       const { crm_sync_config_json: _omitCrmJson, ...safeRow } = r;
       enriched.push({
@@ -360,6 +360,8 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
     let planName = optionalString(ctx.body, 'plan_name');
     let planPriceBrl = optionalNumber(ctx.body, 'plan_price_brl');
     let maxClients = optionalInt(ctx.body, 'max_clients', { min: 1 });
+    const hasPlanExpiresField = Object.prototype.hasOwnProperty.call(ctx.body, 'plan_expires_at');
+    const clearPlanExpiresAt = hasPlanExpiresField && ctx.body.plan_expires_at === null;
     const planExpiresRaw = optionalString(ctx.body, 'plan_expires_at');
     let planExpiresAt = planExpiresRaw ? toIsoStringSafe(planExpiresRaw) : null;
 
@@ -440,8 +442,25 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
         planName ||
         planPriceBrl !== null ||
         maxClients !== null ||
-        planExpiresAt !== null
+        planExpiresAt !== null ||
+        clearPlanExpiresAt
       ) {
+        const planExpiresSql = clearPlanExpiresAt
+          ? 'plan_expires_at = NULL,'
+          : 'plan_expires_at = COALESCE(?, plan_expires_at),';
+        const params: Array<string | number | null> = [
+          status,
+          name,
+          planType,
+          billingMode,
+          planName,
+          planPriceBrl,
+          maxClients !== null ? Math.max(1, Math.floor(maxClients)) : null,
+        ];
+        if (!clearPlanExpiresAt) {
+          params.push(planExpiresAt);
+        }
+        params.push(now, tenantId);
         await tx.execute(
           `UPDATE tenants
            SET status = COALESCE(?, status),
@@ -451,21 +470,10 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
                plan_name = COALESCE(?, plan_name),
                plan_price_brl = COALESCE(?, plan_price_brl),
                max_clients = COALESCE(?, max_clients),
-               plan_expires_at = COALESCE(?, plan_expires_at),
+               ${planExpiresSql}
                updated_at = ?
            WHERE id = ?`,
-          [
-            status,
-            name,
-            planType,
-            billingMode,
-            planName,
-            planPriceBrl,
-            maxClients !== null ? Math.max(1, Math.floor(maxClients)) : null,
-            planExpiresAt,
-            now,
-            tenantId,
-          ],
+          params,
         );
       }
 
@@ -527,7 +535,7 @@ export function registerMasterRoutes(router: MiniRouter, app: AppContext): void 
       sendJson(ctx.res, 200, {
         ...updated,
         billing_mode: updatedMode,
-        ...computeTrialAndExpiryMetrics(updatedMode, updated.plan_expires_at),
+        ...computeTrialAndExpiryMetrics(updatedMode, quotaSummary.plan_expires_at),
         quota_summary: quotaSummary,
       });
       return;

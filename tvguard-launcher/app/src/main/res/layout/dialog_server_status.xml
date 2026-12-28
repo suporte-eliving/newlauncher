@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="@dimen/dialog_width"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_dialog_panel"
+    android:orientation="vertical"
+    android:padding="@dimen/dialog_padding">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <View
+            android:id="@+id/viewModalStatusDot"
+            android:layout_width="14dp"
+            android:layout_height="14dp"
+            android:background="@drawable/ic_dot_green" />
+
+        <TextView
+            android:id="@+id/tvModalStatusTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:text="Status do Servidor"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/dialog_title_size"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvModalStatusBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_header_pill_online"
+            android:paddingStart="14dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="6dp"
+            android:text="Servidor Online"
+            android:textColor="@color/emerald_bright"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:baselineAligned="false"
+        android:orientation="horizontal">
+
+        <!-- Bloco Internet -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_dialog_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="REDE E INTERNET"
+                android:textColor="@color/emerald_bright"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvNetType"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/dialog_body_size"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvNetDetails"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:lineSpacingExtra="3dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/tvWifiFlapAlert"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textColor="@color/amber_bright"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Bloco Conexao Protegida -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/bg_dialog_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="CONEXÃO PROTEGIDA"
+                android:textColor="@color/emerald_bright"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvProtectedState"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/dialog_body_size"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvProtectedDetails"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:lineSpacingExtra="3dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Bloco Teste de Latencia -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/bg_dialog_card"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="16dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="TESTE DE LATÊNCIA DO SERVIDOR"
+                android:textColor="@color/emerald_bright"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvLatencyResult"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Aguardando teste…"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/dialog_body_size" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Acoes -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:gravity="end"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnTestNow"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/dialog_btn_height"
+            android:layout_marginEnd="12dp"
+            android:background="@drawable/bg_dialog_button_selector"
+            android:focusable="true"
+            android:nextFocusRight="@id/btnManageConnection"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:text="Testar agora"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnManageConnection"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/dialog_btn_height"
+            android:layout_marginEnd="12dp"
+            android:background="@drawable/bg_dialog_button_primary_selector"
+            android:focusable="true"
+            android:nextFocusLeft="@id/btnTestNow"
+            android:nextFocusRight="@id/btnCloseServerStatus"
+            android:paddingStart="22dp"
+            android:paddingEnd="22dp"
+            android:text="Gerenciar Conexão"
+            android:textAllCaps="false"
+            android:textColor="@color/text_on_emerald"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnCloseServerStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/dialog_btn_height"
+            android:background="@drawable/bg_dialog_button_selector"
+            android:focusable="true"
+            android:nextFocusLeft="@id/btnManageConnection"
+            android:paddingStart="22dp"
+            android:paddingEnd="22dp"
+            android:text="@string/close"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
+    </LinearLayout>
+</LinearLayout>

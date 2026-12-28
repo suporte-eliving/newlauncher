@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TVGuard</string>
+    <string name="status_online">Servidor Online</string>
+    <string name="status_connecting">Conectando ao servidor…</string>
+    <string name="status_syncing_clock">Sincronizando relógio…</string>
+    <string name="status_waiting_internet">Aguardando internet</string>
+    <string name="status_unavailable">Servidor Indisponível</string>
+
+    <string name="default_tv_title">TV</string>
+    <string name="default_tv_subtitle">Conexão Estável</string>
+    <string name="default_tv_button">▶ Abrir TV</string>
+
+    <string name="default_ad_tag">OFERTA ESPECIAL</string>
+    <string name="default_ad_title">INDIQUE E GANHE</string>
+    <string name="default_ad_subtitle">Traga um amigo e ganhe 1 mês grátis · Fale no WhatsApp</string>
+
+    <string name="front_youtube_title">YouTube</string>
+    <string name="front_youtube_subtitle">Internet direta</string>
+    <string name="front_more_apps_title">Mais Apps</string>
+    <string name="front_more_apps_subtitle">Todos os aplicativos</string>
+
+    <string name="dock_server_status">Status do Servidor</string>
+    <string name="dock_wifi">Wi-Fi</string>
+    <string name="dock_support">Suporte</string>
+    <string name="dock_settings">Configurações</string>
+
+    <string name="close">Fechar</string>
+    <string name="save">Salvar</string>
+    <string name="cancel">Cancelar</string>
+</resources>

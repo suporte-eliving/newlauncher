@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="@dimen/dialog_width"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_dialog_panel">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="@dimen/dialog_padding">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Área Técnica — Painel do Administrador"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/dialog_title_size"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvAdminSummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/btnAdminChangeTvApp"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/dialog_btn_height"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_dialog_button_selector"
+            android:focusable="true"
+            android:gravity="start|center_vertical"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:text="1. Trocar App do botão TV"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnAdminEditTvBanner"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/dialog_btn_height"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_dialog_button_selector"
+            android:focusable="true"
+            android:gravity="start|center_vertical"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:text="2. Editar Banner TV (Título, Subtítulo, Imagem)"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnAdminEditAdBanner"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/dialog_btn_height"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_dialog_button_selector"
+            android:focusable="true"
+            android:gravity="start|center_vertical"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:text="3. Editar Banner Anúncio (Texto, Imagem e App Secundário)"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnAdminFrontApps"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/dialog_btn_height"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_dialog_button_selector"
+            android:focusable="true"
+            android:gravity="start|center_vertical"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:text="4. Escolher Apps da Frente (ao lado de Mais Apps)"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnAdminSupportRemote"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/dialog_btn_height"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_dialog_button_selector"
+            android:focusable="true"
+            android:gravity="start|center_vertical"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:text="5. Contato de Suporte e Configuração Remota JSON"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnAdminChangeHome"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/dialog_btn_height"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_dialog_button_selector"
+                android:focusable="true"
+                android:text="Alterar Launcher Padrão"
+                android:textAllCaps="false"
+                android:textColor="@color/emerald_bright"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnAdminResetDefaults"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/dialog_btn_height"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_dialog_button_selector"
+                android:focusable="true"
+                android:text="Restaurar Padrões"
+                android:textAllCaps="false"
+                android:textColor="@color/red_primary"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnAdminClose"
+                android:layout_width="wrap_content"
+                android:layout_height="@dimen/dialog_btn_height"
+                android:background="@drawable/bg_dialog_button_primary_selector"
+                android:focusable="true"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:text="@string/close"
+                android:textAllCaps="false"
+                android:textColor="@color/text_on_emerald"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

@@ -1,0 +1,532 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/rootDashboard"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_screen_radial"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:paddingStart="@dimen/safe_margin_h"
+    android:paddingTop="@dimen/safe_margin_top"
+    android:paddingEnd="@dimen/safe_margin_h"
+    android:paddingBottom="@dimen/safe_margin_bottom">
+
+    <!-- ==================== HEADER ==================== -->
+    <LinearLayout
+        android:id="@+id/headerLeft"
+        android:layout_width="0dp"
+        android:layout_height="@dimen/header_height"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        app:layout_constraintEnd_toStartOf="@id/headerRight"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <ImageView
+            android:id="@+id/ivBrandShield"
+            android:layout_width="@dimen/shield_size"
+            android:layout_height="@dimen/shield_size"
+            android:contentDescription="@string/app_name"
+            android:src="@drawable/ic_shield_emerald" />
+
+        <TextView
+            android:id="@+id/tvBrandName"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:text="@string/app_name"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/brand_text_size"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:id="@+id/statusPillHeader"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/status_pill_height"
+            android:layout_marginStart="18dp"
+            android:background="@drawable/bg_header_pill_online"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/status_pill_padding_h"
+            android:paddingEnd="@dimen/status_pill_padding_h">
+
+            <View
+                android:id="@+id/viewHeaderStatusDot"
+                android:layout_width="@dimen/status_dot_size"
+                android:layout_height="@dimen/status_dot_size"
+                android:background="@drawable/ic_dot_green" />
+
+            <TextView
+                android:id="@+id/tvHeaderStatusText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="9dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/status_online"
+                android:textColor="@color/emerald_bright"
+                android:textSize="@dimen/status_pill_text_size"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/headerRight"
+        android:layout_width="wrap_content"
+        android:layout_height="@dimen/header_height"
+        android:gravity="center_vertical|end"
+        android:orientation="horizontal"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <ImageView
+            android:id="@+id/ivHeaderNetIcon"
+            android:layout_width="@dimen/header_wifi_size"
+            android:layout_height="@dimen/header_wifi_size"
+            android:layout_marginEnd="18dp"
+            android:contentDescription="@string/dock_wifi"
+            android:src="@drawable/ic_wifi" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="end"
+            android:orientation="vertical">
+
+            <TextClock
+                android:id="@+id/tcHeaderClock"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:format12Hour="HH:mm"
+                android:format24Hour="HH:mm"
+                android:includeFontPadding="false"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/clock_text_size"
+                android:textStyle="bold"
+                tools:text="20:45" />
+
+            <TextView
+                android:id="@+id/tvHeaderDate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/date_text_size"
+                tools:text="Sexta, 27 Nov" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- ==================== BANNERS CENTRAIS 50% / 50% ==================== -->
+    <LinearLayout
+        android:id="@+id/bannersContainer"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:layout_marginTop="@dimen/section_gap_top"
+        android:layout_marginBottom="@dimen/section_gap_mid"
+        android:baselineAligned="false"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:orientation="horizontal"
+        app:layout_constraintBottom_toTopOf="@id/frontAppsContainer"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/headerLeft">
+
+        <!-- BANNER ESQUERDO: TV (FOCADO POR PADRAO) -->
+        <FrameLayout
+            android:id="@+id/cardBannerTv"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="@dimen/banner_gap"
+            android:layout_weight="1"
+            android:background="@drawable/bg_tv_cinema"
+            android:clickable="true"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:foreground="@drawable/fg_banner_tv_selector"
+            android:nextFocusRight="@id/cardBannerAd"
+            android:nextFocusLeft="@id/cardBannerTv"
+            android:nextFocusUp="@id/cardBannerTv">
+
+            <!-- Vetor atmosferico nativo quando sem imagem customizada -->
+            <ImageView
+                android:id="@+id/ivTvDefaultArt"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="centerCrop"
+                android:src="@drawable/bg_tv_stadium_glow" />
+
+            <!-- Imagem customizavel opcional (URL ou arquivo local) -->
+            <ImageView
+                android:id="@+id/ivTvCustomImage"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="centerCrop"
+                android:visibility="gone" />
+
+            <!-- Gradiente escuro sutil de legibilidade quando houver texto sobre imagem -->
+            <View
+                android:id="@+id/viewTvScrim"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_tv_cinema"
+                android:alpha="0.45"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:id="@+id/layoutTvOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="bottom|start"
+                android:orientation="vertical"
+                android:padding="@dimen/banner_padding">
+
+                <TextView
+                    android:id="@+id/tvBannerTvTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-black"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:shadowColor="#AA000000"
+                    android:shadowDx="0"
+                    android:shadowDy="3"
+                    android:shadowRadius="8"
+                    android:text="@string/default_tv_title"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/tv_title_size"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvBannerTvSubtitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/default_tv_subtitle"
+                    android:textColor="#D5E3EE"
+                    android:textSize="@dimen/tv_subtitle_size" />
+
+                <LinearLayout
+                    android:id="@+id/pillOpenTv"
+                    android:layout_width="wrap_content"
+                    android:layout_height="@dimen/tv_cta_height"
+                    android:layout_marginTop="16dp"
+                    android:background="@drawable/bg_tv_cta_pill"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="@dimen/tv_cta_padding_h"
+                    android:paddingEnd="@dimen/tv_cta_padding_h">
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_tv_play" />
+
+                    <TextView
+                        android:id="@+id/tvBannerTvButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Abrir TV"
+                        android:textColor="@color/text_on_emerald"
+                        android:textSize="@dimen/tv_cta_text_size"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- BANNER DIREITO: ANUNCIO PROPRIO (100% PERSONALIZAVEL) -->
+        <FrameLayout
+            android:id="@+id/cardBannerAd"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/bg_ad_gold"
+            android:clickable="true"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:foreground="@drawable/fg_banner_ad_selector"
+            android:nextFocusLeft="@id/cardBannerTv"
+            android:nextFocusRight="@id/cardBannerAd"
+            android:nextFocusUp="@id/cardBannerAd">
+
+            <ImageView
+                android:id="@+id/ivAdDefaultArt"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="centerCrop"
+                android:src="@drawable/bg_ad_waves" />
+
+            <ImageView
+                android:id="@+id/ivAdCustomImage"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="centerCrop"
+                android:visibility="gone" />
+
+            <View
+                android:id="@+id/viewAdScrim"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:alpha="0.48"
+                android:background="@drawable/bg_ad_gold"
+                android:visibility="gone" />
+
+            <androidx.constraintlayout.widget.ConstraintLayout
+                android:id="@+id/layoutAdOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:padding="@dimen/banner_padding">
+
+                <TextView
+                    android:id="@+id/tvBannerAdTag"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_ad_tag_pill"
+                    android:ellipsize="end"
+                    android:letterSpacing="0.06"
+                    android:maxLines="1"
+                    android:paddingStart="@dimen/ad_tag_padding_h"
+                    android:paddingTop="@dimen/ad_tag_padding_v"
+                    android:paddingEnd="@dimen/ad_tag_padding_h"
+                    android:paddingBottom="@dimen/ad_tag_padding_v"
+                    android:text="@string/default_ad_tag"
+                    android:textColor="@color/gold_tag_text"
+                    android:textSize="@dimen/ad_tag_text_size"
+                    android:textStyle="bold"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toTopOf="parent" />
+
+                <TextView
+                    android:id="@+id/tvBannerAdTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-black"
+                    android:maxLines="2"
+                    android:shadowColor="#99000000"
+                    android:shadowDx="0"
+                    android:shadowDy="2"
+                    android:shadowRadius="6"
+                    android:text="@string/default_ad_title"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/ad_title_size"
+                    android:textStyle="bold"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toBottomOf="@id/tvBannerAdTag" />
+
+                <TextView
+                    android:id="@+id/tvBannerAdSubtitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginEnd="14dp"
+                    android:ellipsize="end"
+                    android:lineSpacingExtra="2dp"
+                    android:maxLines="2"
+                    android:text="@string/default_ad_subtitle"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="@dimen/ad_subtitle_size"
+                    app:layout_constraintEnd_toStartOf="@id/boxAdQr"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toBottomOf="@id/tvBannerAdTitle" />
+
+                <FrameLayout
+                    android:id="@+id/boxAdQr"
+                    android:layout_width="@dimen/ad_qr_box_size"
+                    android:layout_height="@dimen/ad_qr_box_size"
+                    android:background="@drawable/bg_qr_container"
+                    android:padding="@dimen/ad_qr_padding"
+                    app:layout_constraintBottom_toBottomOf="parent"
+                    app:layout_constraintEnd_toEndOf="parent">
+
+                    <ImageView
+                        android:id="@+id/ivBannerAdQr"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:contentDescription="@string/dock_support"
+                        android:scaleType="fitCenter" />
+                </FrameLayout>
+            </androidx.constraintlayout.widget.ConstraintLayout>
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- ==================== FAIXA INTERMEDIARIA DE APPS DA FRENTE ==================== -->
+    <LinearLayout
+        android:id="@+id/frontAppsContainer"
+        android:layout_width="0dp"
+        android:layout_height="@dimen/front_row_height"
+        android:layout_marginBottom="@dimen/section_gap_bottom"
+        android:baselineAligned="false"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:orientation="horizontal"
+        app:layout_constraintBottom_toTopOf="@id/dockContainer"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
+    <!-- ==================== BARRA INFERIOR CENTRALIZADA (4 BOTOES PILULA) ==================== -->
+    <LinearLayout
+        android:id="@+id/dockContainer"
+        android:layout_width="wrap_content"
+        android:layout_height="@dimen/dock_height"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:gravity="center"
+        android:orientation="horizontal"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <LinearLayout
+            android:id="@+id/btnDockServerStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="@dimen/dock_gap"
+            android:background="@drawable/bg_dock_status_online"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:nextFocusDown="@id/btnDockServerStatus"
+            android:nextFocusLeft="@id/btnDockServerStatus"
+            android:nextFocusRight="@id/btnDockWifi"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/dock_padding_h"
+            android:paddingEnd="@dimen/dock_padding_h">
+
+            <View
+                android:id="@+id/viewDockStatusDot"
+                android:layout_width="@dimen/status_dot_size"
+                android:layout_height="@dimen/status_dot_size"
+                android:background="@drawable/ic_dot_green" />
+
+            <TextView
+                android:id="@+id/tvDockStatusLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="9dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="@string/dock_server_status"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/dock_text_size"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnDockWifi"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="@dimen/dock_gap"
+            android:background="@drawable/bg_dock_pill_selector"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:nextFocusDown="@id/btnDockWifi"
+            android:nextFocusLeft="@id/btnDockServerStatus"
+            android:nextFocusRight="@id/btnDockSupport"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/dock_padding_h"
+            android:paddingEnd="@dimen/dock_padding_h">
+
+            <ImageView
+                android:layout_width="@dimen/dock_icon_size"
+                android:layout_height="@dimen/dock_icon_size"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_wifi" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:maxLines="1"
+                android:text="@string/dock_wifi"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/dock_text_size" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnDockSupport"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:layout_marginEnd="@dimen/dock_gap"
+            android:background="@drawable/bg_dock_pill_selector"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:nextFocusDown="@id/btnDockSupport"
+            android:nextFocusLeft="@id/btnDockWifi"
+            android:nextFocusRight="@id/btnDockSettings"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/dock_padding_h"
+            android:paddingEnd="@dimen/dock_padding_h">
+
+            <ImageView
+                android:layout_width="@dimen/dock_icon_size"
+                android:layout_height="@dimen/dock_icon_size"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_support" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:maxLines="1"
+                android:text="@string/dock_support"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/dock_text_size" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnDockSettings"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_dock_pill_selector"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:nextFocusDown="@id/btnDockSettings"
+            android:nextFocusLeft="@id/btnDockSupport"
+            android:nextFocusRight="@id/btnDockSettings"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/dock_padding_h"
+            android:paddingEnd="@dimen/dock_padding_h">
+
+            <ImageView
+                android:layout_width="@dimen/dock_icon_size"
+                android:layout_height="@dimen/dock_icon_size"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_settings" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:maxLines="1"
+                android:text="@string/dock_settings"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/dock_text_size" />
+        </LinearLayout>
+    </LinearLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>

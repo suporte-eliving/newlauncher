@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Base: Android TV 1080p @ 320dpi (960x540dp) e telas menores -->
+    <dimen name="safe_margin_h">44dp</dimen>
+    <dimen name="safe_margin_top">22dp</dimen>
+    <dimen name="safe_margin_bottom">20dp</dimen>
+
+    <dimen name="header_height">52dp</dimen>
+    <dimen name="shield_size">34dp</dimen>
+    <dimen name="brand_text_size">24sp</dimen>
+    <dimen name="status_pill_height">32dp</dimen>
+    <dimen name="status_pill_padding_h">14dp</dimen>
+    <dimen name="status_pill_text_size">13sp</dimen>
+    <dimen name="status_dot_size">9dp</dimen>
+
+    <dimen name="header_wifi_size">24dp</dimen>
+    <dimen name="clock_text_size">30sp</dimen>
+    <dimen name="date_text_size">13sp</dimen>
+
+    <dimen name="section_gap_top">16dp</dimen>
+    <dimen name="section_gap_mid">18dp</dimen>
+    <dimen name="section_gap_bottom">16dp</dimen>
+
+    <dimen name="banner_gap">20dp</dimen>
+    <dimen name="banner_radius">18dp</dimen>
+    <dimen name="banner_padding">24dp</dimen>
+    <dimen name="tv_title_size">46sp</dimen>
+    <dimen name="tv_subtitle_size">15sp</dimen>
+    <dimen name="tv_cta_height">38dp</dimen>
+    <dimen name="tv_cta_padding_h">20dp</dimen>
+    <dimen name="tv_cta_text_size">14sp</dimen>
+
+    <dimen name="ad_tag_padding_h">12dp</dimen>
+    <dimen name="ad_tag_padding_v">5dp</dimen>
+    <dimen name="ad_tag_text_size">11sp</dimen>
+    <dimen name="ad_title_size">27sp</dimen>
+    <dimen name="ad_subtitle_size">13sp</dimen>
+    <dimen name="ad_qr_box_size">64dp</dimen>
+    <dimen name="ad_qr_padding">5dp</dimen>
+
+    <dimen name="front_row_height">82dp</dimen>
+    <dimen name="front_card_radius">16dp</dimen>
+    <dimen name="front_card_padding_h">20dp</dimen>
+    <dimen name="front_icon_size">42dp</dimen>
+    <dimen name="front_title_size">19sp</dimen>
+    <dimen name="front_subtitle_size">12sp</dimen>
+
+    <dimen name="dock_height">38dp</dimen>
+    <dimen name="dock_gap">12dp</dimen>
+    <dimen name="dock_padding_h">16dp</dimen>
+    <dimen name="dock_icon_size">16dp</dimen>
+    <dimen name="dock_text_size">13sp</dimen>
+
+    <dimen name="dialog_width">680dp</dimen>
+    <dimen name="dialog_padding">24dp</dimen>
+    <dimen name="dialog_title_size">21sp</dimen>
+    <dimen name="dialog_body_size">14sp</dimen>
+    <dimen name="dialog_btn_height">42dp</dimen>
+</resources>

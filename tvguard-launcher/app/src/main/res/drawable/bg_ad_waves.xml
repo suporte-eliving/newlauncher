@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="560dp"
+    android:height="360dp"
+    android:viewportWidth="560"
+    android:viewportHeight="360">
+    <!-- Ondas sutis estilo seda dark-gold -->
+    <path
+        android:fillColor="#18EAB308"
+        android:pathData="M0,250 C140,180 280,290 420,160 C480,105 530,60 560,20 L560,90 C500,150 430,220 340,260 C220,315 110,270 0,310 Z" />
+    <path
+        android:fillColor="#14F59E0B"
+        android:pathData="M120,360 C230,280 350,265 470,190 C515,162 542,138 560,118 L560,165 C515,215 440,275 350,312 C270,344 210,352 165,360 Z" />
+    <path
+        android:fillColor="#1294A3B8"
+        android:pathData="M0,160 C130,110 260,190 390,95 C460,44 515,18 560,0 L560,34 C495,72 420,132 325,165 C200,208 90,175 0,205 Z" />
+</vector>
